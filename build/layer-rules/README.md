@@ -11,3 +11,5 @@ The same files are enforced three ways, so there is one list to maintain:
 A rule changes by a pull request that edits the file and says why. A module that needs an exception needs an ADR first.
 
 A line other than `N:` (a single type, method, field, property or event: `T:`, `M:`, `F:`, `P:`, `E:`) is enforced by the compiler's analyzer only; the architecture tests read the `N:` lines.
+
+The `IgnoreQueryFilters` ban applies to `*.Infrastructure` projects, where module data access lives. Code outside the layer projects (`Eolent.Kernel.Data`, which owns the filter, and host code) is covered by code review, not by this rule.

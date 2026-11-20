@@ -207,6 +207,38 @@ public sealed class TenantIsolationTests
     }
 
     [Fact]
+    public async Task A_row_of_another_tenant_cannot_be_changed_by_attaching_it_with_a_forged_tenant_id()
+    {
+        var database = Guid.NewGuid().ToString();
+        Guid id;
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            var invoice = new Invoice { Number = "A-1" };
+            db.Invoices.Add(invoice);
+            await db.SaveChangesAsync();
+            id = invoice.Id;
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var update = Context(database);
+            update.Invoices.Attach(new Invoice { Id = id, TenantId = TenantB, Number = "hacked" }).State = EntityState.Modified;
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => update.SaveChangesAsync());
+
+            await using var delete = Context(database);
+            delete.Invoices.Remove(delete.Invoices.Attach(new Invoice { Id = id, TenantId = TenantB }).Entity);
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => delete.SaveChangesAsync());
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            Assert.Equal("A-1", (await db.Invoices.SingleAsync()).Number);
+        }
+    }
+
+    [Fact]
     public async Task An_entity_that_is_not_tenant_scoped_is_not_filtered_and_needs_no_tenant()
     {
         var database = Guid.NewGuid().ToString();

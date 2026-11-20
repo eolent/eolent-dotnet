@@ -61,6 +61,7 @@ public sealed class TenantResolutionMiddleware
         // Several values join with a comma, which is not a tenant id, so the contract's validation error applies.
         var header = context.Request.Headers.TryGetValue(TenantResolver.HeaderName, out var values) ? values.ToString() : null;
         var signals = new TenantSignals(authenticated, tokenTenant, header, context.Request.Host.Host);
+        // No ITenantSwitchPolicy registered means nobody may switch tenants: this is the one place that decides the default.
         var policy = services.GetService<ITenantSwitchPolicy>();
         var resolution = await TenantResolver.ResolveAsync(
             signals,

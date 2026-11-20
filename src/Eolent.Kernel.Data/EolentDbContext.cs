@@ -48,7 +48,10 @@ public abstract class EolentDbContext : DbContext
         foreach (var entityType in modelBuilder.Model.GetEntityTypes().Where(static e => e.BaseType is null && typeof(ITenantScoped).IsAssignableFrom(e.ClrType)).ToList())
         {
             var builder = modelBuilder.Entity(entityType.ClrType);
-            builder.Property(nameof(ITenantScoped.TenantId)).IsRequired();
+            // A concurrency token is part of the WHERE clause of every UPDATE and DELETE, so a write names the tenant in SQL: attaching an
+            // entity by key with a forged TenantId cannot change a row of another tenant, the statement matches no row and EF throws
+            // DbUpdateConcurrencyException, the same as for a row that does not exist.
+            builder.Property(nameof(ITenantScoped.TenantId)).IsRequired().IsConcurrencyToken();
             builder.HasIndex(nameof(ITenantScoped.TenantId));
             builder.HasQueryFilter(TenantFilter(entityType.ClrType));
         }

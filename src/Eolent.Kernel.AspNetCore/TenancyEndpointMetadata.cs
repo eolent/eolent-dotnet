@@ -18,16 +18,12 @@ public sealed class EolentTenancyAttribute : Attribute
     public Tenancy Tenancy { get; }
 }
 
-/// <summary>Decides whether a host principal holds the permission to switch tenants (<c>Tenants.Tenants.Switch</c>, spec/permissions.md).</summary>
+/// <summary>
+/// Decides whether a host principal holds the permission to switch tenants (<c>Tenants.Tenants.Switch</c>, spec/permissions.md).
+/// With none registered nobody may switch, so a host principal naming a tenant gets <c>403 Eolent.Forbidden</c>, until the permission system (D9) registers one.
+/// </summary>
 public interface ITenantSwitchPolicy
 {
     /// <summary>True when <paramref name="principal"/> may act within a tenant it names.</summary>
     bool CanSwitchTenants(ClaimsPrincipal principal);
-}
-
-/// <summary>The policy used until the permission system (D9) supplies one: nobody may switch, so a host principal naming a tenant gets <c>403 Eolent.Forbidden</c>.</summary>
-public sealed class DenyTenantSwitchPolicy : ITenantSwitchPolicy
-{
-    /// <inheritdoc />
-    public bool CanSwitchTenants(ClaimsPrincipal principal) => false;
 }

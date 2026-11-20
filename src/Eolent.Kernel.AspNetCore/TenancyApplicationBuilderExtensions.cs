@@ -7,7 +7,7 @@ namespace Eolent.Kernel.AspNetCore;
 /// <summary>Adds tenant resolution to the pipeline.</summary>
 public static class TenancyApplicationBuilderExtensions
 {
-    private const string RoutingMarker = "__EndpointRouteBuilder";
+    internal const string RoutingMarker = "__EndpointRouteBuilder";
 
     /// <summary>
     /// Adds <see cref="TenantResolutionMiddleware"/>. Call it after <c>UseRouting</c> and <c>UseAuthentication</c> and before
@@ -17,11 +17,9 @@ public static class TenancyApplicationBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(app);
 
-        // The marker below is the key UseRouting stores its route builder under in app.Properties (an ASP.NET Core implementation
-        // detail; if a later version renames it, this check fails safe by rejecting a correct pipeline, and the test of this method says so).
-        // UseRouting stores its route builder here. Before it has run no endpoint is selected yet, so the middleware would skip
-        // resolution and the endpoint would later run with no tenant check: refuse that order at startup. A WebApplication adds
-        // routing itself.
+        // UseRouting stores its route builder under RoutingMarker, an ASP.NET Core detail (a renamed key makes this check reject a correct
+        // pipeline: fail safe). Before routing has run no endpoint is selected, so resolution would be skipped; refuse that order.
+        // A WebApplication adds routing itself.
         if (app is not IEndpointRouteBuilder && !app.Properties.ContainsKey(RoutingMarker))
         {
             throw new InvalidOperationException("UseEolentTenancy must be called after UseRouting (and UseAuthentication), so that the endpoint is known when the tenant is resolved.");
