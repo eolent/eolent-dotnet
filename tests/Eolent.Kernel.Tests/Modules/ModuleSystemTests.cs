@@ -149,6 +149,18 @@ public sealed class ModuleSystemTests
     }
 
     [Fact]
+    public void A_cycle_is_listed_together_with_other_set_problems()
+    {
+        var exception = Assert.Throws<ManifestException>(() => Compose(
+            Module("alpha", dependencies: "[{ \"name\": \"beta\" }]"),
+            Module("beta", dependencies: "[{ \"name\": \"alpha\" }, { \"name\": \"missing\" }]")));
+
+        Assert.Equal(2, exception.Problems.Count);
+        Assert.Contains(exception.Problems, p => p.Contains("cycle", StringComparison.Ordinal));
+        Assert.Contains(exception.Problems, p => p.Contains("\"missing\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_module_cannot_depend_on_itself_or_be_added_twice()
     {
         var self = Assert.Throws<ManifestException>(() => Compose(Module("alpha", dependencies: """[{ "name": "alpha" }]""")));

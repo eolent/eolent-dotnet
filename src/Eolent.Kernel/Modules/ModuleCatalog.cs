@@ -95,6 +95,29 @@ internal sealed class ModuleCatalog : IModuleCatalog
             }
         }
 
+        // Modules that wait for each other forever. Dependencies on modules that are missing are ignored here, they are reported above.
+        var waiting = manifests.GroupBy(static m => m.Name).Select(static g => g.First()).ToList();
+        var done = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
+        {
+            var ready = waiting.Where(m => m.Dependencies.All(d => done.Contains(d.Name) || d.Name == m.Name || !byName.ContainsKey(d.Name))).ToList();
+            if (ready.Count == 0)
+            {
+                break;
+            }
+
+            foreach (var manifest in ready)
+            {
+                done.Add(manifest.Name);
+                waiting.Remove(manifest);
+            }
+        }
+
+        if (waiting.Count > 0)
+        {
+            problems.Add($"modules depend on each other in a cycle (or on one that is): {string.Join(", ", waiting.Select(static m => $"\"{m.Name}\""))}");
+        }
+
         // Names declared by one module must not appear in another: permission, feature, setting, error code, operationId, route and event.
         CheckUnique(problems, manifests, "permission", static m => m.Permissions.Select(static p => p.Name));
         CheckUnique(problems, manifests, "feature", static m => m.Features.Select(static f => f.Name));
@@ -139,9 +162,8 @@ internal sealed class ModuleCatalog : IModuleCatalog
             var next = remaining.FindIndex(item => item.Manifest.Dependencies.All(dependency => placed.Contains(dependency.Name)));
             if (next < 0)
             {
-                // Only reached when CheckSet found nothing, so no other problem is hidden by throwing here; if ordering moves before CheckSet, collect this problem instead.
-                var cycle = string.Join(", ", remaining.Select(static item => $"\"{item.Manifest.Name}\""));
-                throw new ManifestException("The module set", [$"modules depend on each other in a cycle (or on one that is): {cycle}"]);
+                // CheckSet reports cycles, so a valid set always has a next module.
+                throw new InvalidOperationException("The module set has a dependency cycle that CheckSet did not report.");
             }
 
             ordered.Add(remaining[next]);
