@@ -171,7 +171,10 @@ internal static class ArchitectureRules
         const string SqlServerProject = "Eolent.Kernel.Data.SqlServer";
         string[] sqlServerPackages = ["Microsoft.EntityFrameworkCore.SqlServer", "Microsoft.Data.SqlClient", "Microsoft.Data.SqlClient.SNI.runtime", "Microsoft.Identity.Client.NativeInterop"];
         var problems = new List<string>();
-        foreach (var project in graph.Sources.Where(static p => p.Name != SqlServerProject))
+        // The licence exception covers the whole solution, so test projects are held to it too, except the ones that must reach the driver:
+        // the SQL Server tests, and the architecture tests, which reference every source project.
+        string[] allowedTestProjects = ["Eolent.Kernel.Data.SqlServer.Tests", "Eolent.Architecture.Tests"];
+        foreach (var project in graph.Sources.Where(static p => p.Name != SqlServerProject).Concat(graph.Tests.Where(p => !allowedTestProjects.Contains(p.Name))))
         {
             if (project.ProjectReferences.Contains(SqlServerProject))
             {

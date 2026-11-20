@@ -62,6 +62,22 @@ public sealed class RuleTests
     }
 
     [Fact]
+    public void Test_projects_are_held_to_the_SQL_Server_scope_except_the_two_that_need_the_driver()
+    {
+        var graph = new ProjectGraph(
+            [Project("Eolent.Kernel.Data.SqlServer", packages: ["Microsoft.Data.SqlClient"])],
+            [
+                Project("Eolent.Kernel.Data.SqlServer.Tests", resolved: ["Microsoft.Data.SqlClient"]),
+                Project("Eolent.Architecture.Tests", resolved: ["Microsoft.Identity.Client.NativeInterop"]),
+                Project("Eolent.Kernel.Data.Tests", resolved: ["Microsoft.Data.SqlClient.SNI.runtime"]),
+            ]);
+
+        var problems = ArchitectureRules.OptionalPackageScope(graph);
+
+        Assert.StartsWith("Eolent.Kernel.Data.Tests references the package Microsoft.Data.SqlClient.SNI.runtime", Assert.Single(problems), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_checkout_path_with_a_bin_segment_does_not_hide_projects()
     {
         var root = Directory.CreateTempSubdirectory().FullName;
