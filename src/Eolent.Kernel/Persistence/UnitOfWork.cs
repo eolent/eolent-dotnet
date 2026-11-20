@@ -1,0 +1,82 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Domain;
+using Eolent.Kernel.Outbox;
+
+namespace Eolent.Kernel.Persistence;
+
+/// <summary>Saves the changes of one use case, and the events it publishes, in one transaction.</summary>
+public interface IUnitOfWork
+{
+    /// <summary>
+    /// Dispatches domain events, then saves the changes and the outbox messages together. Either all of it is committed
+    /// or none of it: a failed commit publishes nothing.
+    /// </summary>
+    Task CommitAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// The commit sequence every unit of work shares; the data layer (EF Core, D6) supplies what is tracked and how it is saved.
+/// 1) domain events are dispatched until none are left, inside the unit of work, so handlers' changes and outbox messages are saved too;
+/// 2) the changes and the outbox messages are saved in one transaction; 3) after the commit, the dispatcher is woken.
+/// </summary>
+public abstract class UnitOfWorkBase : IUnitOfWork
+{
+    private readonly DomainEventDispatcher _domainEvents;
+    private readonly IOutbox _outbox;
+    private readonly OutboxSignal? _signal;
+
+    /// <summary>Creates the unit of work.</summary>
+    /// <param name="domainEvents">Dispatches domain events to handlers.</param>
+    /// <param name="outbox">The events this unit of work publishes.</param>
+    /// <param name="signal">Wakes the dispatcher after a commit; null when no dispatcher runs in this process.</param>
+    protected UnitOfWorkBase(DomainEventDispatcher domainEvents, IOutbox outbox, OutboxSignal? signal = null)
+    {
+        ArgumentNullException.ThrowIfNull(domainEvents);
+        ArgumentNullException.ThrowIfNull(outbox);
+        _domainEvents = domainEvents;
+        _outbox = outbox;
+        _signal = signal;
+    }
+
+    /// <summary>The tracked objects that may hold domain events.</summary>
+    protected abstract IEnumerable<IHasDomainEvents> TrackedAggregates();
+
+    /// <summary>The time messages are stamped with when written.</summary>
+    protected virtual DateTimeOffset Now => DateTimeOffset.UtcNow;
+
+    /// <summary>
+    /// Saves the tracked changes and writes <paramref name="messages"/> to the outbox table in the same transaction.
+    /// If it throws, nothing is committed.
+    /// </summary>
+    protected abstract Task SaveAsync(IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken);
+
+    /// <inheritdoc />
+    public async Task CommitAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _domainEvents.DispatchAsync(TrackedAggregates, cancellationToken).ConfigureAwait(false);
+            var messages = new List<OutboxMessage>();
+            foreach (var envelope in _outbox.Pending)
+            {
+                messages.Add(OutboxMessage.For(envelope, Now));
+            }
+
+            await SaveAsync(messages, cancellationToken).ConfigureAwait(false);
+            _outbox.Clear();
+            if (messages.Count > 0)
+            {
+                _signal?.Notify();
+            }
+        }
+        catch
+        {
+            // Rolled back: the events of this attempt are never published.
+            _outbox.Clear();
+            throw;
+        }
+    }
+}

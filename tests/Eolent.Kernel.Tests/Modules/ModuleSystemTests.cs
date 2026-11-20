@@ -215,11 +215,16 @@ public sealed class ModuleSystemTests
         var withReads = Samples.Changed("identity", m => m["entities"]!.AsArray()[0]!.AsObject()["auditReads"] = true);
         var services = new ServiceCollection();
 
-        Assert.Throws<ManifestException>(() => services.AddEolent(builder => builder.AddModule(Module("tenants")).AddModule(new FakeModule(withReads))));
+        Assert.Throws<ManifestException>(() => services.AddEolent(builder =>
+        {
+            builder.Events.SchemaBaseUri = new Uri("https://schemas.example.com/");
+            builder.AddModule(Module("tenants")).AddModule(new FakeModule(withReads));
+        }));
         var supported = new ServiceCollection();
         supported.AddEolent(builder =>
         {
             builder.Options = new ManifestOptions { SupportsAuditReads = true };
+            builder.Events.SchemaBaseUri = new Uri("https://schemas.example.com/");
             builder.AddModule(Module("tenants")).AddModule(new FakeModule(withReads));
         });
         Assert.Equal(2, supported.BuildServiceProvider().GetRequiredService<IModuleCatalog>().Manifests.Count);

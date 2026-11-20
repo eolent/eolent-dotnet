@@ -1,0 +1,128 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Domain;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Outbox;
+using Eolent.Kernel.Persistence;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Eolent.Kernel.Tests;
+
+internal sealed class JsonModule(string json) : IEolentModule
+{
+    public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load(json, "test", options);
+
+    public void ConfigureServices(IServiceCollection services)
+    {
+    }
+}
+
+/// <summary>A clock the tests move by hand.</summary>
+internal sealed class ManualTime(DateTimeOffset start) : TimeProvider
+{
+    private DateTimeOffset _now = start;
+
+    public override DateTimeOffset GetUtcNow() => _now;
+
+    public void Advance(TimeSpan by) => _now += by;
+}
+
+internal sealed class InMemoryOutboxStore : IOutboxStore
+{
+    public sealed class Row
+    {
+        public required OutboxMessage Message { get; init; }
+
+        public DateTimeOffset DueAt { get; set; }
+
+        public bool Delivered { get; set; }
+
+        public bool Dead { get; set; }
+
+        public int Attempts { get; set; }
+
+        public string? LastError { get; set; }
+    }
+
+    public List<Row> Rows { get; } = [];
+
+    public void Add(IEnumerable<OutboxMessage> messages)
+    {
+        Rows.AddRange(messages.Select(m => new Row { Message = m, DueAt = m.CreatedAt }));
+    }
+
+    public Task<IReadOnlyList<OutboxMessage>> GetDueAsync(int batchSize, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<OutboxMessage> due = [.. Rows.Where(r => !r.Delivered && !r.Dead && r.DueAt <= now).Take(batchSize).Select(r => r.Message with { Attempts = r.Attempts })];
+        return Task.FromResult(due);
+    }
+
+    public Task MarkDeliveredAsync(Guid id, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        Rows.Single(r => r.Message.Id == id).Delivered = true;
+        return Task.CompletedTask;
+    }
+
+    public Task MarkFailedAsync(Guid id, string reason, DateTimeOffset retryAt, bool dead, CancellationToken cancellationToken)
+    {
+        var row = Rows.Single(r => r.Message.Id == id);
+        row.Attempts++;
+        row.LastError = reason;
+        row.DueAt = retryAt;
+        row.Dead = dead;
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>A unit of work over lists, the way the EF unit of work of D6 will work over a database: SaveAsync is the transaction.</summary>
+internal sealed class InMemoryUnitOfWork(DomainEventDispatcher domainEvents, IOutbox outbox, OutboxSignal? signal, InMemoryOutboxStore store, List<AggregateRoot> tracked)
+    : UnitOfWorkBase(domainEvents, outbox, signal)
+{
+    public List<string> Saved { get; } = [];
+
+    public bool FailOnSave { get; set; }
+
+    protected override IEnumerable<IHasDomainEvents> TrackedAggregates() => tracked;
+
+    protected override Task SaveAsync(IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken)
+    {
+        if (FailOnSave)
+        {
+            throw new InvalidOperationException("database down");
+        }
+
+        Saved.Add("changes");
+        store.Add(messages);
+        return Task.CompletedTask;
+    }
+}
+
+internal static class TestHost
+{
+    public static ServiceProvider Build(Action<IServiceCollection>? configure = null, params string[] manifests)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddEolent(builder =>
+        {
+            builder.Events.SchemaBaseUri = new Uri("https://schemas.example.com/events/");
+            foreach (var json in manifests)
+            {
+                builder.AddModule(new JsonModule(json));
+            }
+        });
+        configure?.Invoke(services);
+        return services.BuildServiceProvider(validateScopes: true);
+    }
+
+    public static ServiceProvider BuildWithPlatformModules(Action<IServiceCollection>? configure = null)
+        => Build(configure, Samples.Json("tenants"), Samples.Json("identity"), Samples.Json("audit"));
+
+    public static OutboxDispatcher Dispatcher(IServiceProvider provider, InMemoryOutboxStore store, OutboxOptions options, TimeProvider time)
+        => new(store, provider.GetRequiredService<IServiceScopeFactory>(), options, time, NullLogger<OutboxDispatcher>.Instance);
+}
