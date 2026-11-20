@@ -20,7 +20,7 @@ public abstract class EolentModule : IEolentModule, IProvidesResources
 
     /// <summary>
     /// Reads each resource file of the manifest from an embedded resource of the module's assembly whose logical name is the path as the
-    /// manifest lists it, for example <c>i18n/en.json</c> (<c>&lt;EmbeddedResource Include="i18n\*.json" LogicalName="i18n/%(Filename)%(Extension)" /&gt;</c>).
+    /// manifest lists it, for example <c>i18n/en.json</c> (<c>&lt;EmbeddedResource Include="i18n\**\*.json" LogicalName="i18n/%(RecursiveDir)%(Filename)%(Extension)" /&gt;</c>, which keeps the folder of files below <c>i18n</c>).
     /// </summary>
     public virtual IReadOnlyDictionary<string, ResourceFile> LoadResources(ModuleManifest manifest, ICollection<string> problems)
     {

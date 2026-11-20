@@ -217,7 +217,7 @@ public sealed partial class MessageLocalizer : IMessageLocalizer
             var formatter = _formatters.GetOrAdd(culture, static c => new MessageFormatter(true, ToCulture(c)));
             return formatter.FormatMessage(message, arguments ?? new Dictionary<string, object?>(), ToCulture(culture));
         }
-        catch (Exception exception) when (exception is MessageFormatterException or ArgumentException or KeyNotFoundException or FormatException or InvalidCastException or OverflowException)
+        catch (Exception exception) when (exception is MessageFormatterException or ArgumentException or KeyNotFoundException or FormatException or InvalidCastException or ArithmeticException or NotSupportedException or InvalidOperationException or IndexOutOfRangeException)
         {
             LogFormatFailed(exception, key, culture);
             // An argument the caller did not supply, or a message the formatter cannot read: this culture does not supply the text.

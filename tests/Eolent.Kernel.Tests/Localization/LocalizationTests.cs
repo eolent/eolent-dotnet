@@ -295,6 +295,18 @@ public sealed class MessageLocalizerLoggingTests
     }
 
     [Fact]
+    public void A_date_style_the_formatter_rejects_does_not_fail_the_request()
+    {
+        var problems = new List<string>();
+        var english = new[] { ResourceFile.Parse("en.json", """{ "Shop.When": "On {when, date, nonsense}" }""", problems) };
+        var localizer = new MessageLocalizer(new MessageCatalog([(english, "en")]), new FixedDefaultCultureProvider());
+
+        var text = Record.Exception(() => localizer.Localize("Shop.When", new LocalizationContext("en"), new Dictionary<string, object?> { ["when"] = "not a date" }));
+
+        Assert.Null(text);
+    }
+
+    [Fact]
     public void A_resource_logical_name_with_a_backslash_is_found_by_its_manifest_path()
     {
         // The test project embeds nested files with RecursiveDir; on Windows the logical name has a backslash and OpenEmbedded still finds it.
