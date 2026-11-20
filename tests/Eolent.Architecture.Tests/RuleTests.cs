@@ -143,7 +143,27 @@ public sealed class RuleTests
 
             var problems = ArchitectureRules.DeclaredDependencies(graph);
 
-            Assert.Equal("Eolent.UserAdmin.Api: the module uses Billing but its module.json does not declare it as a dependency", Assert.Single(problems));
+            Assert.Contains("Eolent.UserAdmin.Api: the module uses Billing but its module.json does not declare it as a dependency", problems);
+            Assert.DoesNotContain(problems, p => p.Contains("uses Tenants", System.StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void A_module_without_an_Api_project_is_checked_through_its_other_layers()
+    {
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "module.json"), "{ \"name\": \"billing\" }");
+            var graph = Graph(
+                Project("Eolent.Billing.Application", projects: ["Eolent.Tenants.Contracts"], directory: directory),
+                Project("Eolent.Tenants.Contracts"));
+
+            Assert.Contains(ArchitectureRules.DeclaredDependencies(graph), p => p.Contains("uses Tenants but its module.json does not declare", System.StringComparison.Ordinal));
         }
         finally
         {

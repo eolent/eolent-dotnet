@@ -128,6 +128,8 @@ internal static class ArchitectureRules
     }
 
     /// <summary>Packages and frameworks a layer project references must not start with a namespace the layer bans.</summary>
+    // Reads direct PackageReference and FrameworkReference entries only. A banned package that arrives through a
+    // project reference is caught by the compiled-type check (TypeRules), and only when the code touches it.
     public static IReadOnlyList<string> Packages(ProjectGraph graph, string layerRulesFolder)
     {
         var problems = new List<string>();
@@ -154,19 +156,27 @@ internal static class ArchitectureRules
     }
 
     /// <summary>
-    /// A module that uses another module's Contracts must declare it in its <c>module.json</c> dependencies.
-    /// The manifest is looked for in the module's Api project (where the module class lives).
+    /// A module that uses another module's Contracts must declare it in its <c>module.json</c> dependencies. Every module
+    /// that has layer projects is checked, whichever layers it has; the manifest is the <c>module.json</c> in the Api
+    /// project (where the module class lives) or, when there is no Api project, in any layer project of the module.
     /// </summary>
     public static IReadOnlyList<string> DeclaredDependencies(ProjectGraph graph)
     {
         var problems = new List<string>();
         var names = graph.Sources.Select(static p => p.Name).ToHashSet(StringComparer.Ordinal);
-        foreach (var api in graph.Sources.Where(static p => Classify(p.Name) is ("layer", _, "Api")))
+        var modules = graph.Sources
+            .Select(static p => (Project: p, Parts: Classify(p.Name)))
+            .Where(static x => x.Parts.Kind == "layer")
+            .GroupBy(static x => x.Parts.Module, StringComparer.Ordinal);
+        foreach (var module in modules)
         {
-            var manifestPath = Path.Combine(api.Directory, "module.json");
+            var projects = module.Select(static x => x.Project).ToList();
+            var home = module.FirstOrDefault(static x => x.Parts.Layer == "Api").Project ?? projects[0];
+            var manifestPath = projects.Select(static p => Path.Combine(p.Directory, "module.json")).FirstOrDefault(File.Exists)
+                ?? Path.Combine(home.Directory, "module.json");
             if (!File.Exists(manifestPath))
             {
-                problems.Add($"{api.Name}: no module.json next to the project (the module's manifest, embedded as a resource)");
+                problems.Add($"{home.Name}: no module.json next to the module's projects (the manifest, embedded as a resource)");
                 continue;
             }
 
@@ -174,20 +184,18 @@ internal static class ArchitectureRules
             var declared = document.RootElement.TryGetProperty("dependencies", out var list)
                 ? list.EnumerateArray().Select(static d => d.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal)
                 : [];
-            var module = Classify(api.Name).Module;
-            var used = graph.Sources
-                .Where(project => Classify(project.Name) is ("layer", var m, _) && m == module)
+            var used = projects
                 .SelectMany(static project => project.ProjectReferences)
                 .Where(names.Contains)
                 .Select(static reference => Classify(reference))
-                .Where(target => target.Kind == "layer" && target.Module != module)
+                .Where(target => target.Kind == "layer" && target.Module != module.Key)
                 .Select(static target => target.Module)
                 .Distinct(StringComparer.Ordinal);
             foreach (var other in used)
             {
                 if (!declared.Any(name => PascalModule(name) == other))
                 {
-                    problems.Add($"{api.Name}: the module uses {other} but its module.json does not declare it as a dependency");
+                    problems.Add($"{home.Name}: the module uses {other} but its module.json does not declare it as a dependency");
                 }
             }
         }
