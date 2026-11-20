@@ -81,7 +81,7 @@ public sealed class OutboxTests
             Provider = TestHost.BuildWithPlatformModules(services =>
             {
                 services.AddSingleton(Store);
-                services.AddSingleton<IOutboxStore>(Store);
+                services.AddScoped<IOutboxStore>(_ => Store);
                 services.AddSingleton<IEventSubscriber>(Subscriber);
                 services.AddTransient<IHandleDomainEvent<UserRegistered>, PublishOnRegistered>();
                 services.AddSingleton<OutboxSignal>();
@@ -109,7 +109,7 @@ public sealed class OutboxTests
             return new InMemoryUnitOfWork(sp.GetRequiredService<DomainEventDispatcher>(), sp.GetRequiredService<IOutbox>(), Time, sp.GetRequiredService<OutboxSignal>(), Store, Tracked);
         }
 
-        public OutboxDispatcher Dispatcher(OutboxOptions? options = null) => TestHost.Dispatcher(Provider, Store, options ?? new OutboxOptions(), Time);
+        public OutboxDispatcher Dispatcher(OutboxOptions? options = null) => TestHost.Dispatcher(Provider, options ?? new OutboxOptions(), Time);
 
         public void Dispose()
         {
@@ -404,6 +404,23 @@ public sealed class OutboxTests
         Assert.Equal(envelope.Id, message.Id);
         Assert.Equal(envelope.Id, EventEnvelope.FromJson(message.Json).Id);
         Assert.Equal(["identity.user.created"], f.Provider.GetServices<IEventSubscriber>().SelectMany(s => s.EventTypes));
+    }
+
+    [Fact]
+    public async Task The_store_is_resolved_per_round_so_a_scoped_store_is_never_held_by_the_singleton_dispatcher()
+    {
+        var resolved = 0;
+        using var f = new Fixture(s => s.AddScoped<IOutboxStore>(sp =>
+        {
+            resolved++;
+            return sp.GetRequiredService<InMemoryOutboxStore>();
+        }));
+        var dispatcher = f.Dispatcher();
+
+        await dispatcher.DispatchDueAsync(CancellationToken.None);
+        await dispatcher.DispatchDueAsync(CancellationToken.None);
+
+        Assert.Equal(2, resolved);
     }
 
     [Fact]

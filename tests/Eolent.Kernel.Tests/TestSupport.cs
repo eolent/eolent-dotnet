@@ -131,6 +131,6 @@ internal static class TestHost
     public static ServiceProvider BuildWithPlatformModules(Action<IServiceCollection>? configure = null)
         => Build(configure, Samples.Json("tenants"), Samples.Json("identity"), Samples.Json("audit"));
 
-    public static OutboxDispatcher Dispatcher(IServiceProvider provider, InMemoryOutboxStore store, OutboxOptions options, TimeProvider time)
-        => new(store, provider.GetRequiredService<IServiceScopeFactory>(), options, time, NullLogger<OutboxDispatcher>.Instance);
+    public static OutboxDispatcher Dispatcher(IServiceProvider provider, OutboxOptions options, TimeProvider time)
+        => new(provider.GetRequiredService<IServiceScopeFactory>(), options, time, NullLogger<OutboxDispatcher>.Instance);
 }

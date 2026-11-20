@@ -40,42 +40,44 @@ public sealed class OutboxSignal : IDisposable
 /// </summary>
 public sealed partial class OutboxDispatcher
 {
-    private readonly IOutboxStore _store;
     private readonly IServiceScopeFactory _scopes;
     private readonly OutboxOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<OutboxDispatcher> _logger;
 
     /// <summary>Creates the dispatcher.</summary>
-    public OutboxDispatcher(IOutboxStore store, IServiceScopeFactory scopes, OutboxOptions options, TimeProvider time, ILogger<OutboxDispatcher> logger)
+    public OutboxDispatcher(IServiceScopeFactory scopes, OutboxOptions options, TimeProvider time, ILogger<OutboxDispatcher> logger)
     {
-        ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(logger);
-        _store = store;
         _scopes = scopes;
         _options = options;
         _time = time;
         _logger = logger;
     }
 
-    /// <summary>Delivers one batch of due messages.</summary>
+    /// <summary>
+    /// Delivers one batch of due messages. The store is resolved from a new scope for the round, because the data layer
+    /// registers it scoped (it wraps a DbContext); nothing scoped is kept between rounds.
+    /// </summary>
     /// <returns>How many messages were handled (delivered or failed).</returns>
     public async Task<int> DispatchDueAsync(CancellationToken cancellationToken)
     {
-        var due = await _store.GetDueAsync(_options.BatchSize, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
-        foreach (var message in due)
+        var round = _scopes.CreateAsyncScope();
+        await using (round.ConfigureAwait(false))
         {
-            await DeliverAsync(message, cancellationToken).ConfigureAwait(false);
+            var store = round.ServiceProvider.GetRequiredService<IOutboxStore>();
+            var due = await store.GetDueAsync(_options.BatchSize, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            foreach (var message in due)
+            {
+                await DeliverAsync(store, message, cancellationToken).ConfigureAwait(false);
+            }
+
+            return due.Count;
         }
-
-        return due.Count;
     }
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Delivery of event {EventId} ({EventType}) failed on attempt {Attempt}; marked dead: {Dead}")]
-    private partial void LogDeliveryFailed(Exception exception, Guid eventId, string eventType, int attempt, bool dead);
 
     // Doubles the base delay with every failure, capped at MaxRetryDelay. Computed in double so a large base delay cannot overflow.
     private TimeSpan BackoffDelay(int attempts)
@@ -86,7 +88,10 @@ public sealed partial class OutboxDispatcher
 
     private static string Describe(Exception exception) => exception.GetType().Name + ": " + exception.Message;
 
-    private async Task DeliverAsync(OutboxMessage message, CancellationToken cancellationToken)
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Delivery of event {EventId} ({EventType}) failed on attempt {Attempt}; marked dead: {Dead}")]
+    private partial void LogDeliveryFailed(Exception exception, Guid eventId, string eventType, int attempt, bool dead);
+
+    private async Task DeliverAsync(IOutboxStore store, OutboxMessage message, CancellationToken cancellationToken)
     {
         try
         {
@@ -118,7 +123,7 @@ public sealed partial class OutboxDispatcher
                 }
             }
 
-            await _store.MarkDeliveredAsync(message.Id, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            await store.MarkDeliveredAsync(message.Id, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -126,7 +131,7 @@ public sealed partial class OutboxDispatcher
             var dead = attempts >= _options.MaxAttempts;
             var delay = BackoffDelay(attempts);
             LogDeliveryFailed(exception, message.Id, message.Type, attempts, dead);
-            await _store.MarkFailedAsync(message.Id, Describe(exception), _time.GetUtcNow() + delay, dead, cancellationToken).ConfigureAwait(false);
+            await store.MarkFailedAsync(message.Id, Describe(exception), _time.GetUtcNow() + delay, dead, cancellationToken).ConfigureAwait(false);
         }
     }
 }

@@ -86,7 +86,12 @@ public sealed record OutboxMessage(Guid Id, string Type, Guid? TenantId, string 
 /// </summary>
 public interface IOutboxStore
 {
-    /// <summary>Returns up to <paramref name="batchSize"/> messages that are due at <paramref name="now"/>, oldest first, and are neither delivered nor dead.</summary>
+    /// <summary>
+    /// Returns up to <paramref name="batchSize"/> messages that are due at <paramref name="now"/>, oldest first, and are neither
+    /// delivered nor dead. It does not claim them: when more than one instance of the application runs a dispatcher against the
+    /// same store, the instances can read and deliver the same message, which at-least-once delivery allows. A store that wants
+    /// to avoid the duplicates (for example with a lease column or <c>FOR UPDATE SKIP LOCKED</c>) can claim the rows it returns.
+    /// </summary>
     Task<IReadOnlyList<OutboxMessage>> GetDueAsync(int batchSize, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>Records that every subscriber handled the message.</summary>
