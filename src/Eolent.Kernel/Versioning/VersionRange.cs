@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Eolent.Kernel.Versioning;
 
@@ -30,6 +31,9 @@ internal sealed class VersionRange
     }
 
     public string Text { get; }
+
+    /// <summary>True when some comparator names a pre-release version, so the range can match pre-releases.</summary>
+    public bool HasPreReleaseBound => _alternatives.Any(static alternative => alternative.Any(static comparator => comparator.Version.IsPreRelease));
 
     public static bool TryParse(string? text, out VersionRange? range)
     {

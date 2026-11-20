@@ -141,6 +141,8 @@ internal static class ManifestChecks
             }
         }
 
+        // TODO(D9): permission scope (host or tenant) is not checked here. Plan item D9 (permissions) enforces that a host
+        // permission is never added to a tenant role (spec/permissions.md section 3).
         foreach (var entity in manifest.Entities)
         {
             if (entity.AuditReads && !options.SupportsAuditReads)

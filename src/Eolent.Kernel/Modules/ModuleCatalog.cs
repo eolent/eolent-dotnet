@@ -38,11 +38,16 @@ internal sealed class ModuleCatalog : IModuleCatalog
             }
             catch (ManifestException exception)
             {
-                problems.AddRange(exception.Problems.Select(problem => $"{exception.Subject}: {problem}"));
+                problems.AddRange(exception.Problems.Select(problem => exception.Subject.Length == 0 ? problem : $"{exception.Subject}: {problem}"));
             }
         }
 
-        problems.AddRange(CheckSet(loaded.Select(static item => item.Manifest).ToList()));
+        // The set checks need every manifest; with one missing they would blame the modules that depend on it.
+        if (problems.Count == 0)
+        {
+            problems.AddRange(CheckSet(loaded.Select(static item => item.Manifest).ToList()));
+        }
+
         if (problems.Count > 0)
         {
             throw new ManifestException("The module set", problems);
@@ -84,7 +89,7 @@ internal sealed class ModuleCatalog : IModuleCatalog
                     }
                     else if (SemanticVersion.TryParse(target.Version, out var version) && !range!.IsSatisfiedBy(version!))
                     {
-                        problems.Add($"module \"{manifest.Name}\" needs \"{dependency.Name}\" {dependency.VersionRange}, but version {target.Version} is installed{(version!.IsPreRelease ? " (a pre-release version satisfies a range only through a pre-release bound, for example >=0.1.0-alpha.0)" : string.Empty)}");
+                        problems.Add($"module \"{manifest.Name}\" needs \"{dependency.Name}\" {dependency.VersionRange}, but version {target.Version} is installed{(version!.IsPreRelease && !range!.HasPreReleaseBound ? " (a pre-release version satisfies a range only through a pre-release bound, for example >=0.1.0-alpha.0)" : string.Empty)}");
                     }
                 }
             }

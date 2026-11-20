@@ -90,15 +90,38 @@ public sealed class ModuleSystemTests
     public void Problems_of_all_modules_are_listed_together()
     {
         var exception = Assert.Throws<ManifestException>(() => Compose(
-            new FakeModule("{ nope"),
             Module("identity", dependencies: """[{ "name": "missing" }]"""),
             Module("billing", dependencies: """[{ "name": "tenants", "versionRange": ">=2.0.0" }]"""),
             Module("tenants")));
 
-        Assert.Equal(3, exception.Problems.Count);
-        Assert.Contains(exception.Problems, p => p.Contains("not valid JSON", StringComparison.Ordinal));
+        Assert.Equal(2, exception.Problems.Count);
         Assert.Contains(exception.Problems, p => p.Contains("depends on \"missing\", which is not part of the application", StringComparison.Ordinal));
         Assert.Contains(exception.Problems, p => p.Contains("needs \"tenants\" >=2.0.0, but version 0.1.0 is installed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_module_that_fails_to_load_does_not_cause_dependency_errors_for_its_dependants()
+    {
+        var exception = Assert.Throws<ManifestException>(() => Compose(
+            new FakeModule("{ nope"),
+            Module("identity", dependencies: "[{ \"name\": \"tenants\" }]")));
+
+        Assert.Single(exception.Problems);
+        Assert.DoesNotContain("not part of the application", exception.Problems[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_pre_release_hint_is_given_only_when_the_range_has_no_pre_release_bound()
+    {
+        var plain = Assert.Throws<ManifestException>(() => Compose(
+            Module("identity", dependencies: "[{ \"name\": \"tenants\", \"versionRange\": \">=0.1.0 <1.0.0\" }]"),
+            Module("tenants", version: "0.1.0-alpha.0")));
+        var bounded = Assert.Throws<ManifestException>(() => Compose(
+            Module("identity", dependencies: "[{ \"name\": \"tenants\", \"versionRange\": \">=0.2.0-alpha.0 <1.0.0\" }]"),
+            Module("tenants", version: "0.1.0-alpha.0")));
+
+        Assert.Contains("pre-release", plain.Problems[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("pre-release", bounded.Problems[0], StringComparison.Ordinal);
     }
 
     [Fact]
