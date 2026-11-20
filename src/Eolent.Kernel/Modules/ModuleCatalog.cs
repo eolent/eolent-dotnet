@@ -59,9 +59,20 @@ internal sealed class ModuleCatalog : IModuleCatalog
         foreach (var (module, manifest) in loaded)
         {
             var found = new List<string>();
-            var files = module is IProvidesResources provider
-                ? provider.LoadResources(manifest, found)
-                : new Dictionary<string, ResourceFile>();
+            IReadOnlyDictionary<string, ResourceFile> files;
+            try
+            {
+                files = module is IProvidesResources provider
+                    ? provider.LoadResources(manifest, found)
+                    : new Dictionary<string, ResourceFile>();
+            }
+            catch (Exception exception) when (exception is FormatException or IOException or ArgumentException or InvalidOperationException)
+            {
+                // A module that cannot read its resource files is a problem of that module; the others are still checked in the same run.
+                found.Add($"its resource files could not be read: {exception.Message}");
+                files = new Dictionary<string, ResourceFile>();
+            }
+
             if (module is not IProvidesResources && manifest.Localization?.Resources.Count > 0)
             {
                 found.Add($"the manifest lists resource files but {module.GetType().Name} does not provide them (derive from EolentModule or implement IProvidesResources)");

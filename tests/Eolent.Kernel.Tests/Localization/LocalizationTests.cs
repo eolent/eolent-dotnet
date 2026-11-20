@@ -209,6 +209,42 @@ public sealed class CatalogSpellingTests
 
 public sealed class StartupReportTests
 {
+    private sealed class Throwing(string manifest) : Eolent.Kernel.Modules.IEolentModule, Eolent.Kernel.Modules.IProvidesResources
+    {
+        public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load(manifest, "test", options);
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+
+        public IReadOnlyDictionary<string, ResourceFile> LoadResources(ModuleManifest m, ICollection<string> problems)
+            => throw new FormatException("resource file \"i18n/en.json\" is not valid JSON");
+    }
+
+    [Fact]
+    public void A_module_whose_resource_loading_throws_is_reported_and_the_others_are_still_checked()
+    {
+        var shop = """{ "manifestVersion": "0.2", "name": "shop", "version": "0.1.0", "localization": { "defaultCulture": "en", "resources": ["i18n/en.json"] } }""";
+        var other = """{ "manifestVersion": "0.2", "name": "other", "version": "0.1.0", "errors": [{ "code": "Other.Thing.Bad", "status": 409 }] }""";
+        var services = new ServiceCollection();
+
+        var exception = Assert.Throws<ManifestException>(() => Eolent.Kernel.Modules.EolentServiceCollectionExtensions.AddEolent(services, builder => builder.AddModule(new Throwing(shop)).AddModule(new JsonModule(other))));
+
+        Assert.Contains(exception.Problems, p => p.Contains("module \"shop\"", StringComparison.Ordinal) && p.Contains("could not be read", StringComparison.Ordinal));
+        Assert.Contains(exception.Problems, p => p.Contains("module \"other\"", StringComparison.Ordinal) && p.Contains("no localization block", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_repeated_key_in_a_resource_file_is_reported()
+    {
+        var problems = new List<string>();
+
+        var file = ResourceFile.Parse("i18n/en.json", "{ \"Shop.A\": \"one\", \"Shop.A\": \"two\" }", problems);
+
+        Assert.Equal("i18n/en.json: key \"Shop.A\" appears more than once", Assert.Single(problems));
+        Assert.Equal("two", file.Messages["Shop.A"]);
+    }
+
     [Fact]
     public void A_broken_manifest_and_a_broken_resource_file_of_other_modules_are_reported_in_the_same_run()
     {

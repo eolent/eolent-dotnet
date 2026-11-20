@@ -32,6 +32,12 @@ public sealed record ResourceFile(string Path, string Culture, IReadOnlyDictiona
 
             foreach (var property in document.RootElement.EnumerateObject())
             {
+                if (messages.ContainsKey(property.Name))
+                {
+                    // JSON allows a repeated key and the last one would win; a translation silently dropped is a defect of the file.
+                    problems.Add($"{path}: key \"{property.Name}\" appears more than once");
+                }
+
                 if (property.Value.ValueKind == JsonValueKind.String)
                 {
                     messages[property.Name] = property.Value.GetString()!;
