@@ -42,7 +42,8 @@ public sealed class TenancyOptions
 
     /// <summary>
     /// The tenant of a deployment that has exactly one: used when the token, header and host name name none. A deployment
-    /// with more than one tenant must not set it.
+    /// with more than one tenant must not set it. A host principal is bound to it only when it may switch tenants
+    /// (spec/tenancy.md section 2, step 4); without that permission it gets <c>403 Eolent.Forbidden</c>, as when it names a tenant.
     /// </summary>
     public Guid? FixedTenantId { get; set; }
 }

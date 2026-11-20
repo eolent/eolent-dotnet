@@ -243,6 +243,19 @@ public sealed class TenantResolverTests
     }
 }
 
+public sealed class TenancyRegistrationTests
+{
+    [Fact]
+    public void AddEolentTenancy_twice_is_an_error_and_the_delivery_scope_is_registered_once()
+    {
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        Eolent.Kernel.Modules.EolentServiceCollectionExtensions.AddEolentTenancy(services);
+
+        Assert.Throws<InvalidOperationException>(() => Eolent.Kernel.Modules.EolentServiceCollectionExtensions.AddEolentTenancy(services));
+        Assert.Single(services, d => d.ServiceType == typeof(Eolent.Kernel.Outbox.IEventDeliveryScope));
+    }
+}
+
 public sealed class TenantContextTests
 {
     [Fact]

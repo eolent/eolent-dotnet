@@ -16,11 +16,21 @@ internal static class LayerRules
             throw new FileNotFoundException($"No layer rules for {layer}", path);
         }
 
-        return [.. File.ReadAllLines(path)
-            .Select(static line => line.Trim())
-            .Where(static line => line.Length > 0 && !line.StartsWith('#'))
-            .Select(static line => line.StartsWith("N:", StringComparison.Ordinal)
-                ? line[2..]
-                : throw new InvalidDataException($"Unsupported layer rule \"{line}\"; only N:Namespace lines are used"))];
+        var namespaces = new List<string>();
+        foreach (var line in File.ReadAllLines(path).Select(static l => l.Trim()).Where(static l => l.Length > 0 && !l.StartsWith('#')))
+        {
+            if (line.StartsWith("N:", StringComparison.Ordinal))
+            {
+                namespaces.Add(line[2..]);
+            }
+            else if (line.Length < 2 || line[1] != ':' || !"TMFPE".Contains(line[0], StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"Unsupported layer rule \"{line}\"; a line is N:, T:, M:, F:, P: or E: followed by a symbol");
+            }
+
+            // T:, M:, F:, P: and E: lines ban single symbols: the compiler's analyzer enforces them, the namespace checks of the tests do not need them.
+        }
+
+        return namespaces;
     }
 }

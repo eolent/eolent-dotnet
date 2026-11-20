@@ -211,4 +211,19 @@ public sealed class TenantResolutionMiddlewareTests
         Assert.True(outcome.EndpointRan);
         Assert.Null(outcome.TenantSeenByEndpoint);
     }
+
+    [Fact]
+    public void UseEolentTenancy_before_UseRouting_is_refused_at_startup_and_after_it_is_accepted()
+    {
+        var services = new ServiceCollection();
+        services.AddRouting();
+        using var provider = services.BuildServiceProvider();
+
+        var before = new Microsoft.AspNetCore.Builder.ApplicationBuilder(provider);
+        Assert.Throws<InvalidOperationException>(() => before.UseEolentTenancy());
+
+        var after = new Microsoft.AspNetCore.Builder.ApplicationBuilder(provider);
+        Microsoft.AspNetCore.Builder.EndpointRoutingApplicationBuilderExtensions.UseRouting(after);
+        after.UseEolentTenancy();
+    }
 }

@@ -65,11 +65,16 @@ public static class EolentServiceCollectionExtensions
     public static IServiceCollection AddEolentTenancy(this IServiceCollection services, Action<TenancyOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(services);
+        if (services.Any(static descriptor => descriptor.ServiceType == typeof(TenancyOptions)))
+        {
+            throw new InvalidOperationException("AddEolentTenancy was already called for this service collection; call it once.");
+        }
+
         var options = new TenancyOptions();
         configure?.Invoke(options);
         services.AddSingleton(options);
         services.TryAddSingleton<ITenantContext, AmbientTenantContext>();
-        services.AddSingleton<IEventDeliveryScope, TenantEventDeliveryScope>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IEventDeliveryScope, TenantEventDeliveryScope>());
         return services;
     }
 

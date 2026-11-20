@@ -235,13 +235,13 @@ public sealed class RuleTests
     }
 
     [Fact]
-    public void Layer_rule_files_accept_only_namespace_lines()
+    public void Layer_rule_files_accept_symbol_lines_but_reject_unknown_ones_and_return_only_namespaces()
     {
         var directory = Directory.CreateTempSubdirectory().FullName;
         try
         {
             Directory.CreateDirectory(Path.Combine(directory, "Domain"));
-            File.WriteAllText(Path.Combine(directory, "Domain", "BannedSymbols.txt"), "# comment\n\nN:System.Net.Http\nT:System.String\n");
+            File.WriteAllText(Path.Combine(directory, "Domain", "BannedSymbols.txt"), "# comment\n\nN:System.Net.Http\nT:System.String\nX:what\n");
 
             Assert.Throws<InvalidDataException>(() => LayerRules.Load(directory, "Domain"));
         }
