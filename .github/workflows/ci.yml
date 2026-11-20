@@ -42,4 +42,5 @@ jobs:
           -t
           -a allowed-licenses.json
           -mapping license-url-mappings.json
+          -override license-overrides.json
           -o Table

@@ -1,0 +1,80 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+
+namespace Eolent.Architecture.Tests;
+
+/// <summary>The rules applied to this repository. They pass today and fail the pull request that breaks them.</summary>
+public sealed class RepositoryTests
+{
+    private static readonly string Root = ProjectGraph.RepositoryRoot();
+    private static readonly string RulesFolder = Path.Combine(Root, "build", "layer-rules");
+    private static readonly ProjectGraph Graph = ProjectGraph.Load(Root);
+
+    [Fact]
+    public void Projects_follow_the_naming_and_folder_layout()
+    {
+        Assert.Empty(ArchitectureRules.Layout(Graph));
+    }
+
+    [Fact]
+    public void Project_references_point_inward_and_between_modules_only_through_Contracts()
+    {
+        Assert.Empty(ArchitectureRules.References(Graph));
+    }
+
+    [Fact]
+    public void Layer_projects_reference_no_package_or_framework_their_layer_bans()
+    {
+        Assert.Empty(ArchitectureRules.Packages(Graph, RulesFolder));
+    }
+
+    [Fact]
+    public void A_module_declares_in_its_manifest_every_module_it_uses()
+    {
+        Assert.Empty(ArchitectureRules.DeclaredDependencies(Graph));
+    }
+
+    [Fact]
+    public void Compiled_layer_types_depend_on_no_namespace_their_layer_bans()
+    {
+        var failures = new System.Collections.Generic.List<string>();
+        foreach (var file in Directory.GetFiles(AppContext.BaseDirectory, "Eolent.*.dll"))
+        {
+            var name = Path.GetFileNameWithoutExtension(file);
+            var (kind, _, layer) = ArchitectureRules.Classify(name);
+            if (kind != "layer")
+            {
+                continue;
+            }
+
+            var assembly = Assembly.LoadFrom(file);
+            failures.AddRange(TypeRules.Violations(assembly, LayerRules.Load(RulesFolder, layer))
+                .Select(type => $"{name}: {type} depends on a namespace the {layer} layer bans"));
+        }
+
+        Assert.Empty(failures);
+    }
+
+    [Fact]
+    public void Every_layer_has_a_rules_file()
+    {
+        foreach (var layer in ArchitectureRules.Layers)
+        {
+            Assert.NotEmpty(LayerRules.Load(RulesFolder, layer));
+        }
+    }
+
+    [Fact]
+    public void Every_source_project_is_covered_by_this_test_assembly()
+    {
+        // The test project references src/**/*.csproj by glob; this proves the glob still finds every project.
+        var loaded = Directory.GetFiles(AppContext.BaseDirectory, "Eolent.*.dll").Select(Path.GetFileNameWithoutExtension).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var project in Graph.Sources)
+        {
+            Assert.Contains(project.Name, loaded);
+        }
+    }
+}

@@ -1,0 +1,2 @@
+# Infrastructure: data access and integrations. It knows nothing of HTTP.
+N:Microsoft.AspNetCore

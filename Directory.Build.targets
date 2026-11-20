@@ -1,0 +1,18 @@
+<Project>
+
+  <!-- Layer rules (ADR 0004, plan item D3). A project named Eolent.<Module>.<Layer> gets the banned namespaces of its
+       layer from build/layer-rules/<Layer>.txt. The architecture tests read the same files. -->
+  <PropertyGroup>
+    <EolentLayer Condition="$(MSBuildProjectName.EndsWith('.Domain'))">Domain</EolentLayer>
+    <EolentLayer Condition="$(MSBuildProjectName.EndsWith('.Contracts'))">Contracts</EolentLayer>
+    <EolentLayer Condition="$(MSBuildProjectName.EndsWith('.Application'))">Application</EolentLayer>
+    <EolentLayer Condition="$(MSBuildProjectName.EndsWith('.Infrastructure'))">Infrastructure</EolentLayer>
+    <EolentLayer Condition="$(MSBuildProjectName.EndsWith('.Api'))">Api</EolentLayer>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(EolentLayer)' != '' And '$(MSBuildProjectDirectory.StartsWith(`$(MSBuildThisFileDirectory)src`))' == 'true'">
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)build/layer-rules/$(EolentLayer)/BannedSymbols.txt" />
+  </ItemGroup>
+
+</Project>
