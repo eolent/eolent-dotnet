@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <PackageReference Include="LateApexEarlySpeed.Json.Schema" />
+    <PackageReference Include="MessageFormat" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
@@ -14,6 +15,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Manifests\Schema\module.schema.json" LogicalName="Eolent.Kernel.module.schema.json" />
+    <EmbeddedResource Include="Localization\Platform\en.json" LogicalName="Eolent.Kernel.platform.en.json" />
   </ItemGroup>
 
 </Project>

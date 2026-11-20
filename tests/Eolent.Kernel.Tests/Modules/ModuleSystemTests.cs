@@ -9,8 +9,11 @@ namespace Eolent.Kernel.Tests.Modules;
 
 public sealed class ModuleSystemTests
 {
-    private sealed class FakeModule(string json, Action<IServiceCollection>? configure = null, List<string>? log = null) : IEolentModule
+    private sealed class FakeModule(string json, Action<IServiceCollection>? configure = null, List<string>? log = null) : IEolentModule, IProvidesResources
     {
+        public IReadOnlyDictionary<string, Eolent.Kernel.Localization.ResourceFile> LoadResources(ModuleManifest manifest, ICollection<string> problems)
+            => new JsonModule(json).LoadResources(manifest, problems);
+
         public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load(json, "fake", options);
 
         public void ConfigureServices(IServiceCollection services)

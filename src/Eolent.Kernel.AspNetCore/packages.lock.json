@@ -10,7 +10,8 @@
       "eolent.kernel": {
         "type": "Project",
         "dependencies": {
-          "LateApexEarlySpeed.Json.Schema": "[5.0.0, )"
+          "LateApexEarlySpeed.Json.Schema": "[5.0.0, )",
+          "MessageFormat": "[8.0.0, )"
         }
       },
       "LateApexEarlySpeed.Json.Schema": {
@@ -21,6 +22,12 @@
         "dependencies": {
           "LateApexEarlySpeed.Nullability.Generic": "1.0.4"
         }
+      },
+      "MessageFormat": {
+        "type": "CentralTransitive",
+        "requested": "[8.0.0, )",
+        "resolved": "8.0.0",
+        "contentHash": "+nmYgGQVhGXmvQd+AMYILZGTxOP4J9tOR3KbjoxMDDICRrSzHYB9v1aRRVnXkD1ZeBapscFWIf5B/ck3p9R1mg=="
       }
     }
   }

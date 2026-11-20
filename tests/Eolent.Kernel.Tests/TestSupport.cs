@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Domain;
+using Eolent.Kernel.Localization;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Outbox;
@@ -13,9 +14,25 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Eolent.Kernel.Tests;
 
-internal sealed class JsonModule(string json) : IEolentModule
+internal sealed class JsonModule(string json) : IEolentModule, IProvidesResources
 {
     public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load(json, "test", options);
+
+    /// <summary>Reads the resource files of the hub examples that the manifest lists, from the copies embedded in the tests.</summary>
+    public IReadOnlyDictionary<string, ResourceFile> LoadResources(ModuleManifest manifest, ICollection<string> problems)
+    {
+        var files = new Dictionary<string, ResourceFile>(StringComparer.Ordinal);
+        foreach (var path in manifest.Localization?.Resources ?? [])
+        {
+            using var stream = typeof(JsonModule).Assembly.GetManifestResourceStream("Resource-" + path);
+            if (stream is not null)
+            {
+                files[path] = ResourceFile.Parse(path, stream, problems);
+            }
+        }
+
+        return files;
+    }
 
     public void ConfigureServices(IServiceCollection services)
     {

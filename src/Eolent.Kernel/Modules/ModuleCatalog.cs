@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Eolent.Kernel.Localization;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Versioning;
 
@@ -27,7 +28,7 @@ internal sealed class ModuleCatalog : IModuleCatalog
     /// <see cref="ManifestException"/> that lists them, so an operator fixes everything in one run.
     /// </summary>
     /// <returns>The catalog and, for each manifest, the module that supplied it, in dependency order.</returns>
-    public static (ModuleCatalog Catalog, IReadOnlyList<IEolentModule> OrderedModules) Build(IReadOnlyList<IEolentModule> modules, ManifestOptions options)
+    public static (ModuleCatalog Catalog, IReadOnlyList<IEolentModule> OrderedModules, IMessageCatalog Messages) Build(IReadOnlyList<IEolentModule> modules, ManifestOptions options)
     {
         var problems = new List<string>();
         var loaded = new List<(IEolentModule Module, ModuleManifest Manifest)>();
@@ -48,9 +49,25 @@ internal sealed class ModuleCatalog : IModuleCatalog
         }
 
         // The set checks need every manifest; with one missing they would blame the modules that depend on it.
+        var resources = new List<(IReadOnlyList<ResourceFile> Files, string DefaultCulture)> { (PlatformMessages(), "en") };
         if (problems.Count == 0)
         {
             problems.AddRange(CheckSet(loaded.Select(static item => item.Manifest).ToList()));
+            foreach (var (module, manifest) in loaded)
+            {
+                var found = new List<string>();
+                var files = module is IProvidesResources provider
+                    ? provider.LoadResources(manifest, found)
+                    : new Dictionary<string, ResourceFile>();
+                if (module is not IProvidesResources && manifest.Localization?.Resources.Count > 0)
+                {
+                    found.Add($"the manifest lists resource files but {module.GetType().Name} does not provide them (derive from EolentModule or implement IProvidesResources)");
+                }
+
+                found.AddRange(ResourceChecks.Check(manifest, files));
+                problems.AddRange(found.Select(problem => $"module \"{manifest.Name}\": {problem}"));
+                resources.Add(([.. files.Values], manifest.Localization?.DefaultCulture ?? "en"));
+            }
         }
 
         if (problems.Count > 0)
@@ -59,7 +76,14 @@ internal sealed class ModuleCatalog : IModuleCatalog
         }
 
         var ordered = Order(loaded);
-        return (new ModuleCatalog([.. ordered.Select(static item => item.Manifest)]), [.. ordered.Select(static item => item.Module)]);
+        return (new ModuleCatalog([.. ordered.Select(static item => item.Manifest)]), [.. ordered.Select(static item => item.Module)], new MessageCatalog(resources));
+    }
+
+    private static List<ResourceFile> PlatformMessages()
+    {
+        using var stream = typeof(ModuleCatalog).Assembly.GetManifestResourceStream("Eolent.Kernel.platform.en.json")
+            ?? throw new InvalidOperationException("The platform messages are missing from the kernel assembly.");
+        return [ResourceFile.Parse("platform/en.json", stream, new List<string>())];
     }
 
     private static List<string> CheckSet(IReadOnlyList<ModuleManifest> manifests)

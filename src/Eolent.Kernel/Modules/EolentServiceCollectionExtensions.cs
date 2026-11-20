@@ -3,6 +3,7 @@ using System.Linq;
 using Eolent.Kernel.Domain;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Identifiers;
+using Eolent.Kernel.Localization;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Tenants;
@@ -35,7 +36,7 @@ public static class EolentServiceCollectionExtensions
         var builder = new EolentBuilder();
         configure(builder);
 
-        var (catalog, ordered) = ModuleCatalog.Build(builder.Modules, builder.Options);
+        var (catalog, ordered, messages) = ModuleCatalog.Build(builder.Modules, builder.Options);
         var eventProblems = EventEnvelopeFactory.CheckManifests(catalog, builder.Events);
         if (eventProblems.Count > 0)
         {
@@ -43,6 +44,9 @@ public static class EolentServiceCollectionExtensions
         }
 
         services.AddSingleton<IModuleCatalog>(catalog);
+        services.AddSingleton(messages);
+        services.TryAddSingleton<IDefaultCultureProvider, FixedDefaultCultureProvider>();
+        services.TryAddSingleton<IMessageLocalizer, MessageLocalizer>();
         services.AddSingleton(builder.Events);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IIdGenerator, GuidV7IdGenerator>();

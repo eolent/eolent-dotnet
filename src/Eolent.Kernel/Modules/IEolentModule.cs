@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Eolent.Kernel.Manifests;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -24,4 +25,17 @@ public interface IEolentModule
     /// that are meant to be collected (for example one handler of many).
     /// </summary>
     void ConfigureServices(IServiceCollection services);
+}
+
+/// <summary>
+/// A module that ships localization resource files (spec/localization.md). The files are the ones its manifest lists in
+/// <c>localization.resources</c>; <see cref="EolentModule"/> reads them from embedded resources.
+/// </summary>
+public interface IProvidesResources
+{
+    /// <summary>
+    /// Reads the resource files the manifest lists, by the path as listed. A file that cannot be read is left out and reported in
+    /// <paramref name="problems"/>.
+    /// </summary>
+    IReadOnlyDictionary<string, Eolent.Kernel.Localization.ResourceFile> LoadResources(ModuleManifest manifest, ICollection<string> problems);
 }

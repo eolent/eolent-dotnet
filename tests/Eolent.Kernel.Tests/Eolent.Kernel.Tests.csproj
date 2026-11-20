@@ -19,6 +19,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Examples\*.module.json" LogicalName="Example-%(Filename)" />
     <EmbeddedResource Include="module.json" />
+    <EmbeddedResource Include="Examples\i18n\**\*.json" LogicalName="Resource-i18n/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
