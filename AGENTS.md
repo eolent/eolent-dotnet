@@ -73,6 +73,12 @@ src/Eolent.Identity/Eolent.Identity.Api/
 - **Data** (`Eolent.Kernel.Data`): derive the context from `EolentDbContext`, implement `ITenantScoped` on every tenant-scoped entity, and call `base.OnModelCreating`. Queries are filtered by the current tenant, rows are stamped on add, a row's tenant is immutable, and passing the `IModuleCatalog` makes the model refuse an entity that disagrees with its manifest. Shared-database mode only (ADR 0006); raw SQL must add the tenant condition itself. The manifest check covers only the entities the context maps, matched by class name inside `Eolent.<Module>.*`. `IgnoreQueryFilters()` bypasses isolation on reads, so the Infrastructure layer bans it (`build/layer-rules`); tests may use it for setup. A query with no tenant throws `TenantRequiredException`, which reaches the client as a 500 until the problem-details middleware of D8 maps it.
 - `UseEolentTenancy` throws at startup when it is placed before `UseRouting`.
 
+### Data layer (D6)
+
+- **One application context** derives from `EolentDbContext` and is registered with `services.AddEolentData<TContext>((sp, o) => o.UseEolentPostgreSql(connectionString))` after `AddEolent` and `AddEolentTenancy`. It brings `IUnitOfWork` (`EfUnitOfWork`: domain events, then one `SaveChangesAsync` for the changes and the outbox rows, one transaction) and the `IOutboxStore` for `AddEolentOutbox()`.
+- **Modules ship model configuration only**, as `IModuleModel` implementations that the context applies. **The application owns the migrations**: it generates them from the combined model with `dotnet ef` in its own project and applies them with `EolentDatabase.MigrateAsync<TContext>(...)` or a deployment tool. See `docs/data-layer.md`.
+- **Tests on a real database**: `tests/Shared/DataContract` holds the isolation and outbox contracts. Each provider has a test project that runs them (in memory, PostgreSQL through Testcontainers and Docker); a new provider (SQL Server, D7) adds one derived class. Docker must be running for the PostgreSQL tests.
+
 ## Rules
 
 1. Warnings are errors. Do not suppress an analyzer to make the build pass; fix the code, or discuss a change in `.editorconfig` in its own pull request.

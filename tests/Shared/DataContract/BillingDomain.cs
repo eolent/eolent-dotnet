@@ -24,3 +24,11 @@ public sealed class Receipt
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
 }
+
+/// <summary>Tenant-scoped, but added to the model after base.OnModelCreating: the isolation must still apply.</summary>
+public sealed class LateEntity : ITenantScoped
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid TenantId { get; set; }
+}

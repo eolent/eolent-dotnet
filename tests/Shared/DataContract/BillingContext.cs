@@ -1,0 +1,25 @@
+using System.Collections.Generic;
+using Eolent.Billing.Domain;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Tenants;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eolent.Kernel.Data.Contract;
+
+/// <summary>A small application context: one tenant-scoped entity, one that is not, and the outbox of the base context.</summary>
+public sealed class BillingContext(DbContextOptions<BillingContext> options, ITenantContext tenant, IModuleCatalog? catalog = null, IEnumerable<IModuleModel>? models = null)
+    : EolentDbContext(options, tenant, catalog, models)
+{
+    public DbSet<Invoice> Invoices => Set<Invoice>();
+
+    public DbSet<Currency> Currencies => Set<Currency>();
+
+    public DbSet<LateEntity> Late => Set<LateEntity>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<Currency>();
+        modelBuilder.Entity<LateEntity>(); // after the base call, on purpose
+    }
+}

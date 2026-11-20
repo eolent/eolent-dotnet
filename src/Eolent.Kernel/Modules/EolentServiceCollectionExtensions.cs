@@ -74,6 +74,13 @@ public static class EolentServiceCollectionExtensions
         configure?.Invoke(options);
         services.AddSingleton(options);
         services.TryAddSingleton<ITenantContext, AmbientTenantContext>();
+        // Events carry the tenant of the request or job: take it from the tenant context, not from a second place to set.
+        // Only the framework default is replaced: a host that registered its own accessor keeps it (and supplies the tenant itself).
+        var accessor = services.LastOrDefault(static d => d.ServiceType == typeof(IEventContextAccessor));
+        if (accessor is null || accessor.ImplementationType == typeof(AmbientEventContext))
+        {
+            services.Replace(ServiceDescriptor.Singleton<IEventContextAccessor, TenantAwareEventContext>());
+        }
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IEventDeliveryScope, TenantEventDeliveryScope>());
         return services;
     }

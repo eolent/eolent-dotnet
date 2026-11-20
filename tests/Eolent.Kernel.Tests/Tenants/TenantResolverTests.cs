@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Tenants;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Tests.Tenants;
 
@@ -245,6 +246,26 @@ public sealed class TenantResolverTests
 
 public sealed class TenancyRegistrationTests
 {
+    private sealed class HostAccessor : Eolent.Kernel.Events.IEventContextAccessor
+    {
+        public Eolent.Kernel.Events.EventContext Current => Eolent.Kernel.Events.EventContext.System;
+    }
+
+    [Fact]
+    public void A_host_supplied_event_context_accessor_is_kept_and_the_default_is_replaced()
+    {
+        var host = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        host.AddSingleton<Eolent.Kernel.Events.IEventContextAccessor, HostAccessor>();
+        Eolent.Kernel.Modules.EolentServiceCollectionExtensions.AddEolentTenancy(host);
+
+        var defaulted = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        defaulted.AddSingleton<Eolent.Kernel.Events.IEventContextAccessor, Eolent.Kernel.Events.AmbientEventContext>();
+        Eolent.Kernel.Modules.EolentServiceCollectionExtensions.AddEolentTenancy(defaulted);
+
+        Assert.Equal(typeof(HostAccessor), host.Last(d => d.ServiceType == typeof(Eolent.Kernel.Events.IEventContextAccessor)).ImplementationType);
+        Assert.Equal(typeof(TenantAwareEventContext), defaulted.Last(d => d.ServiceType == typeof(Eolent.Kernel.Events.IEventContextAccessor)).ImplementationType);
+    }
+
     [Fact]
     public void AddEolentTenancy_twice_is_an_error_and_the_delivery_scope_is_registered_once()
     {
@@ -253,6 +274,28 @@ public sealed class TenancyRegistrationTests
 
         Assert.Throws<InvalidOperationException>(() => Eolent.Kernel.Modules.EolentServiceCollectionExtensions.AddEolentTenancy(services));
         Assert.Single(services, d => d.ServiceType == typeof(Eolent.Kernel.Outbox.IEventDeliveryScope));
+    }
+}
+
+public sealed class TenantAwareEventContextTests
+{
+    [Fact]
+    public void The_tenant_context_decides_when_it_has_a_tenant_and_an_explicit_ambient_tenant_stays_otherwise()
+    {
+        var ambientTenant = Guid.NewGuid();
+        var requestTenant = Guid.NewGuid();
+        var accessor = new TenantAwareEventContext(new AmbientTenantContext());
+
+        using (Eolent.Kernel.Events.AmbientEventContext.Use(new Eolent.Kernel.Events.EventContext(ambientTenant, Eolent.Kernel.Events.ActorType.System, null)))
+        {
+            Assert.Equal(ambientTenant, accessor.Current.TenantId);
+            using (AmbientTenantContext.Use(requestTenant))
+            {
+                Assert.Equal(requestTenant, accessor.Current.TenantId);
+            }
+        }
+
+        Assert.Null(accessor.Current.TenantId);
     }
 }
 
