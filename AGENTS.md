@@ -15,7 +15,7 @@ Directory.Build.props       shared settings, analyzers, package metadata, the on
 Directory.Packages.props    central package management: every dependency version, only here
 allowed-licenses.json       licences ADR 0005 allows; used by the CI licence scan
 license-overrides.json      licence of a package whose metadata names none, with the evidence (the project's licence file)
-license-ignored-packages.json  packages the scan does not judge: the two Microsoft-licensed binaries that the optional SQL Server package brings (ADR 0005, rule 2); add to it only with an ADR amendment
+license-ignored-packages.json  packages the scan does not judge: the two Microsoft-licensed binaries that the optional SQL Server package brings. Decision of the maintainer 2026-11-20, recorded in ADR 0005 (rule 2, the rows for Microsoft.Data.SqlClient.SNI.runtime and Microsoft.Identity.Client.NativeInterop; hub PR eolent/eolent#29). Add to it only with an ADR amendment. The architecture tests keep both packages, direct or resolved through packages.lock.json, inside Eolent.Kernel.Data.SqlServer
 build/layer-rules/          banned namespaces per module layer (compiler analyzer and architecture tests)
 Directory.Build.targets     wires the layer rules into every src project named Eolent.<Module>.<Layer>
 .config/dotnet-tools.json   pinned tools (the licence scanner)
@@ -78,7 +78,7 @@ src/Eolent.Identity/Eolent.Identity.Api/
 
 - **One application context** derives from `EolentDbContext` and is registered with `services.AddEolentData<TContext>((sp, o) => o.UseEolentPostgreSql(connectionString))` after `AddEolent` and `AddEolentTenancy`. It brings `IUnitOfWork` (`EfUnitOfWork`: domain events, then one `SaveChangesAsync` for the changes and the outbox rows, one transaction) and the `IOutboxStore` for `AddEolentOutbox()`.
 - **Modules ship model configuration only**, as `IModuleModel` implementations that the context applies. **The application owns the migrations**: it generates them from the combined model with `dotnet ef` in its own project and applies them with `EolentDatabase.MigrateAsync<TContext>(...)` or a deployment tool. See `docs/data-layer.md`.
-- **Tests on a real database**: `tests/Shared/DataContract` holds the isolation and outbox contracts. Each provider has a test project that runs them (in memory, PostgreSQL and SQL Server through Testcontainers and Docker); a new provider adds one derived class and one provider project (`UseEolent<Provider>`). Docker must be running for the database tests; CI runs one `data (<database>)` job per tier 1 database. The SQL Server test image is Microsoft's and the Testcontainers module starts it with `ACCEPT_EULA=Y`: running those tests accepts Microsoft's terms for the image.
+- **Tests on a real database**: `tests/Shared/DataContract` holds the isolation and outbox contracts. Each provider has a test project that runs them (in memory, PostgreSQL and SQL Server through Testcontainers and Docker); a new provider adds one derived class and one provider project (`UseEolent<Provider>`). Every test class that needs a real database must carry `[Trait("Category", "Database")]`: the `build` job runs everything else on a runner and filters those out, the `data` jobs run them. Docker must be running for the database tests; CI runs one `data (<database>)` job per tier 1 database. The SQL Server test image is Microsoft's and the Testcontainers module starts it with `ACCEPT_EULA=Y`: running those tests accepts Microsoft's terms for the image.
 
 ## Rules
 

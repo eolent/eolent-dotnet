@@ -178,7 +178,8 @@ internal static class ArchitectureRules
                 problems.Add($"{project.Name} references {SqlServerProject}: the SQL Server package is optional, and only an application opts into it (ADR 0005, rule 2)");
             }
 
-            foreach (var package in project.PackageReferences.Intersect(sqlServerPackages, StringComparer.Ordinal))
+            // The lock file lists the packages a project resolves to, transitive ones too, so a driver package that arrives through another package is found as well.
+            foreach (var package in project.PackageReferences.Concat(project.Resolved).Intersect(sqlServerPackages, StringComparer.Ordinal))
             {
                 problems.Add($"{project.Name} references the package {package}, which is accepted only inside {SqlServerProject} (ADR 0005, rule 2)");
             }

@@ -7,8 +7,8 @@ namespace Eolent.Architecture.Tests;
 /// <summary>The rules against synthetic projects: each rule must catch the violation it exists for.</summary>
 public sealed class RuleTests
 {
-    private static ProjectInfo Project(string name, string[]? projects = null, string[]? packages = null, string[]? frameworks = null, string? folder = null, string? directory = null)
-        => new(name, folder ?? name, directory ?? Path.GetTempPath(), projects ?? [], packages ?? [], frameworks ?? []);
+    private static ProjectInfo Project(string name, string[]? projects = null, string[]? packages = null, string[]? frameworks = null, string? folder = null, string? directory = null, string[]? resolved = null)
+        => new(name, folder ?? name, directory ?? Path.GetTempPath(), projects ?? [], packages ?? [], frameworks ?? [], resolved);
 
     private static ProjectGraph Graph(params ProjectInfo[] sources) => new(sources, []);
 
@@ -50,11 +50,13 @@ public sealed class RuleTests
             Project("Eolent.Kernel.Data.SqlServer", packages: ["Microsoft.EntityFrameworkCore.SqlServer"]),
             Project("Eolent.Billing.Infrastructure", projects: ["Eolent.Kernel.Data.SqlServer"]),
             Project("Eolent.Kernel.Data.Other", packages: ["Microsoft.Data.SqlClient"]),
-            Project("Eolent.Kernel.Data.PostgreSql", packages: ["Npgsql.EntityFrameworkCore.PostgreSQL"]));
+            Project("Eolent.Kernel.Data.PostgreSql", packages: ["Npgsql.EntityFrameworkCore.PostgreSQL"]),
+            Project("Eolent.Kernel.Data.Indirect", packages: ["Some.Package"], resolved: ["Some.Package", "Microsoft.Identity.Client.NativeInterop"]));
 
         var problems = ArchitectureRules.OptionalPackageScope(graph);
 
-        Assert.Equal(2, problems.Count);
+        Assert.Equal(3, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("Eolent.Kernel.Data.Indirect references the package Microsoft.Identity.Client.NativeInterop", System.StringComparison.Ordinal));
         Assert.Contains(problems, p => p.StartsWith("Eolent.Billing.Infrastructure references", System.StringComparison.Ordinal));
         Assert.Contains(problems, p => p.StartsWith("Eolent.Kernel.Data.Other references the package Microsoft.Data.SqlClient", System.StringComparison.Ordinal));
     }
