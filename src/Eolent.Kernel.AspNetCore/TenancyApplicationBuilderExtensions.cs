@@ -31,6 +31,27 @@ public static class TenancyApplicationBuilderExtensions
             throw new InvalidOperationException("UseEolentTenancy needs services.AddEolentTenancy() and an ITenantDirectory registration.");
         }
 
+        // Its errors are answered as localized problem details, which need the messages that AddEolent registers.
+        if (app.ApplicationServices.GetService(typeof(Eolent.Kernel.Localization.IMessageLocalizer)) is null)
+        {
+            throw new InvalidOperationException("UseEolentTenancy needs services.AddEolent(...), which registers the messages of its error responses.");
+        }
+
         return app.UseMiddleware<TenantResolutionMiddleware>();
+    }
+
+    /// <summary>
+    /// Adds <see cref="ProblemDetailsMiddleware"/>. Call it first, so that the errors of every later middleware and endpoint are answered as
+    /// problem details. Needs <c>AddEolent</c> (the messages of the platform and the modules).
+    /// </summary>
+    public static IApplicationBuilder UseEolentProblemDetails(this IApplicationBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        if (app.ApplicationServices.GetService(typeof(Eolent.Kernel.Localization.IMessageLocalizer)) is null)
+        {
+            throw new InvalidOperationException("UseEolentProblemDetails needs services.AddEolent(...), which registers the messages.");
+        }
+
+        return app.UseMiddleware<ProblemDetailsMiddleware>();
     }
 }

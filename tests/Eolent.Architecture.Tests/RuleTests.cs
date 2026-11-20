@@ -36,11 +36,20 @@ public sealed class RuleTests
             Project("Eolent.Kernel.Data", projects: ["Eolent.Kernel"]),
             Project("Eolent.Billing.Api", projects: ["Eolent.Kernel.AspNetCore"]),
             Project("Eolent.Billing.Infrastructure", projects: ["Eolent.Kernel.Data"]),
+            Project("Eolent.Kernel.Validation", projects: ["Eolent.Kernel"]),
+            Project("Eolent.Billing.Application", projects: ["Eolent.Kernel.Validation"]),
+            Project("Eolent.Billing.Contracts", projects: ["Eolent.Kernel.Validation"]),
+            Project("Eolent.Billing.Infrastructure", projects: ["Eolent.Kernel.Validation"]),
+            Project("Eolent.Billing.Api", projects: ["Eolent.Kernel.Validation"]),
             Project("Eolent.Billing.Domain", projects: ["Eolent.Kernel.AspNetCore"]));
 
         var problems = ArchitectureRules.References(graph);
 
-        Assert.Equal("Eolent.Billing.Domain references Eolent.Kernel.AspNetCore: only Infrastructure and Api may use the ASP.NET Core integration", Assert.Single(problems));
+        Assert.Equal(4, problems.Count);
+        Assert.Contains("Eolent.Billing.Domain references Eolent.Kernel.AspNetCore: only Infrastructure and Api may use the ASP.NET Core integration", problems);
+        Assert.Contains(problems, p => p.StartsWith("Eolent.Billing.Contracts references Eolent.Kernel.Validation", System.StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Eolent.Billing.Infrastructure references Eolent.Kernel.Validation", System.StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Eolent.Billing.Api references Eolent.Kernel.Validation", System.StringComparison.Ordinal));
     }
 
     [Fact]

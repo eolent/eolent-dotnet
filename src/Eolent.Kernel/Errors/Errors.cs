@@ -1,0 +1,162 @@
+using System;
+using System.Collections.Generic;
+
+namespace Eolent.Kernel.Errors;
+
+/// <summary>
+/// An error with a stable code and an HTTP status, raised anywhere in a use case and turned into a problem details response
+/// (spec/error-format.md) by the problem-details middleware. <see cref="Exception.Message"/> is for logs only and is never sent to a client.
+/// </summary>
+public class EolentException : Exception
+{
+    private static readonly IReadOnlyDictionary<string, object?> NoArguments = new Dictionary<string, object?>();
+
+    /// <summary>Creates an error with <paramref name="code"/> (for example <c>Identity.Users.EmailTaken</c>) and <paramref name="status"/>.</summary>
+    /// <param name="code">A code of the grammar of spec/error-format.md section 3: a module code, or an <c>Eolent.*</c> platform code.</param>
+    /// <param name="status">The HTTP status, 400 to 599.</param>
+    /// <param name="arguments">The named arguments of the code's messages, sent as extension properties of the problem (for example <c>email</c>). Never put a secret in them.</param>
+    public EolentException(string code, int status, IReadOnlyDictionary<string, object?>? arguments = null)
+        : base($"{code} ({status})")
+    {
+        ArgumentException.ThrowIfNullOrEmpty(code);
+        ArgumentOutOfRangeException.ThrowIfLessThan(status, 400);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(status, 599);
+        Code = code;
+        Status = status;
+        Arguments = arguments ?? NoArguments;
+    }
+
+    /// <summary>For subclasses: an error with a fixed code and status and a message for the log.</summary>
+    protected EolentException(string code, int status, string message)
+        : base(message)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(code);
+        Code = code;
+        Status = status;
+        Arguments = NoArguments;
+    }
+
+    /// <summary>For subclasses: an error with a fixed code and status, a message for the log and its cause.</summary>
+    protected EolentException(string code, int status, string message, Exception innerException)
+        : base(message, innerException)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(code);
+        Code = code;
+        Status = status;
+        Arguments = NoArguments;
+    }
+
+    /// <summary>Creates an unexpected error; it is answered as <c>Eolent.Internal</c>.</summary>
+    public EolentException()
+        : this("Eolent.Internal", 500)
+    {
+    }
+
+    /// <summary>Creates an unexpected error with a message for the log.</summary>
+    public EolentException(string message)
+        : base(message)
+    {
+        Code = "Eolent.Internal";
+        Status = 500;
+        Arguments = NoArguments;
+    }
+
+    /// <summary>Creates an unexpected error with a message for the log and its cause.</summary>
+    public EolentException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+        Code = "Eolent.Internal";
+        Status = 500;
+        Arguments = NoArguments;
+    }
+
+    /// <summary>The stable error code.</summary>
+    public string Code { get; }
+
+    /// <summary>The HTTP status.</summary>
+    public int Status { get; }
+
+    /// <summary>The named arguments of the messages of <see cref="Code"/>.</summary>
+    public IReadOnlyDictionary<string, object?> Arguments { get; }
+
+    private static Dictionary<string, object?> ToDictionary((string Name, object? Value)[] arguments)
+    {
+        // A repeated name keeps the last value: building an error must never throw a second error.
+        var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (name, value) in arguments)
+        {
+            result[name] = value;
+        }
+
+        return result;
+    }
+
+    /// <summary><c>404 Eolent.NotFound</c>: the resource does not exist or is not visible to the caller (including a resource of another tenant).</summary>
+    public static EolentException NotFound() => new("Eolent.NotFound", 404);
+
+    /// <summary><c>403 Eolent.Forbidden</c>: the caller lacks the permission. The code does not say which permission.</summary>
+    public static EolentException Forbidden() => new("Eolent.Forbidden", 403);
+
+    /// <summary><c>401 Eolent.Unauthenticated</c>.</summary>
+    public static EolentException Unauthenticated() => new("Eolent.Unauthenticated", 401);
+
+    /// <summary>A module error with its named message arguments.</summary>
+    public static EolentException Of(string code, int status, params (string Name, object? Value)[] arguments)
+        => new(code, status, ToDictionary(arguments));
+}
+
+/// <summary>One violation of a validation error (spec/error-format.md section 4).</summary>
+/// <param name="Code">The violated rule: <c>Eolent.Validation.Required</c> or a module code.</param>
+/// <param name="BodyPath">A JSON Pointer (RFC 6901) to the offending value in the request body, or null; sent as <c>pointer</c>.</param>
+/// <param name="Parameter">The offending query parameter or header, or null. At most one of <paramref name="BodyPath"/> and <paramref name="Parameter"/> is set.</param>
+/// <param name="Arguments">The named arguments of the item's message.</param>
+public sealed record ValidationItem(string Code, string? BodyPath = null, string? Parameter = null, IReadOnlyDictionary<string, object?>? Arguments = null)
+{
+    /// <summary>The value is missing.</summary>
+    public static ValidationItem Required(string bodyPath) => new("Eolent.Validation.Required", bodyPath);
+
+    /// <summary>The value has the wrong type or format.</summary>
+    public static ValidationItem Invalid(string bodyPath) => new("Eolent.Validation.Invalid", bodyPath);
+
+    /// <summary>A request parameter or header is not valid.</summary>
+    public static ValidationItem InvalidParameter(string parameter) => new("Eolent.Validation.Invalid", null, parameter);
+}
+
+/// <summary><c>400 Eolent.Validation</c> with one item per violation.</summary>
+public sealed class EolentValidationException : EolentException
+{
+    /// <summary>The most items a response lists (spec/error-format.md section 4); more are cut and the response says so.</summary>
+    public const int MaxItems = 100;
+
+    /// <summary>Creates the error. At least one item is required.</summary>
+    public EolentValidationException(IReadOnlyList<ValidationItem> items)
+        : base("Eolent.Validation", 400)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentOutOfRangeException.ThrowIfZero(items.Count);
+        Items = items;
+    }
+
+    /// <summary>Creates the error with a message for the log.</summary>
+    public EolentValidationException(string message)
+        : base("Eolent.Validation", 400, message)
+    {
+        Items = [new ValidationItem("Eolent.Validation.Invalid")];
+    }
+
+    /// <summary>Creates the error with a message for the log and its cause.</summary>
+    public EolentValidationException(string message, Exception innerException)
+        : base("Eolent.Validation", 400, message, innerException)
+    {
+        Items = [new ValidationItem("Eolent.Validation.Invalid")];
+    }
+
+    /// <summary>Creates a valid-looking error for a single violation.</summary>
+    public EolentValidationException()
+        : this([new ValidationItem("Eolent.Validation.Invalid")])
+    {
+    }
+
+    /// <summary>The violations.</summary>
+    public IReadOnlyList<ValidationItem> Items { get; }
+}

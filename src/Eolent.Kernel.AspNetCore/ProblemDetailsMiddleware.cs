@@ -1,0 +1,90 @@
+using System;
+using System.IO;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Eolent.Kernel.Errors;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+
+namespace Eolent.Kernel.AspNetCore;
+
+/// <summary>
+/// Turns every error of the application into problem details (spec/error-format.md section 1): an <see cref="EolentException"/> is answered with its
+/// code and status, a body that cannot be read is <c>400 Eolent.Validation</c> with a <c>Malformed</c> item, any other exception is
+/// <c>500 Eolent.Internal</c> with nothing but the trace id (the exception is logged), and an empty error response of the framework (404, 405, 401, 403, ...)
+/// gets a problem body. Place it first in the pipeline.
+/// </summary>
+public sealed partial class ProblemDetailsMiddleware
+{
+    private readonly RequestDelegate _next;
+    private readonly ILogger<ProblemDetailsMiddleware> _logger;
+
+    /// <summary>Creates the middleware.</summary>
+    public ProblemDetailsMiddleware(RequestDelegate next, ILogger<ProblemDetailsMiddleware> logger)
+    {
+        ArgumentNullException.ThrowIfNull(next);
+        ArgumentNullException.ThrowIfNull(logger);
+        _next = next;
+        _logger = logger;
+    }
+
+    /// <summary>Calls the rest of the pipeline and answers its errors as problem details.</summary>
+    public async Task InvokeAsync(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        try
+        {
+            await _next(context).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            // The client went away; there is nobody to answer.
+            return;
+        }
+        catch (Exception exception) when (!context.Response.HasStarted)
+        {
+            await ProblemResponder.WriteAsync(context, Classify(exception, context)).ConfigureAwait(false);
+            return;
+        }
+
+        if (!context.Response.HasStarted && context.Response.StatusCode >= 400 && context.Response.ContentLength is null or 0 && string.IsNullOrEmpty(context.Response.ContentType))
+        {
+            // The framework answered with a bare status (an unknown path, a wrong method, a rejected token): give it the problem body.
+            await ProblemResponder.WriteAsync(context, ProblemSpec.ForStatus(context.Response.StatusCode)).ConfigureAwait(false);
+        }
+    }
+
+    private ProblemSpec Classify(Exception exception, HttpContext context)
+    {
+        switch (exception)
+        {
+            case EolentException known:
+                if (known.Status >= 500)
+                {
+                    LogUnexpected(exception, context.Request.Method, context.Request.Path.ToString());
+                }
+
+                return ProblemSpec.From(known);
+            case BadHttpRequestException bad when bad.StatusCode == StatusCodes.Status400BadRequest:
+                // A body that is not valid JSON is Malformed; any other binding failure (a query parameter, a header, a route value) is an invalid value.
+                return new ProblemSpec("Eolent.Validation", 400, null, [new ValidationItem(bad.InnerException is JsonException ? "Eolent.Validation.Malformed" : "Eolent.Validation.Invalid")]);
+            case JsonException when HasBody(context.Request):
+                // A JSON failure while a request body is being read is the caller's malformed body. Without a request body the server parsed JSON of its own
+                // (stored or upstream data): that is a server fault and falls through to the 500 below.
+                return new ProblemSpec("Eolent.Validation", 400, null, [new ValidationItem("Eolent.Validation.Malformed")]);
+            case BadHttpRequestException bad:
+                return ProblemSpec.ForStatus(bad.StatusCode);
+            case IOException io when io.InnerException is BadHttpRequestException inner:
+                return ProblemSpec.ForStatus(inner.StatusCode);
+            default:
+                // Nothing of the exception reaches the client: the trace id is the handle (spec/error-format.md section 6).
+                LogUnexpected(exception, context.Request.Method, context.Request.Path.ToString());
+                return new ProblemSpec("Eolent.Internal", 500);
+        }
+    }
+
+    private static bool HasBody(HttpRequest request) => request.ContentLength > 0 || request.Headers.TransferEncoding.Count > 0;
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Unhandled failure in {Method} {Path}")]
+    private partial void LogUnexpected(Exception exception, string method, string path);
+}
