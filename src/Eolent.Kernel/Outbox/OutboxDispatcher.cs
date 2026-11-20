@@ -77,6 +77,13 @@ public sealed partial class OutboxDispatcher
     [LoggerMessage(Level = LogLevel.Warning, Message = "Delivery of event {EventId} ({EventType}) failed on attempt {Attempt}; marked dead: {Dead}")]
     private partial void LogDeliveryFailed(Exception exception, Guid eventId, string eventType, int attempt, bool dead);
 
+    // Doubles the base delay with every failure, capped at MaxRetryDelay. Computed in double so a large base delay cannot overflow.
+    private TimeSpan BackoffDelay(int attempts)
+    {
+        var ticks = _options.BaseRetryDelay.Ticks * Math.Pow(2, Math.Min(attempts - 1, 30));
+        return TimeSpan.FromTicks((long)Math.Min(_options.MaxRetryDelay.Ticks, ticks));
+    }
+
     private static string Describe(Exception exception) => exception.GetType().Name + ": " + exception.Message;
 
     private async Task DeliverAsync(OutboxMessage message, CancellationToken cancellationToken)
@@ -117,7 +124,7 @@ public sealed partial class OutboxDispatcher
         {
             var attempts = message.Attempts + 1;
             var dead = attempts >= _options.MaxAttempts;
-            var delay = TimeSpan.FromTicks(Math.Min(_options.MaxRetryDelay.Ticks, _options.BaseRetryDelay.Ticks * (1L << Math.Min(attempts - 1, 30))));
+            var delay = BackoffDelay(attempts);
             LogDeliveryFailed(exception, message.Id, message.Type, attempts, dead);
             await _store.MarkFailedAsync(message.Id, Describe(exception), _time.GetUtcNow() + delay, dead, cancellationToken).ConfigureAwait(false);
         }

@@ -106,7 +106,7 @@ public sealed class OutboxTests
         public InMemoryUnitOfWork NewUnitOfWork(IServiceScope scope)
         {
             var sp = scope.ServiceProvider;
-            return new InMemoryUnitOfWork(sp.GetRequiredService<DomainEventDispatcher>(), sp.GetRequiredService<IOutbox>(), sp.GetRequiredService<OutboxSignal>(), Store, Tracked);
+            return new InMemoryUnitOfWork(sp.GetRequiredService<DomainEventDispatcher>(), sp.GetRequiredService<IOutbox>(), Time, sp.GetRequiredService<OutboxSignal>(), Store, Tracked);
         }
 
         public OutboxDispatcher Dispatcher(OutboxOptions? options = null) => TestHost.Dispatcher(Provider, Store, options ?? new OutboxOptions(), Time);
@@ -256,6 +256,64 @@ public sealed class OutboxTests
         Assert.True(f.Store.Rows[0].Delivered);
         Assert.Equal(2, f.Subscriber.Received.Count);
         Assert.Equal(f.Subscriber.Received[0].Id, f.Subscriber.Received[1].Id);
+    }
+
+    [Fact]
+    public async Task Messages_are_stamped_from_the_injected_clock_so_the_first_delivery_is_due_at_once()
+    {
+        using var f = new Fixture();
+        using (var scope = f.Provider.CreateScope())
+        {
+            f.Tracked.Add(new Account("jana@example.com"));
+            await f.NewUnitOfWork(scope).CommitAsync(CancellationToken.None);
+        }
+
+        Assert.Equal(f.Time.GetUtcNow(), f.Store.Rows[0].Message.CreatedAt);
+        Assert.Equal(1, await f.Dispatcher().DispatchDueAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_huge_base_delay_is_capped_and_never_makes_a_retry_due_immediately()
+    {
+        using var f = new Fixture();
+        f.Subscriber.FailTimes = 100;
+        using (var scope = f.Provider.CreateScope())
+        {
+            f.Tracked.Add(new Account("jana@example.com"));
+            await f.NewUnitOfWork(scope).CommitAsync(CancellationToken.None);
+        }
+
+        var options = new OutboxOptions { BaseRetryDelay = TimeSpan.FromDays(100_000), MaxRetryDelay = TimeSpan.FromHours(1), MaxAttempts = 50 };
+        var dispatcher = f.Dispatcher(options);
+        for (var round = 0; round < 40; round++)
+        {
+            await dispatcher.DispatchDueAsync(CancellationToken.None);
+            f.Time.Advance(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1));
+        }
+
+        Assert.Equal(40, f.Store.Rows[0].Attempts);
+        Assert.Equal(f.Time.GetUtcNow().AddHours(-1).AddSeconds(-1) + TimeSpan.FromHours(1), f.Store.Rows[0].DueAt);
+    }
+
+    [Fact]
+    public async Task When_a_second_subscriber_fails_the_first_sees_the_event_again_with_the_same_id()
+    {
+        var second = new RecordingSubscriber { FailTimes = 1 };
+        using var f = new Fixture(s => s.AddSingleton<IEventSubscriber>(second));
+        using (var scope = f.Provider.CreateScope())
+        {
+            f.Tracked.Add(new Account("jana@example.com"));
+            await f.NewUnitOfWork(scope).CommitAsync(CancellationToken.None);
+        }
+
+        var dispatcher = f.Dispatcher(new OutboxOptions { BaseRetryDelay = TimeSpan.FromSeconds(1) });
+        await dispatcher.DispatchDueAsync(CancellationToken.None);
+        f.Time.Advance(TimeSpan.FromSeconds(2));
+        await dispatcher.DispatchDueAsync(CancellationToken.None);
+
+        Assert.Equal(2, f.Subscriber.Received.Count);
+        Assert.Equal(f.Subscriber.Received[0].Id, f.Subscriber.Received[1].Id);
+        Assert.Single(second.Received);
     }
 
     [Fact]

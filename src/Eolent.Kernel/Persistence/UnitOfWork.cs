@@ -27,16 +27,20 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     private readonly DomainEventDispatcher _domainEvents;
     private readonly IOutbox _outbox;
     private readonly OutboxSignal? _signal;
+    private readonly TimeProvider _time;
     private bool _failed;
 
     /// <summary>Creates the unit of work.</summary>
     /// <param name="domainEvents">Dispatches domain events to handlers.</param>
     /// <param name="outbox">The events this unit of work publishes.</param>
+    /// <param name="time">The clock messages are stamped from; use the one the dispatcher uses, so the outbox has one clock.</param>
     /// <param name="signal">Wakes the dispatcher after a commit; null when no dispatcher runs in this process.</param>
-    protected UnitOfWorkBase(DomainEventDispatcher domainEvents, IOutbox outbox, OutboxSignal? signal = null)
+    protected UnitOfWorkBase(DomainEventDispatcher domainEvents, IOutbox outbox, TimeProvider time, OutboxSignal? signal = null)
     {
         ArgumentNullException.ThrowIfNull(domainEvents);
         ArgumentNullException.ThrowIfNull(outbox);
+        ArgumentNullException.ThrowIfNull(time);
+        _time = time;
         _domainEvents = domainEvents;
         _outbox = outbox;
         _signal = signal;
@@ -46,7 +50,7 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     protected abstract IEnumerable<IHasDomainEvents> TrackedAggregates();
 
     /// <summary>The time messages are stamped with when written.</summary>
-    protected virtual DateTimeOffset Now => DateTimeOffset.UtcNow;
+    protected DateTimeOffset Now => _time.GetUtcNow();
 
     /// <summary>
     /// Saves the tracked changes and writes <paramref name="messages"/> to the outbox table in the same transaction.

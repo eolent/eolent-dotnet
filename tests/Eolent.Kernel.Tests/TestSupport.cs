@@ -88,8 +88,8 @@ internal sealed class InMemoryOutboxStore : IOutboxStore
 }
 
 /// <summary>A unit of work over lists, the way the EF unit of work of D6 will work over a database: SaveAsync is the transaction.</summary>
-internal sealed class InMemoryUnitOfWork(DomainEventDispatcher domainEvents, IOutbox outbox, OutboxSignal? signal, InMemoryOutboxStore store, List<AggregateRoot> tracked)
-    : UnitOfWorkBase(domainEvents, outbox, signal)
+internal sealed class InMemoryUnitOfWork(DomainEventDispatcher domainEvents, IOutbox outbox, TimeProvider time, OutboxSignal? signal, InMemoryOutboxStore store, List<AggregateRoot> tracked)
+    : UnitOfWorkBase(domainEvents, outbox, time, signal)
 {
     public List<string> Saved { get; } = [];
 
