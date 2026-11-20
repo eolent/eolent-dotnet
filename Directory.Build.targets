@@ -10,7 +10,7 @@
     <EolentLayer Condition="$(MSBuildProjectName.EndsWith('.Api'))">Api</EolentLayer>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(EolentLayer)' != '' And '$(MSBuildProjectDirectory.StartsWith(`$(MSBuildThisFileDirectory)src/`))' == 'true'">
+  <ItemGroup Condition="'$(EolentLayer)' != ''">
     <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
     <AdditionalFiles Include="$(MSBuildThisFileDirectory)build/layer-rules/$(EolentLayer)/BannedSymbols.txt" />
   </ItemGroup>

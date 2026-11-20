@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using System.Reflection;
 
 namespace Eolent.Architecture.Tests;
@@ -22,6 +23,29 @@ public sealed class RuleTests
     public void Names_are_classified(string name, string kind, string module, string layer)
     {
         Assert.Equal((kind, module, layer), ArchitectureRules.Classify(name));
+    }
+
+    [Fact]
+    public void A_checkout_path_with_a_bin_segment_does_not_hide_projects()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var project = Path.Combine(root, "bin", "checkout", "src", "Eolent.Thing");
+            Directory.CreateDirectory(project);
+            File.WriteAllText(Path.Combine(project, "Eolent.Thing.csproj"), "<Project />");
+            Directory.CreateDirectory(Path.Combine(project, "obj"));
+            File.WriteAllText(Path.Combine(project, "obj", "Eolent.Thing.csproj"), "<Project />");
+            Directory.CreateDirectory(Path.Combine(root, "bin", "checkout", "tests"));
+
+            var graph = ProjectGraph.Load(Path.Combine(root, "bin", "checkout"));
+
+            Assert.Equal(["Eolent.Thing"], graph.Sources.Select(p => p.Name));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
     }
 
     [Fact]

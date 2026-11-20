@@ -49,8 +49,8 @@ internal sealed class ProjectGraph
         var projects = new List<ProjectInfo>();
         foreach (var file in System.IO.Directory.GetFiles(folder, "*.csproj", SearchOption.AllDirectories))
         {
-            if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                || file.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            // Only the part of the path below src or tests counts, so a checkout under ~/bin does not skip every project.
+            if (Path.GetRelativePath(folder, file).Split(Path.DirectorySeparatorChar).Any(static part => part is "bin" or "obj"))
             {
                 continue;
             }

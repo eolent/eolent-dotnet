@@ -13,6 +13,13 @@ public sealed class RepositoryTests
     private static readonly ProjectGraph Graph = ProjectGraph.Load(Root);
 
     [Fact]
+    public void The_project_graph_is_not_empty_so_no_rule_passes_vacuously()
+    {
+        Assert.Contains(Graph.Sources, p => p.Name == ArchitectureRules.Kernel);
+        Assert.Contains(Graph.Tests, p => p.Name == "Eolent.Architecture.Tests");
+    }
+
+    [Fact]
     public void Projects_follow_the_naming_and_folder_layout()
     {
         Assert.Empty(ArchitectureRules.Layout(Graph));
@@ -36,6 +43,8 @@ public sealed class RepositoryTests
         Assert.Empty(ArchitectureRules.DeclaredDependencies(Graph));
     }
 
+    // Passes while the repository has no module; the rule itself is proved on fixture types in RuleTests. The first module's
+    // pull request is the first time this loop examines a real layer assembly.
     [Fact]
     public void Compiled_layer_types_depend_on_no_namespace_their_layer_bans()
     {
