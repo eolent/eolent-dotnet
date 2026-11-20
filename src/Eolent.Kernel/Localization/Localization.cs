@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Jeffijoe.MessageFormat;
 
 namespace Eolent.Kernel.Localization;
@@ -193,12 +194,20 @@ public sealed class MessageLocalizer : IMessageLocalizer
 
     private string? Format(string culture, string message, IReadOnlyDictionary<string, object?>? arguments)
     {
+        // Every argument the message declares must be supplied and not null (the library would show a null as 0 or an empty text): otherwise
+        // this culture does not supply the text and the next one is tried. A message that cannot be parsed supplies nothing either.
+        var declared = MessageSyntax.Arguments(message);
+        if (declared is null || declared.Any(name => arguments is null || !arguments.TryGetValue(name, out var value) || value is null))
+        {
+            return null;
+        }
+
         try
         {
             var formatter = _formatters.GetOrAdd(culture, static c => new MessageFormatter(true, ToCulture(c)));
             return formatter.FormatMessage(message, arguments ?? new Dictionary<string, object?>(), ToCulture(culture));
         }
-        catch (Exception exception) when (exception is MessageFormatterException or ArgumentException or KeyNotFoundException or FormatException)
+        catch (Exception exception) when (exception is MessageFormatterException or ArgumentException or KeyNotFoundException or FormatException or InvalidCastException or OverflowException)
         {
             // An argument the caller did not supply, or a message the formatter cannot read: this culture does not supply the text.
             return null;

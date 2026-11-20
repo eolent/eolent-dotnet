@@ -48,26 +48,28 @@ internal sealed class ModuleCatalog : IModuleCatalog
             }
         }
 
-        // The set checks need every manifest; with one missing they would blame the modules that depend on it.
+        // The set checks need every manifest; with one missing they would blame the modules that depend on it. The resource checks of a module
+        // depend only on its own manifest and files, so they run for every manifest that loaded and are reported in the same run.
         var resources = new List<(IReadOnlyList<ResourceFile> Files, string DefaultCulture)> { (PlatformMessages(), "en") };
         if (problems.Count == 0)
         {
             problems.AddRange(CheckSet(loaded.Select(static item => item.Manifest).ToList()));
-            foreach (var (module, manifest) in loaded)
-            {
-                var found = new List<string>();
-                var files = module is IProvidesResources provider
-                    ? provider.LoadResources(manifest, found)
-                    : new Dictionary<string, ResourceFile>();
-                if (module is not IProvidesResources && manifest.Localization?.Resources.Count > 0)
-                {
-                    found.Add($"the manifest lists resource files but {module.GetType().Name} does not provide them (derive from EolentModule or implement IProvidesResources)");
-                }
+        }
 
-                found.AddRange(ResourceChecks.Check(manifest, files));
-                problems.AddRange(found.Select(problem => $"module \"{manifest.Name}\": {problem}"));
-                resources.Add(([.. files.Values], manifest.Localization?.DefaultCulture ?? "en"));
+        foreach (var (module, manifest) in loaded)
+        {
+            var found = new List<string>();
+            var files = module is IProvidesResources provider
+                ? provider.LoadResources(manifest, found)
+                : new Dictionary<string, ResourceFile>();
+            if (module is not IProvidesResources && manifest.Localization?.Resources.Count > 0)
+            {
+                found.Add($"the manifest lists resource files but {module.GetType().Name} does not provide them (derive from EolentModule or implement IProvidesResources)");
             }
+
+            found.AddRange(ResourceChecks.Check(manifest, files));
+            problems.AddRange(found.Select(problem => $"module \"{manifest.Name}\": {problem}"));
+            resources.Add(([.. files.Values], manifest.Localization?.DefaultCulture ?? "en"));
         }
 
         // One spelling per culture across the whole catalog: the catalog matches cultures case-insensitively, so en.json and EN.json of two modules would be merged silently.

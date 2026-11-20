@@ -207,6 +207,22 @@ public sealed class CatalogSpellingTests
     }
 }
 
+public sealed class StartupReportTests
+{
+    [Fact]
+    public void A_broken_manifest_and_a_broken_resource_file_of_other_modules_are_reported_in_the_same_run()
+    {
+        var broken = new JsonModule("{ nope");
+        var missingFile = new JsonModule("""{ "manifestVersion": "0.2", "name": "shop", "version": "0.1.0", "errors": [{ "code": "Shop.Orders.Empty", "status": 409 }] }""");
+        var services = new ServiceCollection();
+
+        var exception = Assert.Throws<ManifestException>(() => Eolent.Kernel.Modules.EolentServiceCollectionExtensions.AddEolent(services, builder => builder.AddModule(broken).AddModule(missingFile)));
+
+        Assert.Contains(exception.Problems, p => p.Contains("not valid JSON", StringComparison.Ordinal));
+        Assert.Contains(exception.Problems, p => p.Contains("module \"shop\"", StringComparison.Ordinal) && p.Contains("no localization block", StringComparison.Ordinal));
+    }
+}
+
 public sealed class MessageLocalizerTests
 {
     private static readonly Guid Tenant = Guid.NewGuid();
@@ -301,6 +317,28 @@ public sealed class MessageLocalizerTests
 
         Assert.Equal(("Welcome Jana", "en"), (text.Text, text.Culture));
         Assert.Null(localizer.Localize("Shop.Welcome", new LocalizationContext("cs")));
+    }
+
+    [Theory]
+    [InlineData("notANumber")]
+    [InlineData(null)]
+    public void A_plural_argument_that_is_not_a_number_or_is_null_falls_back_instead_of_failing_the_request(object? value)
+    {
+        var localizer = Localizer();
+
+        var text = localizer.Localize("Shop.Items", new LocalizationContext("cs"), Args(("count", value)));
+
+        // The Czech and English messages both need a number: no culture can supply the text, and nothing throws.
+        Assert.Null(text);
+    }
+
+    [Fact]
+    public void A_null_value_for_a_simple_argument_counts_as_not_supplied_and_falls_back()
+    {
+        var localizer = Localizer();
+
+        Assert.Null(localizer.Localize("Shop.Greeting", new LocalizationContext("cs"), Args(("name", null))));
+        Assert.Equal("Hello Jana", localizer.Localize("Shop.Greeting", new LocalizationContext("cs"), Args(("name", "Jana")))!.Text.Replace("Ahoj", "Hello", StringComparison.Ordinal));
     }
 
     [Fact]
