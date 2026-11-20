@@ -238,6 +238,45 @@ public sealed class OutboxTests
     }
 
     [Fact]
+    public async Task A_message_whose_delivery_could_not_be_recorded_is_retried_not_lost()
+    {
+        using var f = new Fixture();
+        f.Store.FailMarkDelivered = 1;
+        using (var scope = f.Provider.CreateScope())
+        {
+            f.Tracked.Add(new Account("jana@example.com"));
+            await f.NewUnitOfWork(scope).CommitAsync(CancellationToken.None);
+        }
+
+        var dispatcher = f.Dispatcher(new OutboxOptions { BaseRetryDelay = TimeSpan.FromSeconds(1) });
+        await dispatcher.DispatchDueAsync(CancellationToken.None);
+        f.Time.Advance(TimeSpan.FromSeconds(2));
+        await dispatcher.DispatchDueAsync(CancellationToken.None);
+
+        Assert.True(f.Store.Rows[0].Delivered);
+        Assert.Equal(2, f.Subscriber.Received.Count);
+        Assert.Equal(f.Subscriber.Received[0].Id, f.Subscriber.Received[1].Id);
+    }
+
+    [Fact]
+    public async Task A_unit_of_work_that_failed_refuses_a_second_commit()
+    {
+        using var f = new Fixture();
+        using var scope = f.Provider.CreateScope();
+        var uow = f.NewUnitOfWork(scope);
+        uow.FailOnSave = true;
+        f.Tracked.Add(new Account("jana@example.com"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => uow.CommitAsync(CancellationToken.None));
+
+        uow.FailOnSave = false;
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => uow.CommitAsync(CancellationToken.None));
+
+        Assert.Contains("start a new one", exception.Message, StringComparison.Ordinal);
+        Assert.Empty(f.Store.Rows);
+        Assert.Empty(uow.Saved);
+    }
+
+    [Fact]
     public async Task A_message_that_keeps_failing_is_marked_dead_and_not_retried()
     {
         using var f = new Fixture();

@@ -134,8 +134,3 @@ public sealed class OutboxOptions
     /// <summary>The longest wait between attempts.</summary>
     public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromMinutes(5);
 }
-
-internal static class JsonText
-{
-    public static string Describe(Exception exception) => exception.GetType().Name + ": " + exception.Message;
-}

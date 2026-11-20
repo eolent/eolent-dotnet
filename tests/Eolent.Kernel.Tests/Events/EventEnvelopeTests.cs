@@ -193,6 +193,17 @@ public sealed class EventEnvelopeTests
     }
 
     [Fact]
+    public void An_absolute_data_schema_that_is_not_strictly_well_formed_needs_no_base_uri()
+    {
+        var json = Samples.Changed("identity", m => m["events"]!.AsArray()[0]!["dataSchema"] = "https://schemas.example.com/user created.json");
+        var services = new ServiceCollection();
+
+        services.AddEolent(builder => builder.AddModule(new JsonModule(Samples.Json("tenants"))).AddModule(new JsonModule(json)));
+
+        Assert.Contains(services, d => d.ServiceType == typeof(Eolent.Kernel.Modules.IModuleCatalog));
+    }
+
+    [Fact]
     public void A_relative_data_schema_without_a_base_uri_stops_the_application_at_startup()
     {
         var services = new ServiceCollection();

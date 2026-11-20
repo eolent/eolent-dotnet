@@ -77,6 +77,8 @@ public sealed partial class OutboxDispatcher
     [LoggerMessage(Level = LogLevel.Warning, Message = "Delivery of event {EventId} ({EventType}) failed on attempt {Attempt}; marked dead: {Dead}")]
     private partial void LogDeliveryFailed(Exception exception, Guid eventId, string eventType, int attempt, bool dead);
 
+    private static string Describe(Exception exception) => exception.GetType().Name + ": " + exception.Message;
+
     private async Task DeliverAsync(OutboxMessage message, CancellationToken cancellationToken)
     {
         try
@@ -117,7 +119,7 @@ public sealed partial class OutboxDispatcher
             var dead = attempts >= _options.MaxAttempts;
             var delay = TimeSpan.FromTicks(Math.Min(_options.MaxRetryDelay.Ticks, _options.BaseRetryDelay.Ticks * (1L << Math.Min(attempts - 1, 30))));
             LogDeliveryFailed(exception, message.Id, message.Type, attempts, dead);
-            await _store.MarkFailedAsync(message.Id, JsonText.Describe(exception), _time.GetUtcNow() + delay, dead, cancellationToken).ConfigureAwait(false);
+            await _store.MarkFailedAsync(message.Id, Describe(exception), _time.GetUtcNow() + delay, dead, cancellationToken).ConfigureAwait(false);
         }
     }
 }

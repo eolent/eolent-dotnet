@@ -51,6 +51,8 @@ internal sealed class InMemoryOutboxStore : IOutboxStore
 
     public List<Row> Rows { get; } = [];
 
+    public int FailMarkDelivered { get; set; }
+
     public void Add(IEnumerable<OutboxMessage> messages)
     {
         Rows.AddRange(messages.Select(m => new Row { Message = m, DueAt = m.CreatedAt }));
@@ -64,6 +66,12 @@ internal sealed class InMemoryOutboxStore : IOutboxStore
 
     public Task MarkDeliveredAsync(Guid id, DateTimeOffset at, CancellationToken cancellationToken)
     {
+        if (FailMarkDelivered > 0)
+        {
+            FailMarkDelivered--;
+            throw new InvalidOperationException("store down");
+        }
+
         Rows.Single(r => r.Message.Id == id).Delivered = true;
         return Task.CompletedTask;
     }

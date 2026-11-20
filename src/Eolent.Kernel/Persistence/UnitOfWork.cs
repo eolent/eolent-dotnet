@@ -12,7 +12,7 @@ public interface IUnitOfWork
 {
     /// <summary>
     /// Dispatches domain events, then saves the changes and the outbox messages together. Either all of it is committed
-    /// or none of it: a failed commit publishes nothing.
+    /// or none of it: a failed commit publishes nothing, and the unit of work then refuses further commits.
     /// </summary>
     Task CommitAsync(CancellationToken cancellationToken);
 }
@@ -27,6 +27,7 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     private readonly DomainEventDispatcher _domainEvents;
     private readonly IOutbox _outbox;
     private readonly OutboxSignal? _signal;
+    private bool _failed;
 
     /// <summary>Creates the unit of work.</summary>
     /// <param name="domainEvents">Dispatches domain events to handlers.</param>
@@ -56,6 +57,13 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     /// <inheritdoc />
     public async Task CommitAsync(CancellationToken cancellationToken)
     {
+        if (_failed)
+        {
+            // The domain events of the failed attempt were already dispatched and cleared, so a second commit would save
+            // the handlers' changes without the events that announce them. Start a new unit of work instead.
+            throw new InvalidOperationException("A previous commit of this unit of work failed; discard it and start a new one.");
+        }
+
         try
         {
             await _domainEvents.DispatchAsync(TrackedAggregates, cancellationToken).ConfigureAwait(false);
@@ -74,7 +82,8 @@ public abstract class UnitOfWorkBase : IUnitOfWork
         }
         catch
         {
-            // Rolled back: the events of this attempt are never published.
+            // Rolled back: the events of this attempt are never published, and this unit of work cannot be committed again.
+            _failed = true;
             _outbox.Clear();
             throw;
         }

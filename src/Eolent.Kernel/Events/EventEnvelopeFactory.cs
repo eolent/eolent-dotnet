@@ -50,7 +50,7 @@ public sealed class EventEnvelopeFactory
         }
 
         return [.. catalog.Manifests
-            .SelectMany(static m => m.Events.Where(static e => e.Direction == EventDirection.Publishes && e.DataSchema is not null && !Uri.IsWellFormedUriString(e.DataSchema, UriKind.Absolute))
+            .SelectMany(static m => m.Events.Where(static e => e.Direction == EventDirection.Publishes && e.DataSchema is not null && !Uri.TryCreate(e.DataSchema, UriKind.Absolute, out _))
                 .Select(e => $"event \"{e.Name}\" of module \"{m.Name}\" has the relative dataSchema \"{e.DataSchema}\"; configure EventOptions.SchemaBaseUri (spec/events.md section 2)"))];
     }
 
