@@ -92,6 +92,41 @@ public sealed class ValidationBridgeTests
         Assert.DoesNotContain("propertyValue", item.Arguments.Keys);
     }
 
+    private sealed class Signup
+    {
+        public string Password { get; set; } = string.Empty;
+
+        public string Confirm { get; set; } = string.Empty;
+    }
+
+    [Fact]
+    public void The_value_a_property_is_compared_with_is_never_echoed_to_the_client()
+    {
+        var validator = new InlineValidator<Signup>();
+        validator.RuleFor(x => x.Confirm).Equal(x => x.Password);
+
+        var exception = Assert.Throws<EolentValidationException>(() => validator.Validate(new Signup { Password = "hunter2-secret", Confirm = "other" }).ThrowIfInvalid());
+
+        var item = Assert.Single(exception.Items);
+        Assert.DoesNotContain("comparisonValue", item.Arguments!.Keys);
+        Assert.DoesNotContain(item.Arguments.Values, v => (v as string)?.Contains("hunter2", System.StringComparison.Ordinal) == true);
+    }
+
+    [Theory]
+    [InlineData("Identity.Users.PasswordTooWeak", "Identity.Users.PasswordTooWeak")]
+    [InlineData("Eolent.Validation.Required", "Eolent.Validation.Required")]
+    [InlineData("A.", "Eolent.Validation.Invalid")]
+    [InlineData("Identity..Weak", "Eolent.Validation.Invalid")]
+    [InlineData("Identity.users.weak", "Eolent.Validation.Invalid")]
+    [InlineData("Identity.Users.Pass word", "Eolent.Validation.Invalid")]
+    [InlineData("NoDot", "Eolent.Validation.Invalid")]
+    public void A_custom_error_code_is_kept_only_when_it_follows_the_code_grammar(string code, string expected)
+    {
+        var failure = new FluentValidation.Results.ValidationFailure("Email", "bad") { ErrorCode = code };
+
+        Assert.Equal(expected, ValidationResultExtensions.CodeOf(failure));
+    }
+
     [Theory]
     [InlineData("Email", "/email")]
     [InlineData("Address.Street", "/address/street")]

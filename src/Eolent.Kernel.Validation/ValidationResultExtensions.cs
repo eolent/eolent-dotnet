@@ -16,6 +16,10 @@ public static partial class ValidationResultExtensions
     [GeneratedRegex(@"^(.*?)\[(\d+)\]$", RegexOptions.CultureInvariant)]
     private static partial Regex Indexer();
 
+    // The code grammar of spec/error-format.md section 3: dotted PascalCase segments of ASCII letters and digits, at least two.
+    [GeneratedRegex(@"^[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+$", RegexOptions.CultureInvariant)]
+    private static partial Regex CodePattern();
+
     /// <summary>Throws <see cref="EolentValidationException"/> with one item per failure when <paramref name="result"/> is not valid.</summary>
     public static void ThrowIfInvalid(this ValidationResult result)
     {
@@ -38,7 +42,7 @@ public static partial class ValidationResultExtensions
     {
         ArgumentNullException.ThrowIfNull(failure);
         var arguments = failure.FormattedMessagePlaceholderValues?
-            .Where(static p => p.Key is not ("PropertyName" or "PropertyPath" or "PropertyValue" or "CollectionIndex" or "ComparisonProperty"))
+            .Where(static p => p.Key is not ("PropertyName" or "PropertyPath" or "PropertyValue" or "CollectionIndex" or "ComparisonProperty" or "ComparisonValue" or "RegularExpression"))
             .ToDictionary(static p => ToCamel(p.Key), static p => (object?)p.Value, StringComparer.Ordinal);
         return new ValidationItem(CodeOf(failure), ToPointer(failure.PropertyName), null, arguments);
     }
@@ -46,13 +50,14 @@ public static partial class ValidationResultExtensions
     /// <summary>
     /// The code of a failure: a code the validator set with <c>WithErrorCode</c> that follows the code grammar (a module code such as
     /// <c>Identity.Users.PasswordTooWeak</c>, or an <c>Eolent.Validation.*</c> item code) is kept; FluentValidation's own rule codes are mapped
-    /// to the platform item codes.
+    /// to the platform item codes. Arguments are the message placeholders of the failure without the property internals and without the value compared with
+    /// (<c>ComparisonValue</c> can be another field, such as a password); a validator that adds its own placeholders is responsible for what they carry.
     /// </summary>
     public static string CodeOf(ValidationFailure failure)
     {
         ArgumentNullException.ThrowIfNull(failure);
         var code = failure.ErrorCode;
-        if (!string.IsNullOrEmpty(code) && code.Contains('.', StringComparison.Ordinal) && char.IsUpper(code[0]))
+        if (!string.IsNullOrEmpty(code) && CodePattern().IsMatch(code))
         {
             return code;
         }

@@ -68,7 +68,9 @@ public sealed partial class ProblemDetailsMiddleware
             case BadHttpRequestException bad when bad.StatusCode == StatusCodes.Status400BadRequest:
                 // A body that is not valid JSON is Malformed; any other binding failure (a query parameter, a header, a route value) is an invalid value.
                 return new ProblemSpec("Eolent.Validation", 400, null, [new ValidationItem(bad.InnerException is JsonException ? "Eolent.Validation.Malformed" : "Eolent.Validation.Invalid")]);
-            case JsonException:
+            case JsonException when HasBody(context.Request):
+                // A JSON failure while a request body is being read is the caller's malformed body. Without a request body the server parsed JSON of its own
+                // (stored or upstream data): that is a server fault and falls through to the 500 below.
                 return new ProblemSpec("Eolent.Validation", 400, null, [new ValidationItem("Eolent.Validation.Malformed")]);
             case BadHttpRequestException bad:
                 return ProblemSpec.ForStatus(bad.StatusCode);
@@ -80,6 +82,8 @@ public sealed partial class ProblemDetailsMiddleware
                 return new ProblemSpec("Eolent.Internal", 500);
         }
     }
+
+    private static bool HasBody(HttpRequest request) => request.ContentLength > 0 || request.Headers.TransferEncoding.Count > 0;
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Unhandled failure in {Method} {Path}")]
     private partial void LogUnexpected(Exception exception, string method, string path);

@@ -150,7 +150,7 @@ public static class ProblemResponder
         await context.Response.BodyWriter.FlushAsync(context.RequestAborted).ConfigureAwait(false);
     }
 
-    private static readonly string[] ContentHeaders = ["Content-Length", "Content-Type", "Content-Encoding", "Content-Language", "Content-Disposition", "Content-Range", "ETag", "Last-Modified", "Set-Cookie"];
+    private static readonly string[] ContentHeaders = ["Content-Length", "Content-Type", "Content-Encoding", "Content-Language", "Content-Disposition", "Content-Range", "ETag", "Last-Modified"];
 
     private static bool IsStandard(string name) => name is "type" or "title" or "status" or "detail" or "instance" or "code" or "traceId" or "errors" or "errorsTruncated";
 }

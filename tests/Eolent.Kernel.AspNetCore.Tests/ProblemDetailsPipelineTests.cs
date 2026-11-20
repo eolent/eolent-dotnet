@@ -81,6 +81,12 @@ public sealed class ProblemDetailsPipelineTests
                         context.Response.Headers["RateLimit-Remaining"] = "7";
                         throw EolentException.NotFound();
                     });
+                    endpoints.MapGet("/api/v1/orders/stored-json", (HttpContext _) => { using var d = JsonDocument.Parse("{ stored but broken"); return Results.Ok(); });
+                    endpoints.MapGet("/api/v1/orders/cookie", (HttpContext context) =>
+                    {
+                        context.Response.Headers.SetCookie = "session=abc; Path=/; HttpOnly";
+                        throw EolentException.NotFound();
+                    });
                     endpoints.MapGet("/api/v1/orders/missing", (HttpContext _) => throw EolentException.NotFound());
                     endpoints.MapGet("/api/v1/orders/invalid", (HttpContext _) => throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", "/email"), ValidationItem.InvalidParameter("sort")]));
                     endpoints.MapGet("/api/v1/orders/many", (HttpContext _) => throw new EolentValidationException([.. Enumerable.Range(0, 150).Select(i => new ValidationItem("Eolent.Validation.Invalid", "/items/" + i))]));
@@ -257,6 +263,27 @@ public sealed class ProblemDetailsPipelineTests
         var exception = EolentException.Of("Shop.Orders.Empty", 409, ("orderId", "a"), ("orderId", "b"));
 
         Assert.Equal("b", exception.Arguments["orderId"]);
+    }
+
+    [Fact]
+    public async Task A_json_failure_in_server_code_without_a_request_body_is_a_500_not_the_callers_malformed_body()
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/stored-json");
+
+        AssertProblem(response, body, 500, "Eolent.Internal");
+        Assert.DoesNotContain("stored but broken", body.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_cookie_set_by_earlier_code_stays_on_an_error_response()
+    {
+        using var host = await StartAsync();
+
+        var (response, _) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/cookie");
+
+        Assert.Contains("session=abc", response.Headers.GetValues("Set-Cookie").Single(), StringComparison.Ordinal);
     }
 
     [Fact]
