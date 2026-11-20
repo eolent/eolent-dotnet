@@ -15,6 +15,7 @@ Directory.Build.props       shared settings, analyzers, package metadata, the on
 Directory.Packages.props    central package management: every dependency version, only here
 allowed-licenses.json       licences ADR 0005 allows; used by the CI licence scan
 license-overrides.json      licence of a package whose metadata names none, with the evidence (the project's licence file)
+license-ignored-packages.json  packages the scan does not judge: the two Microsoft-licensed binaries that the optional SQL Server package brings (ADR 0005, rule 2); add to it only with an ADR amendment
 build/layer-rules/          banned namespaces per module layer (compiler analyzer and architecture tests)
 Directory.Build.targets     wires the layer rules into every src project named Eolent.<Module>.<Layer>
 .config/dotnet-tools.json   pinned tools (the licence scanner)
@@ -94,7 +95,7 @@ src/Eolent.Identity/Eolent.Identity.Api/
 ```bash
 dotnet build            # warnings are errors
 dotnet test
-dotnet tool restore && dotnet restore && dotnet nuget-license -i Eolent.sln -t -a allowed-licenses.json -mapping license-url-mappings.json -override license-overrides.json -o Table
+dotnet tool restore && dotnet restore && dotnet nuget-license -i Eolent.sln -t -a allowed-licenses.json -mapping license-url-mappings.json -override license-overrides.json -ignore license-ignored-packages.json -o Table
 ```
 
 CI runs the same three on every pull request (`build`, `licences`, and `DCO sign-off`).
