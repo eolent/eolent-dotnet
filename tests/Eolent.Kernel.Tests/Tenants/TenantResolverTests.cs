@@ -256,6 +256,28 @@ public sealed class TenancyRegistrationTests
     }
 }
 
+public sealed class TenantAwareEventContextTests
+{
+    [Fact]
+    public void The_tenant_context_decides_when_it_has_a_tenant_and_an_explicit_ambient_tenant_stays_otherwise()
+    {
+        var ambientTenant = Guid.NewGuid();
+        var requestTenant = Guid.NewGuid();
+        var accessor = new TenantAwareEventContext(new AmbientTenantContext());
+
+        using (Eolent.Kernel.Events.AmbientEventContext.Use(new Eolent.Kernel.Events.EventContext(ambientTenant, Eolent.Kernel.Events.ActorType.System, null)))
+        {
+            Assert.Equal(ambientTenant, accessor.Current.TenantId);
+            using (AmbientTenantContext.Use(requestTenant))
+            {
+                Assert.Equal(requestTenant, accessor.Current.TenantId);
+            }
+        }
+
+        Assert.Null(accessor.Current.TenantId);
+    }
+}
+
 public sealed class TenantContextTests
 {
     [Fact]

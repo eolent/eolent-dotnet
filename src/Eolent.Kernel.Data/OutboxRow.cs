@@ -48,6 +48,7 @@ public sealed class OutboxRow
             row.Property(static r => r.Type).HasMaxLength(200).IsRequired();
             row.Property(static r => r.Json).IsRequired();
             row.Property(static r => r.LastError).HasMaxLength(2000);
+            // The dispatcher's query filters on Dead and DeliveredAt and orders by DueAt: this index serves both.
             row.HasIndex(static r => new { r.Dead, r.DeliveredAt, r.DueAt });
         });
     }

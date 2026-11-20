@@ -16,6 +16,7 @@ public sealed class InMemoryTenantIsolationTests : TenantIsolationContract
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseInMemoryDatabase(database);
 }
 
+/// <summary>The outbox contract on the in-memory provider. It has no transactions, so the rejected-commit rollback is checked only on PostgreSQL (PostgreSqlOutboxTests).</summary>
 public sealed class InMemoryOutboxTests : OutboxContract
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseInMemoryDatabase(database);

@@ -73,7 +73,8 @@ public sealed class EfOutboxStore<TContext> : IOutboxStore
         var rows = await _context.Outbox
             .AsNoTracking()
             .Where(r => !r.Dead && r.DeliveredAt == null && r.DueAt <= now)
-            .OrderBy(static r => r.CreatedAt)
+            .OrderBy(static r => r.DueAt)
+            .ThenBy(static r => r.CreatedAt)
             .Take(batchSize)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
