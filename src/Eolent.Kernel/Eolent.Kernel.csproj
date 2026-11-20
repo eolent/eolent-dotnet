@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Kernel</RootNamespace>
+    <Description>The Eolent kernel: module system, dependency injection conventions and the abstractions every module builds on. Empty until D2.</Description>
+  </PropertyGroup>
+
+</Project>
