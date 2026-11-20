@@ -1,0 +1,231 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using Eolent.Kernel.Versioning;
+
+namespace Eolent.Kernel.Manifests;
+
+/// <summary>
+/// The rules for one manifest that JSON Schema cannot express: naming prefixes, references between sections
+/// and consistency of tenancy and risk. Mirrors <c>scripts/manifest-checks.mjs</c> in the hub, plus the event
+/// naming rule of spec/events.md, and the refusal of <c>auditReads</c> that spec/audit.md requires of an
+/// implementation that does not support it.
+/// </summary>
+internal static class ManifestChecks
+{
+    public static IReadOnlyList<string> Check(ModuleManifest manifest, ManifestOptions options)
+    {
+        var problems = new List<string>();
+        var prefix = PascalModule(manifest.Name) + ".";
+        var idPrefix = CamelModule(manifest.Name);
+        var permissions = manifest.Permissions.GroupBy(static p => p.Name).ToDictionary(static g => g.Key, static g => g.First());
+        var features = manifest.Features.GroupBy(static f => f.Name).ToDictionary(static g => g.Key, static g => g.First());
+        var entities = manifest.Entities.GroupBy(static e => e.Name).ToDictionary(static g => g.Key, static g => g.First());
+
+        if (manifest.ManifestVersion != ManifestOptions.SupportedManifestVersion)
+        {
+            problems.Add($"manifest version \"{manifest.ManifestVersion}\" is not supported (this kernel reads {ManifestOptions.SupportedManifestVersion})");
+        }
+
+        if (manifest.Name == "eolent" || manifest.Name.StartsWith("eolent.", StringComparison.Ordinal))
+        {
+            problems.Add($"module name \"{manifest.Name}\" uses the reserved namespace \"eolent\"");
+        }
+
+        if (!SemanticVersions.IsValid(manifest.Version))
+        {
+            problems.Add($"version \"{manifest.Version}\" is not a Semantic Versioning 2.0.0 version");
+        }
+
+        CheckPrefix(problems, "permission", manifest.Permissions.Select(static p => p.Name), prefix);
+        CheckPrefix(problems, "feature", manifest.Features.Select(static f => f.Name), prefix);
+        CheckPrefix(problems, "setting", manifest.Settings.Select(static s => s.Name), prefix);
+        foreach (var error in manifest.Errors)
+        {
+            if (error.Code == "Eolent" || error.Code.StartsWith("Eolent.", StringComparison.Ordinal))
+            {
+                problems.Add($"error code \"{error.Code}\" uses the reserved namespace \"Eolent\"");
+            }
+            else if (!error.Code.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                problems.Add($"error code \"{error.Code}\" must start with \"{prefix}\"");
+            }
+        }
+
+        CheckDuplicates(problems, "permission", manifest.Permissions.Select(static p => p.Name));
+        CheckDuplicates(problems, "feature", manifest.Features.Select(static f => f.Name));
+        CheckDuplicates(problems, "setting", manifest.Settings.Select(static s => s.Name));
+        CheckDuplicates(problems, "entity", manifest.Entities.Select(static e => e.Name));
+        CheckDuplicates(problems, "event", manifest.Events.Select(static e => e.Name + " " + e.Direction));
+        CheckDuplicates(problems, "error code", manifest.Errors.Select(static e => e.Code));
+        CheckDuplicates(problems, "operationId", manifest.Operations.Select(static o => o.OperationId));
+        CheckDuplicates(problems, "method and path", manifest.Operations.Select(static o => o.Method + " " + o.Path));
+        CheckDuplicates(problems, "agent tool", manifest.AgentTools.Select(static t => t.Operation));
+
+        foreach (var permission in manifest.Permissions)
+        {
+            if (permission.Parent is not null && !permissions.ContainsKey(permission.Parent))
+            {
+                problems.Add($"permission \"{permission.Name}\" has undeclared parent \"{permission.Parent}\"");
+            }
+
+            var seen = new HashSet<string> { permission.Name };
+            for (var ancestor = permission.Parent; ancestor is not null && permissions.TryGetValue(ancestor, out var parent); ancestor = parent.Parent)
+            {
+                if (!seen.Add(ancestor))
+                {
+                    problems.Add($"permission \"{permission.Name}\" has a cyclic parent chain through \"{ancestor}\"");
+                    break;
+                }
+            }
+        }
+
+        var operations = manifest.Operations.GroupBy(static o => o.OperationId).ToDictionary(static g => g.Key, static g => g.First());
+        foreach (var operation in manifest.Operations)
+        {
+            if (!Regex.IsMatch(operation.OperationId, "^" + Regex.Escape(idPrefix) + "[A-Z]", RegexOptions.CultureInvariant))
+            {
+                problems.Add($"operationId \"{operation.OperationId}\" must start with \"{idPrefix}\" followed by a capital letter");
+            }
+
+            if (operation.Permission is not null && !permissions.ContainsKey(operation.Permission))
+            {
+                problems.Add($"operation \"{operation.OperationId}\" names undeclared permission \"{operation.Permission}\"");
+            }
+
+            if (operation.Feature is not null)
+            {
+                if (!features.TryGetValue(operation.Feature, out var feature))
+                {
+                    problems.Add($"operation \"{operation.OperationId}\" names undeclared feature \"{operation.Feature}\"");
+                }
+                else if (feature.ValueType != ManifestValueType.Boolean)
+                {
+                    problems.Add($"operation \"{operation.OperationId}\" names feature \"{operation.Feature}\" that is not boolean");
+                }
+
+                if (operation.Tenancy != Tenancy.TenantScoped)
+                {
+                    problems.Add($"operation \"{operation.OperationId}\" has a feature but is not tenantScoped");
+                }
+            }
+
+            if (operation.Entity is not null)
+            {
+                if (!entities.TryGetValue(operation.Entity, out var entity))
+                {
+                    problems.Add($"operation \"{operation.OperationId}\" names undeclared entity \"{operation.Entity}\"");
+                }
+                else if (entity.Tenancy != operation.Tenancy)
+                {
+                    problems.Add($"operation \"{operation.OperationId}\" has tenancy \"{Name(operation.Tenancy)}\" but its entity \"{operation.Entity}\" has \"{Name(entity.Tenancy)}\"");
+                }
+            }
+        }
+
+        foreach (var tool in manifest.AgentTools)
+        {
+            if (!operations.TryGetValue(tool.Operation, out var operation))
+            {
+                problems.Add($"agent tool names undeclared operation \"{tool.Operation}\"");
+            }
+            else if (operation.Method != "GET" && tool.Risk == AgentToolRisk.Low)
+            {
+                problems.Add($"agent tool \"{tool.Operation}\" changes data and cannot have risk \"low\"");
+            }
+            else if (operation.Method == "DELETE" && tool.Risk != AgentToolRisk.High)
+            {
+                problems.Add($"agent tool \"{tool.Operation}\" deletes data and must have risk \"high\"");
+            }
+        }
+
+        foreach (var entity in manifest.Entities)
+        {
+            if (entity.AuditReads && !options.SupportsAuditReads)
+            {
+                problems.Add($"entity \"{entity.Name}\" sets auditReads, which this host does not support (spec/audit.md: refuse to load, so data is never believed to be audited when it is not)");
+            }
+        }
+
+        foreach (var published in manifest.Events.Where(static e => e.Direction == EventDirection.Publishes))
+        {
+            if (!published.Name.StartsWith(manifest.Name + ".", StringComparison.Ordinal))
+            {
+                problems.Add($"event \"{published.Name}\" is published by \"{manifest.Name}\" and must start with \"{manifest.Name}.\" (spec/events.md)");
+            }
+        }
+
+        foreach (var evt in manifest.Events)
+        {
+            if (evt.Entity is not null && !entities.ContainsKey(evt.Entity))
+            {
+                problems.Add($"event \"{evt.Name}\" names undeclared entity \"{evt.Entity}\"");
+            }
+        }
+
+        foreach (var route in manifest.Ui?.Routes ?? [])
+        {
+            if (route.Permission is not null && !permissions.ContainsKey(route.Permission))
+            {
+                problems.Add($"ui route \"{route.Path}\" names undeclared permission \"{route.Permission}\"");
+            }
+        }
+
+        foreach (var item in manifest.Ui?.Menu ?? [])
+        {
+            if (item.Permission is not null && !permissions.ContainsKey(item.Permission))
+            {
+                problems.Add($"ui menu item \"{item.Key}\" names undeclared permission \"{item.Permission}\"");
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary>The module name in PascalCase: each dot segment stays a segment, hyphens are removed (ADR 0004).</summary>
+    internal static string PascalModule(string name)
+    {
+        return string.Join('.', name.Split('.').Select(static segment => string.Concat(segment.Split('-', StringSplitOptions.RemoveEmptyEntries).Select(Capitalise))));
+    }
+
+    private static string CamelModule(string name)
+    {
+        var parts = name.Split(['.', '-'], StringSplitOptions.RemoveEmptyEntries);
+        var builder = new StringBuilder();
+        for (var index = 0; index < parts.Length; index++)
+        {
+            builder.Append(index == 0 ? parts[index] : Capitalise(parts[index]));
+        }
+
+        return builder.ToString();
+    }
+
+    private static string Capitalise(string part) => char.ToUpperInvariant(part[0]) + part[1..];
+
+    private static string Name(Tenancy tenancy) => tenancy == Tenancy.None ? "none" : "tenantScoped";
+
+    private static void CheckPrefix(List<string> problems, string kind, IEnumerable<string> names, string prefix)
+    {
+        foreach (var name in names)
+        {
+            if (!name.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                problems.Add($"{kind} \"{name}\" must start with \"{prefix}\"");
+            }
+        }
+    }
+
+    private static void CheckDuplicates(List<string> problems, string kind, IEnumerable<string> values)
+    {
+        var seen = new HashSet<string>();
+        foreach (var value in values)
+        {
+            if (!seen.Add(value))
+            {
+                problems.Add($"duplicate {kind} \"{value}\"");
+            }
+        }
+    }
+}

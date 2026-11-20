@@ -1,0 +1,210 @@
+using System.Linq;
+using System.Text.Json.Nodes;
+using Eolent.Kernel.Manifests;
+
+namespace Eolent.Kernel.Tests.Manifests;
+
+public sealed class ManifestLoaderTests
+{
+    private static readonly ManifestOptions Defaults = new();
+
+    [Theory]
+    [InlineData("identity")]
+    [InlineData("tenants")]
+    [InlineData("audit")]
+    [InlineData("localization")]
+    public void Every_hub_example_loads(string name)
+    {
+        var manifest = ManifestLoader.Load(Samples.Json(name), name);
+
+        Assert.Equal(name, manifest.Name);
+    }
+
+    [Fact]
+    public void The_identity_example_is_read_completely()
+    {
+        var manifest = ManifestLoader.Load(Samples.Json("identity"), "identity");
+
+        Assert.Equal("0.2", manifest.ManifestVersion);
+        Assert.Equal("tenants", Assert.Single(manifest.Dependencies).Name);
+        Assert.Equal(">=0.1.0 <1.0.0", manifest.Dependencies[0].VersionRange);
+        Assert.Contains(manifest.Permissions, p => p.Name == "Identity.Users.Create" && p.Parent == "Identity.Users" && p.Scope == PermissionScope.Tenant);
+        var feature = Assert.Single(manifest.Features);
+        Assert.Equal(ManifestValueType.Boolean, feature.ValueType);
+        Assert.Equal(12, manifest.Settings[0].Default!.Value.GetInt32());
+        Assert.Equal(ManifestValueType.WholeNumber, manifest.Settings[0].ValueType);
+        Assert.Equal(SettingScope.Tenant, manifest.Settings[0].Scope);
+        var user = manifest.Entities.Single(e => e.Name == "User");
+        Assert.True(user.SoftDelete);
+        Assert.Equal(["password"], user.SensitiveProperties);
+        Assert.Equal(EventDirection.Publishes, Assert.Single(manifest.Events).Direction);
+        Assert.Equal(AgentToolRisk.High, manifest.AgentTools.Single(t => t.Operation == "identityUsersDelete").Risk);
+        Assert.True(manifest.AgentTools.Single(t => t.Operation == "identityUsersDelete").RequiresApproval);
+    }
+
+    [Fact]
+    public void Defaults_of_the_schema_apply_when_a_property_is_absent()
+    {
+        var manifest = ManifestLoader.Load(Samples.Changed("identity", m =>
+        {
+            m["entities"] = new JsonArray(new JsonObject { ["name"] = "Thing" });
+            m.Remove("operations");
+            m.Remove("agentTools");
+            m.Remove("events");
+        }), "x");
+
+        var thing = Assert.Single(manifest.Entities);
+        Assert.Equal(Tenancy.TenantScoped, thing.Tenancy);
+        Assert.True(thing.Auditing);
+        Assert.False(thing.AuditReads);
+        Assert.False(thing.SoftDelete);
+    }
+
+    [Fact]
+    public void Text_that_is_not_json_is_reported_with_its_source()
+    {
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load("{ not json", "broken.json"));
+
+        Assert.Equal("broken.json", exception.Subject);
+        Assert.Contains("not valid JSON", Assert.Single(exception.Problems), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_schema_violation_names_where_it_is()
+    {
+        var json = Samples.Changed("identity", m => m["name"] = "Not A Name");
+
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+
+        Assert.Contains(exception.Problems, problem => problem.StartsWith("/name:", System.StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("""{ "name": "a", "version": "0.1.0" }""")]
+    [InlineData("""{ "manifestVersion": "0.1", "name": "a", "version": "0.1.0" }""")]
+    [InlineData("""{ "manifestVersion": "0.2", "name": "a", "version": "0.1.0", "surprise": true }""")]
+    [InlineData("""{ "manifestVersion": "0.2", "name": "a", "version": "1.0" }""")]
+    public void Documents_the_schema_rejects_do_not_load(string json)
+    {
+        Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+    }
+
+    [Fact]
+    public void An_agent_tool_with_medium_risk_must_require_approval_by_the_schema()
+    {
+        var json = Samples.Changed("identity", m => m["agentTools"]!.AsArray().First(t => t!["operation"]!.GetValue<string>() == "identityUsersCreate")!["requiresApproval"] = false);
+
+        Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+    }
+
+    [Fact]
+    public void Every_problem_is_listed_not_only_the_first()
+    {
+        var json = Samples.Changed("identity", m =>
+        {
+            m["permissions"]!.AsArray()[1]!["parent"] = "Identity.Nothing";
+            m["events"]!.AsArray()[0]!["entity"] = "Ghost";
+            m["errors"]!.AsArray()[0]!["code"] = "Other.Thing";
+        });
+
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+
+        Assert.True(exception.Problems.Count >= 3, string.Join("; ", exception.Problems));
+        Assert.Contains(exception.Problems, p => p.Contains("undeclared parent", System.StringComparison.Ordinal));
+        Assert.Contains(exception.Problems, p => p.Contains("undeclared entity \"Ghost\"", System.StringComparison.Ordinal));
+        Assert.Contains(exception.Problems, p => p.Contains("must start with \"Identity.\"", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Names_must_start_with_the_pascal_cased_module_name()
+    {
+        var json = Samples.Minimal("user-admin").Replace("\"version\"", "\"permissions\": [{ \"name\": \"UserAdmin.Users.Read\" }, { \"name\": \"User.Admin.Read\" }], \"version\"", System.StringComparison.Ordinal);
+
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+
+        Assert.Equal("permission \"User.Admin.Read\" must start with \"UserAdmin.\"", Assert.Single(exception.Problems));
+    }
+
+    [Fact]
+    public void The_reserved_namespace_is_refused()
+    {
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(Samples.Minimal("eolent.core"), "x"));
+
+        Assert.Contains("reserved namespace", Assert.Single(exception.Problems), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_permission_cycle_is_reported()
+    {
+        var json = Samples.Changed("identity", m =>
+        {
+            m["permissions"]!.AsArray()[0]!["parent"] = "Identity.Users.Create";
+        });
+
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+
+        Assert.Contains(exception.Problems, p => p.Contains("cyclic parent chain", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_operation_tenancy_must_match_its_entity()
+    {
+        var json = Samples.Changed("identity", m => m["operations"]!.AsArray()[0]!["tenancy"] = "none");
+
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+
+        Assert.Contains(exception.Problems, p => p.Contains("has tenancy \"none\" but its entity \"User\" has \"tenantScoped\"", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_delete_agent_tool_must_be_high_risk_and_a_changing_tool_cannot_be_low()
+    {
+        var json = Samples.Changed("identity", m =>
+        {
+            var tools = m["agentTools"]!.AsArray();
+            tools.First(t => t!["operation"]!.GetValue<string>() == "identityUsersDelete")!["risk"] = "medium";
+            var create = tools.First(t => t!["operation"]!.GetValue<string>() == "identityUsersCreate")!;
+            create["risk"] = "low";
+            create.AsObject().Remove("requiresApproval");
+        });
+
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+
+        Assert.Contains(exception.Problems, p => p.Contains("must have risk \"high\"", System.StringComparison.Ordinal));
+        Assert.Contains(exception.Problems, p => p.Contains("cannot have risk \"low\"", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_published_event_must_start_with_the_module_name()
+    {
+        var json = Samples.Changed("identity", m => m["events"]!.AsArray()[0]!["name"] = "tenants.user.created");
+
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+
+        Assert.Contains("must start with \"identity.\"", Assert.Single(exception.Problems), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Audit_reads_are_refused_until_the_host_supports_them()
+    {
+        var json = Samples.Changed("identity", m => m["entities"]!.AsArray()[0]!.AsObject()["auditReads"] = true);
+
+        var refused = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x", Defaults));
+        var accepted = ManifestLoader.Load(json, "x", new ManifestOptions { SupportsAuditReads = true });
+
+        Assert.Contains("auditReads", Assert.Single(refused.Problems), System.StringComparison.Ordinal);
+        Assert.True(accepted.Entities[0].AuditReads);
+    }
+
+    [Fact]
+    public void The_embedded_schema_is_the_manifest_format_the_kernel_reads()
+    {
+        using var stream = typeof(ManifestLoader).Assembly.GetManifestResourceStream("Eolent.Kernel.module.schema.json");
+        Assert.NotNull(stream);
+        using var schema = System.Text.Json.JsonDocument.Parse(stream);
+
+        var version = schema.RootElement.GetProperty("properties").GetProperty("manifestVersion").GetProperty("const").GetString();
+
+        Assert.Equal(ManifestOptions.SupportedManifestVersion, version);
+    }
+}

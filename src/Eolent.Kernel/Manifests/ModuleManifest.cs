@@ -1,0 +1,244 @@
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Eolent.Kernel.Manifests;
+
+#pragma warning disable CS1591 // The members mirror spec/module.schema.json, whose descriptions are their documentation.
+
+// The model of a module manifest, format 0.2 (spec/module.schema.json in the hub). Lists are never null; absent
+// optional values take the defaults the schema states. The model is read from JSON that has already passed the
+// schema, so it does not repeat the schema's syntax rules.
+
+/// <summary>Whether instances of an entity or calls of an operation belong to a tenant.</summary>
+public enum Tenancy
+{
+    TenantScoped,
+    None,
+}
+
+/// <summary>Who can hold a permission.</summary>
+public enum PermissionScope
+{
+    Tenant,
+    Host,
+}
+
+/// <summary>The level at which a setting can be overridden.</summary>
+public enum SettingScope
+{
+    Global,
+    Tenant,
+    User,
+}
+
+/// <summary>The type of a feature or setting value.</summary>
+public enum ManifestValueType
+{
+    Boolean,
+
+    [JsonStringEnumMemberName("integer")]
+    WholeNumber,
+
+    Number,
+
+    [JsonStringEnumMemberName("string")]
+    Text,
+}
+
+/// <summary>Whether a module publishes or subscribes to an event.</summary>
+public enum EventDirection
+{
+    Publishes,
+    Subscribes,
+}
+
+/// <summary>The risk class of an agent tool.</summary>
+public enum AgentToolRisk
+{
+    Low,
+    Medium,
+    High,
+}
+
+/// <summary>An Eolent module manifest.</summary>
+public sealed record ModuleManifest
+{
+    public required string ManifestVersion { get; init; }
+
+    public required string Name { get; init; }
+
+    public required string Version { get; init; }
+
+    public string? DisplayName { get; init; }
+
+    public string? Description { get; init; }
+
+    public IReadOnlyList<ManifestDependency> Dependencies { get; init; } = [];
+
+    public IReadOnlyList<PermissionDeclaration> Permissions { get; init; } = [];
+
+    public IReadOnlyList<ManifestFeature> Features { get; init; } = [];
+
+    public IReadOnlyList<ManifestSetting> Settings { get; init; } = [];
+
+    public IReadOnlyList<ManifestEntity> Entities { get; init; } = [];
+
+    public IReadOnlyList<ManifestEvent> Events { get; init; } = [];
+
+    public IReadOnlyList<ManifestOperation> Operations { get; init; } = [];
+
+    public IReadOnlyList<ManifestAgentTool> AgentTools { get; init; } = [];
+
+    public IReadOnlyList<ManifestError> Errors { get; init; } = [];
+
+    public ManifestUi? Ui { get; init; }
+
+    public ManifestLocalization? Localization { get; init; }
+}
+
+public sealed record ManifestDependency(string Name, string? VersionRange = null);
+
+public sealed record PermissionDeclaration
+{
+    public required string Name { get; init; }
+
+    public string? DisplayName { get; init; }
+
+    public string? Description { get; init; }
+
+    public string? Parent { get; init; }
+
+    public PermissionScope Scope { get; init; } = PermissionScope.Tenant;
+}
+
+public sealed record ManifestFeature
+{
+    public required string Name { get; init; }
+
+    public string? DisplayName { get; init; }
+
+    public string? Description { get; init; }
+
+    public required ManifestValueType ValueType { get; init; }
+
+    /// <summary>The default as written in the manifest: a boolean, a number or a string.</summary>
+    public JsonElement? Default { get; init; }
+}
+
+public sealed record ManifestSetting
+{
+    public required string Name { get; init; }
+
+    public string? DisplayName { get; init; }
+
+    public string? Description { get; init; }
+
+    public required ManifestValueType ValueType { get; init; }
+
+    public JsonElement? Default { get; init; }
+
+    public SettingScope Scope { get; init; } = SettingScope.Global;
+}
+
+public sealed record ManifestEntity
+{
+    public required string Name { get; init; }
+
+    public string? Description { get; init; }
+
+    public Tenancy Tenancy { get; init; } = Tenancy.TenantScoped;
+
+    public bool SoftDelete { get; init; }
+
+    public bool Auditing { get; init; } = true;
+
+    public bool AuditReads { get; init; }
+
+    public IReadOnlyList<string> SensitiveProperties { get; init; } = [];
+}
+
+public sealed record ManifestEvent
+{
+    public required string Name { get; init; }
+
+    public required EventDirection Direction { get; init; }
+
+    public string? Entity { get; init; }
+
+    public string? Description { get; init; }
+
+    public string? DataSchema { get; init; }
+}
+
+public sealed record ManifestOperation
+{
+    public required string OperationId { get; init; }
+
+    public required string Method { get; init; }
+
+    public required string Path { get; init; }
+
+    public string? Description { get; init; }
+
+    public string? Permission { get; init; }
+
+    public string? Feature { get; init; }
+
+    public Tenancy Tenancy { get; init; } = Tenancy.TenantScoped;
+
+    public string? Entity { get; init; }
+}
+
+public sealed record ManifestAgentTool
+{
+    public required string Operation { get; init; }
+
+    public required string Description { get; init; }
+
+    public required AgentToolRisk Risk { get; init; }
+
+    public bool RequiresApproval { get; init; }
+}
+
+public sealed record ManifestError
+{
+    public required string Code { get; init; }
+
+    public required int Status { get; init; }
+
+    public string? Description { get; init; }
+
+    public IReadOnlyList<string> Arguments { get; init; } = [];
+}
+
+public sealed record ManifestUi
+{
+    public IReadOnlyList<ManifestUiRoute> Routes { get; init; } = [];
+
+    public IReadOnlyList<ManifestUiMenuItem> Menu { get; init; } = [];
+}
+
+public sealed record ManifestUiRoute(string Path, string? TitleKey = null, string? Permission = null);
+
+public sealed record ManifestUiMenuItem
+{
+    public required string Key { get; init; }
+
+    public required string TitleKey { get; init; }
+
+    public string? Route { get; init; }
+
+    public string? Permission { get; init; }
+
+    public int? Order { get; init; }
+
+    public string? Parent { get; init; }
+}
+
+public sealed record ManifestLocalization
+{
+    public required string DefaultCulture { get; init; }
+
+    public IReadOnlyList<string> Resources { get; init; } = [];
+}
