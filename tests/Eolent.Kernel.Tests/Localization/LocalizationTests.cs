@@ -259,6 +259,51 @@ public sealed class StartupReportTests
     }
 }
 
+public sealed class MessageLocalizerLoggingTests
+{
+    private sealed class WarningLog : Microsoft.Extensions.Logging.ILogger<MessageLocalizer>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Warning)
+            {
+                Warnings.Add(formatter(state, exception));
+            }
+        }
+    }
+
+    [Fact]
+    public void A_message_that_cannot_be_parsed_is_skipped_with_a_warning_and_the_next_culture_supplies_the_text()
+    {
+        var problems = new List<string>();
+        var czech = new[] { ResourceFile.Parse("cs.json", """{ "Shop.Items": "{count, plural, one {# kus" }""", problems) };
+        var english = new[] { ResourceFile.Parse("en.json", """{ "Shop.Items": "{count} items" }""", problems) };
+        var log = new WarningLog();
+        var localizer = new MessageLocalizer(new MessageCatalog([(czech, "cs"), (english, "en")]), new FixedDefaultCultureProvider(), log);
+
+        var text = localizer.Localize("Shop.Items", new LocalizationContext("cs"), new Dictionary<string, object?> { ["count"] = 2 })!;
+
+        Assert.Equal(("2 items", "en"), (text.Text, text.Culture));
+        Assert.Contains("Shop.Items", Assert.Single(log.Warnings), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_resource_logical_name_with_a_backslash_is_found_by_its_manifest_path()
+    {
+        // The test project embeds nested files with RecursiveDir; on Windows the logical name has a backslash and OpenEmbedded still finds it.
+        using var stream = ResourceFile.OpenEmbedded(typeof(JsonModule).Assembly, "Resource-i18n/tenants/en.json");
+
+        Assert.NotNull(stream);
+    }
+}
+
 public sealed class MessageLocalizerTests
 {
     private static readonly Guid Tenant = Guid.NewGuid();

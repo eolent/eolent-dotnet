@@ -24,7 +24,7 @@ internal sealed class JsonModule(string json) : IEolentModule, IProvidesResource
         var files = new Dictionary<string, ResourceFile>(StringComparer.Ordinal);
         foreach (var path in manifest.Localization?.Resources ?? [])
         {
-            using var stream = typeof(JsonModule).Assembly.GetManifestResourceStream("Resource-" + path);
+            using var stream = ResourceFile.OpenEmbedded(typeof(JsonModule).Assembly, "Resource-" + path);
             if (stream is not null)
             {
                 files[path] = ResourceFile.Parse(path, stream, problems);

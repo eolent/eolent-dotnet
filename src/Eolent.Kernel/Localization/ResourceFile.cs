@@ -64,6 +64,24 @@ public sealed record ResourceFile(string Path, string Culture, IReadOnlyDictiona
         return Parse(path, reader.ReadToEnd(), problems);
     }
 
+    /// <summary>
+    /// Opens the embedded resource whose logical name is <paramref name="path"/>. A logical name built with <c>%(RecursiveDir)</c> has the platform's
+    /// separator on Windows, so names are compared with <c>\</c> read as <c>/</c>.
+    /// </summary>
+    public static Stream? OpenEmbedded(System.Reflection.Assembly assembly, string path)
+    {
+        ArgumentNullException.ThrowIfNull(assembly);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        var exact = assembly.GetManifestResourceStream(path);
+        if (exact is not null)
+        {
+            return exact;
+        }
+
+        var name = assembly.GetManifestResourceNames().FirstOrDefault(n => string.Equals(n.Replace('\\', '/'), path, StringComparison.Ordinal));
+        return name is null ? null : assembly.GetManifestResourceStream(name);
+    }
+
     internal bool HasKey(string key) => Messages.ContainsKey(key);
 
     internal IEnumerable<string> Keys => Messages.Keys.Order(StringComparer.Ordinal);

@@ -30,7 +30,7 @@ public abstract class EolentModule : IEolentModule, IProvidesResources
         var assembly = GetType().Assembly;
         foreach (var path in manifest.Localization?.Resources ?? [])
         {
-            using var stream = assembly.GetManifestResourceStream(path);
+            using var stream = ResourceFile.OpenEmbedded(assembly, path);
             if (stream is null)
             {
                 problems.Add($"resource file \"{path}\" is not embedded in {assembly.GetName().Name} (add it as an EmbeddedResource with the manifest path as its LogicalName)");

@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Jeffijoe.MessageFormat;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Eolent.Kernel.Localization;
 
@@ -85,22 +87,24 @@ public interface IMessageLocalizer
 }
 
 /// <summary>The default <see cref="IMessageLocalizer"/>.</summary>
-public sealed class MessageLocalizer : IMessageLocalizer
+public sealed partial class MessageLocalizer : IMessageLocalizer
 {
     /// <summary>The BCP 47 tag for an undetermined language: the culture of a key that no file translates, so it is never mistaken for a translation.</summary>
     public const string UntranslatedCulture = "und";
 
     private readonly IMessageCatalog _catalog;
     private readonly IDefaultCultureProvider _defaults;
+    private readonly ILogger<MessageLocalizer> _logger;
     private readonly ConcurrentDictionary<string, MessageFormatter> _formatters = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Creates the localizer.</summary>
-    public MessageLocalizer(IMessageCatalog catalog, IDefaultCultureProvider defaults)
+    public MessageLocalizer(IMessageCatalog catalog, IDefaultCultureProvider defaults, ILogger<MessageLocalizer>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(defaults);
         _catalog = catalog;
         _defaults = defaults;
+        _logger = logger ?? NullLogger<MessageLocalizer>.Instance;
     }
 
     /// <inheritdoc />
@@ -119,7 +123,7 @@ public sealed class MessageLocalizer : IMessageLocalizer
                 continue;
             }
 
-            var text = Format(culture, message, arguments);
+            var text = Format(key, culture, message, arguments);
             if (text is not null)
             {
                 return new LocalizedText(text, culture);
@@ -192,12 +196,18 @@ public sealed class MessageLocalizer : IMessageLocalizer
         }
     }
 
-    private string? Format(string culture, string message, IReadOnlyDictionary<string, object?>? arguments)
+    private string? Format(string key, string culture, string message, IReadOnlyDictionary<string, object?>? arguments)
     {
         // Every argument the message declares must be supplied and not null (the library would show a null as 0 or an empty text): otherwise
         // this culture does not supply the text and the next one is tried. A message that cannot be parsed supplies nothing either.
         var declared = MessageSyntax.Arguments(message);
-        if (declared is null || declared.Any(name => arguments is null || !arguments.TryGetValue(name, out var value) || value is null))
+        if (declared is null)
+        {
+            LogUnreadable(key, culture);
+            return null;
+        }
+
+        if (declared.Any(name => arguments is null || !arguments.TryGetValue(name, out var value) || value is null))
         {
             return null;
         }
@@ -209,10 +219,17 @@ public sealed class MessageLocalizer : IMessageLocalizer
         }
         catch (Exception exception) when (exception is MessageFormatterException or ArgumentException or KeyNotFoundException or FormatException or InvalidCastException or OverflowException)
         {
+            LogFormatFailed(exception, key, culture);
             // An argument the caller did not supply, or a message the formatter cannot read: this culture does not supply the text.
             return null;
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The message {Key} in culture {Culture} cannot be parsed and is skipped; the next culture supplies the text")]
+    private partial void LogUnreadable(string key, string culture);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The message {Key} in culture {Culture} could not be formatted and is skipped; the next culture supplies the text")]
+    private partial void LogFormatFailed(Exception exception, string key, string culture);
 
     private static CultureInfo ToCulture(string tag)
     {
