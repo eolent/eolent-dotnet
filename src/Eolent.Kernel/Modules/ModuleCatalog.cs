@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Eolent.Kernel.Localization;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Versioning;
 
@@ -27,7 +28,7 @@ internal sealed class ModuleCatalog : IModuleCatalog
     /// <see cref="ManifestException"/> that lists them, so an operator fixes everything in one run.
     /// </summary>
     /// <returns>The catalog and, for each manifest, the module that supplied it, in dependency order.</returns>
-    public static (ModuleCatalog Catalog, IReadOnlyList<IEolentModule> OrderedModules) Build(IReadOnlyList<IEolentModule> modules, ManifestOptions options)
+    public static (ModuleCatalog Catalog, IReadOnlyList<IEolentModule> OrderedModules, IMessageCatalog Messages) Build(IReadOnlyList<IEolentModule> modules, ManifestOptions options)
     {
         var problems = new List<string>();
         var loaded = new List<(IEolentModule Module, ModuleManifest Manifest)>();
@@ -47,10 +48,47 @@ internal sealed class ModuleCatalog : IModuleCatalog
             }
         }
 
-        // The set checks need every manifest; with one missing they would blame the modules that depend on it.
+        // The set checks need every manifest; with one missing they would blame the modules that depend on it. The resource checks of a module
+        // depend only on its own manifest and files, so they run for every manifest that loaded and are reported in the same run.
+        var resources = new List<(IReadOnlyList<ResourceFile> Files, string DefaultCulture)> { (PlatformMessages(), "en") };
         if (problems.Count == 0)
         {
             problems.AddRange(CheckSet(loaded.Select(static item => item.Manifest).ToList()));
+        }
+
+        foreach (var (module, manifest) in loaded)
+        {
+            var found = new List<string>();
+            IReadOnlyDictionary<string, ResourceFile> files;
+            try
+            {
+                files = module is IProvidesResources provider
+                    ? provider.LoadResources(manifest, found)
+                    : new Dictionary<string, ResourceFile>();
+            }
+            catch (Exception exception) when (exception is FormatException or IOException or ArgumentException or InvalidOperationException)
+            {
+                // A module that cannot read its resource files is a problem of that module; the others are still checked in the same run.
+                found.Add($"its resource files could not be read: {exception.Message}");
+                files = new Dictionary<string, ResourceFile>();
+            }
+
+            if (module is not IProvidesResources && manifest.Localization?.Resources.Count > 0)
+            {
+                found.Add($"the manifest lists resource files but {module.GetType().Name} does not provide them (derive from EolentModule or implement IProvidesResources)");
+            }
+
+            found.AddRange(ResourceChecks.Check(manifest, files));
+            problems.AddRange(found.Select(problem => $"module \"{manifest.Name}\": {problem}"));
+            resources.Add(([.. files.Values], manifest.Localization?.DefaultCulture ?? "en"));
+        }
+
+        // One spelling per culture across the whole catalog: the catalog matches cultures case-insensitively, so en.json and EN.json of two modules would be merged silently.
+        var spellings = resources.SelectMany(static r => r.Files).Select(static f => f.Culture).Distinct(StringComparer.Ordinal)
+            .GroupBy(static c => c, StringComparer.OrdinalIgnoreCase).Where(static g => g.Count() > 1);
+        foreach (var variants in spellings)
+        {
+            problems.Add($"modules ship the culture {string.Join(" and ", variants.Select(static v => $"\"{v}\""))} in different spellings; use one spelling in every module");
         }
 
         if (problems.Count > 0)
@@ -59,7 +97,14 @@ internal sealed class ModuleCatalog : IModuleCatalog
         }
 
         var ordered = Order(loaded);
-        return (new ModuleCatalog([.. ordered.Select(static item => item.Manifest)]), [.. ordered.Select(static item => item.Module)]);
+        return (new ModuleCatalog([.. ordered.Select(static item => item.Manifest)]), [.. ordered.Select(static item => item.Module)], new MessageCatalog(resources));
+    }
+
+    private static List<ResourceFile> PlatformMessages()
+    {
+        using var stream = typeof(ModuleCatalog).Assembly.GetManifestResourceStream("Eolent.Kernel.platform.en.json")
+            ?? throw new InvalidOperationException("The platform messages are missing from the kernel assembly.");
+        return [ResourceFile.Parse("platform/en.json", stream, new List<string>())];
     }
 
     private static List<string> CheckSet(IReadOnlyList<ModuleManifest> manifests)
