@@ -217,6 +217,30 @@ public abstract class TenantIsolationContract
     }
 
     [Fact]
+    public async Task An_entity_added_to_the_model_after_the_base_configuration_is_isolated_too()
+    {
+        var database = Guid.NewGuid().ToString();
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Late.Add(new LateEntity());
+            await db.SaveChangesAsync();
+            Assert.Single(await db.Late.ToListAsync());
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            Assert.Empty(await db.Late.ToListAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            await Assert.ThrowsAsync<TenantRequiredException>(() => db.Late.ToListAsync());
+        }
+    }
+
+    [Fact]
     public async Task An_entity_that_is_not_tenant_scoped_is_not_filtered_and_needs_no_tenant()
     {
         var database = Guid.NewGuid().ToString();

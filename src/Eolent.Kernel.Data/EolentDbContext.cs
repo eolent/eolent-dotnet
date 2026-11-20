@@ -9,6 +9,8 @@ using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Eolent.Kernel.Data;
 
@@ -56,26 +58,17 @@ public abstract class EolentDbContext : DbContext
         {
             module.Configure(modelBuilder);
         }
+    }
 
-        foreach (var entityType in modelBuilder.Model.GetEntityTypes().Where(static e => e.BaseType is null && typeof(ITenantScoped).IsAssignableFrom(e.ClrType)).ToList())
-        {
-            var builder = modelBuilder.Entity(entityType.ClrType);
-            // A concurrency token is part of the WHERE clause of every UPDATE and DELETE, so a write names the tenant in SQL: attaching an
-            // entity by key with a forged TenantId cannot change a row of another tenant, the statement matches no row and EF throws
-            // DbUpdateConcurrencyException, the same as for a row that does not exist.
-            builder.Property(nameof(ITenantScoped.TenantId)).IsRequired().IsConcurrencyToken();
-            builder.HasIndex(nameof(ITenantScoped.TenantId));
-            builder.HasQueryFilter(TenantFilter(entityType.ClrType));
-        }
+    /// <inheritdoc />
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(configurationBuilder);
+        base.ConfigureConventions(configurationBuilder);
 
-        if (_catalog is not null)
-        {
-            var problems = ManifestTenancy.Check(modelBuilder.Model.GetEntityTypes().Select(static e => e.ClrType), _catalog);
-            if (problems.Count > 0)
-            {
-                throw new ManifestException("The data model", problems);
-            }
-        }
+        // A finalizing convention runs once the whole model is built, so an entity that the application context adds after calling
+        // base.OnModelCreating is isolated too.
+        configurationBuilder.Conventions.Add(_ => new TenantModelConvention(this, _catalog));
     }
 
     /// <inheritdoc />
@@ -90,15 +83,6 @@ public abstract class EolentDbContext : DbContext
     {
         EnforceTenancy();
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
-    }
-
-    private LambdaExpression TenantFilter(Type entityType)
-    {
-        // e => EF.Property<Guid>(e, "TenantId") == this.CurrentTenantId, with the context instance as the parameter source EF re-evaluates per query.
-        var parameter = Expression.Parameter(entityType, "e");
-        var tenantId = Expression.Call(typeof(EF), nameof(EF.Property), [typeof(Guid)], parameter, Expression.Constant(nameof(ITenantScoped.TenantId)));
-        var current = Expression.Property(Expression.Constant(this), nameof(CurrentTenantId));
-        return Expression.Lambda(Expression.Equal(tenantId, current), parameter);
     }
 
     private void EnforceTenancy()
@@ -171,5 +155,47 @@ internal static class ManifestTenancy
         }
 
         return problems;
+    }
+}
+
+/// <summary>Isolates every <see cref="ITenantScoped"/> entity of the finished model and checks the model against the manifests.</summary>
+internal sealed class TenantModelConvention(EolentDbContext context, IModuleCatalog? catalog) : IModelFinalizingConvention
+{
+    public void ProcessModelFinalizing(IConventionModelBuilder modelBuilder, IConventionContext<IConventionModelBuilder> conventionContext)
+    {
+        foreach (var entityType in modelBuilder.Metadata.GetEntityTypes().Where(static e => e.BaseType is null && typeof(ITenantScoped).IsAssignableFrom(e.ClrType)).ToList())
+        {
+            var tenantId = entityType.FindProperty(nameof(ITenantScoped.TenantId))
+                ?? entityType.Builder.Property(typeof(Guid), nameof(ITenantScoped.TenantId))?.Metadata
+                ?? throw new InvalidOperationException($"{entityType.DisplayName()} implements ITenantScoped but has no TenantId property.");
+
+            // A concurrency token is part of the WHERE clause of every UPDATE and DELETE, so a write names the tenant in SQL: attaching an
+            // entity by key with a forged TenantId cannot change a row of another tenant, the statement matches no row and EF throws
+            // DbUpdateConcurrencyException, the same as for a row that does not exist.
+            tenantId.Builder.IsRequired(true);
+            tenantId.Builder.IsConcurrencyToken(true);
+            entityType.Builder.HasIndex([tenantId]);
+#pragma warning disable CS0618 // The single unnamed filter is the one EF applies to every query of the entity.
+            entityType.SetQueryFilter(Filter(entityType.ClrType));
+#pragma warning restore CS0618
+        }
+
+        if (catalog is not null)
+        {
+            var problems = ManifestTenancy.Check(modelBuilder.Metadata.GetEntityTypes().Select(static e => e.ClrType), catalog);
+            if (problems.Count > 0)
+            {
+                throw new ManifestException("The data model", problems);
+            }
+        }
+    }
+
+    private LambdaExpression Filter(Type entityType)
+    {
+        // e => EF.Property<Guid>(e, "TenantId") == context.CurrentTenantId; EF re-evaluates the context member per query and per context instance.
+        var parameter = Expression.Parameter(entityType, "e");
+        var tenantId = Expression.Call(typeof(EF), nameof(EF.Property), [typeof(Guid)], parameter, Expression.Constant(nameof(ITenantScoped.TenantId)));
+        var current = Expression.Property(Expression.Constant(context), nameof(EolentDbContext.CurrentTenantId));
+        return Expression.Lambda(Expression.Equal(tenantId, current), parameter);
     }
 }

@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Tenants;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Tests.Tenants;
 
@@ -245,6 +246,26 @@ public sealed class TenantResolverTests
 
 public sealed class TenancyRegistrationTests
 {
+    private sealed class HostAccessor : Eolent.Kernel.Events.IEventContextAccessor
+    {
+        public Eolent.Kernel.Events.EventContext Current => Eolent.Kernel.Events.EventContext.System;
+    }
+
+    [Fact]
+    public void A_host_supplied_event_context_accessor_is_kept_and_the_default_is_replaced()
+    {
+        var host = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        host.AddSingleton<Eolent.Kernel.Events.IEventContextAccessor, HostAccessor>();
+        Eolent.Kernel.Modules.EolentServiceCollectionExtensions.AddEolentTenancy(host);
+
+        var defaulted = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        defaulted.AddSingleton<Eolent.Kernel.Events.IEventContextAccessor, Eolent.Kernel.Events.AmbientEventContext>();
+        Eolent.Kernel.Modules.EolentServiceCollectionExtensions.AddEolentTenancy(defaulted);
+
+        Assert.Equal(typeof(HostAccessor), host.Last(d => d.ServiceType == typeof(Eolent.Kernel.Events.IEventContextAccessor)).ImplementationType);
+        Assert.Equal(typeof(TenantAwareEventContext), defaulted.Last(d => d.ServiceType == typeof(Eolent.Kernel.Events.IEventContextAccessor)).ImplementationType);
+    }
+
     [Fact]
     public void AddEolentTenancy_twice_is_an_error_and_the_delivery_scope_is_registered_once()
     {

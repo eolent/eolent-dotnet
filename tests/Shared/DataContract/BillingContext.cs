@@ -14,9 +14,12 @@ public sealed class BillingContext(DbContextOptions<BillingContext> options, ITe
 
     public DbSet<Currency> Currencies => Set<Currency>();
 
+    public DbSet<LateEntity> Late => Set<LateEntity>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.Entity<Currency>();
+        modelBuilder.Entity<LateEntity>(); // after the base call, on purpose
     }
 }
