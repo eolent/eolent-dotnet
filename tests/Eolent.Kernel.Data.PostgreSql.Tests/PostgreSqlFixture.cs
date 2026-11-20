@@ -1,0 +1,51 @@
+using System;
+using System.Collections.Concurrent;
+using System.Threading.Tasks;
+using Eolent.Kernel.Data.Contract;
+using Eolent.Kernel.Tenants;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Testcontainers.PostgreSql;
+
+namespace Eolent.Kernel.Data.PostgreSql.Tests;
+
+/// <summary>One real PostgreSQL server (Docker, through Testcontainers) for all tests; each test gets its own database.</summary>
+public sealed class PostgreSqlFixture : IAsyncLifetime
+{
+    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:17-alpine").Build();
+    private readonly ConcurrentDictionary<string, bool> _created = new();
+
+    public Task InitializeAsync() => _container.StartAsync();
+
+    public async Task DisposeAsync() => await _container.DisposeAsync();
+
+    /// <summary>The connection string of the database for <paramref name="name"/>; the database and the schema of the model are created on first use.</summary>
+    public string ConnectionString(string name)
+    {
+        var database = "t" + name.Replace("-", string.Empty, StringComparison.Ordinal);
+        _created.GetOrAdd(database, Create);
+        return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = database }.ConnectionString;
+    }
+
+    private bool Create(string database)
+    {
+        using (var admin = new NpgsqlConnection(_container.GetConnectionString()))
+        {
+            admin.Open();
+            using var command = new NpgsqlCommand($"CREATE DATABASE \"{database}\"", admin);
+            command.ExecuteNonQuery();
+        }
+
+        // Migrations belong to the application; the tests build the schema from the model.
+        var builder = new DbContextOptionsBuilder<BillingContext>();
+        builder.UseEolentPostgreSql(new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = database }.ConnectionString);
+        using var context = new BillingContext(builder.Options, new AmbientTenantContext());
+        context.Database.EnsureCreated();
+        return true;
+    }
+}
+
+[CollectionDefinition("postgresql")]
+public sealed class PostgreSqlTestGroup : ICollectionFixture<PostgreSqlFixture>
+{
+}

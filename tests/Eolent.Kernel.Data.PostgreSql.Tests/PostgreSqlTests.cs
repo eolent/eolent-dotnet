@@ -1,0 +1,22 @@
+using System.Threading.Tasks;
+using Eolent.Kernel.Data.Contract;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eolent.Kernel.Data.PostgreSql.Tests;
+
+/// <summary>The tenant isolation contract on a real PostgreSQL: the filter, the stamp, and the tenant in the SQL of every UPDATE and DELETE.</summary>
+[Collection("postgresql")]
+public sealed class PostgreSqlTenantIsolationTests(PostgreSqlFixture fixture) : TenantIsolationContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
+/// <summary>The unit of work and the outbox on a real PostgreSQL, including a rollback that only a database transaction gives.</summary>
+[Collection("postgresql")]
+public sealed class PostgreSqlOutboxTests(PostgreSqlFixture fixture) : OutboxContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task A_commit_the_database_rejects_saves_neither_the_change_nor_its_event() => RejectedCommitSavesNothingAsync();
+}

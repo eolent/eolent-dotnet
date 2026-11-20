@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Kernel.Data.PostgreSql</RootNamespace>
+    <Description>PostgreSQL provider support of the Eolent kernel data layer (the default database, tier 1).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+  </ItemGroup>
+
+</Project>

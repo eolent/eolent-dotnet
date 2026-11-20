@@ -22,18 +22,24 @@ public abstract class EolentDbContext : DbContext
 {
     private readonly ITenantContext _tenant;
     private readonly IModuleCatalog? _catalog;
+    private readonly IReadOnlyList<IModuleModel> _moduleModels;
 
     /// <summary>Creates the context.</summary>
     /// <param name="options">The EF options.</param>
     /// <param name="tenant">The current tenant.</param>
     /// <param name="catalog">When given, the model is checked against the manifests: an entity is <see cref="ITenantScoped"/> exactly when its manifest says <c>tenantScoped</c>.</param>
-    protected EolentDbContext(DbContextOptions options, ITenantContext tenant, IModuleCatalog? catalog = null)
+    /// <param name="moduleModels">The model configuration the modules ship; the context applies each (modules never ship migrations, the application does).</param>
+    protected EolentDbContext(DbContextOptions options, ITenantContext tenant, IModuleCatalog? catalog = null, IEnumerable<IModuleModel>? moduleModels = null)
         : base(options)
     {
         ArgumentNullException.ThrowIfNull(tenant);
         _tenant = tenant;
         _catalog = catalog;
+        _moduleModels = [.. moduleModels ?? []];
     }
+
+    /// <summary>The outbox of events committed with the changes (spec/events.md section 5). Written by the unit of work, read by the dispatcher.</summary>
+    public DbSet<OutboxRow> Outbox => Set<OutboxRow>();
 
     /// <summary>The tenant the query filters use. Throws when none is established, so no query runs across tenants. Public because EF evaluates the filter through it.</summary>
     /// <exception cref="TenantRequiredException">No tenant is established.</exception>
@@ -44,6 +50,12 @@ public abstract class EolentDbContext : DbContext
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
         base.OnModelCreating(modelBuilder);
+
+        OutboxRow.Configure(modelBuilder);
+        foreach (var module in _moduleModels)
+        {
+            module.Configure(modelBuilder);
+        }
 
         foreach (var entityType in modelBuilder.Model.GetEntityTypes().Where(static e => e.BaseType is null && typeof(ITenantScoped).IsAssignableFrom(e.ClrType)).ToList())
         {
