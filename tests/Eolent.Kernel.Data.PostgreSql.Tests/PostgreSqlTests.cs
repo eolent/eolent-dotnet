@@ -6,6 +6,7 @@ namespace Eolent.Kernel.Data.PostgreSql.Tests;
 
 /// <summary>The tenant isolation contract on a real PostgreSQL: the filter, the stamp, and the tenant in the SQL of every UPDATE and DELETE.</summary>
 [Collection("postgresql")]
+[Trait("Category", "Database")]
 public sealed class PostgreSqlTenantIsolationTests(PostgreSqlFixture fixture) : TenantIsolationContract
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
@@ -13,6 +14,7 @@ public sealed class PostgreSqlTenantIsolationTests(PostgreSqlFixture fixture) : 
 
 /// <summary>The unit of work and the outbox on a real PostgreSQL, including a rollback that only a database transaction gives.</summary>
 [Collection("postgresql")]
+[Trait("Category", "Database")]
 public sealed class PostgreSqlOutboxTests(PostgreSqlFixture fixture) : OutboxContract
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));

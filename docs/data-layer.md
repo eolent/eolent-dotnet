@@ -10,6 +10,7 @@ How data access is organised in an Eolent application, and who owns what. The te
 | `IModuleModel` | `Eolent.Kernel.Data` | What a module ships: its entity configuration |
 | `EfUnitOfWork<TContext>`, `EfOutboxStore<TContext>` | `Eolent.Kernel.Data` | Commit with events in one transaction; the dispatcher's view of the outbox |
 | `UseEolentPostgreSql` | `Eolent.Kernel.Data.PostgreSql` | Selects PostgreSQL (Npgsql), names the migrations history table `__eolent_migrations` |
+| `UseEolentSqlServer` | `Eolent.Kernel.Data.SqlServer` | Selects SQL Server, same history table name |
 
 ## Who owns migrations
 
@@ -27,4 +28,13 @@ EF migrations are provider-specific, so if every module shipped its own for ever
 
 ## Tenant isolation in the SQL
 
-Every query on an `ITenantScoped` entity is filtered by the current tenant, and `TenantId` is a concurrency token, so every `UPDATE` and `DELETE` also carries the tenant in its `WHERE` clause. Both are checked against a real PostgreSQL by the shared isolation contract. Raw SQL is outside this protection and must add the tenant condition itself.
+Every query on an `ITenantScoped` entity is filtered by the current tenant, and `TenantId` is a concurrency token, so every `UPDATE` and `DELETE` also carries the tenant in its `WHERE` clause. Both are checked against a real PostgreSQL and a real SQL Server by the shared isolation contract. Raw SQL is outside this protection and must add the tenant condition itself.
+
+## Databases and dialect notes
+
+PostgreSQL and SQL Server are the tier 1 databases (the [architecture](https://github.com/eolent/eolent/blob/main/docs/architecture.md)); both run the same shared contracts in CI. Things that differ and are handled:
+
+- **Ids**: UUIDv7 ids sort by time in PostgreSQL. SQL Server orders `uniqueidentifier` by its last bytes, so a clustered key on a UUIDv7 does not stay append-only there; index design for large tables is the application's concern.
+- **Time**: all instants are `DateTimeOffset` in UTC (`timestamptz` and `datetimeoffset`).
+- **Strings**: text columns have explicit lengths where the framework creates them (`eolent_outbox.Type`); compare strings with the database's collation in mind: SQL Server is case-insensitive by default, PostgreSQL is case-sensitive.
+- **Raw SQL** is not portable and does not get the tenant filter (see above).

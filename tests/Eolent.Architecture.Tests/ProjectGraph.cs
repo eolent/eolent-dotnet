@@ -13,7 +13,12 @@ internal sealed record ProjectInfo(
     string Directory,
     IReadOnlyList<string> ProjectReferences,
     IReadOnlyList<string> PackageReferences,
-    IReadOnlyList<string> FrameworkReferences);
+    IReadOnlyList<string> FrameworkReferences,
+    IReadOnlyList<string>? ResolvedPackages = null)
+{
+    /// <summary>Every package the project resolves to, direct and transitive, from its packages.lock.json (empty when there is no lock file).</summary>
+    public IReadOnlyList<string> Resolved => ResolvedPackages ?? [];
+}
 
 /// <summary>The projects under <c>src</c> and <c>tests</c>.</summary>
 internal sealed class ProjectGraph
@@ -44,6 +49,19 @@ internal sealed class ProjectGraph
         return new ProjectGraph(Read(Path.Combine(root, "src")), Read(Path.Combine(root, "tests")));
     }
 
+    private static string[] ReadResolved(string lockFile)
+    {
+        if (!File.Exists(lockFile))
+        {
+            return [];
+        }
+
+        using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(lockFile));
+        return [.. document.RootElement.GetProperty("dependencies").EnumerateObject()
+            .SelectMany(static framework => framework.Value.EnumerateObject().Select(static package => package.Name))
+            .Distinct(StringComparer.Ordinal)];
+    }
+
     private static List<ProjectInfo> Read(string folder)
     {
         var projects = new List<ProjectInfo>();
@@ -64,7 +82,8 @@ internal sealed class ProjectGraph
                 Path.GetDirectoryName(file)!,
                 [.. Values("ProjectReference", "Include").Select(static path => Path.GetFileNameWithoutExtension(path.Replace('\\', '/')))],
                 Values("PackageReference", "Include"),
-                Values("FrameworkReference", "Include")));
+                Values("FrameworkReference", "Include"),
+                ReadResolved(Path.Combine(Path.GetDirectoryName(file)!, "packages.lock.json"))));
         }
 
         return projects;

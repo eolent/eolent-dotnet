@@ -7,8 +7,8 @@ namespace Eolent.Architecture.Tests;
 /// <summary>The rules against synthetic projects: each rule must catch the violation it exists for.</summary>
 public sealed class RuleTests
 {
-    private static ProjectInfo Project(string name, string[]? projects = null, string[]? packages = null, string[]? frameworks = null, string? folder = null, string? directory = null)
-        => new(name, folder ?? name, directory ?? Path.GetTempPath(), projects ?? [], packages ?? [], frameworks ?? []);
+    private static ProjectInfo Project(string name, string[]? projects = null, string[]? packages = null, string[]? frameworks = null, string? folder = null, string? directory = null, string[]? resolved = null)
+        => new(name, folder ?? name, directory ?? Path.GetTempPath(), projects ?? [], packages ?? [], frameworks ?? [], resolved);
 
     private static ProjectGraph Graph(params ProjectInfo[] sources) => new(sources, []);
 
@@ -41,6 +41,40 @@ public sealed class RuleTests
         var problems = ArchitectureRules.References(graph);
 
         Assert.Equal("Eolent.Billing.Domain references Eolent.Kernel.AspNetCore: only Infrastructure and Api may use the ASP.NET Core integration", Assert.Single(problems));
+    }
+
+    [Fact]
+    public void Only_the_SQL_Server_package_may_use_the_SQL_Server_driver()
+    {
+        var graph = Graph(
+            Project("Eolent.Kernel.Data.SqlServer", packages: ["Microsoft.EntityFrameworkCore.SqlServer"]),
+            Project("Eolent.Billing.Infrastructure", projects: ["Eolent.Kernel.Data.SqlServer"]),
+            Project("Eolent.Kernel.Data.Other", packages: ["Microsoft.Data.SqlClient"]),
+            Project("Eolent.Kernel.Data.PostgreSql", packages: ["Npgsql.EntityFrameworkCore.PostgreSQL"]),
+            Project("Eolent.Kernel.Data.Indirect", packages: ["Some.Package"], resolved: ["Some.Package", "Microsoft.Identity.Client.NativeInterop"]));
+
+        var problems = ArchitectureRules.OptionalPackageScope(graph);
+
+        Assert.Equal(3, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("Eolent.Kernel.Data.Indirect references the package Microsoft.Identity.Client.NativeInterop", System.StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Eolent.Billing.Infrastructure references", System.StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Eolent.Kernel.Data.Other references the package Microsoft.Data.SqlClient", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Test_projects_are_held_to_the_SQL_Server_scope_except_the_two_that_need_the_driver()
+    {
+        var graph = new ProjectGraph(
+            [Project("Eolent.Kernel.Data.SqlServer", packages: ["Microsoft.Data.SqlClient"])],
+            [
+                Project("Eolent.Kernel.Data.SqlServer.Tests", resolved: ["Microsoft.Data.SqlClient"]),
+                Project("Eolent.Architecture.Tests", resolved: ["Microsoft.Identity.Client.NativeInterop"]),
+                Project("Eolent.Kernel.Data.Tests", resolved: ["Microsoft.Data.SqlClient.SNI.runtime"]),
+            ]);
+
+        var problems = ArchitectureRules.OptionalPackageScope(graph);
+
+        Assert.StartsWith("Eolent.Kernel.Data.Tests references the package Microsoft.Data.SqlClient.SNI.runtime", Assert.Single(problems), System.StringComparison.Ordinal);
     }
 
     [Fact]
