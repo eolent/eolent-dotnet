@@ -81,7 +81,7 @@ public static class ManifestLoader
         ArgumentNullException.ThrowIfNull(assembly);
         var assemblyName = assembly.GetName().Name ?? "assembly";
         var names = assembly.GetManifestResourceNames()
-            .Where(static name => name.EndsWith(EmbeddedManifestName, StringComparison.Ordinal))
+            .Where(static name => name == EmbeddedManifestName || name.EndsWith("." + EmbeddedManifestName, StringComparison.Ordinal))
             .ToList();
         if (names.Count != 1)
         {

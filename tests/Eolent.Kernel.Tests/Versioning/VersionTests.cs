@@ -19,6 +19,12 @@ public sealed class VersionTests
     }
 
     [Fact]
+    public void Numbers_beyond_a_long_are_valid()
+    {
+        Assert.True(SemanticVersion.Parse("99999999999999999999.0.0") > SemanticVersion.Parse("1.0.0"));
+    }
+
+    [Fact]
     public void Build_metadata_is_ignored_when_comparing()
     {
         Assert.Equal(SemanticVersion.Parse("1.0.0+a"), SemanticVersion.Parse("1.0.0+b"));

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Numerics;
 using System.Text.RegularExpressions;
 
 namespace Eolent.Kernel.Versioning;
@@ -9,7 +10,7 @@ internal sealed partial class SemanticVersion : IComparable<SemanticVersion>, IE
 {
     private readonly string[] _preRelease;
 
-    private SemanticVersion(long major, long minor, long patch, string[] preRelease, string? build)
+    private SemanticVersion(BigInteger major, BigInteger minor, BigInteger patch, string[] preRelease, string? build)
     {
         Major = major;
         Minor = minor;
@@ -18,11 +19,11 @@ internal sealed partial class SemanticVersion : IComparable<SemanticVersion>, IE
         Build = build;
     }
 
-    public long Major { get; }
+    public BigInteger Major { get; }
 
-    public long Minor { get; }
+    public BigInteger Minor { get; }
 
-    public long Patch { get; }
+    public BigInteger Patch { get; }
 
     public string? Build { get; }
 
@@ -41,9 +42,9 @@ internal sealed partial class SemanticVersion : IComparable<SemanticVersion>, IE
 
         var match = Pattern().Match(text);
         if (!match.Success
-            || !long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var major)
-            || !long.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var minor)
-            || !long.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var patch))
+            || !BigInteger.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var major)
+            || !BigInteger.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var minor)
+            || !BigInteger.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var patch))
         {
             return false;
         }

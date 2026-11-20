@@ -84,7 +84,7 @@ internal sealed class ModuleCatalog : IModuleCatalog
                     }
                     else if (SemanticVersion.TryParse(target.Version, out var version) && !range!.IsSatisfiedBy(version!))
                     {
-                        problems.Add($"module \"{manifest.Name}\" needs \"{dependency.Name}\" {dependency.VersionRange}, but version {target.Version} is installed");
+                        problems.Add($"module \"{manifest.Name}\" needs \"{dependency.Name}\" {dependency.VersionRange}, but version {target.Version} is installed{(version!.IsPreRelease ? " (a pre-release version satisfies a range only through a pre-release bound, for example >=0.1.0-alpha.0)" : string.Empty)}");
                     }
                 }
             }
