@@ -70,6 +70,14 @@ internal sealed class ModuleCatalog : IModuleCatalog
             }
         }
 
+        // One spelling per culture across the whole catalog: the catalog matches cultures case-insensitively, so en.json and EN.json of two modules would be merged silently.
+        var spellings = resources.SelectMany(static r => r.Files).Select(static f => f.Culture).Distinct(StringComparer.Ordinal)
+            .GroupBy(static c => c, StringComparer.OrdinalIgnoreCase).Where(static g => g.Count() > 1);
+        foreach (var variants in spellings)
+        {
+            problems.Add($"modules ship the culture {string.Join(" and ", variants.Select(static v => $"\"{v}\""))} in different spellings; use one spelling in every module");
+        }
+
         if (problems.Count > 0)
         {
             throw new ManifestException("The module set", problems);

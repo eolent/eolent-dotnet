@@ -47,6 +47,7 @@ internal static partial class ResourceChecks
             problems.Add("localization.resources lists two files whose cultures differ only in case");
         }
 
+        // The default culture and the file name are compared exactly (spec/localization.md section 3); only the matching of a requested culture is case-insensitive.
         var defaultPath = resources.FirstOrDefault(r => CultureOf(r) == localization.DefaultCulture);
         if (defaultPath is null)
         {

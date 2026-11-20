@@ -7,13 +7,13 @@ namespace Eolent.Kernel.Localization;
 /// <summary>Reads the structure of an ICU MessageFormat message: its argument names and whether its braces are balanced (spec/localization.md section 3). Mirrors <c>scripts/localization-checks.mjs</c> in the hub.</summary>
 internal static partial class MessageSyntax
 {
-    [GeneratedRegex(@"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G\s*([A-Za-z_][A-Za-z0-9_]*)\s*", RegexOptions.CultureInvariant)]
     private static partial Regex ArgumentName();
 
-    [GeneratedRegex(@"^\s*([a-z]+)\s*", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G\s*([a-z]+)\s*", RegexOptions.CultureInvariant)]
     private static partial Regex ArgumentType();
 
-    [GeneratedRegex(@"^\s*(offset:\s*\d+|[^\s{}]+)\s*", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G\s*(offset:\s*\d+|[^\s{}]+)\s*", RegexOptions.CultureInvariant)]
     private static partial Regex OptionKey();
 
     /// <summary>Whether the braces are balanced, honouring ICU quoting: <c>'{'</c> is literal and <c>''</c> is an apostrophe.</summary>
@@ -113,7 +113,7 @@ internal static partial class MessageSyntax
 
     private static bool ParseArgument(string message, HashSet<string> names, ref int i)
     {
-        var name = ArgumentName().Match(message[i..]);
+        var name = ArgumentName().Match(message, i);
         if (!name.Success)
         {
             return false;
@@ -133,7 +133,7 @@ internal static partial class MessageSyntax
         }
 
         i++;
-        var type = ArgumentType().Match(message[i..]);
+        var type = ArgumentType().Match(message, i);
         if (!type.Success)
         {
             return false;
@@ -172,11 +172,14 @@ internal static partial class MessageSyntax
     {
         while (true)
         {
-            var option = OptionKey().Match(message[i..]);
+            var option = OptionKey().Match(message, i);
             if (!option.Success)
             {
-                var spaces = message[i..].Length - message[i..].TrimStart().Length;
-                i += spaces;
+                while (i < message.Length && char.IsWhiteSpace(message[i]))
+                {
+                    i++;
+                }
+
                 if (i < message.Length && message[i] == '}')
                 {
                     i++;
@@ -199,8 +202,11 @@ internal static partial class MessageSyntax
             }
 
             i++; // the closing brace of the option
-            var rest = message[i..];
-            i += rest.Length - rest.TrimStart().Length;
+            while (i < message.Length && char.IsWhiteSpace(message[i]))
+            {
+                i++;
+            }
+
             if (i < message.Length && message[i] == '}')
             {
                 i++;

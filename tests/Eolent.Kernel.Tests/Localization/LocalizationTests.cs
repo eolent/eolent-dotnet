@@ -177,6 +177,36 @@ public sealed class ResourceChecksTests
     }
 }
 
+public sealed class CatalogSpellingTests
+{
+    private sealed class Res(string manifest, string culture) : Eolent.Kernel.Modules.IEolentModule, Eolent.Kernel.Modules.IProvidesResources
+    {
+        public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load(manifest, "test", options);
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+
+        public IReadOnlyDictionary<string, ResourceFile> LoadResources(ModuleManifest m, ICollection<string> problems)
+        {
+            var path = m.Localization!.Resources[0];
+            return new Dictionary<string, ResourceFile> { [path] = new ResourceFile(path, culture, new Dictionary<string, string>()) };
+        }
+    }
+
+    [Fact]
+    public void Two_modules_that_spell_a_culture_differently_are_refused()
+    {
+        var a = """{ "manifestVersion": "0.2", "name": "aa", "version": "0.1.0", "localization": { "defaultCulture": "pt-BR", "resources": ["i18n/pt-BR.json"] } }""";
+        var b = """{ "manifestVersion": "0.2", "name": "bb", "version": "0.1.0", "localization": { "defaultCulture": "pt-br", "resources": ["i18n/pt-br.json"] } }""";
+        var services = new ServiceCollection();
+
+        var exception = Assert.Throws<ManifestException>(() => Eolent.Kernel.Modules.EolentServiceCollectionExtensions.AddEolent(services, builder => builder.AddModule(new Res(a, "pt-BR")).AddModule(new Res(b, "pt-br"))));
+
+        Assert.Contains("different spellings", Assert.Single(exception.Problems), StringComparison.Ordinal);
+    }
+}
+
 public sealed class MessageLocalizerTests
 {
     private static readonly Guid Tenant = Guid.NewGuid();
@@ -278,8 +308,10 @@ public sealed class MessageLocalizerTests
     {
         var localizer = Localizer();
 
+        var label = localizer.LocalizeOrKey("Shop.Nothing", new LocalizationContext("cs"));
+
         Assert.Null(localizer.Localize("Shop.Nothing", new LocalizationContext("cs")));
-        Assert.Equal("Shop.Nothing", localizer.LocalizeOrKey("Shop.Nothing", new LocalizationContext("cs")).Text);
+        Assert.Equal(("Shop.Nothing", MessageLocalizer.UntranslatedCulture), (label.Text, label.Culture));
     }
 
     [Fact]

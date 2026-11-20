@@ -86,6 +86,9 @@ public interface IMessageLocalizer
 /// <summary>The default <see cref="IMessageLocalizer"/>.</summary>
 public sealed class MessageLocalizer : IMessageLocalizer
 {
+    /// <summary>The BCP 47 tag for an undetermined language: the culture of a key that no file translates, so it is never mistaken for a translation.</summary>
+    public const string UntranslatedCulture = "und";
+
     private readonly IMessageCatalog _catalog;
     private readonly IDefaultCultureProvider _defaults;
     private readonly ConcurrentDictionary<string, MessageFormatter> _formatters = new(StringComparer.OrdinalIgnoreCase);
@@ -127,7 +130,7 @@ public sealed class MessageLocalizer : IMessageLocalizer
 
     /// <inheritdoc />
     public LocalizedText LocalizeOrKey(string key, LocalizationContext context, IReadOnlyDictionary<string, object?>? arguments = null)
-        => Localize(key, context, arguments) ?? new LocalizedText(key, context.ChosenCulture ?? _defaults.DeploymentDefault);
+        => Localize(key, context, arguments) ?? new LocalizedText(key, UntranslatedCulture);
 
     /// <inheritdoc />
     public IReadOnlyDictionary<string, string> All(string culture)
