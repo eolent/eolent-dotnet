@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Text;
 using System.Text.RegularExpressions;
 using Eolent.Kernel.Versioning;
@@ -63,6 +64,16 @@ internal static class ManifestChecks
         CheckDuplicates(problems, "operationId", manifest.Operations.Select(static o => o.OperationId));
         CheckDuplicates(problems, "method and path", manifest.Operations.Select(static o => o.Method + " " + o.Path));
         CheckDuplicates(problems, "agent tool", manifest.AgentTools.Select(static t => t.Operation));
+
+        foreach (var feature in manifest.Features)
+        {
+            CheckDefault(problems, "feature", feature.Name, feature.ValueType, feature.Default);
+        }
+
+        foreach (var setting in manifest.Settings)
+        {
+            CheckDefault(problems, "setting", setting.Name, setting.ValueType, setting.Default);
+        }
 
         foreach (var permission in manifest.Permissions)
         {
@@ -205,6 +216,26 @@ internal static class ManifestChecks
     }
 
     private static string Capitalise(string part) => char.ToUpperInvariant(part[0]) + part[1..];
+
+    private static void CheckDefault(List<string> problems, string kind, string name, ManifestValueType type, JsonElement? value)
+    {
+        if (value is not { } element)
+        {
+            return;
+        }
+
+        var matches = type switch
+        {
+            ManifestValueType.Boolean => element.ValueKind is JsonValueKind.True or JsonValueKind.False,
+            ManifestValueType.WholeNumber => element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out _),
+            ManifestValueType.Number => element.ValueKind == JsonValueKind.Number,
+            _ => element.ValueKind == JsonValueKind.String,
+        };
+        if (!matches)
+        {
+            problems.Add($"{kind} \"{name}\" has a default of kind {element.ValueKind} that does not match its valueType \"{(type == ManifestValueType.WholeNumber ? "integer" : type == ManifestValueType.Text ? "string" : type.ToString().ToLowerInvariant())}\"");
+        }
+    }
 
     private static string Name(Tenancy tenancy) => tenancy == Tenancy.None ? "none" : "tenantScoped";
 

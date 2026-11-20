@@ -139,6 +139,7 @@ internal sealed class ModuleCatalog : IModuleCatalog
             var next = remaining.FindIndex(item => item.Manifest.Dependencies.All(dependency => placed.Contains(dependency.Name)));
             if (next < 0)
             {
+                // Only reached when CheckSet found nothing, so no other problem is hidden by throwing here; if ordering moves before CheckSet, collect this problem instead.
                 var cycle = string.Join(", ", remaining.Select(static item => $"\"{item.Manifest.Name}\""));
                 throw new ManifestException("The module set", [$"modules depend on each other in a cycle (or on one that is): {cycle}"]);
             }

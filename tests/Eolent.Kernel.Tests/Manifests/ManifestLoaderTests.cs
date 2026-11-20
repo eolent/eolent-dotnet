@@ -115,6 +115,29 @@ public sealed class ManifestLoaderTests
         Assert.Contains(exception.Problems, p => p.Contains("must start with \"Identity.\"", System.StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("boolean", "5")]
+    [InlineData("integer", "\"x\"")]
+    [InlineData("string", "true")]
+    public void A_feature_default_must_match_its_value_type(string valueType, string value)
+    {
+        var json = Samples.Minimal("shop").Replace("\"version\"", $"\"features\": [{{ \"name\": \"Shop.Thing\", \"valueType\": \"{valueType}\", \"default\": {value} }}], \"version\"", System.StringComparison.Ordinal);
+
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+
+        Assert.Contains("does not match its valueType", Assert.Single(exception.Problems), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_setting_default_must_match_its_value_type_and_a_number_accepts_a_fraction()
+    {
+        var bad = Samples.Minimal("shop").Replace("\"version\"", "\"settings\": [{ \"name\": \"Shop.Rate\", \"valueType\": \"boolean\", \"default\": 1 }], \"version\"", System.StringComparison.Ordinal);
+        var good = Samples.Minimal("shop").Replace("\"version\"", "\"settings\": [{ \"name\": \"Shop.Rate\", \"valueType\": \"number\", \"default\": 1.5 }], \"version\"", System.StringComparison.Ordinal);
+
+        Assert.Throws<ManifestException>(() => ManifestLoader.Load(bad, "x"));
+        Assert.Equal(ManifestValueType.Number, ManifestLoader.Load(good, "x").Settings[0].ValueType);
+    }
+
     [Fact]
     public void Names_must_start_with_the_pascal_cased_module_name()
     {
