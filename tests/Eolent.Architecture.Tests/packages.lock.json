@@ -425,6 +425,19 @@
           "Microsoft.EntityFrameworkCore.SqlServer": "[10.0.15, )"
         }
       },
+      "eolent.kernel.validation": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "FluentValidation": "[12.2.0, )"
+        }
+      },
+      "FluentValidation": {
+        "type": "CentralTransitive",
+        "requested": "[12.2.0, )",
+        "resolved": "12.2.0",
+        "contentHash": "DR3lFbdnKucaaj1/8zMNOACMz/64igzox1yVZSFVsLxYB5mxAB+wFP1WZ8fjwrZnbU1KA1DoMzHKYKxUfuZ4wQ=="
+      },
       "LateApexEarlySpeed.Json.Schema": {
         "type": "CentralTransitive",
         "requested": "[5.0.0, )",

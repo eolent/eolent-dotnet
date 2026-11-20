@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Http;
@@ -33,7 +34,8 @@ public sealed class TenantResolutionMiddleware
 
         // No endpoint matched (a 404 or 405 is coming): nothing tenant-scoped can run, so there is nothing to resolve.
         var endpoint = context.GetEndpoint();
-        if (endpoint is null)
+        // Routing's own answers for a wrong method ("405 HTTP Method Not Supported") are not operations of a module: they say 405 whatever the tenant.
+        if (endpoint is null || endpoint.DisplayName is { } name && name.StartsWith("405 ", StringComparison.Ordinal))
         {
             await _next(context).ConfigureAwait(false);
             return;
@@ -51,7 +53,7 @@ public sealed class TenantResolutionMiddleware
             if (!Guid.TryParse(claim, out var parsed))
             {
                 // A token that names no valid tenant id is not a token this deployment issued.
-                await ProblemWriter.WriteAsync(context, TenantError.Unauthenticated).ConfigureAwait(false);
+                await ProblemResponder.WriteAsync(context, ProblemOf(TenantError.Unauthenticated)).ConfigureAwait(false);
                 return;
             }
 
@@ -73,7 +75,7 @@ public sealed class TenantResolutionMiddleware
 
         if (resolution.Error is { } error)
         {
-            await ProblemWriter.WriteAsync(context, error).ConfigureAwait(false);
+            await ProblemResponder.WriteAsync(context, ProblemOf(error)).ConfigureAwait(false);
             return;
         }
 
@@ -83,4 +85,7 @@ public sealed class TenantResolutionMiddleware
             await _next(context).ConfigureAwait(false);
         }
     }
+
+    private static ProblemSpec ProblemOf(TenantError error)
+        => new(error.Code, error.Status, null, error.Parameter is null ? null : [ValidationItem.InvalidParameter(error.Parameter)]);
 }

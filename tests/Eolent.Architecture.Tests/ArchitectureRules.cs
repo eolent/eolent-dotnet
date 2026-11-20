@@ -94,6 +94,11 @@ internal static class ArchitectureRules
                         problems.Add($"{project.Name} references {reference}: only Infrastructure and Api may use the ASP.NET Core integration");
                     }
 
+                    if (kind == "layer" && reference.EndsWith(".Validation", StringComparison.Ordinal) && layer is "Domain" or "Contracts")
+                    {
+                        problems.Add($"{project.Name} references {reference}: validators live in the Application layer, so Domain and Contracts stay free of FluentValidation (ADR 0005)");
+                    }
+
                     continue;
                 }
 

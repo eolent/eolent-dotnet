@@ -42,6 +42,8 @@ public sealed class TenantResolutionMiddlewareTests
         bool withEndpoint = true)
     {
         var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddEolent(_ => { });
         services.AddEolentTenancy(o => o.BaseDomain = "example.com");
         services.AddSingleton<ITenantDirectory, Directory>();
         if (allowSwitch)
@@ -145,6 +147,8 @@ public sealed class TenantResolutionMiddlewareTests
     public async Task Two_header_values_are_not_a_tenant_id()
     {
         var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddEolent(_ => { });
         services.AddEolentTenancy();
         services.AddSingleton<ITenantDirectory, Directory>();
         using var provider = services.BuildServiceProvider();
@@ -171,6 +175,8 @@ public sealed class TenantResolutionMiddlewareTests
     {
         var context = new DefaultHttpContext();
         var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddEolent(_ => { });
         services.AddEolentTenancy();
         services.AddSingleton<ITenantDirectory, Directory>();
         using var provider = services.BuildServiceProvider();

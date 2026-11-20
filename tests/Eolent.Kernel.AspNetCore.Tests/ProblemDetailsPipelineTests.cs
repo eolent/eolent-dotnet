@@ -1,0 +1,239 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Eolent.Kernel.Errors;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Tenants;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Eolent.Kernel.AspNetCore.Tests;
+
+/// <summary>The error responses of the real pipeline (routing, endpoints, tenancy) against the conformance rules of spec/error-format.md section 8.</summary>
+public sealed class ProblemDetailsPipelineTests
+{
+    private static readonly Guid Tenant = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
+
+    private sealed class Directory : ITenantDirectory
+    {
+        public Task<TenantInfo?> FindByIdAsync(Guid id, System.Threading.CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(id == Tenant ? new TenantInfo(Tenant, "acme", TenantStatus.Active) : null);
+
+        public Task<TenantInfo?> FindBySlugAsync(string slug, System.Threading.CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(slug == "acme" ? new TenantInfo(Tenant, "acme", TenantStatus.Active) : null);
+    }
+
+    private sealed class ShopModule : IEolentModule, IProvidesResources
+    {
+        private const string Manifest = """
+            { "manifestVersion": "0.2", "name": "shop", "version": "0.1.0",
+              "errors": [{ "code": "Shop.Orders.Empty", "status": 409, "arguments": ["orderId"] }],
+              "localization": { "defaultCulture": "en", "resources": ["i18n/en.json", "i18n/cs.json"] } }
+            """;
+
+        public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load(Manifest, "shop", options);
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+
+        public IReadOnlyDictionary<string, Eolent.Kernel.Localization.ResourceFile> LoadResources(ModuleManifest manifest, ICollection<string> problems)
+        {
+            var en = Eolent.Kernel.Localization.ResourceFile.Parse("i18n/en.json", """{ "Shop.Orders.Empty.Title": "Order is empty", "Shop.Orders.Empty.Detail": "Order {orderId} has no lines." }""", problems);
+            var cs = Eolent.Kernel.Localization.ResourceFile.Parse("i18n/cs.json", """{ "Shop.Orders.Empty.Title": "Objednávka je prázdná", "Shop.Orders.Empty.Detail": "Objednávka {orderId} nemá řádky." }""", problems);
+            return new Dictionary<string, Eolent.Kernel.Localization.ResourceFile> { ["i18n/en.json"] = en, ["i18n/cs.json"] = cs };
+        }
+    }
+
+    private static async Task<IHost> StartAsync()
+    {
+        var host = new HostBuilder().ConfigureWebHost(web => web
+            .UseTestServer()
+            .ConfigureServices(services =>
+            {
+                services.AddLogging();
+                services.AddRouting();
+                services.AddEolent(b => b.AddModule(new ShopModule()));
+                services.AddEolentTenancy();
+                services.AddSingleton<ITenantDirectory, Directory>();
+            })
+            .Configure(app =>
+            {
+                app.UseEolentProblemDetails();
+                app.UseRouting();
+                app.UseEolentTenancy();
+                app.UseEndpoints(endpoints =>
+                {
+                    endpoints.MapGet("/api/v1/orders/empty", (HttpContext _) => throw EolentException.Of("Shop.Orders.Empty", 409, ("orderId", "o-1")));
+                    endpoints.MapGet("/api/v1/orders/boom", (HttpContext _) => throw new InvalidOperationException("secret connection string xyz"));
+                    endpoints.MapGet("/api/v1/orders/missing", (HttpContext _) => throw EolentException.NotFound());
+                    endpoints.MapGet("/api/v1/orders/invalid", (HttpContext _) => throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", "/email"), ValidationItem.InvalidParameter("sort")]));
+                    endpoints.MapGet("/api/v1/orders/many", (HttpContext _) => throw new EolentValidationException([.. Enumerable.Range(0, 150).Select(i => new ValidationItem("Eolent.Validation.Invalid", "/items/" + i))]));
+                    endpoints.MapPost("/api/v1/orders", (HttpContext _) => Results.Ok());
+                    endpoints.MapGet("/api/v1/orders/denied", (HttpContext _) => Results.StatusCode(StatusCodes.Status403Forbidden));
+                    endpoints.MapPost("/api/v1/orders/json", async (HttpContext context) =>
+                    {
+                        using var document = await JsonDocument.ParseAsync(context.Request.Body);
+                        return Results.Ok();
+                    });
+                });
+            }));
+        return await host.StartAsync();
+    }
+
+    private static async Task<(HttpResponseMessage Response, JsonElement Body)> Send(HttpClient client, HttpMethod method, string url, Action<HttpRequestMessage>? configure = null, string? content = null)
+    {
+        using var request = new HttpRequestMessage(method, url);
+        request.Headers.Add("X-Eolent-Tenant", Tenant.ToString());
+        if (content is not null)
+        {
+            request.Content = new StringContent(content, Encoding.UTF8, "application/json");
+        }
+
+        configure?.Invoke(request);
+        var response = await client.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        return (response, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+    }
+
+    private static void AssertProblem(HttpResponseMessage response, JsonElement body, int status, string code)
+    {
+        Assert.Equal(status, (int)response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(status, body.GetProperty("status").GetInt32());
+        Assert.Equal(code, body.GetProperty("code").GetString());
+        Assert.Equal("urn:eolent:error:" + code, body.GetProperty("type").GetString());
+        Assert.False(string.IsNullOrEmpty(body.GetProperty("title").GetString()));
+        Assert.False(string.IsNullOrEmpty(body.GetProperty("traceId").GetString()));
+        Assert.Contains("no-store", response.Headers.CacheControl?.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_module_error_is_localized_from_accept_language_with_its_arguments_and_content_language()
+    {
+        using var host = await StartAsync();
+        var client = host.GetTestClient();
+
+        var (english, englishBody) = await Send(client, HttpMethod.Get, "/api/v1/orders/empty");
+        var (czech, czechBody) = await Send(client, HttpMethod.Get, "/api/v1/orders/empty", r => r.Headers.Add("Accept-Language", "cs-CZ, en;q=0.5"));
+
+        AssertProblem(english, englishBody, 409, "Shop.Orders.Empty");
+        AssertProblem(czech, czechBody, 409, "Shop.Orders.Empty");
+        Assert.Equal("Order is empty", englishBody.GetProperty("title").GetString());
+        Assert.Equal("Order o-1 has no lines.", englishBody.GetProperty("detail").GetString());
+        Assert.Equal("o-1", englishBody.GetProperty("orderId").GetString());
+        Assert.Equal("en", english.Content.Headers.ContentLanguage.Single());
+        Assert.Equal("Objednávka je prázdná", czechBody.GetProperty("title").GetString());
+        Assert.Equal("Objednávka o-1 nemá řádky.", czechBody.GetProperty("detail").GetString());
+        Assert.Equal("cs", czech.Content.Headers.ContentLanguage.Single());
+        Assert.Equal(englishBody.GetProperty("code").GetString(), czechBody.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task An_unexpected_exception_is_a_500_without_any_internal_detail()
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/boom");
+
+        AssertProblem(response, body, 500, "Eolent.Internal");
+        Assert.DoesNotContain("secret", body.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        Assert.False(body.TryGetProperty("detail", out _));
+    }
+
+    [Fact]
+    public async Task An_unknown_path_and_a_wrong_method_are_problem_details_and_the_allow_header_stays()
+    {
+        using var host = await StartAsync();
+        var client = host.GetTestClient();
+
+        var (notFound, notFoundBody) = await Send(client, HttpMethod.Get, "/api/v1/nothing", r => r.Headers.Remove("X-Eolent-Tenant"));
+        var (wrong, wrongBody) = await Send(client, HttpMethod.Delete, "/api/v1/orders", r => r.Headers.Remove("X-Eolent-Tenant"));
+
+        AssertProblem(notFound, notFoundBody, 404, "Eolent.NotFound");
+        AssertProblem(wrong, wrongBody, 405, "Eolent.MethodNotAllowed");
+        Assert.Contains("POST", wrong.Content.Headers.Allow.Concat(wrong.Headers.TryGetValues("Allow", out var values) ? values : []), StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_framework_status_without_a_body_gets_the_platform_code()
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/denied");
+
+        AssertProblem(response, body, 403, "Eolent.Forbidden");
+    }
+
+    [Fact]
+    public async Task An_unreadable_body_is_a_validation_error_with_a_malformed_item()
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Post, "/api/v1/orders/json", content: "{ not json");
+
+        AssertProblem(response, body, 400, "Eolent.Validation");
+        Assert.Equal("Eolent.Validation.Malformed", body.GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task A_validation_error_lists_every_item_with_pointer_or_parameter_and_a_localized_detail()
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/invalid");
+
+        AssertProblem(response, body, 400, "Eolent.Validation");
+        var errors = body.GetProperty("errors");
+        Assert.Equal(2, errors.GetArrayLength());
+        Assert.Equal(("Eolent.Validation.Required", "/email", "A value is required."), (errors[0].GetProperty("code").GetString(), errors[0].GetProperty("pointer").GetString(), errors[0].GetProperty("detail").GetString()));
+        Assert.Equal("sort", errors[1].GetProperty("parameter").GetString());
+        Assert.False(errors[1].TryGetProperty("pointer", out _));
+        Assert.False(body.TryGetProperty("errorsTruncated", out _));
+    }
+
+    [Fact]
+    public async Task A_validation_error_with_more_than_a_hundred_items_is_cut_and_says_so()
+    {
+        using var host = await StartAsync();
+
+        var (_, body) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/many");
+
+        Assert.Equal(100, body.GetProperty("errors").GetArrayLength());
+        Assert.True(body.GetProperty("errorsTruncated").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_resource_that_is_not_found_is_the_same_response_whatever_the_reason()
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/missing");
+
+        AssertProblem(response, body, 404, "Eolent.NotFound");
+    }
+
+    [Fact]
+    public async Task Tenancy_errors_come_from_the_same_writer_and_are_localized()
+    {
+        using var host = await StartAsync();
+        var client = host.GetTestClient();
+
+        var (required, requiredBody) = await Send(client, HttpMethod.Get, "/api/v1/orders/empty", r => r.Headers.Remove("X-Eolent-Tenant"));
+        var (invalid, invalidBody) = await Send(client, HttpMethod.Get, "/api/v1/orders/empty", r => { r.Headers.Remove("X-Eolent-Tenant"); r.Headers.Add("X-Eolent-Tenant", "nope"); });
+        var (unknown, unknownBody) = await Send(client, HttpMethod.Get, "/api/v1/orders/empty", r => { r.Headers.Remove("X-Eolent-Tenant"); r.Headers.Add("X-Eolent-Tenant", Guid.NewGuid().ToString()); });
+
+        AssertProblem(required, requiredBody, 400, "Eolent.TenantRequired");
+        AssertProblem(invalid, invalidBody, 400, "Eolent.Validation");
+        Assert.Equal("X-Eolent-Tenant", invalidBody.GetProperty("errors")[0].GetProperty("parameter").GetString());
+        AssertProblem(unknown, unknownBody, 404, "Eolent.TenantNotFound");
+        Assert.Equal("A tenant is required", requiredBody.GetProperty("title").GetString());
+    }
+}
