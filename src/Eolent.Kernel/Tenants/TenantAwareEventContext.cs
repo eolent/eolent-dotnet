@@ -5,7 +5,8 @@ namespace Eolent.Kernel.Tenants;
 
 /// <summary>
 /// The <see cref="IEventContextAccessor"/> that tenancy installs: the tenant of an event is the current tenant of the request, job or
-/// delivery (<see cref="ITenantContext"/>) when one is established and otherwise the tenant set with <see cref="AmbientEventContext.Use"/>, the actor is the one set with <see cref="AmbientEventContext.Use"/> (the system when none).
+/// delivery (<see cref="ITenantContext"/>) when one is established (so a job that runs for tenant B inside a scope of tenant A must switch the
+/// tenant context itself, with <see cref="AmbientTenantContext.Use"/>, and not only the event context) and otherwise the tenant set with <see cref="AmbientEventContext.Use"/>, the actor is the one set with <see cref="AmbientEventContext.Use"/> (the system when none).
 /// </summary>
 public sealed class TenantAwareEventContext : IEventContextAccessor
 {

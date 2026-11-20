@@ -175,9 +175,7 @@ internal sealed class TenantModelConvention(EolentDbContext context, IModuleCata
             tenantId.Builder.IsRequired(true);
             tenantId.Builder.IsConcurrencyToken(true);
             entityType.Builder.HasIndex([tenantId]);
-#pragma warning disable CS0618 // The single unnamed filter is the one EF applies to every query of the entity.
             entityType.SetQueryFilter(Filter(entityType.ClrType));
-#pragma warning restore CS0618
         }
 
         if (catalog is not null)
@@ -192,7 +190,8 @@ internal sealed class TenantModelConvention(EolentDbContext context, IModuleCata
 
     private LambdaExpression Filter(Type entityType)
     {
-        // e => EF.Property<Guid>(e, "TenantId") == context.CurrentTenantId; EF re-evaluates the context member per query and per context instance.
+        // e => EF.Property<Guid>(e, "TenantId") == context.CurrentTenantId. The model is cached per context type, so the context captured here is only a
+        // placeholder: EF rewrites a DbContext constant to the instance that runs the query (the contract test "The_filter_follows_the_current_tenant_of_each_context_instance" pins this).
         var parameter = Expression.Parameter(entityType, "e");
         var tenantId = Expression.Call(typeof(EF), nameof(EF.Property), [typeof(Guid)], parameter, Expression.Constant(nameof(ITenantScoped.TenantId)));
         var current = Expression.Property(Expression.Constant(context), nameof(EolentDbContext.CurrentTenantId));
