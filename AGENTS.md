@@ -55,6 +55,15 @@ src/Eolent.Identity/Eolent.Identity.Api/
 - `IModuleCatalog` (singleton) gives later code the validated manifests in dependency order.
 - The schema copy in the kernel and the example manifests in the tests are copies of the hub's files; the specification wins, so change them there first.
 
+### Events, outbox and unit of work (D4)
+
+- **Ids** are UUIDv7 from `IIdGenerator` (never `Guid.NewGuid()` for an entity or an event).
+- **Domain events** (`IDomainEvent`) are raised by an `AggregateRoot` with `Raise(...)` and handled in process by `IHandleDomainEvent<T>`, inside the unit of work, before it saves. A handler may change data and add events to the outbox; all of it is saved or rolled back together.
+- **Events for the outside** (spec/events.md) are created with `IOutbox.Publish(type, data)`. `EventEnvelopeFactory` takes the type from a manifest `events` entry that `publishes`, sets `source`, `tenantid` (from the event's entity: none for `tenancy: none`), the actor, `traceparent`, and refuses data that has a property the audit log redacts. Tenant and actor come from `IEventContextAccessor` (`AmbientEventContext.Use(...)` until D5 and D9 set them).
+- **Unit of work**: the data layer derives from `UnitOfWorkBase` and implements `SaveAsync`, which must save the changes and the outbox messages in one transaction. `CommitAsync` dispatches domain events first, then saves, and a failure publishes nothing.
+- **Delivery** is at least once to in-process `IEventSubscriber`s, by `OutboxDispatcher` (started with `AddEolentOutbox()`, which needs an `IOutboxStore` from the data layer). A subscriber must be idempotent (same `source` and `id` on a redelivery). `IEventDeliveryScope` is where the tenancy layer sets the tenant context for a delivery.
+- A manifest event with a relative `dataSchema` needs `builder.Events.SchemaBaseUri`, or `AddEolent` fails at startup.
+
 ## Rules
 
 1. Warnings are errors. Do not suppress an analyzer to make the build pass; fix the code, or discuss a change in `.editorconfig` in its own pull request.

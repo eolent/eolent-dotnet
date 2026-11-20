@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Eolent.Kernel.Events;
 using Eolent.Kernel.Manifests;
 
 namespace Eolent.Kernel.Modules;
@@ -13,6 +14,9 @@ public sealed class EolentBuilder
 
     /// <summary>What the host supports. Defaults to the kernel's own capabilities.</summary>
     public ManifestOptions Options { get; set; } = new();
+
+    /// <summary>Settings of the event envelope, for example the base URI of relative <c>dataSchema</c> values.</summary>
+    public EventOptions Events { get; } = new();
 
     /// <summary>Adds a module by type; the type needs a public parameterless constructor.</summary>
     public EolentBuilder AddModule<TModule>()

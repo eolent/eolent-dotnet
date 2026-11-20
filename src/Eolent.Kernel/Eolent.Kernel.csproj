@@ -2,12 +2,14 @@
 
   <PropertyGroup>
     <RootNamespace>Eolent.Kernel</RootNamespace>
-    <Description>The Eolent kernel: module system, dependency injection conventions, manifest loading and validation.</Description>
+    <Description>The Eolent kernel: module system, dependency injection conventions, manifest loading and validation, domain events, event envelope, transactional outbox and unit of work.</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="LateApexEarlySpeed.Json.Schema" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,7 +1,12 @@
 using System;
 using System.Linq;
+using Eolent.Kernel.Domain;
+using Eolent.Kernel.Events;
+using Eolent.Kernel.Identifiers;
 using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Outbox;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Eolent.Kernel.Modules;
 
@@ -30,12 +35,41 @@ public static class EolentServiceCollectionExtensions
         configure(builder);
 
         var (catalog, ordered) = ModuleCatalog.Build(builder.Modules, builder.Options);
+        var eventProblems = EventEnvelopeFactory.CheckManifests(catalog, builder.Events);
+        if (eventProblems.Count > 0)
+        {
+            throw new ManifestException("The module set", eventProblems);
+        }
+
         services.AddSingleton<IModuleCatalog>(catalog);
+        services.AddSingleton(builder.Events);
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IIdGenerator, GuidV7IdGenerator>();
+        services.TryAddSingleton<IEventContextAccessor, AmbientEventContext>();
+        services.TryAddSingleton<EventEnvelopeFactory>();
+        services.TryAddScoped<DomainEventDispatcher>();
+        services.TryAddScoped<IOutbox, OutboxCollector>();
         foreach (var module in ordered)
         {
             module.ConfigureServices(services);
         }
 
+        return services;
+    }
+
+    /// <summary>
+    /// Adds the in-process outbox dispatcher: a background service that delivers committed events to the registered
+    /// <see cref="IEventSubscriber"/>s. The data layer registers the <see cref="IOutboxStore"/> it reads from.
+    /// </summary>
+    public static IServiceCollection AddEolentOutbox(this IServiceCollection services, Action<OutboxOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        var options = new OutboxOptions();
+        configure?.Invoke(options);
+        services.AddSingleton(options);
+        services.TryAddSingleton<OutboxSignal>();
+        services.TryAddSingleton<OutboxDispatcher>();
+        services.AddHostedService<OutboxDispatcherService>();
         return services;
     }
 }
