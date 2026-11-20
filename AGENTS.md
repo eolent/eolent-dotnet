@@ -41,6 +41,7 @@ src/Eolent.Identity/Eolent.Identity.Api/
 - **Naming and layout**: every `src` project is `Eolent.*` and lives in a folder of the same name; every test project is `Eolent.X.Tests` with a source project `Eolent.X` (the architecture tests are the one exception).
 - **References**: Domain and Contracts reference no other layer; Application references Domain and Contracts; Infrastructure references Application, Domain and Contracts; Api references Application, Infrastructure and Contracts. Another module is used through its `Contracts` project only, and only if its `module.json` lists that module under `dependencies`. The kernel references no module; a module package `Eolent.<Module>` references only its own layers.
 - **Banned namespaces per layer** are listed in `build/layer-rules/<Layer>/BannedSymbols.txt` (see its README): the compiler's banned-API analyzer reads them while building, and the tests check the project files and the compiled types against the same lists.
+- A new layer project gets the banned-API analyzer package from `Directory.Build.targets`, so run a plain `dotnet restore` once and commit the new `packages.lock.json` files; CI restores with `--locked-mode` and fails on a missing or outdated lock file.
 - A module needs an exception only through an ADR in the hub, then a change to the rule file.
 
 
