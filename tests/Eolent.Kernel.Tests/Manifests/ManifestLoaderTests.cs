@@ -162,11 +162,13 @@ public sealed class ManifestLoaderTests
         var json = Samples.Changed("identity", m =>
         {
             m["permissions"]!.AsArray()[0]!["parent"] = "Identity.Users.Create";
+            m["permissions"]!.AsArray()[2]!["parent"] = "Identity.Users";
         });
 
         var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
 
-        Assert.Contains(exception.Problems, p => p.Contains("cyclic parent chain", System.StringComparison.Ordinal));
+        Assert.Equal(2, exception.Problems.Count(p => p.Contains("cyclic parent chain", System.StringComparison.Ordinal)));
+        Assert.DoesNotContain(exception.Problems, p => p.Contains("\"Identity.Roles\"", System.StringComparison.Ordinal));
     }
 
     [Fact]

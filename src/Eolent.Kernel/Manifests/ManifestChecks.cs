@@ -87,7 +87,12 @@ internal static class ManifestChecks
             {
                 if (!seen.Add(ancestor))
                 {
-                    problems.Add($"permission \"{permission.Name}\" has a cyclic parent chain through \"{ancestor}\"");
+                    // Report only permissions on the cycle itself, not those that merely lead into it.
+                    if (ancestor == permission.Name)
+                    {
+                        problems.Add($"permission \"{permission.Name}\" has a cyclic parent chain");
+                    }
+
                     break;
                 }
             }

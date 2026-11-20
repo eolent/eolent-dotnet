@@ -148,6 +148,24 @@ public sealed class ModuleSystemTests
         Assert.DoesNotContain("\"free\"", problem, StringComparison.Ordinal);
     }
 
+    private sealed class ThrowingModule : IEolentModule
+    {
+        public ModuleManifest LoadManifest(ManifestOptions options) => throw new System.IO.IOException("disk gone");
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+    }
+
+    [Fact]
+    public void Any_load_failure_of_a_module_is_listed_with_the_other_problems()
+    {
+        var exception = Assert.Throws<ManifestException>(() => Compose(new ThrowingModule(), new FakeModule("{ nope")));
+
+        Assert.Equal(2, exception.Problems.Count);
+        Assert.Contains(exception.Problems, p => p.Contains("ThrowingModule", StringComparison.Ordinal) && p.Contains("disk gone", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void A_cycle_is_listed_together_with_other_set_problems()
     {

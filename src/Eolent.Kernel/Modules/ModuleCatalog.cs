@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Versioning;
@@ -35,6 +36,10 @@ internal sealed class ModuleCatalog : IModuleCatalog
             try
             {
                 loaded.Add((module, module.LoadManifest(options)));
+            }
+            catch (Exception exception) when (exception is IOException or ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                problems.Add($"{module.GetType().Name}: its manifest could not be loaded: {exception.Message}");
             }
             catch (ManifestException exception)
             {
