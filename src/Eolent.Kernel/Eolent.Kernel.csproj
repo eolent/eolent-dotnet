@@ -2,7 +2,16 @@
 
   <PropertyGroup>
     <RootNamespace>Eolent.Kernel</RootNamespace>
-    <Description>The Eolent kernel: module system, dependency injection conventions and the abstractions every module builds on. Empty until D2.</Description>
+    <Description>The Eolent kernel: module system, dependency injection conventions, manifest loading and validation.</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="LateApexEarlySpeed.Json.Schema" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Manifests\Schema\module.schema.json" LogicalName="Eolent.Kernel.module.schema.json" />
+  </ItemGroup>
 
 </Project>

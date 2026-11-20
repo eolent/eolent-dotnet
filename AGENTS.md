@@ -33,6 +33,16 @@ src/Eolent.Identity/Eolent.Identity.Api/
 
 Until the module folders exist, the layout test in `tests/Eolent.Kernel.Tests` checks that every `src` project is named `Eolent.*` and lives in a folder of the same name.
 
+## The kernel and modules (D2)
+
+`Eolent.Kernel` composes an application from modules:
+
+- A module is a class in its `Api` project that derives from `EolentModule` (name `<Module>Module`, for example `IdentityModule`). Its manifest is the file `module.json` in the same project, added as `<EmbeddedResource Include="module.json" />`. The manifest is the source of truth for permissions, features, settings, entities, events, operations and errors; code follows it.
+- The host calls `services.AddEolent(b => b.AddModule<IdentityModule>().AddModule<TenantsModule>())` once. It loads and validates every manifest (the JSON Schema in `src/Eolent.Kernel/Manifests/Schema`, then the cross-reference rules in `ManifestChecks`), checks the set (dependencies present and in range, no cycles, no duplicate names across modules), and only then calls each module's `ConfigureServices` in dependency order. One `ManifestException` lists every problem, so a broken set stops the application at startup.
+- Dependency injection is explicit: a module registers its own services in `ConfigureServices` and exposes them through an `Add<Module>Module(this IServiceCollection)` extension where others need to opt in. No assembly scanning, no marker interfaces. Use `TryAdd*` for services the host may replace.
+- `IModuleCatalog` (singleton) gives later code the validated manifests in dependency order.
+- The schema copy in the kernel and the example manifests in the tests are copies of the hub's files; the specification wins, so change them there first.
+
 ## Rules
 
 1. Warnings are errors. Do not suppress an analyzer to make the build pass; fix the code, or discuss a change in `.editorconfig` in its own pull request.
