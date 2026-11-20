@@ -217,6 +217,8 @@ public sealed class TenantResolutionMiddlewareTests
     {
         var services = new ServiceCollection();
         services.AddRouting();
+        services.AddEolentTenancy();
+        services.AddSingleton<ITenantDirectory, Directory>();
         using var provider = services.BuildServiceProvider();
 
         var before = new Microsoft.AspNetCore.Builder.ApplicationBuilder(provider);
@@ -225,5 +227,20 @@ public sealed class TenantResolutionMiddlewareTests
         var after = new Microsoft.AspNetCore.Builder.ApplicationBuilder(provider);
         Microsoft.AspNetCore.Builder.EndpointRoutingApplicationBuilderExtensions.UseRouting(after);
         after.UseEolentTenancy();
+    }
+
+    [Fact]
+    public void UseEolentTenancy_without_a_tenant_directory_is_refused_at_startup()
+    {
+        var services = new ServiceCollection();
+        services.AddRouting();
+        services.AddEolentTenancy();
+        using var provider = services.BuildServiceProvider();
+        var app = new Microsoft.AspNetCore.Builder.ApplicationBuilder(provider);
+        Microsoft.AspNetCore.Builder.EndpointRoutingApplicationBuilderExtensions.UseRouting(app);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => app.UseEolentTenancy());
+
+        Assert.Contains("ITenantDirectory", exception.Message, StringComparison.Ordinal);
     }
 }

@@ -9,3 +9,5 @@ The same files are enforced three ways, so there is one list to maintain:
 3. **Compiled types**: the architecture tests (NetArchTest) fail when a type in a layer assembly depends on a banned namespace, which also catches a reference that came in through a project reference.
 
 A rule changes by a pull request that edits the file and says why. A module that needs an exception needs an ADR first.
+
+A line other than `N:` (a single type, method, field, property or event: `T:`, `M:`, `F:`, `P:`, `E:`) is enforced by the compiler's analyzer only; the architecture tests read the `N:` lines.
