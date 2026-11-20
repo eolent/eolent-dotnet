@@ -48,7 +48,7 @@ Until the module folders exist, the layout test in `tests/Eolent.Kernel.Tests` c
 ```bash
 dotnet build            # warnings are errors
 dotnet test
-dotnet tool restore && dotnet nuget-license -i Eolent.sln -t -a allowed-licenses.json -mapping license-url-mappings.json -o Table
+dotnet tool restore && dotnet restore && dotnet nuget-license -i Eolent.sln -t -a allowed-licenses.json -mapping license-url-mappings.json -o Table
 ```
 
 CI runs the same three on every pull request (`build`, `licences`, and `DCO sign-off`).
