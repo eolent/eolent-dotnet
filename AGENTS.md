@@ -77,7 +77,7 @@ src/Eolent.Identity/Eolent.Identity.Api/
 
 - **One application context** derives from `EolentDbContext` and is registered with `services.AddEolentData<TContext>((sp, o) => o.UseEolentPostgreSql(connectionString))` after `AddEolent` and `AddEolentTenancy`. It brings `IUnitOfWork` (`EfUnitOfWork`: domain events, then one `SaveChangesAsync` for the changes and the outbox rows, one transaction) and the `IOutboxStore` for `AddEolentOutbox()`.
 - **Modules ship model configuration only**, as `IModuleModel` implementations that the context applies. **The application owns the migrations**: it generates them from the combined model with `dotnet ef` in its own project and applies them with `EolentDatabase.MigrateAsync<TContext>(...)` or a deployment tool. See `docs/data-layer.md`.
-- **Tests on a real database**: `tests/Shared/DataContract` holds the isolation and outbox contracts. Each provider has a test project that runs them (in memory, PostgreSQL through Testcontainers and Docker); a new provider (SQL Server, D7) adds one derived class. Docker must be running for the PostgreSQL tests.
+- **Tests on a real database**: `tests/Shared/DataContract` holds the isolation and outbox contracts. Each provider has a test project that runs them (in memory, PostgreSQL and SQL Server through Testcontainers and Docker); a new provider adds one derived class and one provider project (`UseEolent<Provider>`). Docker must be running for the database tests; CI runs one `data (<database>)` job per tier 1 database. The SQL Server test image is Microsoft's and the Testcontainers module starts it with `ACCEPT_EULA=Y`: running those tests accepts Microsoft's terms for the image.
 
 ## Rules
 

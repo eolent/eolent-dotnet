@@ -19,11 +19,33 @@ jobs:
           global-json-file: global.json
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore -c Release
-      - run: dotnet test --no-build -c Release
+      # The tests that need a database run in the data jobs below, one per tier 1 database, so a failure names the database.
+      - run: dotnet test --no-build -c Release --filter "FullyQualifiedName!~Eolent.Kernel.Data.PostgreSql.Tests&FullyQualifiedName!~Eolent.Kernel.Data.SqlServer.Tests"
       - name: Pack (proves every source project packs)
         run: |
           dotnet pack --no-build -c Release -o artifacts
           ls artifacts/*.nupkg
+
+  data:
+    name: data (${{ matrix.database }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - database: postgresql
+            project: tests/Eolent.Kernel.Data.PostgreSql.Tests
+          - database: sqlserver
+            project: tests/Eolent.Kernel.Data.SqlServer.Tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore -c Release
+      - name: Tests on a real ${{ matrix.database }} (Docker, Testcontainers)
+        run: dotnet test ${{ matrix.project }} --no-build -c Release
 
   licences:
     name: licences

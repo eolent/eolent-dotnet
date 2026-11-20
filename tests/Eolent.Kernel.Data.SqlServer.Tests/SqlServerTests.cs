@@ -1,0 +1,22 @@
+using System.Threading.Tasks;
+using Eolent.Kernel.Data.Contract;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eolent.Kernel.Data.SqlServer.Tests;
+
+/// <summary>The tenant isolation contract on a real SQL Server: the filter, the stamp, and the tenant in the SQL of every UPDATE and DELETE.</summary>
+[Collection("sqlserver")]
+public sealed class SqlServerTenantIsolationTests(SqlServerFixture fixture) : TenantIsolationContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
+/// <summary>The unit of work and the outbox on a real SQL Server, including a rollback that only a database transaction gives.</summary>
+[Collection("sqlserver")]
+public sealed class SqlServerOutboxTests(SqlServerFixture fixture) : OutboxContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task A_commit_the_database_rejects_saves_neither_the_change_nor_its_event() => RejectedCommitSavesNothingAsync();
+}
