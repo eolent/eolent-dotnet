@@ -31,7 +31,8 @@ internal static class ArchitectureRules
     /// <summary>The kind of project a name denotes: the kernel, a layer of a module, or a module's umbrella package.</summary>
     public static (string Kind, string Module, string Layer) Classify(string name)
     {
-        if (name == Kernel)
+        // The kernel and its integration projects (Eolent.Kernel.AspNetCore, Eolent.Kernel.Data) are not modules.
+        if (name == Kernel || name.StartsWith(Kernel + ".", StringComparison.Ordinal))
         {
             return ("kernel", string.Empty, string.Empty);
         }
@@ -86,8 +87,13 @@ internal static class ArchitectureRules
             foreach (var reference in project.ProjectReferences.Where(names.Contains))
             {
                 var (targetKind, targetModule, targetLayer) = Classify(reference);
-                if (reference == Kernel)
+                if (reference == Kernel || reference.StartsWith(Kernel + ".", StringComparison.Ordinal))
                 {
+                    if (kind == "layer" && reference.EndsWith(".AspNetCore", StringComparison.Ordinal) && layer is "Domain" or "Contracts" or "Application")
+                    {
+                        problems.Add($"{project.Name} references {reference}: only Infrastructure and Api may use the ASP.NET Core integration");
+                    }
+
                     continue;
                 }
 

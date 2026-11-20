@@ -18,7 +18,7 @@ license-overrides.json      licence of a package whose metadata names none, with
 build/layer-rules/          banned namespaces per module layer (compiler analyzer and architecture tests)
 Directory.Build.targets     wires the layer rules into every src project named Eolent.<Module>.<Layer>
 .config/dotnet-tools.json   pinned tools (the licence scanner)
-src/                        packages; one folder per project, folder name = project name = package id
+src/                        packages (Eolent.Kernel, Eolent.Kernel.AspNetCore, Eolent.Kernel.Data, modules); one folder per project, folder name = project name = package id
 tests/                      test projects; Eolent.X.Tests tests Eolent.X
 ```
 
@@ -63,6 +63,15 @@ src/Eolent.Identity/Eolent.Identity.Api/
 - **Unit of work**: the data layer derives from `UnitOfWorkBase` and implements `SaveAsync`, which must save the changes and the outbox messages in one transaction. `CommitAsync` dispatches domain events first, then saves, and a failure publishes nothing.
 - **Delivery** is at least once to in-process `IEventSubscriber`s, by `OutboxDispatcher` (started with `AddEolentOutbox()`, which needs an `IOutboxStore` from the data layer). A subscriber must be idempotent (same `source` and `id` on a redelivery). `IEventDeliveryScope` is where the tenancy layer sets the tenant context for a delivery.
 - A manifest event with a relative `dataSchema` needs `builder.Events.SchemaBaseUri`, or `AddEolent` fails at startup.
+
+### Tenancy (D5)
+
+- **Resolution** (`TenantResolver`, spec/tenancy.md) is pure logic over `TenantSignals`; `TenantResolutionMiddleware` (project `Eolent.Kernel.AspNetCore`) reads the `tenant_id` claim, `X-Eolent-Tenant` and the host name, answers errors in problem-details shape, and sets the tenant for the rest of the request. Pipeline order: `UseRouting`, `UseAuthentication`, `UseEolentTenancy`, `UseAuthorization`. The host registers an `ITenantDirectory` (the tenants module does, from D15) and `services.AddEolentTenancy(...)`.
+- An endpoint declares `[EolentTenancy(Tenancy.None)]` to opt out; without it an endpoint is tenant-scoped. A `none` operation gets no tenant context at all.
+- `ITenantSwitchPolicy` answers whether a host principal may switch tenants. The default denies, so a host principal naming a tenant gets `403 Eolent.Forbidden` until the permission system (D9) supplies the policy.
+- **Fail closed**: `ITenantContext.RequireTenantId()` throws `TenantRequiredException`. Jobs, event handlers and migrations set the tenant with `AmbientTenantContext.Use(id)`; outbox deliveries do it from the event's `tenantid` (`TenantEventDeliveryScope`).
+- **Data** (`Eolent.Kernel.Data`): derive the context from `EolentDbContext`, implement `ITenantScoped` on every tenant-scoped entity, and call `base.OnModelCreating`. Queries are filtered by the current tenant, rows are stamped on add, a row's tenant is immutable, and passing the `IModuleCatalog` makes the model refuse an entity that disagrees with its manifest. Shared-database mode only (ADR 0006); raw SQL must add the tenant condition itself. The manifest check covers only the entities the context maps, matched by class name inside `Eolent.<Module>.*`. `IgnoreQueryFilters()` bypasses isolation on reads, so the Infrastructure layer bans it (`build/layer-rules`); tests may use it for setup. A query with no tenant throws `TenantRequiredException`, which reaches the client as a 500 until the problem-details middleware of D8 maps it.
+- `UseEolentTenancy` throws at startup when it is placed before `UseRouting`.
 
 ## Rules
 

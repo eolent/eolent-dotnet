@@ -1,0 +1,26 @@
+using System;
+using Eolent.Kernel.Tenants;
+
+namespace Eolent.Billing.Domain;
+
+public sealed class Invoice : ITenantScoped
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid TenantId { get; set; }
+
+    public string Number { get; set; } = string.Empty;
+}
+
+public sealed class Currency
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public string Code { get; set; } = string.Empty;
+}
+
+/// <summary>Declared tenantScoped in the manifest but written without ITenantScoped, to prove the model check refuses it.</summary>
+public sealed class Receipt
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+}

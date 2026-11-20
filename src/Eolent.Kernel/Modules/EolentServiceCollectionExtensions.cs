@@ -5,6 +5,7 @@ using Eolent.Kernel.Events;
 using Eolent.Kernel.Identifiers;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Outbox;
+using Eolent.Kernel.Tenants;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -54,6 +55,26 @@ public static class EolentServiceCollectionExtensions
             module.ConfigureServices(services);
         }
 
+        return services;
+    }
+
+    /// <summary>
+    /// Adds tenancy: the ambient <see cref="ITenantContext"/>, the options of resolution and the delivery scope that gives event
+    /// handlers the tenant of the event. The host or the tenants module supplies <see cref="ITenantDirectory"/>.
+    /// </summary>
+    public static IServiceCollection AddEolentTenancy(this IServiceCollection services, Action<TenancyOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        if (services.Any(static descriptor => descriptor.ServiceType == typeof(TenancyOptions)))
+        {
+            throw new InvalidOperationException("AddEolentTenancy was already called for this service collection; call it once.");
+        }
+
+        var options = new TenancyOptions();
+        configure?.Invoke(options);
+        services.AddSingleton(options);
+        services.TryAddSingleton<ITenantContext, AmbientTenantContext>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IEventDeliveryScope, TenantEventDeliveryScope>());
         return services;
     }
 

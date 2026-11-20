@@ -1,0 +1,163 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Linq.Expressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Tenants;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+
+namespace Eolent.Kernel.Data;
+
+/// <summary>
+/// The base of an Eolent database context. In shared-database mode (ADR 0006) it keeps the tenants apart without module code
+/// doing anything: every query on an <see cref="ITenantScoped"/> entity is filtered by the current tenant, a row is stamped with
+/// the current tenant when it is added and can never change tenant, and a query with no tenant established fails instead of
+/// reading across tenants (spec/tenancy.md section 4). Derive from it and call <c>base.OnModelCreating</c>.
+/// </summary>
+public abstract class EolentDbContext : DbContext
+{
+    private readonly ITenantContext _tenant;
+    private readonly IModuleCatalog? _catalog;
+
+    /// <summary>Creates the context.</summary>
+    /// <param name="options">The EF options.</param>
+    /// <param name="tenant">The current tenant.</param>
+    /// <param name="catalog">When given, the model is checked against the manifests: an entity is <see cref="ITenantScoped"/> exactly when its manifest says <c>tenantScoped</c>.</param>
+    protected EolentDbContext(DbContextOptions options, ITenantContext tenant, IModuleCatalog? catalog = null)
+        : base(options)
+    {
+        ArgumentNullException.ThrowIfNull(tenant);
+        _tenant = tenant;
+        _catalog = catalog;
+    }
+
+    /// <summary>The tenant the query filters use. Throws when none is established, so no query runs across tenants. Public because EF evaluates the filter through it.</summary>
+    /// <exception cref="TenantRequiredException">No tenant is established.</exception>
+    public Guid CurrentTenantId => _tenant.RequireTenantId();
+
+    /// <inheritdoc />
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+        base.OnModelCreating(modelBuilder);
+
+        foreach (var entityType in modelBuilder.Model.GetEntityTypes().Where(static e => e.BaseType is null && typeof(ITenantScoped).IsAssignableFrom(e.ClrType)).ToList())
+        {
+            var builder = modelBuilder.Entity(entityType.ClrType);
+            // A concurrency token is part of the WHERE clause of every UPDATE and DELETE, so a write names the tenant in SQL: attaching an
+            // entity by key with a forged TenantId cannot change a row of another tenant, the statement matches no row and EF throws
+            // DbUpdateConcurrencyException, the same as for a row that does not exist.
+            builder.Property(nameof(ITenantScoped.TenantId)).IsRequired().IsConcurrencyToken();
+            builder.HasIndex(nameof(ITenantScoped.TenantId));
+            builder.HasQueryFilter(TenantFilter(entityType.ClrType));
+        }
+
+        if (_catalog is not null)
+        {
+            var problems = ManifestTenancy.Check(modelBuilder.Model.GetEntityTypes().Select(static e => e.ClrType), _catalog);
+            if (problems.Count > 0)
+            {
+                throw new ManifestException("The data model", problems);
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        EnforceTenancy();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    /// <inheritdoc />
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        EnforceTenancy();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private LambdaExpression TenantFilter(Type entityType)
+    {
+        // e => EF.Property<Guid>(e, "TenantId") == this.CurrentTenantId, with the context instance as the parameter source EF re-evaluates per query.
+        var parameter = Expression.Parameter(entityType, "e");
+        var tenantId = Expression.Call(typeof(EF), nameof(EF.Property), [typeof(Guid)], parameter, Expression.Constant(nameof(ITenantScoped.TenantId)));
+        var current = Expression.Property(Expression.Constant(this), nameof(CurrentTenantId));
+        return Expression.Lambda(Expression.Equal(tenantId, current), parameter);
+    }
+
+    private void EnforceTenancy()
+    {
+        var entries = ChangeTracker.Entries<ITenantScoped>().Where(static e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToList();
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        var tenant = _tenant.RequireTenantId();
+        foreach (var entry in entries)
+        {
+            if (entry.State == EntityState.Added)
+            {
+                if (entry.Entity.TenantId == Guid.Empty)
+                {
+                    entry.Entity.TenantId = tenant;
+                }
+                else if (entry.Entity.TenantId != tenant)
+                {
+                    throw new InvalidOperationException($"{entry.Metadata.DisplayName()} is added for tenant {entry.Entity.TenantId} while the current tenant is {tenant}. A row belongs to the tenant that creates it.");
+                }
+
+                continue;
+            }
+
+            var original = (Guid)entry.Property(nameof(ITenantScoped.TenantId)).OriginalValue!;
+            if (entry.State == EntityState.Modified && entry.Entity.TenantId != original)
+            {
+                throw new InvalidOperationException($"{entry.Metadata.DisplayName()} changes its tenant. The tenant of a row is immutable.");
+            }
+
+            if (original != tenant)
+            {
+                throw new InvalidOperationException($"{entry.Metadata.DisplayName()} belongs to tenant {original}, not to the current tenant {tenant}.");
+            }
+        }
+    }
+}
+
+internal static class ManifestTenancy
+{
+    /// <summary>Compares entity classes with the manifests: a class in <c>Eolent.&lt;Module&gt;.Domain</c> named like a manifest entity must implement <see cref="ITenantScoped"/> exactly when the entity is tenant-scoped.</summary>
+    public static IReadOnlyList<string> Check(IEnumerable<Type> clrTypes, IModuleCatalog catalog)
+    {
+        var problems = new List<string>();
+        var types = clrTypes.ToList();
+        foreach (var manifest in catalog.Manifests)
+        {
+            var prefix = "Eolent." + ManifestNaming.PascalModule(manifest.Name) + ".";
+            foreach (var entity in manifest.Entities)
+            {
+                var type = types.FirstOrDefault(t => t.Name == entity.Name && t.Namespace is { } ns && ns.StartsWith(prefix, StringComparison.Ordinal));
+                if (type is null)
+                {
+                    continue;
+                }
+
+                var scoped = typeof(ITenantScoped).IsAssignableFrom(type);
+                if (entity.Tenancy == Tenancy.TenantScoped && !scoped)
+                {
+                    problems.Add($"{type.FullName} is tenantScoped in the manifest of \"{manifest.Name}\" but does not implement ITenantScoped, so its rows would not be isolated by tenant");
+                }
+                else if (entity.Tenancy == Tenancy.None && scoped)
+                {
+                    problems.Add($"{type.FullName} has tenancy none in the manifest of \"{manifest.Name}\" but implements ITenantScoped");
+                }
+            }
+        }
+
+        return problems;
+    }
+}
