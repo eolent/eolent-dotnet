@@ -202,11 +202,7 @@ internal static class ManifestChecks
         return problems;
     }
 
-    /// <summary>The module name in PascalCase: each dot segment stays a segment, hyphens are removed (ADR 0004).</summary>
-    internal static string PascalModule(string name)
-    {
-        return string.Join('.', name.Split('.').Select(static segment => string.Concat(segment.Split('-', StringSplitOptions.RemoveEmptyEntries).Select(Capitalise))));
-    }
+    internal static string PascalModule(string name) => ManifestNaming.PascalModule(name);
 
     private static string CamelModule(string name)
     {

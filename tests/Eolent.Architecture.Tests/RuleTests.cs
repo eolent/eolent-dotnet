@@ -16,6 +16,8 @@ public sealed class RuleTests
 
     [Theory]
     [InlineData("Eolent.Kernel", "kernel", "", "")]
+    [InlineData("Eolent.Kernel.Data", "kernel", "", "")]
+    [InlineData("Eolent.Kernel.AspNetCore", "kernel", "", "")]
     [InlineData("Eolent.Identity", "umbrella", "Identity", "")]
     [InlineData("Eolent.Identity.Domain", "layer", "Identity", "Domain")]
     [InlineData("Eolent.Billing.Invoices.Api", "layer", "Billing.Invoices", "Api")]
@@ -23,6 +25,22 @@ public sealed class RuleTests
     public void Names_are_classified(string name, string kind, string module, string layer)
     {
         Assert.Equal((kind, module, layer), ArchitectureRules.Classify(name));
+    }
+
+    [Fact]
+    public void The_kernel_integration_projects_may_reference_the_kernel_and_the_domain_layers_may_not_use_aspnet_core()
+    {
+        var graph = Graph(
+            Project("Eolent.Kernel"),
+            Project("Eolent.Kernel.AspNetCore", projects: ["Eolent.Kernel"]),
+            Project("Eolent.Kernel.Data", projects: ["Eolent.Kernel"]),
+            Project("Eolent.Billing.Api", projects: ["Eolent.Kernel.AspNetCore"]),
+            Project("Eolent.Billing.Infrastructure", projects: ["Eolent.Kernel.Data"]),
+            Project("Eolent.Billing.Domain", projects: ["Eolent.Kernel.AspNetCore"]));
+
+        var problems = ArchitectureRules.References(graph);
+
+        Assert.Equal("Eolent.Billing.Domain references Eolent.Kernel.AspNetCore: only Infrastructure and Api may use the ASP.NET Core integration", Assert.Single(problems));
     }
 
     [Fact]
