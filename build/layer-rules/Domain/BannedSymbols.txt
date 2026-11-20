@@ -1,0 +1,12 @@
+# Domain: pure model and rules. No framework, no I/O, no data access.
+N:Microsoft.EntityFrameworkCore
+N:Microsoft.AspNetCore
+N:Microsoft.Extensions.DependencyInjection
+N:Microsoft.Extensions.Hosting
+N:System.Net.Http
+N:System.Data
+N:Dapper
+N:FluentValidation
+N:Quartz
+N:OpenIddict
+N:Serilog

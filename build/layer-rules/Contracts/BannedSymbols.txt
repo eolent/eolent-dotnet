@@ -1,0 +1,12 @@
+# Contracts: plain request, response and event types other modules may use. Same limits as Domain.
+N:Microsoft.EntityFrameworkCore
+N:Microsoft.AspNetCore
+N:Microsoft.Extensions.DependencyInjection
+N:Microsoft.Extensions.Hosting
+N:System.Net.Http
+N:System.Data
+N:Dapper
+N:FluentValidation
+N:Quartz
+N:OpenIddict
+N:Serilog

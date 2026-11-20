@@ -1,0 +1,5 @@
+# Application: use cases. Data access goes through abstractions, and it knows nothing of HTTP.
+N:Microsoft.EntityFrameworkCore
+N:Microsoft.AspNetCore
+N:Dapper
+N:OpenIddict

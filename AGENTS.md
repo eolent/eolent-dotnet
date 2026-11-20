@@ -14,6 +14,9 @@ global.json                 SDK version (rolls forward to the latest feature ban
 Directory.Build.props       shared settings, analyzers, package metadata, the one lockstep version
 Directory.Packages.props    central package management: every dependency version, only here
 allowed-licenses.json       licences ADR 0005 allows; used by the CI licence scan
+license-overrides.json      licence of a package whose metadata names none, with the evidence (the project's licence file)
+build/layer-rules/          banned namespaces per module layer (compiler analyzer and architecture tests)
+Directory.Build.targets     wires the layer rules into every src project named Eolent.<Module>.<Layer>
 .config/dotnet-tools.json   pinned tools (the licence scanner)
 src/                        packages; one folder per project, folder name = project name = package id
 tests/                      test projects; Eolent.X.Tests tests Eolent.X
@@ -29,9 +32,18 @@ src/Eolent.Identity/Eolent.Identity.Infrastructure/
 src/Eolent.Identity/Eolent.Identity.Api/
 ```
 
-`Eolent.Identity` is the package that references the layers. Dependencies point inward: `Api` and `Infrastructure` use `Application`, `Application` uses `Domain` and `Contracts`, `Domain` uses nothing of the others. Architecture tests enforce this once plan item D3 lands. The kernel, `Eolent.Kernel`, is a single project directly under `src/`.
+`Eolent.Identity` is the package that references the layers. Dependencies point inward: `Api` and `Infrastructure` use `Application`, `Application` uses `Domain` and `Contracts`, `Domain` uses nothing of the others. Architecture tests enforce this (see below). The kernel, `Eolent.Kernel`, is a single project directly under `src/`.
 
-Until the module folders exist, the layout test in `tests/Eolent.Kernel.Tests` checks that every `src` project is named `Eolent.*` and lives in a folder of the same name.
+### Architecture rules (D3)
+
+`tests/Eolent.Architecture.Tests` (NetArchTest) fails a pull request that breaks the layering. It references every project under `src` by glob, so a new module is covered without editing it.
+
+- **Naming and layout**: every `src` project is `Eolent.*` and lives in a folder of the same name; every test project is `Eolent.X.Tests` with a source project `Eolent.X` (the architecture tests are the one exception).
+- **References**: Domain and Contracts reference no other layer; Application references Domain and Contracts; Infrastructure references Application, Domain and Contracts; Api references Application, Infrastructure and Contracts. Another module is used through its `Contracts` project only, and only if its `module.json` lists that module under `dependencies`. The kernel references no module; a module package `Eolent.<Module>` references only its own layers.
+- **Banned namespaces per layer** are listed in `build/layer-rules/<Layer>/BannedSymbols.txt` (see its README): the compiler's banned-API analyzer reads them while building, and the tests check the project files and the compiled types against the same lists.
+- A new layer project gets the banned-API analyzer package from `Directory.Build.targets`, so run a plain `dotnet restore` once and commit the new `packages.lock.json` files; CI restores with `--locked-mode` and fails on a missing or outdated lock file.
+- A module needs an exception only through an ADR in the hub, then a change to the rule file.
+
 
 ## The kernel and modules (D2)
 
@@ -58,7 +70,7 @@ Until the module folders exist, the layout test in `tests/Eolent.Kernel.Tests` c
 ```bash
 dotnet build            # warnings are errors
 dotnet test
-dotnet tool restore && dotnet restore && dotnet nuget-license -i Eolent.sln -t -a allowed-licenses.json -mapping license-url-mappings.json -o Table
+dotnet tool restore && dotnet restore && dotnet nuget-license -i Eolent.sln -t -a allowed-licenses.json -mapping license-url-mappings.json -override license-overrides.json -o Table
 ```
 
 CI runs the same three on every pull request (`build`, `licences`, and `DCO sign-off`).
