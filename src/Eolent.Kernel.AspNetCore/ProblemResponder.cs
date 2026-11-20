@@ -71,18 +71,11 @@ public static class ProblemResponder
         var title = localizer.LocalizeOrKey(problem.Code + ".Title", localization);
         var detail = localizer.Localize(problem.Code + ".Detail", localization, arguments);
 
-        // Clear drops the headers of the failed response; the ones that belong to the status stay (Allow of a 405, Retry-After of a 429 or 503).
-        var allow = context.Response.Headers.Allow;
-        var retryAfter = context.Response.Headers.RetryAfter;
-        context.Response.Clear();
-        if (allow.Count > 0)
+        // Headers that earlier middleware set for the whole response (CORS, security, rate limits) and the ones that belong to the status (Allow, Retry-After)
+        // stay; the headers that describe the failed body are dropped.
+        foreach (var header in ContentHeaders)
         {
-            context.Response.Headers.Allow = allow;
-        }
-
-        if (retryAfter.Count > 0)
-        {
-            context.Response.Headers.RetryAfter = retryAfter;
+            context.Response.Headers.Remove(header);
         }
 
         context.Response.StatusCode = problem.Status;
@@ -156,6 +149,8 @@ public static class ProblemResponder
         await writer.FlushAsync(context.RequestAborted).ConfigureAwait(false);
         await context.Response.BodyWriter.FlushAsync(context.RequestAborted).ConfigureAwait(false);
     }
+
+    private static readonly string[] ContentHeaders = ["Content-Length", "Content-Type", "Content-Encoding", "Content-Language", "Content-Disposition", "Content-Range", "ETag", "Last-Modified", "Set-Cookie"];
 
     private static bool IsStandard(string name) => name is "type" or "title" or "status" or "detail" or "instance" or "code" or "traceId" or "errors" or "errorsTruncated";
 }

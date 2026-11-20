@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Eolent.Kernel.Errors;
 
@@ -25,6 +24,26 @@ public class EolentException : Exception
         Code = code;
         Status = status;
         Arguments = arguments ?? NoArguments;
+    }
+
+    /// <summary>For subclasses: an error with a fixed code and status and a message for the log.</summary>
+    protected EolentException(string code, int status, string message)
+        : base(message)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(code);
+        Code = code;
+        Status = status;
+        Arguments = NoArguments;
+    }
+
+    /// <summary>For subclasses: an error with a fixed code and status, a message for the log and its cause.</summary>
+    protected EolentException(string code, int status, string message, Exception innerException)
+        : base(message, innerException)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(code);
+        Code = code;
+        Status = status;
+        Arguments = NoArguments;
     }
 
     /// <summary>Creates an unexpected error; it is answered as <c>Eolent.Internal</c>.</summary>
@@ -60,6 +79,18 @@ public class EolentException : Exception
     /// <summary>The named arguments of the messages of <see cref="Code"/>.</summary>
     public IReadOnlyDictionary<string, object?> Arguments { get; }
 
+    private static Dictionary<string, object?> ToDictionary((string Name, object? Value)[] arguments)
+    {
+        // A repeated name keeps the last value: building an error must never throw a second error.
+        var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (name, value) in arguments)
+        {
+            result[name] = value;
+        }
+
+        return result;
+    }
+
     /// <summary><c>404 Eolent.NotFound</c>: the resource does not exist or is not visible to the caller (including a resource of another tenant).</summary>
     public static EolentException NotFound() => new("Eolent.NotFound", 404);
 
@@ -71,7 +102,7 @@ public class EolentException : Exception
 
     /// <summary>A module error with its named message arguments.</summary>
     public static EolentException Of(string code, int status, params (string Name, object? Value)[] arguments)
-        => new(code, status, arguments.ToDictionary(static a => a.Name, static a => a.Value, StringComparer.Ordinal));
+        => new(code, status, ToDictionary(arguments));
 }
 
 /// <summary>One violation of a validation error (spec/error-format.md section 4).</summary>
@@ -108,14 +139,14 @@ public sealed class EolentValidationException : EolentException
 
     /// <summary>Creates the error with a message for the log.</summary>
     public EolentValidationException(string message)
-        : base(message)
+        : base("Eolent.Validation", 400, message)
     {
         Items = [new ValidationItem("Eolent.Validation.Invalid")];
     }
 
     /// <summary>Creates the error with a message for the log and its cause.</summary>
     public EolentValidationException(string message, Exception innerException)
-        : base(message, innerException)
+        : base("Eolent.Validation", 400, message, innerException)
     {
         Items = [new ValidationItem("Eolent.Validation.Invalid")];
     }

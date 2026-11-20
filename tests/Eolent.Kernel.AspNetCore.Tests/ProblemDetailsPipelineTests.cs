@@ -73,6 +73,14 @@ public sealed class ProblemDetailsPipelineTests
                 {
                     endpoints.MapGet("/api/v1/orders/empty", (HttpContext _) => throw EolentException.Of("Shop.Orders.Empty", 409, ("orderId", "o-1")));
                     endpoints.MapGet("/api/v1/orders/boom", (HttpContext _) => throw new InvalidOperationException("secret connection string xyz"));
+                    endpoints.MapGet("/api/v1/orders/message-only", (HttpContext _) => throw new EolentValidationException("the order number is wrong"));
+                    endpoints.MapGet("/api/v1/orders/binding", (HttpContext _) => throw new BadHttpRequestException("Failed to read parameter \"int n\" from the query string"));
+                    endpoints.MapGet("/api/v1/orders/header-kept", (HttpContext context) =>
+                    {
+                        context.Response.Headers["Access-Control-Allow-Origin"] = "https://app.example.com";
+                        context.Response.Headers["RateLimit-Remaining"] = "7";
+                        throw EolentException.NotFound();
+                    });
                     endpoints.MapGet("/api/v1/orders/missing", (HttpContext _) => throw EolentException.NotFound());
                     endpoints.MapGet("/api/v1/orders/invalid", (HttpContext _) => throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", "/email"), ValidationItem.InvalidParameter("sort")]));
                     endpoints.MapGet("/api/v1/orders/many", (HttpContext _) => throw new EolentValidationException([.. Enumerable.Range(0, 150).Select(i => new ValidationItem("Eolent.Validation.Invalid", "/items/" + i))]));
@@ -208,6 +216,47 @@ public sealed class ProblemDetailsPipelineTests
 
         Assert.Equal(100, body.GetProperty("errors").GetArrayLength());
         Assert.True(body.GetProperty("errorsTruncated").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_validation_error_made_with_a_message_only_is_still_a_400_validation_error_and_the_message_stays_out_of_the_response()
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/message-only");
+
+        AssertProblem(response, body, 400, "Eolent.Validation");
+        Assert.DoesNotContain("order number", body.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_binding_failure_that_is_not_a_json_body_is_an_invalid_value_not_a_malformed_body()
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/binding");
+
+        AssertProblem(response, body, 400, "Eolent.Validation");
+        Assert.Equal("Eolent.Validation.Invalid", body.GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Headers_set_for_the_whole_response_by_earlier_code_stay_on_an_error_response()
+    {
+        using var host = await StartAsync();
+
+        var (response, _) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/header-kept");
+
+        Assert.Equal("https://app.example.com", response.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Equal("7", response.Headers.GetValues("RateLimit-Remaining").Single());
+    }
+
+    [Fact]
+    public void Repeated_argument_names_keep_the_last_value_and_never_throw()
+    {
+        var exception = EolentException.Of("Shop.Orders.Empty", 409, ("orderId", "a"), ("orderId", "b"));
+
+        Assert.Equal("b", exception.Arguments["orderId"]);
     }
 
     [Fact]

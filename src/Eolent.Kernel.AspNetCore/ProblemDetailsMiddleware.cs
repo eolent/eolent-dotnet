@@ -66,6 +66,8 @@ public sealed partial class ProblemDetailsMiddleware
 
                 return ProblemSpec.From(known);
             case BadHttpRequestException bad when bad.StatusCode == StatusCodes.Status400BadRequest:
+                // A body that is not valid JSON is Malformed; any other binding failure (a query parameter, a header, a route value) is an invalid value.
+                return new ProblemSpec("Eolent.Validation", 400, null, [new ValidationItem(bad.InnerException is JsonException ? "Eolent.Validation.Malformed" : "Eolent.Validation.Invalid")]);
             case JsonException:
                 return new ProblemSpec("Eolent.Validation", 400, null, [new ValidationItem("Eolent.Validation.Malformed")]);
             case BadHttpRequestException bad:
