@@ -19,8 +19,8 @@ jobs:
           global-json-file: global.json
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore -c Release
-      # The tests that need a database run in the data jobs below, one per tier 1 database, so a failure names the database.
-      - run: dotnet test --no-build -c Release --filter "FullyQualifiedName!~Eolent.Kernel.Data.PostgreSql.Tests&FullyQualifiedName!~Eolent.Kernel.Data.SqlServer.Tests"
+      # Tests marked [Trait("Category", "Database")] need a real database and run in the data jobs below, one per tier 1 database.
+      - run: dotnet test --no-build -c Release --filter "Category!=Database"
       - name: Pack (proves every source project packs)
         run: |
           dotnet pack --no-build -c Release -o artifacts

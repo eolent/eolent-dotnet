@@ -28,7 +28,7 @@ EF migrations are provider-specific, so if every module shipped its own for ever
 
 ## Tenant isolation in the SQL
 
-Every query on an `ITenantScoped` entity is filtered by the current tenant, and `TenantId` is a concurrency token, so every `UPDATE` and `DELETE` also carries the tenant in its `WHERE` clause. Both are checked against a real PostgreSQL by the shared isolation contract. Raw SQL is outside this protection and must add the tenant condition itself.
+Every query on an `ITenantScoped` entity is filtered by the current tenant, and `TenantId` is a concurrency token, so every `UPDATE` and `DELETE` also carries the tenant in its `WHERE` clause. Both are checked against a real PostgreSQL and a real SQL Server by the shared isolation contract. Raw SQL is outside this protection and must add the tenant condition itself.
 
 ## Databases and dialect notes
 

@@ -38,6 +38,12 @@ public sealed class RepositoryTests
     }
 
     [Fact]
+    public void The_optional_SQL_Server_package_and_its_licence_exceptions_stay_inside_it()
+    {
+        Assert.Empty(ArchitectureRules.OptionalPackageScope(Graph));
+    }
+
+    [Fact]
     public void A_module_declares_in_its_manifest_every_module_it_uses()
     {
         Assert.Empty(ArchitectureRules.DeclaredDependencies(Graph));

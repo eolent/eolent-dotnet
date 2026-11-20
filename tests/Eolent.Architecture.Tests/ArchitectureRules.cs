@@ -162,6 +162,32 @@ internal static class ArchitectureRules
     }
 
     /// <summary>
+    /// The packages of the optional SQL Server package (ADR 0005, rule 2: two Microsoft-licensed binaries are accepted there and nowhere
+    /// else) must not reach any other source project: no other project references the SQL Server project, and none references the SQL Server
+    /// driver packages itself.
+    /// </summary>
+    public static IReadOnlyList<string> OptionalPackageScope(ProjectGraph graph)
+    {
+        const string SqlServerProject = "Eolent.Kernel.Data.SqlServer";
+        string[] sqlServerPackages = ["Microsoft.EntityFrameworkCore.SqlServer", "Microsoft.Data.SqlClient", "Microsoft.Data.SqlClient.SNI.runtime", "Microsoft.Identity.Client.NativeInterop"];
+        var problems = new List<string>();
+        foreach (var project in graph.Sources.Where(static p => p.Name != SqlServerProject))
+        {
+            if (project.ProjectReferences.Contains(SqlServerProject))
+            {
+                problems.Add($"{project.Name} references {SqlServerProject}: the SQL Server package is optional, and only an application opts into it (ADR 0005, rule 2)");
+            }
+
+            foreach (var package in project.PackageReferences.Intersect(sqlServerPackages, StringComparer.Ordinal))
+            {
+                problems.Add($"{project.Name} references the package {package}, which is accepted only inside {SqlServerProject} (ADR 0005, rule 2)");
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary>
     /// A module that uses another module's Contracts must declare it in its <c>module.json</c> dependencies. Every module
     /// that has layer projects is checked, whichever layers it has; the manifest is the <c>module.json</c> in the Api
     /// project (where the module class lives) or, when there is no Api project, in any layer project of the module.

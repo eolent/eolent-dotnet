@@ -44,6 +44,22 @@ public sealed class RuleTests
     }
 
     [Fact]
+    public void Only_the_SQL_Server_package_may_use_the_SQL_Server_driver()
+    {
+        var graph = Graph(
+            Project("Eolent.Kernel.Data.SqlServer", packages: ["Microsoft.EntityFrameworkCore.SqlServer"]),
+            Project("Eolent.Billing.Infrastructure", projects: ["Eolent.Kernel.Data.SqlServer"]),
+            Project("Eolent.Kernel.Data.Other", packages: ["Microsoft.Data.SqlClient"]),
+            Project("Eolent.Kernel.Data.PostgreSql", packages: ["Npgsql.EntityFrameworkCore.PostgreSQL"]));
+
+        var problems = ArchitectureRules.OptionalPackageScope(graph);
+
+        Assert.Equal(2, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("Eolent.Billing.Infrastructure references", System.StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Eolent.Kernel.Data.Other references the package Microsoft.Data.SqlClient", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_checkout_path_with_a_bin_segment_does_not_hide_projects()
     {
         var root = Directory.CreateTempSubdirectory().FullName;
