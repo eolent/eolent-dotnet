@@ -80,6 +80,16 @@ namespace Eolent.Samples.Minimal
     {
         public CreateWidgetValidator()
         {
+            // The type says the name is required; a client that leaves it out still gets the validation error (the deserializer does not enforce it).
+            RuleFor(static w => w.Name).NotEmpty().MaximumLength(100);
+        }
+    }
+
+    /// <summary>The same rules for a name sent in a merge patch.</summary>
+    internal sealed class UpdateWidgetValidator : AbstractValidator<UpdateWidget>
+    {
+        public UpdateWidgetValidator()
+        {
             RuleFor(static w => w.Name).NotEmpty().MaximumLength(100);
         }
     }
@@ -128,7 +138,8 @@ namespace Eolent.Samples.Minimal
         private static async Task<IResult> CreateAsync(HttpContext context, SampleContext db, IUnitOfWork unit, IIdGenerator ids, TimeProvider time)
         {
             // A body that is not JSON is a Malformed validation error (the problem-details middleware); a body that is JSON but not valid is the validator's.
-            var request = await context.Request.ReadFromJsonAsync<CreateWidget>(context.RequestAborted).ConfigureAwait(false) ?? new CreateWidget(null!);
+            var request = await context.Request.ReadFromJsonAsync<CreateWidget>(context.RequestAborted).ConfigureAwait(false)
+                ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
             new CreateWidgetValidator().Validate(request).ThrowIfInvalid();
 
             var now = time.GetUtcNow();
@@ -163,9 +174,12 @@ namespace Eolent.Samples.Minimal
             if (patch.TryGetProperty("name", out var name))
             {
                 var text = name.ValueKind == JsonValueKind.String ? name.GetString() : null;
-                new CreateWidgetValidator().Validate(new CreateWidget(text!)).ThrowIfInvalid();
-                widget.Name = text!;
-                widget.UpdatedAt = time.GetUtcNow();
+                new UpdateWidgetValidator().Validate(new UpdateWidget(text)).ThrowIfInvalid();
+                if (text is not null)
+                {
+                    widget.Name = text;
+                    widget.UpdatedAt = time.GetUtcNow();
+                }
             }
 
             await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
