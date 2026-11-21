@@ -65,6 +65,30 @@ public sealed class OpenApiChecksTests
         Assert.Contains(problems, p => p.Contains(expected, StringComparison.Ordinal));
     }
 
+    private static RouteEndpoint Endpoint(string path, string[] methods, EolentOperationAttribute? operation)
+    {
+        object[] metadata = operation is null ? [new HttpMethodMetadata(methods)] : [operation, new HttpMethodMetadata(methods)];
+        return new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse(path), 0, new EndpointMetadataCollection(metadata), null);
+    }
+
+    [Fact]
+    public void An_endpoint_under_the_api_that_is_not_declared_or_that_is_mapped_for_several_methods_is_reported()
+    {
+        var declared = new EolentOperationAttribute("user-admin", "userAdminUsersList", Tenancy.TenantScoped, "User", null);
+        var source = new DefaultEndpointDataSource(
+            Endpoint("/api/v1/users", ["GET"], declared),
+            Endpoint("/api/v1/secret", ["GET"], null),
+            Endpoint("/api/v1/both", ["GET", "POST"], new EolentOperationAttribute("user-admin", "userAdminBothList", Tenancy.TenantScoped, null, null)),
+            Endpoint("/health", ["GET"], null));
+
+        var problems = OpenApiChecks.Check([source], Catalog());
+
+        Assert.Contains(problems, static p => p.Contains("\"/api/v1/secret\"", StringComparison.Ordinal) && p.Contains("not declared", StringComparison.Ordinal));
+        Assert.Contains(problems, static p => p.Contains("userAdminBothList", StringComparison.Ordinal) && p.Contains("several", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, static p => p.Contains("/health", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, static p => p.Contains("userAdminUsersList", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void A_permission_feature_entity_or_module_that_is_not_declared_is_reported()
     {

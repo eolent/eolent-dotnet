@@ -258,6 +258,33 @@ public sealed record DeclaredOperation(string Module, string OperationId, string
 /// <summary>The conformance checks of spec/api-conventions.md section 9 that the code can make on its own operations.</summary>
 public static class OpenApiChecks
 {
+    /// <summary>
+    /// The problems of the endpoints themselves: an endpoint under <c>/api/v1/</c> that is not declared with <c>EolentOperation</c> would be missing from the description, and an operation
+    /// mapped for more than one method would be described as one, so both are refused; then the problems of the declared operations.
+    /// </summary>
+    public static IReadOnlyList<string> Check(IEnumerable<EndpointDataSource> sources, IModuleCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        var problems = new List<string>();
+        foreach (var endpoint in sources.SelectMany(static s => s.Endpoints).OfType<RouteEndpoint>())
+        {
+            var path = endpoint.RoutePattern.RawText ?? string.Empty;
+            var declared = endpoint.Metadata.GetMetadata<EolentOperationAttribute>();
+            if (declared is null && path.StartsWith("/api/v1/", StringComparison.Ordinal))
+            {
+                problems.Add($"the endpoint \"{path}\" is under /api/v1/ but is not declared with EolentOperation, so it would be missing from the description and the manifest");
+            }
+
+            if (declared is not null && endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods is not { Count: 1 })
+            {
+                problems.Add($"the operation \"{declared.OperationId}\" is mapped for no method or for several: map one method per operation, so each has its own operationId");
+            }
+        }
+
+        problems.AddRange(Check(OpenApiDocument.Operations(sources), catalog));
+        return problems;
+    }
+
     /// <summary>The problems of <paramref name="operations"/> against <paramref name="catalog"/>; empty when they conform.</summary>
     public static IReadOnlyList<string> Check(IReadOnlyList<DeclaredOperation> operations, IModuleCatalog catalog)
     {
@@ -330,23 +357,38 @@ public static class OpenApiEndpoints
 {
     /// <summary>
     /// Maps <c>GET /openapi/v1.json</c>: the OpenAPI 3.1 description of the operations declared with <c>EolentOperation</c>, public, and checked against the manifests when it is first built (an operation that
-    /// does not conform makes the request fail with a 500 that names the problems in the log). Call it after the operations are mapped.
+    /// does not conform makes the request fail with a 500 that names the problems in the log, and so does an endpoint under <c>/api/v1/</c> that is not declared). The description is built once and again
+    /// only when the endpoints change. Call it after the operations are mapped.
     /// </summary>
     public static IEndpointConventionBuilder MapEolentOpenApi(this IEndpointRouteBuilder endpoints, Action<OpenApiOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         var options = new OpenApiOptions();
         configure?.Invoke(options);
+        // Built and checked once, and again only when the endpoints change.
+        var gate = new object();
+        (Microsoft.Extensions.Primitives.IChangeToken Token, string Json)? cached = null;
         return endpoints.MapGet("/openapi/v1.json", (HttpContext context) =>
         {
             var sources = context.RequestServices.GetRequiredService<EndpointDataSource>();
-            var problems = OpenApiChecks.Check(OpenApiDocument.Operations([sources]), context.RequestServices.GetRequiredService<IModuleCatalog>());
-            if (problems.Count > 0)
+            string json;
+            lock (gate)
             {
-                throw new InvalidOperationException("The API description does not conform to spec/api-conventions.md: " + string.Join("; ", problems));
+                if (cached is not { } current || current.Token.HasChanged)
+                {
+                    var problems = OpenApiChecks.Check([sources], context.RequestServices.GetRequiredService<IModuleCatalog>());
+                    if (problems.Count > 0)
+                    {
+                        throw new InvalidOperationException("The API description does not conform to spec/api-conventions.md: " + string.Join("; ", problems));
+                    }
+
+                    cached = (sources.GetChangeToken(), OpenApiDocument.Build([sources], options).ToJsonString());
+                }
+
+                json = cached.Value.Json;
             }
 
-            return Results.Json(OpenApiDocument.Build([sources], options), contentType: "application/json");
+            return Results.Text(json, "application/json");
         }).WithMetadata(new EolentTenancyAttribute(Tenancy.None));
     }
 }
