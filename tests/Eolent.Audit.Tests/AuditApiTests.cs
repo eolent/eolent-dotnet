@@ -800,4 +800,24 @@ public sealed class AuditApiTests : IDisposable
 
         Assert.Throws<ArgumentException>(() => scope.ServiceProvider.GetRequiredService<IAuditTrail>().RecordAction(module, entity, "1", action));
     }
+
+    [Fact]
+    public async Task A_tenant_scoped_action_without_a_tenant_fails_cleanly_and_a_long_resource_id_is_left_out_of_the_entry()
+    {
+        var host = await StartAsync();
+
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            Assert.Throws<TenantRequiredException>(() => scope.ServiceProvider.GetRequiredService<IAuditTrail>().RecordAction("shop", "Customer", "1", "deactivate"));
+        }
+
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        using var actor = AmbientEventContext.Use(new EventContext(TenantA, ActorType.User, Writer));
+        await using var own = host.Services.CreateAsyncScope();
+        own.ServiceProvider.GetRequiredService<IAuditTrail>().RecordAction("shop", "Customer", new string('x', 300), "deactivate");
+
+        var pending = Assert.Single(own.ServiceProvider.GetRequiredService<IOutbox>().Pending);
+        Assert.False(pending.Data.GetProperty("resource").TryGetProperty("id", out _));
+        Assert.Equal("Shop.Customer", pending.Data.GetProperty("resource").GetProperty("type").GetString());
+    }
 }
