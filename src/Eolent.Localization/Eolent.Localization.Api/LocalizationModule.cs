@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Net.Http.Headers;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
@@ -68,7 +67,7 @@ public static class LocalizationEndpoints
                 continue;
             }
 
-            if (value.Trim() == "*" || (EntityTagHeaderValue.TryParse(value, out _) && value.Split(',').Select(static part => part.Trim()).Any(part => part == etag || part == "W/" + etag)))
+            if (value.Trim() == "*" || value.Split(',').Select(static part => part.Trim()).Any(part => part == etag || part == "W/" + etag))
             {
                 return true;
             }

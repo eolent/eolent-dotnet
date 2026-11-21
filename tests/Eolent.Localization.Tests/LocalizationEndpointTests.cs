@@ -181,6 +181,8 @@ public sealed class LocalizationEndpointTests
 
         var (same, sameBody) = await Get(host, "/api/v1/localization/resources/cs", r => r.Headers.TryAddWithoutValidation("If-None-Match", tag));
         var (weak, _) = await Get(host, "/api/v1/localization/resources/cs", r => r.Headers.TryAddWithoutValidation("If-None-Match", "\"other\", W/" + tag));
+        var (listed, _) = await Get(host, "/api/v1/localization/resources/cs", r => r.Headers.TryAddWithoutValidation("If-None-Match", tag + ", \"other\""));
+        var (noneOfList, _) = await Get(host, "/api/v1/localization/resources/cs", r => r.Headers.TryAddWithoutValidation("If-None-Match", "\"a\", \"b\", W/\"c\""));
         var (any, _) = await Get(host, "/api/v1/localization/resources/cs", r => r.Headers.TryAddWithoutValidation("If-None-Match", "*"));
         var (stale, _) = await Get(host, "/api/v1/localization/resources/cs", r => r.Headers.TryAddWithoutValidation("If-None-Match", "\"stale\""));
         var (english, _) = await Get(host, "/api/v1/localization/resources/en");
@@ -190,6 +192,8 @@ public sealed class LocalizationEndpointTests
         Assert.Equal(tag, same.Headers.ETag?.Tag);
         Assert.Equal("public, max-age=300", same.Headers.CacheControl?.ToString());
         Assert.Equal(HttpStatusCode.NotModified, weak.StatusCode);
+        Assert.Equal(HttpStatusCode.NotModified, listed.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, noneOfList.StatusCode);
         Assert.Equal(HttpStatusCode.NotModified, any.StatusCode);
         Assert.Equal(HttpStatusCode.OK, stale.StatusCode);
         Assert.NotEqual(tag, english.Headers.ETag?.Tag);
