@@ -107,7 +107,10 @@ public sealed class AuditChangeRecorder
         }
 
         var property = entry.Property(key.Properties[0].Name);
-        return IsPlaceholder(entry, property) ? null : Convert.ToString(property.CurrentValue, System.Globalization.CultureInfo.InvariantCulture);
+        var text = IsPlaceholder(entry, property) ? null : Convert.ToString(property.CurrentValue, System.Globalization.CultureInfo.InvariantCulture);
+
+        // A key longer than the audit store keeps is left out like a composite key: the entry still names the type, and is never refused for its length.
+        return text is { Length: > AuditLimits.ResourceId } ? null : text;
     }
 
     // The entry is written before the save, so a key the database generates (identity, sequence) has no value yet: only a temporary or default placeholder. Neither the resource id nor the

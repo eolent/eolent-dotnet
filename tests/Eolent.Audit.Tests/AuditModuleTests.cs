@@ -244,6 +244,7 @@ namespace Eolent.Audit.Tests
         [InlineData("hostWithTenant")]
         [InlineData("badChanges")]
         [InlineData("unknownProperty")]
+        [InlineData("longResourceId")]
         public async Task An_event_that_is_not_a_valid_entry_for_its_envelope_is_refused_retried_and_kept_as_dead(string fault)
         {
             using var host = new Host();
@@ -276,6 +277,9 @@ namespace Eolent.Audit.Tests
                         break;
                     case "badChanges":
                         data["changes"] = "not an array";
+                        break;
+                    case "longResourceId":
+                        data["resource"]!["id"] = new string('x', 201);
                         break;
                     case "unknownProperty":
                         data["surprise"] = true;

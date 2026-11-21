@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Audit.Domain;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Outbox;
 
@@ -95,6 +96,10 @@ public sealed class AuditConsumer : IEventSubscriber
         record.ResourceId = resource is { } r2 ? OptionalString(r2, "id") : null;
         record.TraceId = RequiredString(envelope, entry, "traceId");
         record.Json = entry.GetRawText();
+        Limit(envelope, "operation", record.Operation, AuditLimits.Operation);
+        Limit(envelope, "resource.type", record.ResourceType, AuditLimits.ResourceType);
+        Limit(envelope, "resource.id", record.ResourceId, AuditLimits.ResourceId);
+        Limit(envelope, "traceId", record.TraceId, AuditLimits.TraceId);
 
         if (record is AuditEntry tenantEntry)
         {
@@ -103,6 +108,15 @@ public sealed class AuditConsumer : IEventSubscriber
         else
         {
             await _store.AppendHostAsync((HostAuditEntry)record, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // The columns the log filters on have a length; an entry beyond it is refused here with a clear reason, not by the database after every retry.
+    private static void Limit(EventEnvelope envelope, string name, string? value, int max)
+    {
+        if (value is not null && value.Length > max)
+        {
+            throw Invalid(envelope, $"\"{name}\" is longer than {max} characters");
         }
     }
 
