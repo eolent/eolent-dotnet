@@ -21,7 +21,7 @@ namespace Eolent.Kernel.Testing.Tests;
 /// <summary>The tokens of the test issuer through a real host: the claims arrive as the kernel reads them, and nothing else is accepted.</summary>
 public sealed class TestTokenTests
 {
-    private sealed class Directory : ITenantDirectory
+    private sealed class FixtureTenantDirectory : ITenantDirectory
     {
         public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken)
             => Task.FromResult<TenantInfo?>(id == ConformanceFixture.TenantA || id == ConformanceFixture.TenantB ? new TenantInfo(id, id == ConformanceFixture.TenantA ? "alpha" : "beta", TenantStatus.Active) : null);
@@ -38,7 +38,7 @@ public sealed class TestTokenTests
                 services.AddRouting();
                 services.AddEolent(_ => { });
                 services.AddEolentTenancy();
-                services.AddSingleton<ITenantDirectory, Directory>();
+                services.AddSingleton<ITenantDirectory, FixtureTenantDirectory>();
                 services.AddEolentTestAuthentication(issuer);
             })
             .Configure(app =>

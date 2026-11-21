@@ -71,6 +71,19 @@ public sealed class RuleTests
     }
 
     [Fact]
+    public void A_source_project_may_not_reference_the_test_token_issuer()
+    {
+        var graph = Graph(
+            Project("Eolent.Kernel.Testing"),
+            Project("Eolent.Billing.Api", projects: ["Eolent.Kernel.Testing"]),
+            Project("Eolent.Kernel.AspNetCore", projects: ["Eolent.Kernel"]));
+
+        var problems = ArchitectureRules.TestingProjectScope(graph);
+
+        Assert.StartsWith("Eolent.Billing.Api references Eolent.Kernel.Testing", Assert.Single(problems), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Test_projects_are_held_to_the_SQL_Server_scope_except_the_two_that_need_the_driver()
     {
         var graph = new ProjectGraph(
