@@ -291,7 +291,7 @@ public sealed class AuditModuleTests
     }
 
     [Fact]
-    public async Task An_entry_whose_id_is_already_in_another_tenants_log_is_refused_not_ignored()
+    public async Task An_entry_whose_id_is_already_in_another_tenants_log_is_retried_and_kept_as_dead_not_ignored()
     {
         using var host = new Host();
         await host.ChangeAsync(
@@ -302,17 +302,31 @@ public sealed class AuditModuleTests
             },
             TenantA);
         await host.Dispatcher.DispatchDueAsync(CancellationToken.None);
-        var envelope = EventEnvelope.FromJson(Assert.Single(await host.OutboxAsync()).Json);
 
-        // The same event id arriving for tenant B: it is not a redelivery of tenant A's entry, and it must not be dropped silently.
-        var forged = EventEnvelope.FromJson(envelope.ToJson().Replace(TenantA.ToString(), TenantB.ToString(), StringComparison.OrdinalIgnoreCase));
-        using var tenant = AmbientTenantContext.Use(TenantB);
-        await using var scope = host.Provider.CreateAsyncScope();
-        var consumer = scope.ServiceProvider.GetServices<IEventSubscriber>().Single(static s => s.EventTypes.Contains("audit.entry.recorded"));
+        // The same event id arrives again, but for tenant B: not a redelivery of tenant A's entry, so it must not be dropped as a duplicate. The delivered row is turned into that event.
+        await using (var scope = host.Provider.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TestContext>();
+            var row = await db.Outbox.SingleAsync();
+            row.Json = row.Json.Replace(TenantA.ToString(), TenantB.ToString(), StringComparison.OrdinalIgnoreCase);
+            row.TenantId = TenantB;
+            row.DeliveredAt = null;
+            await db.SaveChangesAsync();
+        }
 
-        await Assert.ThrowsAnyAsync<Exception>(() => consumer.HandleAsync(forged, CancellationToken.None));
+        for (var round = 0; round < 3; round++)
+        {
+            await host.Dispatcher.DispatchDueAsync(CancellationToken.None);
+            host.Clock.Advance(TimeSpan.FromMinutes(5));
+        }
+
+        var dead = Assert.Single(await host.OutboxAsync());
+        Assert.True(dead.Dead);
+        Assert.Null(dead.DeliveredAt);
+        Assert.Equal(3, dead.Attempts);
+        Assert.Contains(host.Logs.Entries, static e => e.Level == LogLevel.Error && e.Message.Contains("kept as dead", StringComparison.Ordinal));
         Assert.Empty(await host.EntriesAsync(TenantB));
-        Assert.Single(await host.EntriesAsync(TenantA));
+        Assert.Equal(TenantA, Assert.Single(await host.EntriesAsync(TenantA)).TenantId);
     }
 
     [Fact]
