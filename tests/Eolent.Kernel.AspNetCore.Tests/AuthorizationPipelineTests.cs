@@ -127,9 +127,9 @@ public sealed class AuthorizationPipelineTests
                 app.UseEolentAuthorization();
                 app.UseEndpoints(endpoints =>
                 {
-                    endpoints.MapGet("/api/v1/orders", () => "orders").WithMetadata(new RequirePermissionAttribute("Shop.Orders"));
-                    endpoints.MapGet("/api/v1/orders/read", () => "read").WithMetadata(new RequirePermissionAttribute("Shop.Orders.Read"));
-                    endpoints.MapGet("/api/v1/premium", () => "premium").WithMetadata(new RequirePermissionAttribute("Shop.Orders"), new RequireFeatureAttribute("Shop.Premium"));
+                    endpoints.MapGet("/api/v1/orders", () => "orders").RequirePermission("Shop.Orders");
+                    endpoints.MapGet("/api/v1/orders/read", () => "read").RequirePermission("Shop.Orders.Read");
+                    endpoints.MapGet("/api/v1/premium", () => "premium").RequirePermission("Shop.Orders").RequireFeature("Shop.Premium");
                     endpoints.MapGet("/api/v1/whoami", (ICallerAccessor accessor) => accessor.Current is { } c ? $"{c.Kind}:{c.Id}" : "nobody").WithMetadata(new EolentTenancyAttribute(Tenancy.None));
                     endpoints.MapGet("/api/v1/open", () => "open").WithMetadata(new EolentTenancyAttribute(Tenancy.None));
                     endpoints.MapEolentAccess();
@@ -395,5 +395,74 @@ public sealed class AuthorizationPipelineTests
         var response = await host.GetTestClient().GetAsync("/api/v1/me/access");
 
         Assert.Equal(200, (int)response.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_operation_with_a_requirement_is_never_served_when_the_authorization_middleware_is_missing_from_the_pipeline()
+    {
+        var stores = new Stores();
+        var handlerRan = false;
+        using var host = await new HostBuilder().ConfigureWebHost(web => web
+            .UseTestServer()
+            .ConfigureServices(services =>
+            {
+                services.AddLogging();
+                services.AddRouting();
+                services.AddEolent(b => b.AddModule(new Tenants()).AddModule(new Module()));
+                services.AddEolentTenancy();
+                services.AddEolentAuthorization();
+                services.AddSingleton<ITenantDirectory, Directory>();
+                services.AddSingleton<IGrantStore>(stores.Grants);
+                services.AddSingleton<IFeatureOverrideStore>(stores.Overrides);
+            })
+            .Configure(app =>
+            {
+                app.UseEolentProblemDetails();
+                app.Use((context, next) =>
+                {
+                    context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(EolentClaims.Subject, Jana.ToString()), new Claim(EolentClaims.Tenant, TenantA.ToString())], "test"));
+                    return next(context);
+                });
+                app.UseRouting();
+                app.UseEolentAuthenticationCheck();
+                app.UseEolentTenancy();
+
+                // The host forgot app.UseEolentAuthorization().
+                app.UseEndpoints(endpoints => endpoints.MapGet("/api/v1/orders", () =>
+                {
+                    handlerRan = true;
+                    return "secret orders";
+                }).RequirePermission("Shop.Orders"));
+            })).StartAsync();
+
+        var response = await host.GetTestClient().GetAsync("/api/v1/orders");
+        var text = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(500, (int)response.StatusCode);
+        Assert.False(handlerRan);
+        Assert.DoesNotContain("secret", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_feature_gate_on_a_tenancy_none_operation_is_refused_when_the_endpoint_is_built()
+    {
+        var exception = await Assert.ThrowsAnyAsync<Exception>(async () =>
+        {
+            using var host = await new HostBuilder().ConfigureWebHost(web => web
+                .UseTestServer()
+                .ConfigureServices(services =>
+                {
+                    services.AddLogging();
+                    services.AddRouting();
+                })
+                .Configure(app =>
+                {
+                    app.UseRouting();
+                    app.UseEndpoints(endpoints => endpoints.MapGet("/x", () => "x").WithMetadata(new EolentTenancyAttribute(Tenancy.None)).RequireFeature("Shop.Premium"));
+                })).StartAsync();
+            await host.GetTestClient().GetAsync("/x");
+        });
+
+        Assert.Contains("tenantScoped", exception.ToString(), StringComparison.Ordinal);
     }
 }

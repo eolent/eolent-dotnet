@@ -177,6 +177,8 @@ public sealed class AuthenticationCheckMiddleware
 /// </summary>
 public sealed class AuthorizationMiddleware
 {
+    internal const string AuthorizationDoneKey = "Eolent.AuthorizationDone";
+
     private readonly RequestDelegate _next;
 
     /// <summary>Creates the middleware.</summary>
@@ -217,6 +219,11 @@ public sealed class AuthorizationMiddleware
 
         if (permission is not null)
         {
+            if (caller.TenantId is null && caller.Kind != PrincipalKind.Host)
+            {
+                throw new InvalidOperationException($"The operation requires the permission \"{permission}\" of a tenant principal but no tenant is resolved: mark it tenantScoped, or require a host permission.");
+            }
+
             await services.GetRequiredService<IPermissionChecker>().RequireAsync(caller, permission, context.RequestAborted).ConfigureAwait(false);
         }
 
@@ -227,11 +234,68 @@ public sealed class AuthorizationMiddleware
             await services.GetRequiredService<IFeatureChecker>().RequireEnabledAsync(tenant, feature, context.RequestAborted).ConfigureAwait(false);
         }
 
+        // The proof, for the endpoint filter, that the permission and feature checks above ran and passed for this request.
+        context.Items[AuthorizationDoneKey] = true;
+
         // The caller is current for the rest of the request, like the tenant: handlers, the unit of work and the audit read it through ICallerAccessor.
         using (AmbientCaller.Use(caller))
         {
             await _next(context).ConfigureAwait(false);
         }
+    }
+}
+
+/// <summary>
+/// Declares what an operation needs and makes the requirement <b>fail closed</b>. <c>RequirePermission</c> and <c>RequireFeature</c> add the metadata and an endpoint
+/// filter that runs before the handler and refuses (500, the handler is not called) when the authorization middleware did not run for the request, so a host that
+/// forgets <c>UseEolentAuthorization</c> (or the whole security pipeline) never serves an unprotected operation. The attributes alone are metadata and enforce nothing.
+/// </summary>
+public static class EndpointRequirementExtensions
+{
+    /// <summary>The operation needs <paramref name="permission"/> (<c>x-eolent-permission</c>).</summary>
+    public static TBuilder RequirePermission<TBuilder>(this TBuilder builder, string permission)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.WithMetadata(new RequirePermissionAttribute(permission));
+        return builder.AddEndpointFilter(RequireAuthorizationRan);
+    }
+
+    /// <summary>The operation needs the boolean feature <paramref name="feature"/> to be on for the tenant (<c>x-eolent-feature</c>); tenant-scoped operations only.</summary>
+    public static TBuilder RequireFeature<TBuilder>(this TBuilder builder, string feature)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.WithMetadata(new RequireFeatureAttribute(feature));
+
+        // Checked when the endpoint is built, with its final metadata: a feature gate needs a tenant, so the operation must not be tenancy none (spec/permissions.md section 3).
+        builder.Finally(endpoint =>
+        {
+            if (endpoint.Metadata.OfType<EolentTenancyAttribute>().LastOrDefault()?.Tenancy == Kernel.Manifests.Tenancy.None)
+            {
+                throw new InvalidOperationException($"The operation {endpoint.DisplayName} is gated by the feature \"{feature}\" but is tenancy none: x-eolent-feature belongs on tenantScoped operations only.");
+            }
+        });
+        return builder.AddEndpointFilter(RequireAuthorizationRan);
+    }
+
+    /// <summary>The operation needs an authenticated caller and nothing else.</summary>
+    public static TBuilder RequireAuthenticatedCaller<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.WithMetadata(new AuthenticatedAttribute());
+    }
+
+    private static ValueTask<object?> RequireAuthorizationRan(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        if (context.HttpContext.Items.TryGetValue(AuthorizationMiddleware.AuthorizationDoneKey, out var done) && done is true)
+        {
+            return next(context);
+        }
+
+        // Nothing has been checked: refuse instead of serving the operation. This is a defect of the host's pipeline, answered as an unexpected failure and logged.
+        throw new InvalidOperationException("The operation requires a permission or a feature but the authorization middleware did not run: add app.UseEolentAuthenticationCheck(), app.UseEolentTenancy() and app.UseEolentAuthorization() between routing and the endpoints.");
     }
 }
 

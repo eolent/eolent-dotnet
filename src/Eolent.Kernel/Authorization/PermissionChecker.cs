@@ -46,10 +46,19 @@ internal sealed class EffectivePermissionCache
 
     public ConcurrentDictionary<(PrincipalKind Kind, Guid Id, Guid? Tenant, Guid? OnBehalfOf), (DateTimeOffset Expires, IReadOnlySet<string> Permissions)> Entries { get; } = new();
 
-    /// <summary>Drops the expired entries once the cache has grown, so callers that never come back do not accumulate for the life of the process.</summary>
-    public void SweepIfLarge(DateTimeOffset now)
+    /// <summary>
+    /// Drops the expired entries once the cache has grown, at most once per <paramref name="interval"/>: a sweep walks the whole cache, so it must not run on
+    /// every miss when many callers are active and nothing has expired yet.
+    /// </summary>
+    public void SweepIfLarge(DateTimeOffset now, TimeSpan interval)
     {
         if (Entries.Count < SweepThreshold)
+        {
+            return;
+        }
+
+        var last = Interlocked.Read(ref _lastSweepTicks);
+        if (now.UtcTicks - last < interval.Ticks || Interlocked.CompareExchange(ref _lastSweepTicks, now.UtcTicks, last) != last)
         {
             return;
         }
@@ -62,6 +71,8 @@ internal sealed class EffectivePermissionCache
             }
         }
     }
+
+    private long _lastSweepTicks;
 }
 
 internal sealed class PermissionChecker : IPermissionChecker
@@ -99,7 +110,7 @@ internal sealed class PermissionChecker : IPermissionChecker
 
         var permissions = await ComputeAsync(caller, cancellationToken).ConfigureAwait(false);
         _cache.Entries[key] = (now + _options.CacheDuration, permissions);
-        _cache.SweepIfLarge(now);
+        _cache.SweepIfLarge(now, _options.CacheDuration);
         return permissions;
     }
 
