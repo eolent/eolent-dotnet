@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Domain;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Identifiers;
@@ -45,6 +46,7 @@ public static class EolentServiceCollectionExtensions
 
         services.AddSingleton<IModuleCatalog>(catalog);
         services.AddSingleton(messages);
+        services.AddSingleton<IPermissionCatalog>(new PermissionCatalog(catalog));
         services.TryAddSingleton<IDefaultCultureProvider, FixedDefaultCultureProvider>();
         services.TryAddSingleton<IMessageLocalizer, MessageLocalizer>();
         services.AddSingleton(builder.Events);
@@ -59,6 +61,29 @@ public static class EolentServiceCollectionExtensions
             module.ConfigureServices(services);
         }
 
+        return services;
+    }
+
+    /// <summary>
+    /// Adds authorization: the permission checker (exact-match checks, the computed tenant administrator, the intersection for agents, host permissions only for host
+    /// principals) and the feature checker. The identity module (D14) supplies the <see cref="IGrantStore"/>, the settings and features module (D16) the
+    /// <see cref="IFeatureOverrideStore"/>; until then a host registers its own, for example the in-memory ones.
+    /// </summary>
+    public static IServiceCollection AddEolentAuthorization(this IServiceCollection services, Action<AuthorizationOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        var options = new AuthorizationOptions();
+        configure?.Invoke(options);
+        if (options.CacheDuration <= TimeSpan.Zero || options.CacheDuration > TimeSpan.FromSeconds(60))
+        {
+            throw new ArgumentOutOfRangeException(nameof(configure), "AuthorizationOptions.CacheDuration must be above zero and at most 60 seconds: a change of grants must take effect within 60 seconds (spec/permissions.md section 2).");
+        }
+
+        services.AddSingleton(options);
+        services.TryAddSingleton<EffectivePermissionCache>();
+        services.TryAddSingleton<ICallerAccessor, AmbientCaller>();
+        services.TryAddScoped<IPermissionChecker, PermissionChecker>();
+        services.TryAddScoped<IFeatureChecker, FeatureChecker>();
         return services;
     }
 

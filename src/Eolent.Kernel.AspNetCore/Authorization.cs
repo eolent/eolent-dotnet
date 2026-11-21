@@ -1,0 +1,266 @@
+using System;
+using System.Linq;
+using System.Security.Claims;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Errors;
+using Eolent.Kernel.Tenants;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Eolent.Kernel.AspNetCore;
+
+/// <summary>The claims of an Eolent access token that this integration reads. The token issuer (D11a, the identity module D14) writes them.</summary>
+public static class EolentClaims
+{
+    /// <summary>The principal id: a user, an agent or a host operator (a UUID).</summary>
+    public const string Subject = "sub";
+
+    /// <summary>The tenant a tenant principal is bound to (a UUID). Absent for a host principal.</summary>
+    public const string Tenant = "tenant_id";
+
+    /// <summary>The kind of principal: <c>agent</c> for an AI agent; absent or any other value for a person.</summary>
+    public const string PrincipalType = "principal_type";
+
+    /// <summary>For an agent, the user it acts for (a UUID).</summary>
+    public const string OnBehalfOf = "on_behalf_of";
+}
+
+/// <summary>The endpoint requires an authenticated caller and nothing else (for example <c>GET /api/v1/me/access</c>). A missing or invalid token is <c>401 Eolent.Unauthenticated</c>.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
+public sealed class AuthenticatedAttribute : Attribute
+{
+}
+
+/// <summary>Declares the permission an operation needs (<c>x-eolent-permission</c>). It must be declared by an installed module.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
+public sealed class RequirePermissionAttribute : Attribute
+{
+    /// <summary>Creates the attribute.</summary>
+    public RequirePermissionAttribute(string permission)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(permission);
+        Permission = permission;
+    }
+
+    /// <summary>The permission name.</summary>
+    public string Permission { get; }
+}
+
+/// <summary>Declares the boolean feature that must be on for the tenant (<c>x-eolent-feature</c>). Only for tenant-scoped operations.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
+public sealed class RequireFeatureAttribute : Attribute
+{
+    /// <summary>Creates the attribute.</summary>
+    public RequireFeatureAttribute(string feature)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(feature);
+        Feature = feature;
+    }
+
+    /// <summary>The feature name.</summary>
+    public string Feature { get; }
+}
+
+/// <summary>Reads the <see cref="Caller"/> from an access token.</summary>
+public static class ClaimsCaller
+{
+    /// <summary>
+    /// The caller of an authenticated principal: an agent when <c>principal_type</c> is <c>agent</c> (with <c>on_behalf_of</c>), a user when the token has
+    /// <c>tenant_id</c>, a host principal otherwise. Returns null for an unauthenticated principal or a token whose ids are not UUIDs. The tenant of a host principal
+    /// is the one tenant resolution established, passed as <paramref name="resolvedTenant"/>.
+    /// </summary>
+    public static Caller? From(ClaimsPrincipal user, Guid? resolvedTenant)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        if (user.Identity?.IsAuthenticated != true || !Guid.TryParse(user.FindFirst(EolentClaims.Subject)?.Value, out var id))
+        {
+            return null;
+        }
+
+        Guid? tenantClaim = Guid.TryParse(user.FindFirst(EolentClaims.Tenant)?.Value, out var tenant) ? tenant : null;
+        if (user.FindFirst(EolentClaims.PrincipalType)?.Value == "agent")
+        {
+            return tenantClaim is { } agentTenant && Guid.TryParse(user.FindFirst(EolentClaims.OnBehalfOf)?.Value, out var onBehalfOf)
+                ? new Caller(PrincipalKind.Agent, id, agentTenant, onBehalfOf)
+                : null;
+        }
+
+        return tenantClaim is { } userTenant ? new Caller(PrincipalKind.User, id, userTenant) : new Caller(PrincipalKind.Host, id, resolvedTenant);
+    }
+}
+
+/// <summary>The tenant switch policy backed by the permission system: a host principal may act within a tenant when it holds <c>Tenants.Tenants.Switch</c>.</summary>
+public sealed class PermissionTenantSwitchPolicy : ITenantSwitchPolicy
+{
+    /// <summary>The permission, declared by the tenants module (spec/permissions.md section 5).</summary>
+    public const string Permission = "Tenants.Tenants.Switch";
+
+    private readonly IPermissionChecker _checker;
+    private readonly IPermissionCatalog _catalog;
+
+    /// <summary>Creates the policy.</summary>
+    public PermissionTenantSwitchPolicy(IPermissionChecker checker, IPermissionCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(checker);
+        ArgumentNullException.ThrowIfNull(catalog);
+        _checker = checker;
+        _catalog = catalog;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> CanSwitchTenantsAsync(ClaimsPrincipal principal, CancellationToken cancellationToken)
+    {
+        var caller = ClaimsCaller.From(principal, null);
+
+        // Without the tenants module the permission does not exist and nobody may switch; a tenant principal never may.
+        if (caller is not { Kind: PrincipalKind.Host } || _catalog.FindPermission(Permission) is null)
+        {
+            return false;
+        }
+
+        return await _checker.HasAsync(caller, Permission, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// The first stage of the checks of an operation (spec/permissions.md section 1): an operation that needs a caller (it requires a permission or a feature, or is
+/// marked <see cref="AuthenticatedAttribute"/>) is answered <c>401 Eolent.Unauthenticated</c> when there is none, before tenant resolution runs. Place it
+/// before <c>UseEolentTenancy</c>.
+/// </summary>
+public sealed class AuthenticationCheckMiddleware
+{
+    private readonly RequestDelegate _next;
+
+    /// <summary>Creates the middleware.</summary>
+    public AuthenticationCheckMiddleware(RequestDelegate next)
+    {
+        ArgumentNullException.ThrowIfNull(next);
+        _next = next;
+    }
+
+    /// <summary>Answers 401 for an operation that needs a caller when there is none, otherwise calls the rest of the pipeline.</summary>
+    public async Task InvokeAsync(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var metadata = context.GetEndpoint()?.Metadata;
+        var needsCaller = metadata?.GetMetadata<AuthenticatedAttribute>() is not null
+            || metadata?.GetMetadata<RequirePermissionAttribute>() is not null
+            || metadata?.GetMetadata<RequireFeatureAttribute>() is not null;
+        if (needsCaller && ClaimsCaller.From(context.User, null) is null)
+        {
+            throw EolentException.Unauthenticated();
+        }
+
+        await _next(context).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// Enforces the checks of an operation in the order of spec/permissions.md section 1: authentication (401), then, after tenant resolution, the permission
+/// (403 <c>Eolent.Forbidden</c>), then the feature (403 <c>Eolent.FeatureDisabled</c>). Place it after <c>UseEolentTenancy</c>.
+/// </summary>
+public sealed class AuthorizationMiddleware
+{
+    private readonly RequestDelegate _next;
+
+    /// <summary>Creates the middleware.</summary>
+    public AuthorizationMiddleware(RequestDelegate next)
+    {
+        ArgumentNullException.ThrowIfNull(next);
+        _next = next;
+    }
+
+    /// <summary>Checks the endpoint's requirements, then calls the rest of the pipeline.</summary>
+    public async Task InvokeAsync(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var metadata = context.GetEndpoint()?.Metadata;
+        var permission = metadata?.GetMetadata<RequirePermissionAttribute>()?.Permission;
+        var feature = metadata?.GetMetadata<RequireFeatureAttribute>()?.Feature;
+        var authenticated = metadata?.GetMetadata<AuthenticatedAttribute>() is not null;
+        if (permission is null && feature is null && !authenticated)
+        {
+            await _next(context).ConfigureAwait(false);
+            return;
+        }
+
+        var services = context.RequestServices;
+        var resolvedTenant = services.GetService<ITenantContext>()?.CurrentTenantId;
+        var caller = ClaimsCaller.From(context.User, resolvedTenant) ?? throw EolentException.Unauthenticated();
+        context.Items[typeof(Caller)] = caller;
+
+        if (permission is not null)
+        {
+            await services.GetRequiredService<IPermissionChecker>().RequireAsync(caller, permission, context.RequestAborted).ConfigureAwait(false);
+        }
+
+        if (feature is not null)
+        {
+            // Features are evaluated for the resolved tenant: a feature gate on an operation with no tenant is a defect of the operation.
+            var tenant = resolvedTenant ?? throw new InvalidOperationException($"The operation is gated by the feature \"{feature}\" but has no tenant: x-eolent-feature belongs on tenantScoped operations only.");
+            await services.GetRequiredService<IFeatureChecker>().RequireEnabledAsync(tenant, feature, context.RequestAborted).ConfigureAwait(false);
+        }
+
+        await _next(context).ConfigureAwait(false);
+    }
+}
+
+/// <summary>Adds authorization to the pipeline and the access endpoint to the routes.</summary>
+public static class AuthorizationExtensions
+{
+    /// <summary>
+    /// Adds <see cref="AuthenticationCheckMiddleware"/>: the 401 for an operation that needs a caller. Call it after <c>UseAuthentication</c> and before
+    /// <c>UseEolentTenancy</c>, because authentication is checked before the tenant is resolved.
+    /// </summary>
+    public static IApplicationBuilder UseEolentAuthenticationCheck(this IApplicationBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        return app.UseMiddleware<AuthenticationCheckMiddleware>();
+    }
+
+    /// <summary>
+    /// Adds <see cref="AuthorizationMiddleware"/>. Call it after <c>UseEolentTenancy</c>. Needs <c>AddEolentAuthorization</c> and an <see cref="IGrantStore"/>.
+    /// </summary>
+    public static IApplicationBuilder UseEolentAuthorization(this IApplicationBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        if (app.ApplicationServices.GetService(typeof(IPermissionCatalog)) is null || app.ApplicationServices.GetService(typeof(IServiceScopeFactory)) is null)
+        {
+            throw new InvalidOperationException("UseEolentAuthorization needs services.AddEolent(...) and services.AddEolentAuthorization().");
+        }
+
+        return app.UseMiddleware<AuthorizationMiddleware>();
+    }
+
+    /// <summary>
+    /// Maps <c>GET /api/v1/me/access</c> (operationId <c>identityMeAccessGet</c>, spec/permissions.md section 4): the caller's tenant, every permission it holds (the
+    /// tenant administrator's computed set included), sorted, and the value of every feature. Tenant-scoped, authenticated, no permission, never cached.
+    /// The identity module (D14) takes the endpoint over.
+    /// </summary>
+    public static IEndpointConventionBuilder MapEolentAccess(this IEndpointRouteBuilder endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        return endpoints.MapGet("/api/v1/me/access", async (HttpContext context) =>
+        {
+            var services = context.RequestServices;
+            var caller = (Caller)context.Items[typeof(Caller)]!;
+            var tenant = services.GetRequiredService<ITenantContext>().RequireTenantId();
+            var permissions = await services.GetRequiredService<IPermissionChecker>().GetEffectivePermissionsAsync(caller, context.RequestAborted).ConfigureAwait(false);
+            var features = await services.GetRequiredService<IFeatureChecker>().GetAllAsync(tenant, context.RequestAborted).ConfigureAwait(false);
+            context.Response.Headers.CacheControl = "private, no-store";
+            return Results.Json(new { tenantId = tenant, permissions = permissions.Order(StringComparer.Ordinal).ToArray(), features }, statusCode: StatusCodes.Status200OK);
+        }).WithMetadata(new AuthenticatedAttribute(), new EolentTenancyAttribute(Kernel.Manifests.Tenancy.TenantScoped), new EndpointNameMetadata("identityMeAccessGet"));
+    }
+
+    /// <summary>Registers <see cref="PermissionTenantSwitchPolicy"/> as the tenant switch policy, replacing the default that lets nobody switch.</summary>
+    public static IServiceCollection AddEolentPermissionTenantSwitch(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.AddScoped<ITenantSwitchPolicy, PermissionTenantSwitchPolicy>();
+        return services;
+    }
+}

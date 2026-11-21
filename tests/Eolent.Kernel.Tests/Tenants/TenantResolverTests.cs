@@ -46,8 +46,8 @@ public sealed class TenantResolverTests
         bool canSwitch = false,
         Guid? fixedTenant = null,
         Directory? directory = null,
-        Func<bool>? switchCheck = null)
-        => TenantResolver.ResolveAsync(signals, operation, directory ?? new Directory(A, B, Suspended), Options(fixedTenant), switchCheck ?? (() => canSwitch), CancellationToken.None);
+        Func<System.Threading.CancellationToken, Task<bool>>? switchCheck = null)
+        => TenantResolver.ResolveAsync(signals, operation, directory ?? new Directory(A, B, Suspended), Options(fixedTenant), switchCheck ?? (_ => Task.FromResult(canSwitch)), CancellationToken.None);
 
     private static TenantSignals TenantPrincipal(TenantInfo tenant, string? header = null, string? host = null) => new(true, tenant.Id, header, host);
 
@@ -134,7 +134,7 @@ public sealed class TenantResolverTests
         var directory = new Directory(A);
         var checkedPermission = false;
 
-        var result = await Resolve(HostPrincipal(header: header), directory: directory, switchCheck: () => checkedPermission = true);
+        var result = await Resolve(HostPrincipal(header: header), directory: directory, switchCheck: _ => { checkedPermission = true; return Task.FromResult(true); });
 
         AssertError(result, 400, "Eolent.Validation");
         Assert.Equal("X-Eolent-Tenant", result.Error!.Parameter);

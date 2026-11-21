@@ -27,7 +27,7 @@ public sealed class TenantResolutionMiddlewareTests
 
     private sealed class AllowSwitch : ITenantSwitchPolicy
     {
-        public bool CanSwitchTenants(ClaimsPrincipal principal) => true;
+        public Task<bool> CanSwitchTenantsAsync(ClaimsPrincipal principal, System.Threading.CancellationToken cancellationToken) => Task.FromResult(true);
     }
 
     private sealed record Outcome(int Status, string? Code, JsonElement? Body, Guid? TenantSeenByEndpoint, bool EndpointRan, string? ContentType);
