@@ -322,6 +322,32 @@ public sealed class AuditEntryFactory
         return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id, context);
     }
 
+    /// <summary>
+    /// The audit event of an accepted tenant switch (spec/audit.md section 1): a host principal acts within <paramref name="tenantId"/> by the permission to switch tenants. Kind <c>tenantSwitch</c>,
+    /// outcome <c>succeeded</c>, <c>actor.level</c> <c>host</c>, no resource; it records the switch, not the result of the request.
+    /// </summary>
+    public EventEnvelope CreateTenantSwitch(Caller host, Guid tenantId, string? operation)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        var id = _ids.NewId();
+        var entry = new JsonObject
+        {
+            ["id"] = id,
+            ["occurredAt"] = _time.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture),
+            ["tenantId"] = tenantId,
+            ["actor"] = new JsonObject { ["type"] = "user", ["id"] = host.Id, ["level"] = "host" },
+            ["kind"] = KindName(AuditKind.TenantSwitch),
+            ["outcome"] = "succeeded",
+            ["traceId"] = TraceId(),
+        };
+        if (operation is { Length: > 0 and <= AuditLimits.Operation })
+        {
+            entry["operation"] = operation;
+        }
+
+        return _events.Create(EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id, new EventContext(tenantId, ActorType.User, host.Id));
+    }
+
     private static JsonObject Resource(string type, string? id)
     {
         var resource = new JsonObject { ["type"] = type };

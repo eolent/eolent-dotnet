@@ -58,6 +58,20 @@ public sealed class AuditApiTests : IDisposable
         }
     }
 
+    private sealed class TenantsModule : IEolentModule
+    {
+        private const string Manifest = """
+            { "manifestVersion": "0.2", "name": "tenants", "version": "0.1.0",
+              "permissions": [{ "name": "Tenants.Tenants", "scope": "host" }, { "name": "Tenants.Tenants.Switch", "parent": "Tenants.Tenants", "scope": "host" }] }
+            """;
+
+        public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load(Manifest, "tenants", options);
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+    }
+
     private sealed class TestContext(DbContextOptions<TestContext> options, ITenantContext tenant, IModuleCatalog? catalog = null, IEnumerable<IModuleModel>? models = null)
         : EolentDbContext(options, tenant, catalog, models)
     {
@@ -104,9 +118,11 @@ public sealed class AuditApiTests : IDisposable
                 {
                     b.AddModule(new AuditModule());
                     b.AddModule(new ShopModule());
+                    b.AddModule(new TenantsModule());
                 });
                 services.AddEolentTenancy();
                 services.AddEolentAuthorization();
+                services.AddEolentPermissionTenantSwitch();
                 services.AddEolentListQueries();
                 services.AddSingleton<ITenantDirectory, Directory>();
                 services.AddSingleton<IGrantStore>(_grants);
@@ -123,7 +139,12 @@ public sealed class AuditApiTests : IDisposable
                 {
                     if (context.Request.Headers.TryGetValue("X-Test-Sub", out var sub))
                     {
-                        var claims = new List<Claim> { new(EolentClaims.Subject, sub.ToString()), new(EolentClaims.Tenant, context.Request.Headers["X-Test-Tenant"].ToString()) };
+                        var claims = new List<Claim> { new(EolentClaims.Subject, sub.ToString()) };
+                        if (context.Request.Headers.TryGetValue("X-Test-Tenant", out var tenantClaim))
+                        {
+                            claims.Add(new Claim(EolentClaims.Tenant, tenantClaim.ToString()));
+                        }
+
                         context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
                     }
 
@@ -142,6 +163,14 @@ public sealed class AuditApiTests : IDisposable
                         await context.RequestServices.GetRequiredService<IUnitOfWork>().CommitAsync(context.RequestAborted);
                         return Results.StatusCode(StatusCodes.Status201Created);
                     }).RequirePermission("Shop.Customers.Create").WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("shopCustomersCreate"));
+                    endpoints.MapGet("/api/v1/ping", () => Results.Json(new { pong = true })).RequireAuthenticatedCaller().WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("shopPing"));
+                    endpoints.MapGet("/api/v1/rollback", async (HttpContext context) =>
+                    {
+                        context.RequestServices.GetRequiredService<TestContext>().Customers.Add(new Customer { Name = "Never saved" });
+                        await Task.CompletedTask;
+                        throw new InvalidOperationException("the mutation failed before the commit");
+                    }).RequireAuthenticatedCaller().WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("shopRollback"));
+                    endpoints.MapGet("/api/v1/health", () => Results.Json(new { ok = true })).RequireAuthenticatedCaller().WithMetadata(new EolentTenancyAttribute(Tenancy.None), new EndpointNameMetadata("shopHealth"));
                     endpoints.MapGet("/api/v1/premium", () => "premium").RequirePermission("Shop.Customers.Create").RequireFeature("Shop.Premium").WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("shopPremiumList"));
                 });
             })).StartAsync();
@@ -173,6 +202,38 @@ public sealed class AuditApiTests : IDisposable
         var response = await host.GetTestClient().SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
         return (response, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+    }
+
+    // A host principal: no tenant claim, the tenant named by header.
+    private static async Task<(HttpResponseMessage Response, JsonElement Body)> SendAsHost(IHost host, string url, Guid sub, Guid? tenant)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Add("X-Test-Sub", sub.ToString());
+        if (tenant is { } named)
+        {
+            request.Headers.Add("X-Eolent-Tenant", named.ToString());
+        }
+
+        var response = await host.GetTestClient().SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        return (response, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+    }
+
+    // The entry of a refused switch is written after the response has been sent, so a test waits for it to reach the outbox.
+    private static async Task WaitForOutboxAsync(IHost host, int count)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            if (await scope.ServiceProvider.GetRequiredService<TestContext>().Outbox.CountAsync() >= count)
+            {
+                return;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.Fail($"The outbox did not get {count} events.");
     }
 
     private async Task DispatchAsync(IHost host)
@@ -546,5 +607,113 @@ public sealed class AuditApiTests : IDisposable
         Assert.Equal(TenantA.ToString(), summary.GetProperty("tenantId").GetString());
         Assert.False(summary.TryGetProperty("resource", out _));
         Assert.Equal(Reader.ToString(), summary.GetProperty("actor").GetProperty("id").GetString());
+    }
+
+    private static readonly Guid Operator = Guid.Parse("33333333-0000-4000-8000-000000000001");
+    private static readonly Guid Intruder = Guid.Parse("33333333-0000-4000-8000-000000000002");
+
+    private static List<JsonElement> Switches(JsonElement list) => [.. list.GetProperty("items").EnumerateArray().Where(static e => e.GetProperty("kind").GetString() == "tenantSwitch")];
+
+    [Fact]
+    public async Task A_host_principal_acting_in_a_tenant_leaves_a_tenant_switch_entry_for_a_read_and_a_tenant_principal_does_not()
+    {
+        var host = await StartAsync();
+        _grants.Set(Operator, null, false, "Tenants.Tenants.Switch");
+
+        var (switched, _) = await SendAsHost(host, "/api/v1/ping", Operator, TenantA);
+        var (own, _) = await Send(host, HttpMethod.Get, "/api/v1/ping", Reader);
+        var (none, _) = await SendAsHost(host, "/api/v1/health", Operator, null);
+        await DispatchAsync(host);
+
+        Assert.Equal(HttpStatusCode.OK, switched.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, none.StatusCode);
+        var (_, list) = await Get(host, "/api/v1/audit-logs?limit=200", Reader);
+        var entry = Assert.Single(Switches(list));
+        Assert.Equal("succeeded", entry.GetProperty("outcome").GetString());
+        Assert.Equal("host", entry.GetProperty("actor").GetProperty("level").GetString());
+        Assert.Equal(Operator.ToString(), entry.GetProperty("actor").GetProperty("id").GetString());
+        Assert.Equal(TenantA.ToString(), entry.GetProperty("tenantId").GetString());
+        Assert.Equal("shopPing", entry.GetProperty("operation").GetString());
+        Assert.False(entry.TryGetProperty("resource", out _));
+    }
+
+    [Fact]
+    public async Task A_host_mutation_that_fails_leaves_its_switch_entry_and_no_ordinary_entry()
+    {
+        var host = await StartAsync();
+        _grants.Set(Operator, null, false, "Tenants.Tenants.Switch");
+
+        var (response, _) = await SendAsHost(host, "/api/v1/rollback", Operator, TenantA);
+        await DispatchAsync(host);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var (_, list) = await Get(host, "/api/v1/audit-logs?limit=200", Reader);
+        var entry = Assert.Single(list.GetProperty("items").EnumerateArray());
+        Assert.Equal("tenantSwitch", entry.GetProperty("kind").GetString());
+        Assert.Equal("shopRollback", entry.GetProperty("operation").GetString());
+    }
+
+    [Fact]
+    public async Task A_host_switch_that_cannot_be_recorded_fails_the_request_with_503_and_the_handler_does_not_run()
+    {
+        var host = await StartAsync(services => services.AddSingleton<IOutboxWriter, FailingWriter>());
+        _grants.Set(Operator, null, false, "Tenants.Tenants.Switch");
+
+        var (response, body) = await SendAsHost(host, "/api/v1/ping", Operator, TenantA);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("Eolent.Unavailable", body.GetProperty("code").GetString());
+
+        // A tenant principal's request is not a switch: it is served although the writer is down.
+        var (own, _) = await Send(host, HttpMethod.Get, "/api/v1/ping", Reader);
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_refused_switch_is_answered_alike_for_a_tenant_that_exists_and_one_that_does_not_and_is_recorded_afterwards()
+    {
+        var host = await StartAsync();
+        var missing = Guid.Parse("cccccccc-0000-4000-8000-00000000000c");
+
+        var (existing, existingBody) = await SendAsHost(host, "/api/v1/ping", Intruder, TenantA);
+        var (absent, absentBody) = await SendAsHost(host, "/api/v1/ping", Intruder, missing);
+        var (none, noneBody) = await SendAsHost(host, "/api/v1/health", Intruder, TenantA);
+        await WaitForOutboxAsync(host, 3);
+        await DispatchAsync(host);
+
+        Assert.Equal(HttpStatusCode.Forbidden, existing.StatusCode);
+        Assert.Equal(existing.StatusCode, absent.StatusCode);
+        Assert.Equal(existing.StatusCode, none.StatusCode);
+        Assert.Equal(existingBody.GetProperty("code").GetString(), absentBody.GetProperty("code").GetString());
+        Assert.Equal(existingBody.GetProperty("title").GetString(), absentBody.GetProperty("title").GetString());
+        Assert.Equal("Eolent.Forbidden", noneBody.GetProperty("code").GetString());
+
+        // The named tenant's administrators see that a host principal tried and was refused; the attempt on a tenant that does not exist is in the host store, which no tenant reads.
+        var (_, list) = await Get(host, "/api/v1/audit-logs?limit=200", Reader);
+        var refused = Switches(list);
+        Assert.Equal(2, refused.Count);
+        Assert.All(refused, e =>
+        {
+            Assert.Equal("denied", e.GetProperty("outcome").GetString());
+            Assert.Equal("host", e.GetProperty("actor").GetProperty("level").GetString());
+            Assert.Equal(Intruder.ToString(), e.GetProperty("actor").GetProperty("id").GetString());
+            Assert.Equal(TenantA.ToString(), e.GetProperty("tenantId").GetString());
+        });
+        await using var scope = host.Services.CreateAsyncScope();
+        var hostEntry = Assert.Single(await scope.ServiceProvider.GetRequiredService<TestContext>().Set<Eolent.Audit.Domain.HostAuditEntry>().AsNoTracking().ToListAsync());
+        Assert.Equal("tenantSwitch", hostEntry.Kind);
+        Assert.DoesNotContain(missing.ToString(), hostEntry.Json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task A_refused_switch_whose_entry_cannot_be_written_is_still_answered_as_without_auditing()
+    {
+        var host = await StartAsync(services => services.AddSingleton<IOutboxWriter, FailingWriter>());
+
+        var (response, body) = await SendAsHost(host, "/api/v1/ping", Intruder, TenantA);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("Eolent.Forbidden", body.GetProperty("code").GetString());
     }
 }

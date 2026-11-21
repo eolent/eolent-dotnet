@@ -108,7 +108,7 @@ public static class TenantResolver
     }
 
     /// <summary>The first label of <paramref name="host"/> when it is <c>label.baseDomain</c> and the label is not reserved, otherwise null.</summary>
-    internal static string? HostLabel(string? host, TenancyOptions options)
+    public static string? HostLabel(string? host, TenancyOptions options)
     {
         if (string.IsNullOrEmpty(options.BaseDomain) || string.IsNullOrEmpty(host))
         {
