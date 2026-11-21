@@ -106,10 +106,13 @@ public sealed class AuditOptions
 
 }
 
-/// <summary>Which properties are recorded as redacted (spec/audit.md section 5): names ending in a secret word, and the ones the manifest lists.</summary>
+/// <summary>
+/// Which properties are recorded as redacted (spec/audit.md section 5): names ending in a secret word, and the ones the manifest lists. The list adds <c>hash</c> to the specification's words
+/// (the specification allows more), so a stored password hash, which can be attacked offline, is never recorded.
+/// </summary>
 public static class AuditRedaction
 {
-    private static readonly string[] Suffixes = ["password", "secret", "token", "apikey", "privatekey"];
+    private static readonly string[] Suffixes = ["password", "secret", "token", "apikey", "privatekey", "hash"];
 
     /// <summary>True when the property named <paramref name="name"/> (compared without case) is secret or listed in <paramref name="sensitive"/>.</summary>
     public static bool IsSecret(string name, IReadOnlyList<string> sensitive)

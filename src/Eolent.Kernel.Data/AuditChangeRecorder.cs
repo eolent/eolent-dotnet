@@ -12,6 +12,7 @@ using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Eolent.Kernel.Data;
 
@@ -94,7 +95,23 @@ public sealed class AuditChangeRecorder
     private static string? ResourceId(EntityEntry entry)
     {
         var key = entry.Metadata.FindPrimaryKey();
-        return key is { Properties.Count: 1 } ? Convert.ToString(entry.Property(key.Properties[0].Name).CurrentValue, System.Globalization.CultureInfo.InvariantCulture) : null;
+        if (key is not { Properties.Count: 1 })
+        {
+            return null;
+        }
+
+        var property = entry.Property(key.Properties[0].Name);
+        var value = property.CurrentValue;
+
+        // The entry is written before the save, so a key the database generates (identity, sequence) has no value yet: only a temporary or default placeholder. The entry then names no id
+        // rather than a wrong one; keys the application assigns (Guid ids) are always known.
+        var clrDefault = value is not null && value.GetType().IsValueType ? Activator.CreateInstance(value.GetType()) : null;
+        if (entry.State == EntityState.Added && (property.IsTemporary || (key.Properties[0].ValueGenerated.HasFlag(ValueGenerated.OnAdd) && Equals(value, clrDefault))))
+        {
+            return null;
+        }
+
+        return Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static List<(AuditKind Kind, List<AuditChange> Changes)> Describe(EntityEntry entry, ManifestEntity entity)

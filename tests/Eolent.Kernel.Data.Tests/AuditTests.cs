@@ -52,6 +52,15 @@ namespace Eolent.Shop.Domain
         public string Name { get; set; } = string.Empty;
     }
 
+    public sealed class Numbered : ITenantScoped
+    {
+        public int Id { get; set; }
+
+        public Guid TenantId { get; set; }
+
+        public string Label { get; set; } = string.Empty;
+    }
+
     public sealed class Cache : ITenantScoped
     {
         public Guid Id { get; set; } = Guid.CreateVersion7();
@@ -75,7 +84,7 @@ namespace Eolent.Kernel.Data.Tests
               "entities": [
                 { "name": "Customer", "softDelete": true, "sensitiveProperties": ["internalNote"] },
                 { "name": "Product", "tenancy": "none" },
-                { "name": "Cache", "auditing": false } ] }
+                { "name": "Cache", "auditing": false }, { "name": "Numbered" } ] }
             """;
 
         private const string AuditManifest = """
@@ -97,6 +106,8 @@ namespace Eolent.Kernel.Data.Tests
             public DbSet<Product> Products => Set<Product>();
 
             public DbSet<Cache> Caches => Set<Cache>();
+
+            public DbSet<Numbered> Numbers => Set<Numbered>();
         }
 
         private sealed class Json(string json, string name) : IEolentModule
@@ -441,9 +452,30 @@ namespace Eolent.Kernel.Data.Tests
             Assert.Empty(await scope.ServiceProvider.GetRequiredService<ShopContext>().Customers.IgnoreQueryFilters().ToListAsync());
         }
 
+        [Fact]
+        public async Task A_key_the_database_generates_gives_an_entry_without_a_resource_id()
+        {
+            using var host = new Host();
+
+            await host.CommitAsync(db =>
+            {
+                var number = new Numbered { Label = "first" };
+                db.Numbers.Add(number);
+
+                // A relational provider gives a key the database generates a temporary value until the row is saved; the in-memory provider generates at once, so mark it the same way.
+                db.Entry(number).Property(static n => n.Id).IsTemporary = true;
+                return Task.CompletedTask;
+            });
+
+            var entry = Entry(Assert.Single(await host.EventsAsync()));
+            Assert.Equal("Shop.Numbered", entry.GetProperty("resource").GetProperty("type").GetString());
+            Assert.False(entry.GetProperty("resource").TryGetProperty("id", out var idValue), idValue.ToString());
+        }
+
         [Theory]
         [InlineData("apiToken", true)]
-        [InlineData("PasswordHash", false)]
+        [InlineData("PasswordHash", true)]
+        [InlineData("passwordSalt", false)]
         [InlineData("userPassword", true)]
         [InlineData("clientSecret", true)]
         [InlineData("PrivateKey", true)]
