@@ -128,9 +128,9 @@ internal sealed class PermissionChecker : IPermissionChecker
         {
             case PrincipalKind.Host:
             {
-                // Host roles live outside every tenant; a host principal acting in a tenant still holds only its host grants.
+                // Host roles live outside every tenant; a host principal acting in a tenant still holds only its host grants, and only host permissions.
                 var grants = await _grants.GetGrantsAsync(caller.Id, null, cancellationToken).ConfigureAwait(false);
-                return Declared(grants.Permissions);
+                return HostOnly(grants.Permissions);
             }
 
             case PrincipalKind.User:
@@ -163,7 +163,9 @@ internal sealed class PermissionChecker : IPermissionChecker
     private static Guid RequireTenant(Caller caller)
         => caller.TenantId ?? throw new InvalidOperationException($"A {caller.Kind} caller acts in a tenant; none is set.");
 
-    private HashSet<string> Declared(IEnumerable<string> names) => names.Where(n => _catalog.FindPermission(n) is not null).ToHashSet(StringComparer.Ordinal);
+    // A host principal holds host permissions only, the mirror of TenantOnly: a tenant permission stored as a host grant never passes, so it cannot be used in any tenant a host principal switches into.
+    private HashSet<string> HostOnly(IEnumerable<string> names)
+        => names.Where(n => _catalog.FindPermission(n) is { Scope: PermissionScope.Host }).ToHashSet(StringComparer.Ordinal);
 
     // A tenant principal never holds a host permission, even if a grant for one exists in the store.
     private HashSet<string> TenantOnly(IEnumerable<string> names)

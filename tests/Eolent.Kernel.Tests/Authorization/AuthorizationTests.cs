@@ -97,7 +97,6 @@ public sealed class AuthorizationTests
         Assert.True(await f.Checker.HasAsync(jana, "Identity.Users", CancellationToken.None));
         Assert.False(await f.Checker.HasAsync(jana, "Identity.Users.Create", CancellationToken.None));
 
-        f.Grants.Set(Jana, TenantA, false, "Identity.Users.Create");
         using var again = new Fixture();
         again.Grants.Set(Jana, TenantA, false, "Identity.Users.Create");
         Assert.False(await again.Checker.HasAsync(jana, "Identity.Users", CancellationToken.None));
@@ -167,6 +166,19 @@ public sealed class AuthorizationTests
         Assert.True(await f.Checker.HasAsync(host, "Tenants.Tenants.Switch", CancellationToken.None));
         Assert.True(await f.Checker.HasAsync(host.In(TenantA), "Tenants.Tenants.Switch", CancellationToken.None));
         Assert.False(await f.Checker.HasAsync(new Caller(PrincipalKind.Host, Guid.NewGuid()), "Tenants.Tenants.Switch", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_host_principal_holds_host_permissions_only_so_a_tenant_permission_stored_as_a_host_grant_never_passes()
+    {
+        using var f = new Fixture();
+        f.Grants.Set(Operator, null, false, "Tenants.Tenants.Switch", "Identity.Users");
+        var host = new Caller(PrincipalKind.Host, Operator).In(TenantA);
+
+        var effective = await f.Checker.GetEffectivePermissionsAsync(host, CancellationToken.None);
+
+        Assert.Equal(["Tenants.Tenants.Switch"], effective);
+        Assert.False(await f.Checker.HasAsync(host, "Identity.Users", CancellationToken.None));
     }
 
     [Fact]
