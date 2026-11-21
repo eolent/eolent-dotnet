@@ -4,7 +4,6 @@ using System.Linq;
 using System.Security.Cryptography;
 using Eolent.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -138,7 +137,7 @@ public static class TestAuthenticationExtensions
 {
     /// <summary>
     /// Adds JWT bearer authentication that accepts only the tokens of <paramref name="issuer"/>: its issuer, audience and key, a short clock skew, and the claim names left as the token has them
-    /// (<c>sub</c>, <c>tenant_id</c>, <c>principal_type</c>, <c>on_behalf_of</c>), which is what <c>ClaimsCaller</c> reads. Call <c>UseAuthentication</c> before the Eolent middleware.
+    /// (<c>sub</c>, <c>tenant_id</c>, <c>principal_type</c>, <c>on_behalf_of</c>), which is what <c>ClaimsCaller</c> reads. Call <c>app.UseAuthentication()</c> before <c>UseEolentAuthenticationCheck</c> and <c>UseEolentTenancy</c>, as in any host.
     /// </summary>
     public static IServiceCollection AddEolentTestAuthentication(this IServiceCollection services, TestTokenIssuer issuer)
     {
@@ -160,12 +159,5 @@ public static class TestAuthenticationExtensions
             };
         });
         return services;
-    }
-
-    /// <summary>Adds the authentication middleware; a convenience so a test host reads like a real one.</summary>
-    public static IApplicationBuilder UseEolentTestAuthentication(this IApplicationBuilder app)
-    {
-        ArgumentNullException.ThrowIfNull(app);
-        return app.UseAuthentication();
     }
 }

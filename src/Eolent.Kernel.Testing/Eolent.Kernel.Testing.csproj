@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <RootNamespace>Eolent.Kernel.Testing</RootNamespace>
+    <IsPackable>false</IsPackable>
     <Description>A test token issuer for Eolent hosts: signed JWTs for the principals of the conformance fixtures, and the bearer authentication that accepts them. For tests, samples and conformance runs, never for production.</Description>
   </PropertyGroup>
 

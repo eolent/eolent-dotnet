@@ -45,7 +45,7 @@ public sealed class TestTokenTests
             {
                 app.UseEolentProblemDetails();
                 app.UseRouting();
-                app.UseEolentTestAuthentication();
+                app.UseAuthentication();
                 app.UseEolentAuthenticationCheck();
                 app.UseEolentTenancy();
                 app.UseEndpoints(endpoints => endpoints.MapGet("/who", (HttpContext context) => ClaimsCaller.From(context.User, context.RequestServices.GetService<ITenantContext>()?.CurrentTenantId) is { } caller
@@ -121,7 +121,7 @@ public sealed class TestTokenTests
 
         var tokens = issuer.ConformanceTokens();
 
-        foreach (var name in new[] { "EOLENT_TOKEN_TENANT_A", "EOLENT_TOKEN_TENANT_B", "EOLENT_TOKEN_TENANT_A_LIMITED", "EOLENT_TOKEN_HOST", "EOLENT_TOKEN_HOST_SWITCH" })
+        foreach (var name in new[] { "EOLENT_TOKEN_TENANT_A", "EOLENT_TOKEN_TENANT_B", "EOLENT_TOKEN_TENANT_A_LIMITED", "EOLENT_TOKEN_HOST", "EOLENT_TOKEN_HOST_SWITCH", "EOLENT_TOKEN_AGENT_A" })
         {
             Assert.Contains(name, tokens.Keys);
         }
