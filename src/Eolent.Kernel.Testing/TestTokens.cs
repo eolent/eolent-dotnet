@@ -104,17 +104,33 @@ public sealed class TestTokenIssuer : IDisposable
         }
 
         var now = DateTime.UtcNow;
+        var expires = now + (lifetime ?? TimeSpan.FromHours(1));
+
+        // A token that is already expired (a negative lifetime, for tests) still starts before it ends, so it is refused for having expired and for nothing else.
+        var start = expires < now ? expires.AddMinutes(-1) : now;
         return _handler.CreateToken(new SecurityTokenDescriptor
         {
             Issuer = Issuer,
             Audience = Audience,
-            IssuedAt = now,
-            NotBefore = now,
-            Expires = now + (lifetime ?? TimeSpan.FromHours(1)),
+            IssuedAt = start,
+            NotBefore = start,
+            Expires = expires,
             Claims = claims,
             SigningCredentials = new SigningCredentials(new RsaSecurityKey(_key) { KeyId = "eolent-test-key" }, SecurityAlgorithms.RsaSha256),
         });
     }
+
+    /// <summary>What a host checks a token against: this issuer, the audience, the key, RS256, a short clock skew, signed and with an expiry. The bearer authentication of <c>AddEolentTestAuthentication</c> uses exactly these.</summary>
+    public TokenValidationParameters ValidationParameters() => new()
+    {
+        ValidIssuer = Issuer,
+        ValidAudience = Audience,
+        IssuerSigningKey = SecurityKey,
+        ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+        ClockSkew = TimeSpan.FromSeconds(5),
+        RequireExpirationTime = true,
+        RequireSignedTokens = true,
+    };
 
     /// <summary>The tokens of the conformance fixture principals, by the environment variable the fixtures file names for each (<c>EOLENT_TOKEN_TENANT_A</c> and so on).</summary>
     public IReadOnlyDictionary<string, string> ConformanceTokens()
@@ -147,16 +163,7 @@ public static class TestAuthenticationExtensions
         {
             options.MapInboundClaims = false;
             options.RequireHttpsMetadata = false;
-            options.TokenValidationParameters = new TokenValidationParameters
-            {
-                ValidIssuer = TestTokenIssuer.Issuer,
-                ValidAudience = TestTokenIssuer.Audience,
-                IssuerSigningKey = issuer.SecurityKey,
-                ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
-                ClockSkew = TimeSpan.FromSeconds(5),
-                RequireExpirationTime = true,
-                RequireSignedTokens = true,
-            };
+            options.TokenValidationParameters = issuer.ValidationParameters();
         });
         return services;
     }

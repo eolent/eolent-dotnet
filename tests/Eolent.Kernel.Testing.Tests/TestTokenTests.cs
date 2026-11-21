@@ -115,6 +115,20 @@ public sealed class TestTokenTests
     }
 
     [Fact]
+    public async Task An_expired_token_is_refused_because_it_expired_and_not_for_another_reason()
+    {
+        using var issuer = new TestTokenIssuer();
+        var handler = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler();
+
+        var expired = await handler.ValidateTokenAsync(issuer.Issue(ConformanceFixture.UserA, TimeSpan.FromMinutes(-5)), issuer.ValidationParameters());
+        var good = await handler.ValidateTokenAsync(issuer.Issue(ConformanceFixture.UserA), issuer.ValidationParameters());
+
+        Assert.False(expired.IsValid);
+        Assert.IsType<Microsoft.IdentityModel.Tokens.SecurityTokenExpiredException>(expired.Exception);
+        Assert.True(good.IsValid);
+    }
+
+    [Fact]
     public void The_conformance_tokens_are_named_as_the_fixtures_file_names_them()
     {
         using var issuer = new TestTokenIssuer();
