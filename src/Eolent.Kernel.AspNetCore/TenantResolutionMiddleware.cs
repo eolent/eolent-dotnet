@@ -27,6 +27,9 @@ public sealed class TenantResolutionMiddleware
         _next = next;
     }
 
+    /// <summary>The <see cref="HttpContext.Items"/> key under which the resolved tenant id (or null) is kept for the rest of the request, including error responses written after the tenant context ended.</summary>
+    internal const string ResolvedTenantItem = "Eolent.ResolvedTenantId";
+
     /// <summary>Resolves the tenant, then calls the rest of the pipeline inside the tenant context.</summary>
     public async Task InvokeAsync(HttpContext context)
     {
@@ -78,6 +81,9 @@ public sealed class TenantResolutionMiddleware
             await ProblemResponder.WriteAsync(context, ProblemOf(error)).ConfigureAwait(false);
             return;
         }
+
+        // The ambient tenant context ends with this call, but an error that surfaces in the outer problem-details middleware still has to be localized for the tenant.
+        context.Items[ResolvedTenantItem] = resolution.Tenant?.Id;
 
         // A none operation gets no tenant at all, so it cannot reach tenant-scoped data even by mistake.
         using (AmbientTenantContext.Use(resolution.Tenant?.Id))

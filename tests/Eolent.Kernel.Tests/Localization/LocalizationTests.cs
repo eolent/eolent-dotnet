@@ -286,7 +286,7 @@ public sealed class MessageLocalizerLoggingTests
         var czech = new[] { ResourceFile.Parse("cs.json", """{ "Shop.Items": "{count, plural, one {# kus" }""", problems) };
         var english = new[] { ResourceFile.Parse("en.json", """{ "Shop.Items": "{count} items" }""", problems) };
         var log = new WarningLog();
-        var localizer = new MessageLocalizer(new MessageCatalog([(czech, "cs"), (english, "en")]), new FixedDefaultCultureProvider(), log);
+        var localizer = new MessageLocalizer(new MessageCatalog([(czech, "cs"), (english, "en")]), log);
 
         var text = localizer.Localize("Shop.Items", new LocalizationContext("cs"), new Dictionary<string, object?> { ["count"] = 2 })!;
 
@@ -299,7 +299,7 @@ public sealed class MessageLocalizerLoggingTests
     {
         var problems = new List<string>();
         var english = new[] { ResourceFile.Parse("en.json", """{ "Shop.When": "On {when, date, nonsense}" }""", problems) };
-        var localizer = new MessageLocalizer(new MessageCatalog([(english, "en")]), new FixedDefaultCultureProvider());
+        var localizer = new MessageLocalizer(new MessageCatalog([(english, "en")]));
 
         var text = Record.Exception(() => localizer.Localize("Shop.When", new LocalizationContext("en"), new Dictionary<string, object?> { ["when"] = "not a date" }));
 
@@ -320,14 +320,7 @@ public sealed class MessageLocalizerTests
 {
     private static readonly Guid Tenant = Guid.NewGuid();
 
-    private sealed class Defaults(string deployment, string? tenant = null) : IDefaultCultureProvider
-    {
-        public string DeploymentDefault => deployment;
-
-        public string? TenantDefault(Guid? tenantId) => tenantId == Tenant ? tenant : null;
-    }
-
-    private static MessageLocalizer Localizer(string deployment = "en", string? tenant = null)
+    private static MessageLocalizer Localizer()
     {
         var problems = new List<string>();
         ResourceFile File(string path, string json) => ResourceFile.Parse(path, json, problems);
@@ -340,7 +333,7 @@ public sealed class MessageLocalizerTests
         };
         var german = new[] { File("i18n/de.json", """{ "Shop.German": "Nur deutsch" }""") };
         var catalog = new MessageCatalog([(shop, "en"), (german, "de")]);
-        return new MessageLocalizer(catalog, new Defaults(deployment, tenant));
+        return new MessageLocalizer(catalog);
     }
 
     private static Dictionary<string, object?> Args(params (string Name, object? Value)[] values) => values.ToDictionary(static v => v.Name, static v => v.Value);
@@ -368,20 +361,21 @@ public sealed class MessageLocalizerTests
     [Fact]
     public void The_tenant_default_comes_before_the_deployment_default_and_english()
     {
-        var localizer = Localizer(deployment: "de", tenant: "cs");
+        var localizer = Localizer();
 
-        Assert.Equal("Obchod", localizer.Localize("Shop.Menu", new LocalizationContext(null, Tenant))!.Text);
-        Assert.Equal("Laden", localizer.Localize("Shop.Menu", new LocalizationContext(null))!.Text);
+        Assert.Equal("Obchod", localizer.Localize("Shop.Menu", new LocalizationContext(null, Tenant, "cs", "de"))!.Text);
+        Assert.Equal("Laden", localizer.Localize("Shop.Menu", new LocalizationContext(null, null, null, "de"))!.Text);
     }
 
     [Fact]
     public void The_deployment_default_then_english_then_the_modules_own_default_culture_complete_the_chain()
     {
-        var localizer = Localizer(deployment: "de");
+        var localizer = Localizer();
+        var german = new LocalizationContext("fr", null, null, "de");
 
-        Assert.Equal("Laden", localizer.Localize("Shop.Menu", new LocalizationContext("fr"))!.Text);
+        Assert.Equal("Laden", localizer.Localize("Shop.Menu", german)!.Text);
         // Shop.OnlyEn is not in German, so English supplies it; the German module's own key comes from its own default culture.
-        Assert.Equal("Only English", localizer.Localize("Shop.OnlyEn", new LocalizationContext("fr"))!.Text);
+        Assert.Equal("Only English", localizer.Localize("Shop.OnlyEn", german)!.Text);
         Assert.Equal("Nur deutsch", localizer.Localize("Shop.German", new LocalizationContext("cs"))!.Text);
     }
 
@@ -404,7 +398,7 @@ public sealed class MessageLocalizerTests
         var problems = new List<string>();
         var czech = new[] { ResourceFile.Parse("cs.json", """{ "Shop.Welcome": "Vítejte {name} v {shop}" }""", problems) };
         var english = new[] { ResourceFile.Parse("en.json", """{ "Shop.Welcome": "Welcome {name}" }""", problems) };
-        var localizer = new MessageLocalizer(new MessageCatalog([(czech, "cs"), (english, "en")]), new Defaults("en"));
+        var localizer = new MessageLocalizer(new MessageCatalog([(czech, "cs"), (english, "en")]));
 
         var text = localizer.Localize("Shop.Welcome", new LocalizationContext("cs"), Args(("name", "Jana")))!;
 
