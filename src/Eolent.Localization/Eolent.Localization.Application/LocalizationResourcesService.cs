@@ -74,8 +74,9 @@ internal sealed class LocalizationResourcesService : ILocalizationResourcesServi
 
         var deploymentDefault = await _defaults.GetDeploymentDefaultAsync(cancellationToken).ConfigureAwait(false);
 
-        // A culture the platform has no file for is served from the deployment default (and says so in its culture field), as in section 5 step 2 and 4.
-        var resolved = _localizer.ChooseCulture(culture) ?? _localizer.ChooseCulture(deploymentDefault) ?? deploymentDefault;
+        // A culture the platform has no file for is served from the deployment default (and says so in its culture field), as in section 5 step 2 and 4. A deployment default that has no file
+        // either is not claimed: the messages then come from en, and so does the culture field.
+        var resolved = _localizer.ChooseCulture(culture) ?? _localizer.ChooseCulture(deploymentDefault) ?? "en";
         return _cache.GetOrAdd(resolved, deploymentDefault, () =>
         {
             var resources = new LocalizationResources(resolved, _localizer.All(resolved, deploymentDefault));

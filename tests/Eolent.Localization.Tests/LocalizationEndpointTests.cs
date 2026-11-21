@@ -154,6 +154,19 @@ public sealed class LocalizationEndpointTests
         Assert.Equal("cs", body.GetProperty("culture").GetString());
     }
 
+    [Fact]
+    public async Task A_deployment_default_without_files_is_not_claimed_as_the_culture_of_the_response()
+    {
+        var store = new InMemorySettingStore();
+        await store.SetAsync("Localization.DefaultCulture", SettingLevel.Global, null, null, JsonSerializer.SerializeToElement("de"), default);
+        using var host = await StartAsync(store);
+
+        var (response, body) = await Get(host, "/api/v1/localization/resources/fr");
+
+        Assert.Equal("en", body.GetProperty("culture").GetString());
+        Assert.Equal("en", Assert.Single(response.Content.Headers.ContentLanguage));
+    }
+
     [Theory]
     [InlineData("not_a_tag")]
     [InlineData("a")]
