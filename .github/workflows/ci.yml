@@ -119,6 +119,8 @@ jobs:
             sleep 1
           done
           echo "The sample host did not answer within 60 seconds"; cat "$RUNNER_TEMP/sample.log"; exit 1
+      - name: The OpenAPI description matches the golden file (the frontend kit takes its copy from there)
+        run: EOLENT_BASE_URL=http://localhost:8080 node samples/minimal/openapi-golden.mjs check
       - name: Conformance suite
         run: |
           set -a; . "$RUNNER_TEMP/tokens.env"; set +a

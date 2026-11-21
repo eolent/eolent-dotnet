@@ -35,7 +35,9 @@ public sealed class OpenApiOptions
 /// </summary>
 public static class OpenApiDocument
 {
-    private static readonly JsonSerializerOptions SchemaOptions = new(JsonSerializerDefaults.Web) { TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() };
+    private static readonly JsonSchemaExporterOptions ExporterOptions = new() { TreatNullObliviousAsNonNullable = true };
+
+    private static readonly JsonSerializerOptions SchemaOptions = new(JsonSerializerDefaults.Web) { TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(), NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict };
 
     /// <summary>The operations of an endpoint data source: the same list the manifest <c>operations</c> are generated from.</summary>
     public static IReadOnlyList<DeclaredOperation> Operations(IEnumerable<EndpointDataSource> sources)
@@ -90,6 +92,19 @@ public static class OpenApiDocument
                 ["schemas"] = new JsonObject { ["Problem"] = ProblemSchema() },
             },
         };
+    }
+
+    // The schema of a body type. The type itself is never null (a body that is JSON null is not one), so the root is not made nullable; properties follow the nullable annotations of the type.
+    private static JsonNode SchemaOf(Type type)
+    {
+        var schema = JsonSchemaExporter.GetJsonSchemaAsNode(SchemaOptions, type, ExporterOptions);
+        if (schema is JsonObject { } root && root["type"] is JsonArray { Count: > 0 } kinds)
+        {
+            var remaining = kinds.Select(static k => k?.GetValue<string>()).Where(static k => k != "null").ToList();
+            root["type"] = remaining.Count == 1 ? JsonValue.Create(remaining[0]) : new JsonArray([.. remaining.Select(static k => (JsonNode?)JsonValue.Create(k))]);
+        }
+
+        return schema;
     }
 
     private static string PathOf(RoutePattern pattern)
@@ -154,6 +169,18 @@ public static class OpenApiDocument
             description["parameters"] = parameters;
         }
 
+        // The body the endpoint accepts (Accepts<T>): required unless the endpoint says the body is optional.
+        if (metadata.GetMetadata<IAcceptsMetadata>() is { RequestType: { } bodyType } accepts)
+        {
+            var content = new JsonObject();
+            foreach (var contentType in accepts.ContentTypes)
+            {
+                content[contentType] = new JsonObject { ["schema"] = SchemaOf(bodyType) };
+            }
+
+            description["requestBody"] = new JsonObject { ["required"] = !accepts.IsOptional, ["content"] = content };
+        }
+
         description["responses"] = Responses(operation, metadata, secured, list is not null);
         return description;
     }
@@ -201,7 +228,7 @@ public static class OpenApiDocument
             var entry = new JsonObject { ["description"] = operation.Summary ?? "Success" };
             if (response.Type is { } type && type != typeof(void))
             {
-                entry["content"] = new JsonObject { ["application/json"] = new JsonObject { ["schema"] = JsonSchemaExporter.GetJsonSchemaAsNode(SchemaOptions, type) } };
+                entry["content"] = new JsonObject { ["application/json"] = new JsonObject { ["schema"] = SchemaOf(type) } };
             }
 
             responses[response.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture)] = entry;
