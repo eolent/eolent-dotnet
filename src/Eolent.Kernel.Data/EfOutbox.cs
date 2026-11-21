@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Domain;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Data;
 
@@ -72,6 +74,52 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         }
 
         await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// The <see cref="IOutboxWriter"/> over the outbox table: it saves events in a new scope with a context of its own, so it commits nothing of the request's unit of work and never joins its transaction.
+/// </summary>
+/// <typeparam name="TContext">The application's context.</typeparam>
+public sealed class EfOutboxWriter<TContext> : IOutboxWriter
+    where TContext : EolentDbContext
+{
+    private readonly IServiceScopeFactory _scopes;
+    private readonly TimeProvider _time;
+    private readonly OutboxSignal? _signal;
+
+    /// <summary>Creates the writer.</summary>
+    public EfOutboxWriter(IServiceScopeFactory scopes, TimeProvider time, OutboxSignal? signal = null)
+    {
+        ArgumentNullException.ThrowIfNull(scopes);
+        ArgumentNullException.ThrowIfNull(time);
+        _scopes = scopes;
+        _time = time;
+        _signal = signal;
+    }
+
+    /// <inheritdoc />
+    public async Task WriteAsync(IReadOnlyList<EventEnvelope> envelopes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(envelopes);
+        if (envelopes.Count == 0)
+        {
+            return;
+        }
+
+        var scope = _scopes.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            var context = scope.ServiceProvider.GetRequiredService<TContext>();
+            foreach (var message in envelopes.Select(envelope => OutboxMessage.For(envelope, _time.GetUtcNow())))
+            {
+                context.Outbox.Add(new OutboxRow { Id = message.Id, Type = message.Type, TenantId = message.TenantId, Json = message.Json, CreatedAt = message.CreatedAt, DueAt = message.CreatedAt });
+            }
+
+            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        _signal?.Notify();
     }
 }
 

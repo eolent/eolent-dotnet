@@ -65,12 +65,18 @@ public sealed class EventEnvelopeFactory
     public EventEnvelope Create(string type, JsonElement data, string? subject = null) => Create(type, data, subject, null);
 
     /// <summary>Like <see cref="Create(string, JsonElement, string?)"/> with the event id chosen by the caller (an audit entry carries the id of its event).</summary>
-    public EventEnvelope Create(string type, JsonElement data, string? subject, Guid? id)
+    public EventEnvelope Create(string type, JsonElement data, string? subject, Guid? id) => Create(type, data, subject, id, null);
+
+    /// <summary>
+    /// Like <see cref="Create(string, JsonElement, string?, Guid?)"/> with the actor and tenant given by the caller instead of the ambient context: for an event about an attempt that is not the
+    /// current request (the summary of an earlier window of an actor), whose tenant the current request must not decide.
+    /// </summary>
+    public EventEnvelope Create(string type, JsonElement data, string? subject, Guid? id, EventContext? context)
     {
         ArgumentException.ThrowIfNullOrEmpty(type);
         var (module, declared) = FindPublisher(type);
         var entity = module.Entities.FirstOrDefault(e => e.Name == declared.Entity);
-        var context = _context.Current;
+        context ??= _context.Current;
 
         if (data.ValueKind != JsonValueKind.Object)
         {

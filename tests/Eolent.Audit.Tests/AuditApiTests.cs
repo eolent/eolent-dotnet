@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Audit.Api;
 using Eolent.Kernel.AspNetCore;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Events;
@@ -20,6 +21,8 @@ using Eolent.Kernel.Tenants;
 using Eolent.Shop.Domain;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,7 +41,12 @@ public sealed class AuditApiTests : IDisposable
 
     private const string ShopManifest = """
         { "manifestVersion": "0.2", "name": "shop", "version": "0.1.0",
-          "entities": [{ "name": "Customer" }, { "name": "Region", "tenancy": "none" }] }
+          "permissions": [{ "name": "Shop.Customers" }, { "name": "Shop.Customers.Create", "parent": "Shop.Customers" }],
+          "features": [{ "name": "Shop.Premium", "valueType": "boolean", "default": false }],
+          "entities": [{ "name": "Customer" }, { "name": "Region", "tenancy": "none" }],
+          "operations": [
+            { "operationId": "shopCustomersCreate", "method": "POST", "path": "/api/v1/customers", "permission": "Shop.Customers.Create", "entity": "Customer" },
+            { "operationId": "shopPremiumList", "method": "GET", "path": "/api/v1/premium", "permission": "Shop.Customers.Create", "feature": "Shop.Premium", "entity": "Customer" } ] }
         """;
 
     private sealed class ShopModule : IEolentModule
@@ -80,11 +88,12 @@ public sealed class AuditApiTests : IDisposable
 
     public void Dispose() => _host?.Dispose();
 
-    private async Task<IHost> StartAsync()
+    private async Task<IHost> StartAsync(Action<IServiceCollection>? configure = null)
     {
         var database = Guid.NewGuid().ToString();
         _grants.Set(Reader, TenantA, false, "Audit.AuditLogs.Read");
         _grants.Set(Outsider, TenantA, false, "Audit.AuditLogs");
+        _grants.Set(Writer, TenantA, false, "Shop.Customers.Create");
         _host = await new HostBuilder().ConfigureWebHost(web => web
             .UseTestServer()
             .ConfigureServices(services =>
@@ -105,6 +114,7 @@ public sealed class AuditApiTests : IDisposable
                 services.AddSingleton<TimeProvider>(_clock);
                 services.AddEolentData<TestContext>((_, options) => options.UseInMemoryDatabase(database));
                 services.AddEolentAudit();
+                configure?.Invoke(services);
             })
             .Configure(app =>
             {
@@ -123,7 +133,17 @@ public sealed class AuditApiTests : IDisposable
                 app.UseEolentAuthenticationCheck();
                 app.UseEolentTenancy();
                 app.UseEolentAuthorization();
-                app.UseEndpoints(endpoints => endpoints.MapEolentAudit());
+                app.UseEndpoints(endpoints =>
+                {
+                    endpoints.MapEolentAudit();
+                    endpoints.MapPost("/api/v1/customers", async (HttpContext context) =>
+                    {
+                        context.RequestServices.GetRequiredService<TestContext>().Customers.Add(new Customer { Name = "Via API" });
+                        await context.RequestServices.GetRequiredService<IUnitOfWork>().CommitAsync(context.RequestAborted);
+                        return Results.StatusCode(StatusCodes.Status201Created);
+                    }).RequirePermission("Shop.Customers.Create").WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("shopCustomersCreate"));
+                    endpoints.MapGet("/api/v1/premium", () => "premium").RequirePermission("Shop.Customers.Create").RequireFeature("Shop.Premium").WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("shopPremiumList"));
+                });
             })).StartAsync();
         return _host;
     }
@@ -141,6 +161,22 @@ public sealed class AuditApiTests : IDisposable
             _clock.Advance(TimeSpan.FromMinutes(1));
         }
 
+        var dispatcher = new OutboxDispatcher(host.Services.GetRequiredService<IServiceScopeFactory>(), new OutboxOptions(), _clock, host.Services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<OutboxDispatcher>>());
+        await dispatcher.DispatchDueAsync(CancellationToken.None);
+    }
+
+    private static async Task<(HttpResponseMessage Response, JsonElement Body)> Send(IHost host, HttpMethod method, string url, Guid sub, Guid? tenant = null)
+    {
+        using var request = new HttpRequestMessage(method, url);
+        request.Headers.Add("X-Test-Sub", sub.ToString());
+        request.Headers.Add("X-Test-Tenant", (tenant ?? TenantA).ToString());
+        var response = await host.GetTestClient().SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        return (response, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+    }
+
+    private async Task DispatchAsync(IHost host)
+    {
         var dispatcher = new OutboxDispatcher(host.Services.GetRequiredService<IServiceScopeFactory>(), new OutboxOptions(), _clock, host.Services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<OutboxDispatcher>>());
         await dispatcher.DispatchDueAsync(CancellationToken.None);
     }
@@ -379,5 +415,136 @@ public sealed class AuditApiTests : IDisposable
             Assert.Equal("Audit.AuditLogs.Read", o.Permission);
             Assert.Equal(Tenancy.TenantScoped, o.Tenancy);
         });
+    }
+
+    private sealed class FailingWriter : IOutboxWriter
+    {
+        public Task WriteAsync(IReadOnlyList<EventEnvelope> envelopes, CancellationToken cancellationToken) => throw new InvalidOperationException("the database is down");
+    }
+
+    [Fact]
+    public async Task A_change_made_through_the_api_has_the_caller_as_actor_and_the_operation()
+    {
+        var host = await StartAsync();
+
+        var (created, _) = await Send(host, HttpMethod.Post, "/api/v1/customers", Writer);
+        await DispatchAsync(host);
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var (_, list) = await Get(host, "/api/v1/audit-logs", Reader);
+        var entry = list.GetProperty("items").EnumerateArray().Single(static e => e.GetProperty("kind").GetString() == "create");
+        Assert.Equal("user", entry.GetProperty("actor").GetProperty("type").GetString());
+        Assert.Equal(Writer.ToString(), entry.GetProperty("actor").GetProperty("id").GetString());
+        Assert.Equal("shopCustomersCreate", entry.GetProperty("operation").GetString());
+    }
+
+    [Fact]
+    public async Task A_refused_request_leaves_a_denied_entry_with_the_kind_of_the_operation_and_the_same_response()
+    {
+        var host = await StartAsync();
+
+        var (readDenied, readBody) = await Send(host, HttpMethod.Get, "/api/v1/audit-logs", Outsider);
+        var (createDenied, _) = await Send(host, HttpMethod.Post, "/api/v1/customers", Reader);
+        var (featureOff, featureBody) = await Send(host, HttpMethod.Get, "/api/v1/premium", Writer);
+        await DispatchAsync(host);
+
+        Assert.Equal(HttpStatusCode.Forbidden, readDenied.StatusCode);
+        Assert.Equal("Eolent.Forbidden", readBody.GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.Forbidden, createDenied.StatusCode);
+        Assert.Equal("Eolent.FeatureDisabled", featureBody.GetProperty("code").GetString());
+        var (_, list) = await Get(host, "/api/v1/audit-logs?filter[outcome]=denied&sort=occurredAt", Reader);
+        var entries = list.GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(3, entries.Count);
+        Assert.All(entries, e => Assert.Equal(TenantA.ToString(), e.GetProperty("tenantId").GetString()));
+        Assert.All(entries, e => Assert.False(e.GetProperty("resource").TryGetProperty("id", out _)));
+        var read = entries.Single(e => e.GetProperty("operation").GetString() == "auditAuditLogsList");
+        Assert.Equal("read", read.GetProperty("kind").GetString());
+        Assert.Equal(Outsider.ToString(), read.GetProperty("actor").GetProperty("id").GetString());
+        Assert.Equal("Audit.AuditEntry", read.GetProperty("resource").GetProperty("type").GetString());
+        var create = entries.Single(e => e.GetProperty("operation").GetString() == "shopCustomersCreate");
+        Assert.Equal("create", create.GetProperty("kind").GetString());
+        Assert.Equal(Reader.ToString(), create.GetProperty("actor").GetProperty("id").GetString());
+        Assert.Equal("Shop.Customer", create.GetProperty("resource").GetProperty("type").GetString());
+        Assert.Equal("read", entries.Single(e => e.GetProperty("operation").GetString() == "shopPremiumList").GetProperty("kind").GetString());
+    }
+
+    [Fact]
+    public async Task A_denied_attempt_whose_entry_cannot_be_written_still_gets_the_ordinary_response()
+    {
+        var host = await StartAsync(services => services.AddSingleton<IOutboxWriter, FailingWriter>());
+
+        var (response, body) = await Send(host, HttpMethod.Get, "/api/v1/audit-logs", Outsider);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("Eolent.Forbidden", body.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task A_summary_of_a_window_in_one_tenant_is_filed_under_that_tenant_even_when_the_closing_attempt_is_in_another()
+    {
+        var host = await StartAsync();
+        _grants.Set(Reader, TenantB, false, "Audit.AuditLogs.Read");
+        for (var i = 0; i < 33; i++)
+        {
+            await Send(host, HttpMethod.Post, "/api/v1/customers", Reader, TenantA);
+        }
+
+        _clock.Advance(TimeSpan.FromSeconds(61));
+        await Send(host, HttpMethod.Post, "/api/v1/customers", Reader, TenantB);
+        await DispatchAsync(host);
+
+        var (_, a) = await Get(host, "/api/v1/audit-logs?filter[outcome]=denied&includeTotal=true&limit=200", Reader, TenantA);
+        var (_, b) = await Get(host, "/api/v1/audit-logs?filter[outcome]=denied&includeTotal=true&limit=200", Reader, TenantB);
+        Assert.Equal(31, a.GetProperty("totalCount").GetInt32());
+        var summary = a.GetProperty("items").EnumerateArray().Single(static e => e.TryGetProperty("suppressed", out _));
+        Assert.Equal(3, summary.GetProperty("suppressed").GetInt32());
+        Assert.Equal(TenantA.ToString(), summary.GetProperty("tenantId").GetString());
+
+        // Tenant B sees only its own attempt; and nothing was refused by the consumer for a tenant that does not match (all outbox rows are delivered).
+        Assert.Equal(1, b.GetProperty("totalCount").GetInt32());
+        Assert.Equal(TenantB.ToString(), b.GetProperty("items")[0].GetProperty("tenantId").GetString());
+        await using var scope = host.Services.CreateAsyncScope();
+        Assert.All(await scope.ServiceProvider.GetRequiredService<TestContext>().Outbox.AsNoTracking().ToListAsync(), static r => Assert.NotNull(r.DeliveredAt));
+    }
+
+    [Fact]
+    public async Task A_refusal_is_still_the_refusal_when_the_recorder_cannot_even_be_built()
+    {
+        var host = await StartAsync(services => services.AddScoped<Eolent.Kernel.Audit.IDeniedAuditRecorder>(static _ => throw new InvalidOperationException("a dependency is missing")));
+
+        var (response, body) = await Send(host, HttpMethod.Get, "/api/v1/audit-logs", Outsider);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("Eolent.Forbidden", body.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Denied_attempts_over_the_limit_are_counted_and_summarised_when_the_window_has_ended()
+    {
+        var host = await StartAsync();
+        for (var i = 0; i < 35; i++)
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await Send(host, HttpMethod.Post, "/api/v1/customers", Reader)).Response.StatusCode);
+        }
+
+        await DispatchAsync(host);
+        var (_, within) = await Get(host, "/api/v1/audit-logs?filter[outcome]=denied&includeTotal=true&limit=1", Reader);
+        Assert.Equal(30, within.GetProperty("totalCount").GetInt32());
+
+        // The window ends; the next attempt of the actor closes it with one summary and starts a new window.
+        _clock.Advance(TimeSpan.FromSeconds(61));
+        await Send(host, HttpMethod.Post, "/api/v1/customers", Reader);
+        await DispatchAsync(host);
+
+        var (_, after) = await Get(host, "/api/v1/audit-logs?filter[outcome]=denied&includeTotal=true&limit=200", Reader);
+        Assert.Equal(32, after.GetProperty("totalCount").GetInt32());
+        var summary = after.GetProperty("items").EnumerateArray().Single(static e => e.TryGetProperty("suppressed", out _));
+        Assert.Equal(5, summary.GetProperty("suppressed").GetInt32());
+        Assert.Equal("denied", summary.GetProperty("outcome").GetString());
+        Assert.Equal("create", summary.GetProperty("kind").GetString());
+        Assert.Equal("shopCustomersCreate", summary.GetProperty("operation").GetString());
+        Assert.Equal(TenantA.ToString(), summary.GetProperty("tenantId").GetString());
+        Assert.False(summary.TryGetProperty("resource", out _));
+        Assert.Equal(Reader.ToString(), summary.GetProperty("actor").GetProperty("id").GetString());
     }
 }

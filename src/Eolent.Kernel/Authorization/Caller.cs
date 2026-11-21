@@ -27,6 +27,21 @@ public sealed record Caller(PrincipalKind Kind, Guid Id, Guid? TenantId = null, 
     public Caller In(Guid? tenantId) => this with { TenantId = tenantId };
 }
 
+/// <summary>How a caller appears on the events it causes.</summary>
+public static class CallerEvents
+{
+    /// <summary>
+    /// The event context of changes made by <paramref name="caller"/> in <paramref name="tenantId"/>: a person (a host operator included) is a user actor, an agent is an agent actor that acts
+    /// for its user, and no caller is the system.
+    /// </summary>
+    public static Events.EventContext ContextOf(Caller? caller, Guid? tenantId) => caller switch
+    {
+        null => Events.EventContext.System with { TenantId = tenantId },
+        { Kind: PrincipalKind.Agent } => new Events.EventContext(tenantId, Events.ActorType.Agent, caller.Id, caller.OnBehalfOf),
+        _ => new Events.EventContext(tenantId, Events.ActorType.User, caller.Id),
+    };
+}
+
 /// <summary>The caller of the current request, job or event handler; null when nobody is authenticated.</summary>
 public interface ICallerAccessor
 {

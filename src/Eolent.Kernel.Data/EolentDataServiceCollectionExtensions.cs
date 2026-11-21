@@ -26,6 +26,7 @@ public static class EolentDataServiceCollectionExtensions
         services.TryAddScoped<EolentDbContext>(static sp => sp.GetRequiredService<TContext>());
         services.TryAddScoped<IUnitOfWork, EfUnitOfWork<TContext>>();
         services.TryAddScoped<IOutboxStore, EfOutboxStore<TContext>>();
+        services.TryAddSingleton<IOutboxWriter, EfOutboxWriter<TContext>>();
         return services;
     }
 }
@@ -43,9 +44,9 @@ public static class EolentAuditServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         var options = new AuditOptions();
         configure?.Invoke(options);
-        if (options.MaxChanges < 1)
+        if (options.MaxChanges < 1 || options.DeniedPerMinute < 1)
         {
-            throw new ArgumentOutOfRangeException(nameof(configure), "AuditOptions.MaxChanges must be at least 1.");
+            throw new ArgumentOutOfRangeException(nameof(configure), "AuditOptions.MaxChanges and DeniedPerMinute must be at least 1.");
         }
 
         // Called twice, the last options win and there is still one registration.
@@ -53,6 +54,8 @@ public static class EolentAuditServiceCollectionExtensions
         services.AddSingleton(options);
         services.TryAddScoped<AuditEntryFactory>();
         services.TryAddScoped<AuditChangeRecorder>();
+        services.TryAddSingleton<DeniedAuditLimiter>();
+        services.TryAddScoped<IDeniedAuditRecorder, DeniedAuditRecorder>();
         return services;
     }
 }
