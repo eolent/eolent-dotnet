@@ -80,6 +80,11 @@ public sealed class AuthorizationPipelineTests
         public Task RecordRefusedAsync(Eolent.Kernel.Authorization.Caller host, Eolent.Kernel.Audit.NamedTenant named, string? operationId, System.Threading.CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
+    private sealed class NoWriter : Eolent.Kernel.Audit.IOutboxWriter
+    {
+        public Task WriteAsync(IReadOnlyList<Eolent.Kernel.Events.EventEnvelope> envelopes, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     private sealed class Stores
     {
         public InMemoryGrantStore Grants { get; } = new();
@@ -101,6 +106,7 @@ public sealed class AuthorizationPipelineTests
                 services.AddEolentAuthorization();
                 services.AddEolentPermissionTenantSwitch();
                 services.AddScoped<Eolent.Kernel.Audit.ITenantSwitchAuditor, NoAudit>();
+                services.AddSingleton<Eolent.Kernel.Audit.IOutboxWriter, NoWriter>();
                 services.AddSingleton<ITenantDirectory, Directory>();
                 services.AddSingleton<IGrantStore>(stores.Grants);
                 services.AddSingleton<IFeatureOverrideStore>(stores.Overrides);

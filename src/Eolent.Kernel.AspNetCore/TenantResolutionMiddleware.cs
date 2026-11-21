@@ -90,14 +90,26 @@ public sealed partial class TenantResolutionMiddleware
                 var named = new NamedTenant(Guid.TryParse(signals.Header, out var headerId) ? headerId : null, TenantResolver.HostLabel(signals.HostName, services.GetRequiredService<TenancyOptions>()));
                 // After the response the request's scope may be gone: the entry is recorded from a scope of its own.
                 var scopes = services.GetRequiredService<IServiceScopeFactory>();
+                var logger = services.GetService<ILoggerFactory>()?.CreateLogger("Eolent.Tenancy");
                 context.Response.OnCompleted(async () =>
                 {
-                    var scope = scopes.CreateAsyncScope();
-                    await using (scope.ConfigureAwait(false))
+                    // Best effort all the way: building the scope or the auditor can fail as well as writing, and nothing may escape after the response has been sent.
+                    try
                     {
-                        if (scope.ServiceProvider.GetService<ITenantSwitchAuditor>() is { } own)
+                        var scope = scopes.CreateAsyncScope();
+                        await using (scope.ConfigureAwait(false))
                         {
-                            await own.RecordRefusedAsync(refused, named, operationId, CancellationToken.None).ConfigureAwait(false);
+                            if (scope.ServiceProvider.GetService<ITenantSwitchAuditor>() is { } own)
+                            {
+                                await own.RecordRefusedAsync(refused, named, operationId, CancellationToken.None).ConfigureAwait(false);
+                            }
+                        }
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        if (logger is not null)
+                        {
+                            LogRefusalNotRecorded(logger, exception);
                         }
                     }
                 });
@@ -137,6 +149,9 @@ public sealed partial class TenantResolutionMiddleware
             await _next(context).ConfigureAwait(false);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The audit entry of a refused tenant switch could not be recorded")]
+    private static partial void LogRefusalNotRecorded(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The tenant switch of a host principal could not be recorded; the request is refused")]
     private static partial void LogSwitchNotRecorded(ILogger logger, Exception exception);

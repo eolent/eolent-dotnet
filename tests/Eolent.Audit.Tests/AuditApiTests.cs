@@ -721,6 +721,18 @@ public sealed class AuditApiTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refused_switch_is_answered_when_the_auditor_cannot_even_be_built_after_the_response()
+    {
+        var host = await StartAsync(services => services.AddScoped<Eolent.Kernel.Audit.ITenantSwitchAuditor>(static _ => throw new InvalidOperationException("a dependency is missing")));
+
+        var (response, body) = await SendAsHost(host, "/api/v1/ping", Intruder, TenantA);
+        await Task.Delay(200);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("Eolent.Forbidden", body.GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task A_refused_switch_whose_entry_cannot_be_written_is_still_answered_as_without_auditing()
     {
         var host = await StartAsync(services => services.AddSingleton<IOutboxWriter, FailingWriter>());
