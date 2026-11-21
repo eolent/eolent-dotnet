@@ -101,7 +101,8 @@
         "dependencies": {
           "Eolent.Audit.Application": "[0.1.0-alpha.0, )",
           "Eolent.Audit.Infrastructure": "[0.1.0-alpha.0, )",
-          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel.AspNetCore": "[0.1.0-alpha.0, )"
         }
       },
       "eolent.audit.application": {
@@ -133,6 +134,12 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )"
+        }
+      },
+      "eolent.kernel.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )"
         }
       },
       "eolent.kernel.data": {

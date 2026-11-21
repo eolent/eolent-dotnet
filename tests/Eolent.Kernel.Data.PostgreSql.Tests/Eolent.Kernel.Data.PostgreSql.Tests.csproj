@@ -14,10 +14,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Eolent.Kernel.Data.PostgreSql\Eolent.Kernel.Data.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\src\Eolent.Audit\Eolent.Audit\Eolent.Audit.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <Compile Include="..\Shared\DataContract\*.cs" LinkBase="Contract" />
+    <Compile Include="..\Shared\AuditContract\*.cs" LinkBase="AuditContract" />
   </ItemGroup>
 
   <ItemGroup>

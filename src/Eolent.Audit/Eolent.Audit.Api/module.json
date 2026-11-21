@@ -52,5 +52,21 @@
       "direction": "subscribes",
       "description": "Consumed by this module, which writes the entry to the host store."
     }
+  ],
+  "operations": [
+    {
+      "operationId": "auditAuditLogsList",
+      "method": "GET",
+      "path": "/api/v1/audit-logs",
+      "permission": "Audit.AuditLogs.Read",
+      "entity": "AuditEntry"
+    },
+    {
+      "operationId": "auditAuditLogsGet",
+      "method": "GET",
+      "path": "/api/v1/audit-logs/{id}",
+      "permission": "Audit.AuditLogs.Read",
+      "entity": "AuditEntry"
+    }
   ]
 }
