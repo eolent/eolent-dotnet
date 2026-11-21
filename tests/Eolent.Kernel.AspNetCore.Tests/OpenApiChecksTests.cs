@@ -90,6 +90,17 @@ public sealed class OpenApiChecksTests
     }
 
     [Fact]
+    public void A_non_get_operation_must_say_what_it_answers()
+    {
+        var operation = new EolentOperationAttribute("user-admin", "userAdminUsersCreate", Tenancy.TenantScoped, "User", null);
+        var silent = new DefaultEndpointDataSource(Endpoint("/api/v1/users", ["POST"], operation));
+        var saying = new DefaultEndpointDataSource(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/api/v1/users"), 0, new EndpointMetadataCollection(operation, new HttpMethodMetadata(["POST"]), new ProducesResponseTypeMetadata(201)), null));
+
+        Assert.Contains(OpenApiChecks.Check([silent], Catalog()), static p => p.Contains("does not declare its success status", StringComparison.Ordinal));
+        Assert.DoesNotContain(OpenApiChecks.Check([saying], Catalog()), static p => p.Contains("success status", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_permission_feature_entity_or_module_that_is_not_declared_is_reported()
     {
         var catalog = Catalog();

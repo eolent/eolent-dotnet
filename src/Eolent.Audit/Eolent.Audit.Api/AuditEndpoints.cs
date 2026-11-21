@@ -52,12 +52,53 @@ public static class AuditEndpoints
         endpoints.MapGet("/api/v1/audit-logs", (Func<HttpContext, System.Threading.Tasks.Task<IResult>>)ListAsync)
             .RequirePermission(ReadPermission)
             .EolentOperation("audit", "auditAuditLogsList", Tenancy.TenantScoped, "AuditEntry", "The audit log of the current tenant, newest first.")
-            .EolentList(Spec);
+            .EolentList(Spec)
+            .ProducesSchema(StatusCodes.Status200OK, ListSchema());
         endpoints.MapGet("/api/v1/audit-logs/{id}", (string id, HttpContext context) => GetAsync(id, context))
             .RequirePermission(ReadPermission)
-            .EolentOperation("audit", "auditAuditLogsGet", Tenancy.TenantScoped, "AuditEntry", "One entry of the audit log of the current tenant.");
+            .EolentOperation("audit", "auditAuditLogsGet", Tenancy.TenantScoped, "AuditEntry", "One entry of the audit log of the current tenant.")
+            .ProducesSchema(StatusCodes.Status200OK, EntrySchema());
         return endpoints;
     }
+
+    // The entry as the event carried it. The properties that every entry has are typed; the rest (resource, changes, approval, client, x- extensions) follow spec/audit-entry.schema.json,
+    // which the entries are validated against before they are stored, so the description does not repeat it.
+    private static JsonObject EntrySchema() => new()
+    {
+        ["type"] = "object",
+        ["description"] = "An audit entry (spec/audit.md section 2; schema: https://raw.githubusercontent.com/eolent/eolent/main/spec/audit-entry.schema.json).",
+        ["required"] = new JsonArray("id", "occurredAt", "tenantId", "actor", "kind", "outcome", "traceId"),
+        ["properties"] = new JsonObject
+        {
+            ["id"] = new JsonObject { ["type"] = "string", ["format"] = "uuid" },
+            ["occurredAt"] = new JsonObject { ["type"] = "string", ["format"] = "date-time" },
+            ["tenantId"] = new JsonObject { ["type"] = new JsonArray("string", "null"), ["format"] = "uuid" },
+            ["actor"] = new JsonObject { ["type"] = "object" },
+            ["onBehalfOf"] = new JsonObject { ["type"] = "object" },
+            ["kind"] = new JsonObject { ["type"] = "string" },
+            ["outcome"] = new JsonObject { ["type"] = "string" },
+            ["operation"] = new JsonObject { ["type"] = "string" },
+            ["action"] = new JsonObject { ["type"] = "string" },
+            ["resource"] = new JsonObject { ["type"] = "object" },
+            ["changes"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "object" } },
+            ["changesTruncated"] = new JsonObject { ["type"] = "boolean" },
+            ["suppressed"] = new JsonObject { ["type"] = "integer" },
+            ["traceId"] = new JsonObject { ["type"] = "string" },
+        },
+        ["additionalProperties"] = true,
+    };
+
+    private static JsonObject ListSchema() => new()
+    {
+        ["type"] = "object",
+        ["required"] = new JsonArray("items"),
+        ["properties"] = new JsonObject
+        {
+            ["items"] = new JsonObject { ["type"] = "array", ["items"] = EntrySchema() },
+            ["nextCursor"] = new JsonObject { ["type"] = new JsonArray("string", "null") },
+            ["totalCount"] = new JsonObject { ["type"] = "integer" },
+        },
+    };
 
     private static async System.Threading.Tasks.Task<IResult> GetAsync(string id, HttpContext context)
     {

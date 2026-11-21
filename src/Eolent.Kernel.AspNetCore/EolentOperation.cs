@@ -55,6 +55,25 @@ public sealed class EolentListAttribute : Attribute
     public ListQuerySpec Spec { get; }
 }
 
+/// <summary>A response described by a JSON Schema written for it, for a body that has no CLR type of its own (for example a stored JSON document). <c>Produces&lt;T&gt;</c> is the normal way.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true)]
+public sealed class EolentResponseSchemaAttribute : Attribute
+{
+    /// <summary>Creates the attribute.</summary>
+    public EolentResponseSchemaAttribute(int statusCode, System.Text.Json.Nodes.JsonObject schema)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        StatusCode = statusCode;
+        Schema = schema;
+    }
+
+    /// <summary>The success status the schema describes.</summary>
+    public int StatusCode { get; }
+
+    /// <summary>The schema of the response body.</summary>
+    public System.Text.Json.Nodes.JsonObject Schema { get; }
+}
+
 /// <summary>Declares operations.</summary>
 public static class EolentOperationExtensions
 {
@@ -67,6 +86,15 @@ public static class EolentOperationExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.WithMetadata(new EolentOperationAttribute(module, operationId, tenancy, entity, summary), new EolentTenancyAttribute(tenancy), new EndpointNameMetadata(operationId));
+        return builder;
+    }
+
+    /// <summary>Describes the body of the success response <paramref name="statusCode"/> with a schema that is written out.</summary>
+    public static TBuilder ProducesSchema<TBuilder>(this TBuilder builder, int statusCode, System.Text.Json.Nodes.JsonObject schema)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.WithMetadata(new EolentResponseSchemaAttribute(statusCode, schema));
         return builder;
     }
 

@@ -163,7 +163,7 @@ public sealed class AuditApiTests : IDisposable
                         context.RequestServices.GetRequiredService<TestContext>().Customers.Add(new Customer { Name = "Via API" });
                         await context.RequestServices.GetRequiredService<IUnitOfWork>().CommitAsync(context.RequestAborted);
                         return Results.StatusCode(StatusCodes.Status201Created);
-                    }).RequirePermission("Shop.Customers.Create").EolentOperation("shop", "shopCustomersCreate", Tenancy.TenantScoped, "Customer");
+                    }).RequirePermission("Shop.Customers.Create").EolentOperation("shop", "shopCustomersCreate", Tenancy.TenantScoped, "Customer").Produces(StatusCodes.Status201Created);
                     endpoints.MapGet("/api/v1/ping", () => Results.Json(new { pong = true })).RequireAuthenticatedCaller().EolentOperation("shop", "shopPing", Tenancy.TenantScoped);
                     endpoints.MapGet("/api/v1/rollback", async (HttpContext context) =>
                     {
@@ -176,19 +176,19 @@ public sealed class AuditApiTests : IDisposable
                         context.RequestServices.GetRequiredService<IAuditTrail>().RecordAction("shop", "Customer", id, "deactivate");
                         await context.RequestServices.GetRequiredService<IUnitOfWork>().CommitAsync(context.RequestAborted);
                         return Results.Json(new { done = true });
-                    }).RequirePermission("Shop.Customers.Create").EolentOperation("shop", "shopCustomersDeactivate", Tenancy.TenantScoped, "Customer");
+                    }).RequirePermission("Shop.Customers.Create").EolentOperation("shop", "shopCustomersDeactivate", Tenancy.TenantScoped, "Customer").Produces(StatusCodes.Status200OK);
                     endpoints.MapPost("/api/v1/customers/{id}/actions/explode", async (string id, HttpContext context) =>
                     {
                         context.RequestServices.GetRequiredService<IAuditTrail>().RecordAction("shop", "Customer", id, "explode");
                         await Task.CompletedTask;
                         throw new InvalidOperationException("the action failed before its commit");
-                    }).RequirePermission("Shop.Customers.Create").EolentOperation("shop", "shopCustomersExplode", Tenancy.TenantScoped, "Customer");
+                    }).RequirePermission("Shop.Customers.Create").EolentOperation("shop", "shopCustomersExplode", Tenancy.TenantScoped, "Customer").Produces(StatusCodes.Status200OK);
                     endpoints.MapPost("/api/v1/notes/{id}/actions/pin", async (string id, HttpContext context) =>
                     {
                         context.RequestServices.GetRequiredService<IAuditTrail>().RecordAction("shop", "Note", id, "pin");
                         await context.RequestServices.GetRequiredService<IUnitOfWork>().CommitAsync(context.RequestAborted);
                         return Results.Json(new { done = true });
-                    }).RequirePermission("Shop.Customers.Create").EolentOperation("shop", "shopNotesPin", Tenancy.TenantScoped, "Note");
+                    }).RequirePermission("Shop.Customers.Create").EolentOperation("shop", "shopNotesPin", Tenancy.TenantScoped, "Note").Produces(StatusCodes.Status200OK);
                     endpoints.MapGet("/api/v1/health", () => Results.Json(new { ok = true })).RequireAuthenticatedCaller().EolentOperation("shop", "shopHealth", Tenancy.None);
                     endpoints.MapGet("/api/v1/premium", () => "premium").RequirePermission("Shop.Customers.Create").RequireFeature("Shop.Premium").EolentOperation("shop", "shopPremiumList", Tenancy.TenantScoped, "Customer");
                 });
@@ -850,6 +850,11 @@ public sealed class AuditApiTests : IDisposable
         var get = doc.GetProperty("paths").GetProperty("/api/v1/audit-logs/{id}").GetProperty("get");
         Assert.Equal("id", get.GetProperty("parameters")[0].GetProperty("name").GetString());
         Assert.True(get.GetProperty("responses").TryGetProperty("404", out _));
+        Assert.True(get.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("properties").TryGetProperty("occurredAt", out _));
+        Assert.True(list.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("properties").TryGetProperty("nextCursor", out _));
+        var created = doc.GetProperty("paths").GetProperty("/api/v1/customers").GetProperty("post").GetProperty("responses");
+        Assert.True(created.TryGetProperty("201", out _));
+        Assert.False(created.TryGetProperty("200", out _));
         Assert.Equal("http", doc.GetProperty("components").GetProperty("securitySchemes").GetProperty("bearerAuth").GetProperty("type").GetString());
         Assert.False(doc.GetProperty("paths").TryGetProperty("/openapi/v1.json", out _));
     }

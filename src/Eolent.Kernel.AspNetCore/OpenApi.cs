@@ -177,9 +177,20 @@ public static class OpenApiDocument
     {
         var responses = new JsonObject();
         var produced = metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Where(static p => p.StatusCode is >= 200 and < 300).ToList();
-        if (produced.Count == 0)
+        var written = metadata.GetOrderedMetadata<EolentResponseSchemaAttribute>().ToList();
+        if (produced.Count == 0 && written.Count == 0)
         {
+            // Only a GET has a success that can be assumed; every other operation declares its own (Produces), which OpenApiChecks requires.
             responses["200"] = new JsonObject { ["description"] = operation.Summary ?? "Success" };
+        }
+
+        foreach (var response in written)
+        {
+            responses[response.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new JsonObject
+            {
+                ["description"] = operation.Summary ?? "Success",
+                ["content"] = new JsonObject { ["application/json"] = new JsonObject { ["schema"] = response.Schema.DeepClone() } },
+            };
         }
 
         foreach (var response in produced)
@@ -275,9 +286,18 @@ public static class OpenApiChecks
                 problems.Add($"the endpoint \"{path}\" is under /api/v1/ but is not declared with EolentOperation, so it would be missing from the description and the manifest");
             }
 
-            if (declared is not null && endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods is not { Count: 1 })
+            var methods = endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
+            if (declared is not null && methods is not { Count: 1 })
             {
                 problems.Add($"the operation \"{declared.OperationId}\" is mapped for no method or for several: map one method per operation, so each has its own operationId");
+            }
+
+            // A GET answers 200 unless it says otherwise; any other operation says what it answers (201 for a create, 204 for a delete, 202 for work that goes on), or the description would guess.
+            if (declared is not null && methods is { Count: 1 } && !string.Equals(methods[0], "GET", StringComparison.OrdinalIgnoreCase)
+                && !endpoint.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Any(static p => p.StatusCode is >= 200 and < 300)
+                && !endpoint.Metadata.GetOrderedMetadata<EolentResponseSchemaAttribute>().Any())
+            {
+                problems.Add($"the operation \"{declared.OperationId}\" ({methods[0]}) does not declare its success status: add Produces(201), Produces(204), Produces<T>(..) or ProducesSchema(..)");
             }
         }
 
