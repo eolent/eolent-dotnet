@@ -508,6 +508,17 @@ public sealed class AuditApiTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refusal_is_still_the_refusal_when_the_recorder_cannot_even_be_built()
+    {
+        var host = await StartAsync(services => services.AddScoped<Eolent.Kernel.Audit.IDeniedAuditRecorder>(static _ => throw new InvalidOperationException("a dependency is missing")));
+
+        var (response, body) = await Send(host, HttpMethod.Get, "/api/v1/audit-logs", Outsider);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("Eolent.Forbidden", body.GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task Denied_attempts_over_the_limit_are_counted_and_summarised_when_the_window_has_ended()
     {
         var host = await StartAsync();

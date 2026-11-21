@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.AspNetCore;
 
@@ -177,7 +178,7 @@ public sealed class AuthenticationCheckMiddleware
 /// Enforces the checks of an operation in the order of spec/permissions.md section 1: authentication (401), then, after tenant resolution, the permission
 /// (403 <c>Eolent.Forbidden</c>), then the feature (403 <c>Eolent.FeatureDisabled</c>). Place it after <c>UseEolentTenancy</c>.
 /// </summary>
-public sealed class AuthorizationMiddleware
+public sealed partial class AuthorizationMiddleware
 {
     internal const string AuthorizationDoneKey = "Eolent.AuthorizationDone";
 
@@ -189,6 +190,28 @@ public sealed class AuthorizationMiddleware
         ArgumentNullException.ThrowIfNull(next);
         _next = next;
     }
+
+    // Getting the recorder can fail (a dependency that cannot be built) as well as running it; neither may turn the refusal into another response.
+    private static async Task RecordDeniedAsync(IServiceProvider services, DeniedAttempt attempt)
+    {
+        try
+        {
+            if (services.GetService<IDeniedAuditRecorder>() is { } recorder)
+            {
+                await recorder.RecordAsync(attempt, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            if (services.GetService<ILoggerFactory>()?.CreateLogger("Eolent.Authorization") is { } logger)
+            {
+                LogRecorderFailed(logger, exception, attempt.OperationId ?? attempt.Path);
+            }
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The audit entry of a denied attempt on {Operation} could not be recorded")]
+    private static partial void LogRecorderFailed(ILogger logger, Exception exception, string operation);
 
     /// <summary>Checks the endpoint's requirements, then calls the rest of the pipeline.</summary>
     public async Task InvokeAsync(HttpContext context)
@@ -244,11 +267,7 @@ public sealed class AuthorizationMiddleware
         catch (EolentException refusal) when (refusal.Code is "Eolent.Forbidden" or "Eolent.FeatureDisabled")
         {
             // The attempt is audited (spec/audit.md section 1), best effort: the recorder never throws, and the response is the refusal as it is without auditing.
-            if (services.GetService<IDeniedAuditRecorder>() is { } recorder)
-            {
-                await recorder.RecordAsync(new DeniedAttempt(caller, resolvedTenant, operation, context.Request.Method, context.Request.Path.Value ?? string.Empty), CancellationToken.None).ConfigureAwait(false);
-            }
-
+            await RecordDeniedAsync(services, new DeniedAttempt(caller, resolvedTenant, operation, context.Request.Method, context.Request.Path.Value ?? string.Empty)).ConfigureAwait(false);
             throw;
         }
 
