@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Domain;
+using Eolent.Kernel.Events;
 using Eolent.Kernel.Outbox;
 
 namespace Eolent.Kernel.Persistence;
@@ -49,6 +50,11 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     /// <summary>The tracked objects that may hold domain events.</summary>
     protected abstract IEnumerable<IHasDomainEvents> TrackedAggregates();
 
+    /// <summary>
+    /// Events that describe the tracked changes themselves (the audit entries of D10), created after the domain events are dispatched so they see every change, and saved with them.
+    /// </summary>
+    protected virtual IReadOnlyList<EventEnvelope> ChangeEvents() => [];
+
     /// <summary>The time messages are stamped with when written.</summary>
     protected DateTimeOffset Now => _time.GetUtcNow();
 
@@ -73,6 +79,11 @@ public abstract class UnitOfWorkBase : IUnitOfWork
             await _domainEvents.DispatchAsync(TrackedAggregates, cancellationToken).ConfigureAwait(false);
             var messages = new List<OutboxMessage>();
             foreach (var envelope in _outbox.Pending)
+            {
+                messages.Add(OutboxMessage.For(envelope, Now));
+            }
+
+            foreach (var envelope in ChangeEvents())
             {
                 messages.Add(OutboxMessage.For(envelope, Now));
             }

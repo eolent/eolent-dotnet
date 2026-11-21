@@ -16,8 +16,6 @@ namespace Eolent.Kernel.Events;
 /// </summary>
 public sealed class EventEnvelopeFactory
 {
-    private static readonly string[] RedactedSuffixes = ["password", "secret", "token", "apikey", "privatekey"];
-
     private static readonly JsonSerializerOptions DataOptions = new(JsonSerializerDefaults.Web);
 
     private readonly IModuleCatalog _catalog;
@@ -64,7 +62,10 @@ public sealed class EventEnvelopeFactory
 
     /// <summary>Creates the envelope of <paramref name="type"/> with <paramref name="data"/>, a JSON object.</summary>
     /// <exception cref="InvalidOperationException">The event would not conform to the specification; the message says why.</exception>
-    public EventEnvelope Create(string type, JsonElement data, string? subject = null)
+    public EventEnvelope Create(string type, JsonElement data, string? subject = null) => Create(type, data, subject, null);
+
+    /// <summary>Like <see cref="Create(string, JsonElement, string?)"/> with the event id chosen by the caller (an audit entry carries the id of its event).</summary>
+    public EventEnvelope Create(string type, JsonElement data, string? subject, Guid? id)
     {
         ArgumentException.ThrowIfNullOrEmpty(type);
         var (module, declared) = FindPublisher(type);
@@ -93,7 +94,7 @@ public sealed class EventEnvelopeFactory
         var (traceParent, traceState) = Trace();
         return new EventEnvelope
         {
-            Id = _ids.NewId(),
+            Id = id ?? _ids.NewId(),
             Source = "urn:eolent:module:" + module.Name,
             Type = type,
             Time = _time.GetUtcNow(),
@@ -175,8 +176,7 @@ public sealed class EventEnvelopeFactory
             case JsonValueKind.Object:
                 foreach (var property in element.EnumerateObject())
                 {
-                    if (RedactedSuffixes.Any(suffix => property.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-                        || sensitive.Any(name => string.Equals(name, property.Name, StringComparison.OrdinalIgnoreCase)))
+                    if (Audit.AuditRedaction.IsSpecSecret(property.Name, sensitive))
                     {
                         return property.Name;
                     }
