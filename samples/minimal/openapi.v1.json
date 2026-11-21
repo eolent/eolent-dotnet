@@ -832,11 +832,8 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "default": null
+                    "type": "string",
+                    "default": ""
                   }
                 }
               }
@@ -846,11 +843,8 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "default": null
+                    "type": "string",
+                    "default": ""
                   }
                 }
               }

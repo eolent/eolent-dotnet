@@ -66,8 +66,8 @@ namespace Eolent.Samples.Minimal
     /// <summary>What a client sends to create a widget.</summary>
     internal sealed record CreateWidget(string Name);
 
-    /// <summary>What a client sends to change a widget: a JSON Merge Patch, so every property is optional and an absent one is left alone.</summary>
-    internal sealed record UpdateWidget(string? Name = null);
+    /// <summary>What a client sends to change a widget: a JSON Merge Patch, so every property is optional and an absent one is left alone. The name is not nullable: a null name is rejected, so the description does not offer one.</summary>
+    internal sealed record UpdateWidget(string Name = "");
 
     /// <summary>A widget as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4).</summary>
     internal sealed record WidgetResponse(Guid Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
@@ -174,7 +174,7 @@ namespace Eolent.Samples.Minimal
             if (patch.TryGetProperty("name", out var name))
             {
                 var text = name.ValueKind == JsonValueKind.String ? name.GetString() : null;
-                new UpdateWidgetValidator().Validate(new UpdateWidget(text)).ThrowIfInvalid();
+                new UpdateWidgetValidator().Validate(new UpdateWidget(text ?? string.Empty)).ThrowIfInvalid();
                 if (text is not null)
                 {
                     widget.Name = text;
