@@ -317,9 +317,9 @@ public sealed class AuditEntryFactory
             entry["suppressed"] = count;
         }
 
-        // The envelope is stamped with the actor and tenant of this attempt, whatever the ambient context says.
-        using var scope = AmbientEventContext.Use(new EventContext(tenantId, actorType, caller.Id, caller.Kind == PrincipalKind.Agent ? caller.OnBehalfOf : null));
-        return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id);
+        // The envelope is stamped with the actor and tenant of this attempt, given explicitly: the ambient context is the current request's (its tenant overrides), and a summary is about an earlier one.
+        var context = new EventContext(tenantId, actorType, caller.Id, caller.Kind == PrincipalKind.Agent ? caller.OnBehalfOf : null);
+        return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id, context);
     }
 
     private static JsonObject Resource(string type, string? id)

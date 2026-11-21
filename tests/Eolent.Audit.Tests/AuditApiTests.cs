@@ -480,6 +480,34 @@ public sealed class AuditApiTests : IDisposable
     }
 
     [Fact]
+    public async Task A_summary_of_a_window_in_one_tenant_is_filed_under_that_tenant_even_when_the_closing_attempt_is_in_another()
+    {
+        var host = await StartAsync();
+        _grants.Set(Reader, TenantB, false, "Audit.AuditLogs.Read");
+        for (var i = 0; i < 33; i++)
+        {
+            await Send(host, HttpMethod.Post, "/api/v1/customers", Reader, TenantA);
+        }
+
+        _clock.Advance(TimeSpan.FromSeconds(61));
+        await Send(host, HttpMethod.Post, "/api/v1/customers", Reader, TenantB);
+        await DispatchAsync(host);
+
+        var (_, a) = await Get(host, "/api/v1/audit-logs?filter[outcome]=denied&includeTotal=true&limit=200", Reader, TenantA);
+        var (_, b) = await Get(host, "/api/v1/audit-logs?filter[outcome]=denied&includeTotal=true&limit=200", Reader, TenantB);
+        Assert.Equal(31, a.GetProperty("totalCount").GetInt32());
+        var summary = a.GetProperty("items").EnumerateArray().Single(static e => e.TryGetProperty("suppressed", out _));
+        Assert.Equal(3, summary.GetProperty("suppressed").GetInt32());
+        Assert.Equal(TenantA.ToString(), summary.GetProperty("tenantId").GetString());
+
+        // Tenant B sees only its own attempt; and nothing was refused by the consumer for a tenant that does not match (all outbox rows are delivered).
+        Assert.Equal(1, b.GetProperty("totalCount").GetInt32());
+        Assert.Equal(TenantB.ToString(), b.GetProperty("items")[0].GetProperty("tenantId").GetString());
+        await using var scope = host.Services.CreateAsyncScope();
+        Assert.All(await scope.ServiceProvider.GetRequiredService<TestContext>().Outbox.AsNoTracking().ToListAsync(), static r => Assert.NotNull(r.DeliveredAt));
+    }
+
+    [Fact]
     public async Task Denied_attempts_over_the_limit_are_counted_and_summarised_when_the_window_has_ended()
     {
         var host = await StartAsync();

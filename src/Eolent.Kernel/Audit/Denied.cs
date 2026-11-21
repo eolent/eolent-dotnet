@@ -216,25 +216,15 @@ public sealed partial class DeniedAuditRecorder : IDeniedAuditRecorder
         _ => AuditKind.Action,
     };
 
-    // The entity the operation names, as module.Entity; nothing for an operation that names none.
+    // The entity the operation names, as module.Entity; nothing for an operation that names none. Looked up in a table built once, because a refused request can be repeated in a loop.
     private string? ResourceTypeOf(string? operationId)
-    {
-        if (operationId is null)
-        {
-            return null;
-        }
+        => operationId is not null && ResourceTypes(_catalog).TryGetValue(operationId, out var type) ? type : null;
 
-        foreach (var manifest in _catalog.Manifests)
-        {
-            foreach (var operation in manifest.Operations)
-            {
-                if (operation.OperationId == operationId)
-                {
-                    return operation.Entity is { } entity ? Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity : null;
-                }
-            }
-        }
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IModuleCatalog, Dictionary<string, string?>> Tables = [];
 
-        return null;
-    }
+    private static Dictionary<string, string?> ResourceTypes(IModuleCatalog catalog)
+        => Tables.GetValue(catalog, static c => c.Manifests
+            .SelectMany(static m => m.Operations.Select(o => (o.OperationId, Type: o.Entity is { } e ? Manifests.ManifestNaming.PascalModule(m.Name) + "." + e : null)))
+            .GroupBy(static p => p.OperationId, StringComparer.Ordinal)
+            .ToDictionary(static g => g.Key, static g => g.First().Type, StringComparer.Ordinal));
 }
