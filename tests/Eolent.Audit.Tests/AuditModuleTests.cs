@@ -242,6 +242,8 @@ namespace Eolent.Audit.Tests
         [InlineData("id")]
         [InlineData("garbage")]
         [InlineData("hostWithTenant")]
+        [InlineData("badChanges")]
+        [InlineData("unknownProperty")]
         public async Task An_event_that_is_not_a_valid_entry_for_its_envelope_is_refused_retried_and_kept_as_dead(string fault)
         {
             using var host = new Host();
@@ -271,6 +273,12 @@ namespace Eolent.Audit.Tests
                         break;
                     case "garbage":
                         data.Remove("actor");
+                        break;
+                    case "badChanges":
+                        data["changes"] = "not an array";
+                        break;
+                    case "unknownProperty":
+                        data["surprise"] = true;
                         break;
                     default:
                         json["type"] = "audit.host-entry.recorded";

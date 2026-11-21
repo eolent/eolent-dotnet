@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -31,6 +32,11 @@ public sealed class AuditConsumer : IEventSubscriber
     private static readonly string[] Kinds = ["create", "update", "delete", "restore", "action", "read", "tenantSwitch"];
     private static readonly string[] Outcomes = ["succeeded", "denied"];
 
+    // The schema of the specification (spec/audit-entry.schema.json), embedded: an entry is stored only when it conforms, whatever sent the event.
+    private static readonly Lazy<LateApexEarlySpeed.Json.Schema.JsonValidator> Schema = new(static () =>
+        new LateApexEarlySpeed.Json.Schema.JsonValidator(typeof(AuditConsumer).Assembly.GetManifestResourceStream("Eolent.Audit.audit-entry.schema.json")
+            ?? throw new InvalidOperationException("The audit entry schema is missing from the audit module.")));
+
     private readonly IAuditStore _store;
 
     /// <summary>Creates the consumer.</summary>
@@ -52,6 +58,12 @@ public sealed class AuditConsumer : IEventSubscriber
         if (entry.ValueKind != JsonValueKind.Object)
         {
             throw Invalid(envelope, "the data is not an object");
+        }
+
+        var result = Schema.Value.Validate(entry.GetRawText());
+        if (!result.IsValid)
+        {
+            throw Invalid(envelope, "it does not conform to the audit entry schema: " + string.Join("; ", result.ValidationErrors.Select(static e => $"{e.InstanceLocation}: {e.ErrorMessage}").Distinct(StringComparer.Ordinal).Take(5)));
         }
 
         // The entry is the event: same id, same tenant. An entry that names another tenant than its envelope would be filed under the wrong one, so it is refused.

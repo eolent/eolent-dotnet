@@ -6,6 +6,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="audit-entry.schema.json" LogicalName="Eolent.Audit.audit-entry.schema.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
     <ProjectReference Include="..\Eolent.Audit.Domain\Eolent.Audit.Domain.csproj" />
   </ItemGroup>
