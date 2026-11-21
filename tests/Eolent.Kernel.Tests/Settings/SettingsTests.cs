@@ -145,6 +145,47 @@ public sealed class SettingsTests
         Assert.Throws<InvalidOperationException>(() => services.AddEolentSettings());
     }
 
+    private sealed class CountingFailingStore : ISettingStore
+    {
+        public int Calls { get; private set; }
+
+        public Task<JsonElement?> GetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, System.Threading.CancellationToken cancellationToken)
+        {
+            Calls++;
+            throw new TimeoutException("down");
+        }
+
+        public Task SetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, JsonElement value, System.Threading.CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task RemoveAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, System.Threading.CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task After_a_store_failure_reads_fail_fast_until_the_back_off_has_passed()
+    {
+        var time = new ManualTime(new DateTimeOffset(2026, 11, 21, 8, 0, 0, TimeSpan.Zero));
+        var store = new CountingFailingStore();
+        using var host = TestHost.Build(
+            services =>
+            {
+                services.AddSingleton<ISettingStore>(store);
+                services.AddEolentSettings();
+                services.AddSingleton<TimeProvider>(time);
+            },
+            Samples.Json("tenants"),
+            Samples.Json("identity"));
+        using var scope = host.CreateScope();
+        var settings = scope.ServiceProvider.GetRequiredService<ISettings>();
+
+        await Assert.ThrowsAsync<TimeoutException>(() => settings.GetAsync<int>(Length, new SettingContext(TenantA)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => settings.GetAsync<int>(Length, new SettingContext(TenantB)));
+        Assert.Equal(1, store.Calls);
+
+        time.Advance(TimeSpan.FromSeconds(6));
+        await Assert.ThrowsAsync<TimeoutException>(() => settings.GetAsync<int>(Length, new SettingContext(TenantA)));
+        Assert.Equal(2, store.Calls);
+    }
+
     [Fact]
     public async Task An_undeclared_name_or_a_wrong_requested_type_throws()
     {

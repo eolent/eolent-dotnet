@@ -78,6 +78,12 @@ public sealed class SettingsOptions
 {
     /// <summary>How long a value read from the store is cached in the process. A write through <see cref="ISettings"/> drops the entry at once; a write by another instance reaches this one within this time.</summary>
     public TimeSpan CacheDuration { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// After a store read fails (or is cancelled by a time limit), reads that are not cached fail at once for this long instead of calling the store again, so an outage of the
+    /// store does not add its latency to every request, error responses included. Zero turns it off.
+    /// </summary>
+    public TimeSpan FailureBackoff { get; set; } = TimeSpan.FromSeconds(5);
 }
 
 /// <summary>Reads and writes the settings that modules declare in their manifests.</summary>
@@ -116,6 +122,12 @@ public interface ISettings
 public sealed class SettingCache
 {
     private long _generation;
+    private long _failedUntilTicks;
+
+    internal bool IsBackingOff(DateTimeOffset now) => now.UtcTicks < Interlocked.Read(ref _failedUntilTicks);
+
+    internal void BackOff(DateTimeOffset until) => Interlocked.Exchange(ref _failedUntilTicks, until.UtcTicks);
+
     private long _nextSweepTicks;
 
     internal ConcurrentDictionary<(string Name, SettingLevel Level, Guid? Tenant, Guid? User), (DateTimeOffset Expires, JsonElement? Value)> Entries { get; } = new();
@@ -315,8 +327,21 @@ internal sealed class SettingsService : ISettings
             return cached.Value;
         }
 
+        if (_cache.IsBackingOff(now))
+        {
+            throw new InvalidOperationException("The settings store failed a moment ago; it is not asked again until the back-off has passed.");
+        }
+
         var generation = _cache.Generation;
-        var value = await _store.GetAsync(name, level, tenant, user, cancellationToken).ConfigureAwait(false);
+        JsonElement? value;
+        try
+        {
+            value = await _store.GetAsync(name, level, tenant, user, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception) when (_options.FailureBackoff > TimeSpan.Zero && BackOffNow(now))
+        {
+            throw;
+        }
 
         // A write that finished while the store was being read may have made this value stale: serve it once, do not keep it.
         if (_cache.Generation == generation)
@@ -332,6 +357,13 @@ internal sealed class SettingsService : ISettings
         }
 
         return value;
+    }
+
+    // Used in an exception filter: records the failure and returns false so the exception is not caught here.
+    private bool BackOffNow(DateTimeOffset now)
+    {
+        _cache.BackOff(now + _options.FailureBackoff);
+        return false;
     }
 
     private static void CheckType(ManifestSetting setting, Type requested)
