@@ -42,7 +42,26 @@ public interface IPermissionChecker
 /// <summary>The cache of effective permissions, shared by all requests.</summary>
 internal sealed class EffectivePermissionCache
 {
+    private const int SweepThreshold = 1000;
+
     public ConcurrentDictionary<(PrincipalKind Kind, Guid Id, Guid? Tenant, Guid? OnBehalfOf), (DateTimeOffset Expires, IReadOnlySet<string> Permissions)> Entries { get; } = new();
+
+    /// <summary>Drops the expired entries once the cache has grown, so callers that never come back do not accumulate for the life of the process.</summary>
+    public void SweepIfLarge(DateTimeOffset now)
+    {
+        if (Entries.Count < SweepThreshold)
+        {
+            return;
+        }
+
+        foreach (var (key, value) in Entries)
+        {
+            if (value.Expires <= now)
+            {
+                Entries.TryRemove(key, out _);
+            }
+        }
+    }
 }
 
 internal sealed class PermissionChecker : IPermissionChecker
@@ -79,6 +98,7 @@ internal sealed class PermissionChecker : IPermissionChecker
 
         var permissions = await ComputeAsync(caller, cancellationToken).ConfigureAwait(false);
         _cache.Entries[key] = (now + _options.CacheDuration, permissions);
+        _cache.SweepIfLarge(now);
         return permissions;
     }
 

@@ -223,6 +223,23 @@ public sealed class AuthorizationTests
         Assert.False(after);
     }
 
+    [Fact]
+    public async Task The_cache_drops_expired_entries_once_it_has_grown()
+    {
+        var clock = new Clock(new DateTimeOffset(2026, 11, 21, 9, 0, 0, TimeSpan.Zero));
+        using var f = new Fixture(o => o.CacheDuration = TimeSpan.FromSeconds(10), clock);
+        for (var i = 0; i < 1100; i++)
+        {
+            await f.Checker.GetEffectivePermissionsAsync(User(Guid.NewGuid(), TenantA), CancellationToken.None);
+        }
+
+        clock.Advance(TimeSpan.FromSeconds(11));
+        await f.Checker.GetEffectivePermissionsAsync(User(Guid.NewGuid(), TenantA), CancellationToken.None);
+        var entries = f.Provider.GetRequiredService<EffectivePermissionCache>().Entries.Count;
+
+        Assert.True(entries < 100, $"{entries} entries left");
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(61)]

@@ -81,7 +81,19 @@ public static class ClaimsCaller
             return null;
         }
 
-        Guid? tenantClaim = Guid.TryParse(user.FindFirst(EolentClaims.Tenant)?.Value, out var tenant) ? tenant : null;
+        // A claim that is present but is not a UUID fails closed (no caller, 401). It must never fall through to a lower-privilege reading of the token:
+        // a user token with a broken tenant claim would otherwise be taken for a host principal.
+        Guid? tenantClaim = null;
+        if (user.FindFirst(EolentClaims.Tenant)?.Value is { } tenantText)
+        {
+            if (!Guid.TryParse(tenantText, out var tenant))
+            {
+                return null;
+            }
+
+            tenantClaim = tenant;
+        }
+
         if (user.FindFirst(EolentClaims.PrincipalType)?.Value == "agent")
         {
             return tenantClaim is { } agentTenant && Guid.TryParse(user.FindFirst(EolentClaims.OnBehalfOf)?.Value, out var onBehalfOf)
@@ -182,15 +194,25 @@ public sealed class AuthorizationMiddleware
         var permission = metadata?.GetMetadata<RequirePermissionAttribute>()?.Permission;
         var feature = metadata?.GetMetadata<RequireFeatureAttribute>()?.Feature;
         var authenticated = metadata?.GetMetadata<AuthenticatedAttribute>() is not null;
+        var services = context.RequestServices;
+        var resolvedTenant = services.GetService<ITenantContext>()?.CurrentTenantId;
+        var caller = ClaimsCaller.From(context.User, resolvedTenant);
         if (permission is null && feature is null && !authenticated)
         {
-            await _next(context).ConfigureAwait(false);
+            // No requirement, but the endpoint code may still ask who is calling.
+            using (AmbientCaller.Use(caller))
+            {
+                await _next(context).ConfigureAwait(false);
+            }
+
             return;
         }
 
-        var services = context.RequestServices;
-        var resolvedTenant = services.GetService<ITenantContext>()?.CurrentTenantId;
-        var caller = ClaimsCaller.From(context.User, resolvedTenant) ?? throw EolentException.Unauthenticated();
+        if (caller is null)
+        {
+            throw EolentException.Unauthenticated();
+        }
+
         context.Items[typeof(Caller)] = caller;
 
         if (permission is not null)
@@ -205,7 +227,11 @@ public sealed class AuthorizationMiddleware
             await services.GetRequiredService<IFeatureChecker>().RequireEnabledAsync(tenant, feature, context.RequestAborted).ConfigureAwait(false);
         }
 
-        await _next(context).ConfigureAwait(false);
+        // The caller is current for the rest of the request, like the tenant: handlers, the unit of work and the audit read it through ICallerAccessor.
+        using (AmbientCaller.Use(caller))
+        {
+            await _next(context).ConfigureAwait(false);
+        }
     }
 }
 

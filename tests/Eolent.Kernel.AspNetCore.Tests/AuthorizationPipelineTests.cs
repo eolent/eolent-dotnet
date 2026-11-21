@@ -130,6 +130,7 @@ public sealed class AuthorizationPipelineTests
                     endpoints.MapGet("/api/v1/orders", () => "orders").WithMetadata(new RequirePermissionAttribute("Shop.Orders"));
                     endpoints.MapGet("/api/v1/orders/read", () => "read").WithMetadata(new RequirePermissionAttribute("Shop.Orders.Read"));
                     endpoints.MapGet("/api/v1/premium", () => "premium").WithMetadata(new RequirePermissionAttribute("Shop.Orders"), new RequireFeatureAttribute("Shop.Premium"));
+                    endpoints.MapGet("/api/v1/whoami", (ICallerAccessor accessor) => accessor.Current is { } c ? $"{c.Kind}:{c.Id}" : "nobody").WithMetadata(new EolentTenancyAttribute(Tenancy.None));
                     endpoints.MapGet("/api/v1/open", () => "open").WithMetadata(new EolentTenancyAttribute(Tenancy.None));
                     endpoints.MapEolentAccess();
                 });
@@ -173,8 +174,7 @@ public sealed class AuthorizationPipelineTests
         using (host)
         {
             var (denied, deniedBody) = await Get(host, "/api/v1/orders", AsUser(Jana, TenantA));
-            stores.Grants.Set(Jana, TenantA, false, "Shop.Orders");
-            // The cached denial lasts at most the cache duration; use another caller to avoid waiting.
+            // A caller with the permission (a different one, so the cached denial of the first does not matter) passes.
             stores.Grants.Set(Admin, TenantA, false, "Shop.Orders");
             var (allowed, _) = await Get(host, "/api/v1/orders", AsUser(Admin, TenantA));
 
@@ -300,6 +300,43 @@ public sealed class AuthorizationPipelineTests
 
             Assert.Equal(200, (int)ok.StatusCode);
             Assert.Equal(403, (int)denied.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task A_token_with_a_malformed_tenant_claim_is_unauthenticated_never_a_host_principal()
+    {
+        var (host, stores) = await StartAsync();
+        using (host)
+        {
+            stores.Grants.Set(Jana, null, false, "Tenants.Tenants.Switch");
+
+            var (response, body) = await Get(host, "/api/v1/open", ("X-Test-Sub", Jana.ToString()), ("X-Test-Tenant", "not-a-guid"), ("X-Eolent-Tenant", TenantA.ToString()));
+            var (guarded, _) = await Get(host, "/api/v1/orders", ("X-Test-Sub", Jana.ToString()), ("X-Test-Tenant", "not-a-guid"));
+
+            // The tenant resolution reads the same claim and rejects it first; the authorization layer never reads it as a host principal either.
+            Assert.Equal(401, (int)response.StatusCode);
+            Assert.Equal("Eolent.Unauthenticated", body.GetProperty("code").GetString());
+            Assert.Equal(401, (int)guarded.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task The_caller_accessor_gives_the_endpoint_the_caller_of_the_request()
+    {
+        var (host, _) = await StartAsync();
+        using (host)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/whoami");
+            request.Headers.Add("X-Test-Sub", Jana.ToString());
+            request.Headers.Add("X-Test-Tenant", TenantA.ToString());
+            using var anonymous = new HttpRequestMessage(HttpMethod.Get, "/api/v1/whoami");
+
+            var named = await (await host.GetTestClient().SendAsync(request)).Content.ReadAsStringAsync();
+            var nobody = await (await host.GetTestClient().SendAsync(anonymous)).Content.ReadAsStringAsync();
+
+            Assert.Equal($"User:{Jana}", named);
+            Assert.Equal("nobody", nobody);
         }
     }
 }
