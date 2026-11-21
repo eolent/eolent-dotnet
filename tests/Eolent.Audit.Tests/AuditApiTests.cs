@@ -785,6 +785,10 @@ public sealed class AuditApiTests : IDisposable
         Assert.Equal(customer.ToString(), entry.GetProperty("resource").GetProperty("id").GetString());
         Assert.Equal(Writer.ToString(), entry.GetProperty("actor").GetProperty("id").GetString());
         Assert.False(entry.TryGetProperty("changes", out _));
+
+        // Neither the failed action nor the unaudited entity ever reached the outbox: the one event is the one that was delivered.
+        await using var scope = host.Services.CreateAsyncScope();
+        Assert.Single(await scope.ServiceProvider.GetRequiredService<TestContext>().Outbox.AsNoTracking().ToListAsync());
     }
 
     [Theory]
