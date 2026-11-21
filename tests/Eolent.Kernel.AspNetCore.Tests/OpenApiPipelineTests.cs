@@ -64,7 +64,7 @@ public sealed class OpenApiPipelineTests
                         endpoints.MapEolentAccess(accessModule);
                     }
 
-                    endpoints.MapEolentOpenApi();
+                    endpoints.MapEolentOpenApi(options => options.CheckManifests = false);
                 });
             })).StartAsync();
     }

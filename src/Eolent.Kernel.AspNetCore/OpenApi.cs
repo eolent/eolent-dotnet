@@ -23,6 +23,9 @@ public sealed class OpenApiOptions
 
     /// <summary>The version of the application's own API.</summary>
     public string Version { get; set; } = "1.0.0";
+
+    /// <summary>Whether the description is also refused when a module's manifest <c>operations</c> do not match the operations its code declares (<see cref="ManifestOperations.Check"/>). On by default.</summary>
+    public bool CheckManifests { get; set; } = true;
 }
 
 /// <summary>
@@ -382,6 +385,130 @@ public static class OpenApiChecks
     }
 }
 
+/// <summary>
+/// The manifest <c>operations</c> of a module, generated from the operations declared in code (decision MF1: never hand-written), and the check that the manifest says what the code declares.
+/// A module keeps the generated section in its <c>module.json</c> (the hub tooling and the other implementations read manifests, not code); <see cref="Update"/> writes it and <see cref="Check"/> fails the
+/// build when it has drifted.
+/// </summary>
+public static class ManifestOperations
+{
+    /// <summary>The manifest <c>operations</c> of <paramref name="module"/>: one entry for each operation declared with <c>EolentOperation</c>, in path and method order.</summary>
+    public static JsonArray Generate(IReadOnlyList<DeclaredOperation> operations, string module)
+    {
+        ArgumentNullException.ThrowIfNull(operations);
+        ArgumentException.ThrowIfNullOrEmpty(module);
+        var array = new JsonArray();
+        foreach (var operation in operations.Where(o => o.Module == module))
+        {
+            var item = new JsonObject
+            {
+                ["operationId"] = operation.OperationId,
+                ["method"] = operation.Method,
+                ["path"] = operation.Path,
+            };
+            if (operation.Summary is not null)
+            {
+                item["description"] = operation.Summary;
+            }
+
+            if (operation.Permission is not null)
+            {
+                item["permission"] = operation.Permission;
+            }
+
+            if (operation.Feature is not null)
+            {
+                item["feature"] = operation.Feature;
+            }
+
+            item["tenancy"] = operation.Tenancy == Tenancy.None ? "none" : "tenantScoped";
+            if (operation.Entity is not null)
+            {
+                item["entity"] = operation.Entity;
+            }
+
+            array.Add(item);
+        }
+
+        return array;
+    }
+
+    /// <summary>The differences between what each installed module's manifest lists as <c>operations</c> and what the code declares for it; empty when they agree.</summary>
+    public static IReadOnlyList<string> Check(IReadOnlyList<DeclaredOperation> operations, IModuleCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(operations);
+        ArgumentNullException.ThrowIfNull(catalog);
+        var problems = new List<string>();
+        foreach (var manifest in catalog.Manifests)
+        {
+            var generated = Generate(operations, manifest.Name).Select(static n => n!.AsObject()).ToDictionary(static o => o["operationId"]!.GetValue<string>(), StringComparer.Ordinal);
+            var listed = manifest.Operations.ToDictionary(static o => o.OperationId, StringComparer.Ordinal);
+            foreach (var id in generated.Keys.Where(id => !listed.ContainsKey(id)))
+            {
+                problems.Add($"the module \"{manifest.Name}\" does not list the operation \"{id}\" that its code declares: regenerate the manifest operations (ManifestOperations.Update)");
+            }
+
+            foreach (var (id, operation) in listed)
+            {
+                if (!generated.TryGetValue(id, out var code))
+                {
+                    problems.Add($"the manifest of \"{manifest.Name}\" lists the operation \"{id}\" that its code does not declare: remove it, or declare it with EolentOperation");
+                    continue;
+                }
+
+                var differences = new[]
+                {
+                    Differ("method", operation.Method.ToUpperInvariant(), code["method"]!.GetValue<string>()),
+                    Differ("path", operation.Path, code["path"]!.GetValue<string>()),
+                    Differ("description", operation.Description, code["description"]?.GetValue<string>()),
+                    Differ("permission", operation.Permission, code["permission"]?.GetValue<string>()),
+                    Differ("feature", operation.Feature, code["feature"]?.GetValue<string>()),
+                    Differ("tenancy", operation.Tenancy == Tenancy.None ? "none" : "tenantScoped", code["tenancy"]!.GetValue<string>()),
+                    Differ("entity", operation.Entity, code["entity"]?.GetValue<string>()),
+                }.Where(static d => d is not null);
+                foreach (var difference in differences)
+                {
+                    problems.Add($"the manifest of \"{manifest.Name}\" and the code disagree on the operation \"{id}\": {difference}; regenerate the manifest operations (ManifestOperations.Update)");
+                }
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary>
+    /// Rewrites the <c>operations</c> of the manifest file at <paramref name="manifestPath"/> from the code, leaving everything else of the file as it is. Returns true when the file changed. A module's tests
+    /// call it when asked to update (for example with an environment variable) and otherwise fail on <see cref="Check"/>.
+    /// </summary>
+    public static bool Update(string manifestPath, IReadOnlyList<DeclaredOperation> operations, string module)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(manifestPath);
+        var text = System.IO.File.ReadAllText(manifestPath);
+        var root = JsonNode.Parse(text)!.AsObject();
+        var generated = Generate(operations, module);
+        if (generated.Count == 0)
+        {
+            root.Remove("operations");
+        }
+        else
+        {
+            root["operations"] = generated;
+        }
+
+        var updated = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) + "\n";
+        if (string.Equals(text.Replace("\r\n", "\n", StringComparison.Ordinal), updated, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        System.IO.File.WriteAllText(manifestPath, updated);
+        return true;
+    }
+
+    private static string? Differ(string what, string? manifest, string? code)
+        => string.Equals(manifest, code, StringComparison.Ordinal) ? null : $"{what} is \"{manifest}\" in the manifest and \"{code}\" in the code";
+}
+
 /// <summary>Serves the description.</summary>
 public static class OpenApiEndpoints
 {
@@ -406,7 +533,13 @@ public static class OpenApiEndpoints
             {
                 if (cached is not { } current || current.Token.HasChanged)
                 {
-                    var problems = OpenApiChecks.Check([sources], context.RequestServices.GetRequiredService<IModuleCatalog>());
+                    var catalog = context.RequestServices.GetRequiredService<IModuleCatalog>();
+                    var problems = OpenApiChecks.Check([sources], catalog).ToList();
+                    if (options.CheckManifests)
+                    {
+                        problems.AddRange(ManifestOperations.Check(OpenApiDocument.Operations([sources]), catalog));
+                    }
+
                     if (problems.Count > 0)
                     {
                         throw new InvalidOperationException("The API description does not conform to spec/api-conventions.md: " + string.Join("; ", problems));

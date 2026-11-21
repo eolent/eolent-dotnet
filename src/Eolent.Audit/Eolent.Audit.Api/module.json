@@ -58,14 +58,18 @@
       "operationId": "auditAuditLogsList",
       "method": "GET",
       "path": "/api/v1/audit-logs",
+      "description": "The audit log of the current tenant, newest first.",
       "permission": "Audit.AuditLogs.Read",
+      "tenancy": "tenantScoped",
       "entity": "AuditEntry"
     },
     {
       "operationId": "auditAuditLogsGet",
       "method": "GET",
       "path": "/api/v1/audit-logs/{id}",
+      "description": "One entry of the audit log of the current tenant.",
       "permission": "Audit.AuditLogs.Read",
+      "tenancy": "tenantScoped",
       "entity": "AuditEntry"
     }
   ]
