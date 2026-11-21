@@ -165,6 +165,16 @@ public abstract class AuditStoreContract
 
             Assert.Equal(7, seen.Count);
             Assert.Equal(7, seen.Distinct().Count());
+
+            // The pages follow the database's own order: the same sequence as one query without paging. The tie-break by id is translated to SQL with the same ordering as the ORDER BY.
+            List<Guid> whole;
+            using (AmbientTenantContext.Use(TenantA))
+            {
+                await using var db = Context(database);
+                whole = [.. (await new EfAuditLogReader(db).ListAsync(new AuditListQuery(50, descending, new AuditFilter(), null, false), CancellationToken.None)).Items.Select(static e => e.Id)];
+            }
+
+            Assert.Equal(whole, seen);
         }
     }
 
