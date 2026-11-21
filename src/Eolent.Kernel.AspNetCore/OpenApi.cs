@@ -494,7 +494,7 @@ public static class ManifestOperations
     }
 
     /// <summary>
-    /// Rewrites the <c>operations</c> of the manifest file at <paramref name="manifestPath"/> from the code, leaving everything else of the file as it is. Returns true when the file changed. A module's tests
+    /// Rewrites the <c>operations</c> of the manifest file at <paramref name="manifestPath"/> from the code. Every other property keeps its value and its place, but the file is parsed and written again with two-space indentation, so its formatting is normalised and comments are not kept. Returns true when the file changed. A module's tests
     /// call it when asked to update (for example with an environment variable) and otherwise fail on <see cref="Check"/>.
     /// </summary>
     public static bool Update(string manifestPath, IReadOnlyList<DeclaredOperation> operations, string module)
