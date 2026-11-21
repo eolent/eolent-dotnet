@@ -465,4 +465,33 @@ public sealed class AuthorizationPipelineTests
 
         Assert.Contains("tenantScoped", exception.ToString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task An_authenticated_only_operation_is_never_served_to_an_anonymous_caller_even_without_any_eolent_security_middleware()
+    {
+        var handlerRan = false;
+        using var host = await new HostBuilder().ConfigureWebHost(web => web
+            .UseTestServer()
+            .ConfigureServices(services =>
+            {
+                services.AddLogging();
+                services.AddRouting();
+                services.AddEolent(_ => { });
+            })
+            .Configure(app =>
+            {
+                app.UseEolentProblemDetails();
+                app.UseRouting();
+                app.UseEndpoints(endpoints => endpoints.MapGet("/me", () =>
+                {
+                    handlerRan = true;
+                    return "mine";
+                }).RequireAuthenticatedCaller());
+            })).StartAsync();
+
+        var response = await host.GetTestClient().GetAsync("/me");
+
+        Assert.Equal(401, (int)response.StatusCode);
+        Assert.False(handlerRan);
+    }
 }

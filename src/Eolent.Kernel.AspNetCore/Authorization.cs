@@ -284,7 +284,13 @@ public static class EndpointRequirementExtensions
         where TBuilder : IEndpointConventionBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
-        return builder.WithMetadata(new AuthenticatedAttribute());
+        builder.WithMetadata(new AuthenticatedAttribute());
+
+        // Fails closed on its own terms: it checks the token itself, so the operation is never served to an anonymous caller even when the host forgot the
+        // authentication check and authorization middleware.
+        return builder.AddEndpointFilter((context, next) => ClaimsCaller.From(context.HttpContext.User, null) is null
+            ? throw EolentException.Unauthenticated()
+            : next(context));
     }
 
     private static ValueTask<object?> RequireAuthorizationRan(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -353,7 +359,7 @@ public static class AuthorizationExtensions
             var features = await services.GetRequiredService<IFeatureChecker>().GetAllAsync(tenant, context.RequestAborted).ConfigureAwait(false);
             context.Response.Headers.CacheControl = "private, no-store";
             return Results.Json(new { tenantId = tenant, permissions = permissions.Order(StringComparer.Ordinal).ToArray(), features }, statusCode: StatusCodes.Status200OK);
-        }).WithMetadata(new AuthenticatedAttribute(), new EolentTenancyAttribute(Kernel.Manifests.Tenancy.TenantScoped), new EndpointNameMetadata("identityMeAccessGet"));
+        }).RequireAuthenticatedCaller().WithMetadata(new EolentTenancyAttribute(Kernel.Manifests.Tenancy.TenantScoped), new EndpointNameMetadata("identityMeAccessGet"));
     }
 
     /// <summary>Registers <see cref="PermissionTenantSwitchPolicy"/> as the tenant switch policy, replacing the default that lets nobody switch.</summary>
