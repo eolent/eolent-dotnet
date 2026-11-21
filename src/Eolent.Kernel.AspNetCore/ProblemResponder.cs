@@ -10,6 +10,7 @@ using Eolent.Kernel.Localization;
 using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.AspNetCore;
 
@@ -55,8 +56,31 @@ public sealed record ProblemSpec(string Code, int Status, IReadOnlyDictionary<st
 /// <c>code</c>, <c>traceId</c> and, where they apply, <c>detail</c>, <c>errors</c> and the named arguments; localized from <c>Accept-Language</c>
 /// with <c>Content-Language</c>; never cached.
 /// </summary>
-public static class ProblemResponder
+public static partial class ProblemResponder
 {
+    private static readonly TimeSpan DefaultCultureTimeout = TimeSpan.FromSeconds(2);
+
+    // The culture defaults come from a store that can be slow or down. An error response must still be written, so a failed or slow lookup falls back to the
+    // fixed default (en) and is logged; a client disconnect does not cancel it, a time limit does.
+    private static async Task<LocalizationContext> ContextAsync(HttpContext context, IMessageLocalizer localizer)
+    {
+        var acceptLanguage = context.Request.Headers.AcceptLanguage.ToString();
+        var tenant = TenantOf(context, context.RequestServices);
+        using var limit = new CancellationTokenSource(DefaultCultureTimeout);
+        try
+        {
+            return await context.RequestServices.GetRequiredService<LocalizationContextFactory>().CreateAsync(acceptLanguage, tenant, limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            LogCultureLookupFailed(context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Eolent.Problems"), exception);
+            return new LocalizationContext(localizer.ChooseCulture(acceptLanguage), tenant);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The default culture could not be read; the error response uses en")]
+    private static partial void LogCultureLookupFailed(ILogger logger, Exception exception);
+
     // The tenancy middleware's ambient context has ended when an exception reaches the outer middleware, so the tenant it resolved is kept on the request.
     private static Guid? TenantOf(HttpContext context, IServiceProvider services)
         => context.Items.TryGetValue(TenantResolutionMiddleware.ResolvedTenantItem, out var resolved)
@@ -70,7 +94,7 @@ public static class ProblemResponder
         ArgumentNullException.ThrowIfNull(problem);
 
         var localizer = context.RequestServices.GetRequiredService<IMessageLocalizer>();
-        var localization = await context.RequestServices.GetRequiredService<LocalizationContextFactory>().CreateAsync(context.Request.Headers.AcceptLanguage.ToString(), TenantOf(context, context.RequestServices), CancellationToken.None).ConfigureAwait(false);
+        var localization = await ContextAsync(context, localizer).ConfigureAwait(false);
         var arguments = problem.Arguments ?? new Dictionary<string, object?>();
 
         var title = localizer.LocalizeOrKey(problem.Code + ".Title", localization);

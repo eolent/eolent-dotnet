@@ -190,6 +190,33 @@ public sealed class ProblemDetailsPipelineTests
         Assert.Equal("en", named.Content.Headers.ContentLanguage.Single());
     }
 
+    private sealed class FailingStore : Eolent.Kernel.Settings.ISettingStore
+    {
+        public Task<JsonElement?> GetAsync(string name, Eolent.Kernel.Settings.SettingLevel level, Guid? tenantId, Guid? userId, System.Threading.CancellationToken cancellationToken)
+            => throw new InvalidOperationException("the settings database is down");
+
+        public Task SetAsync(string name, Eolent.Kernel.Settings.SettingLevel level, Guid? tenantId, Guid? userId, JsonElement value, System.Threading.CancellationToken cancellationToken)
+            => throw new InvalidOperationException("the settings database is down");
+
+        public Task RemoveAsync(string name, Eolent.Kernel.Settings.SettingLevel level, Guid? tenantId, Guid? userId, System.Threading.CancellationToken cancellationToken)
+            => throw new InvalidOperationException("the settings database is down");
+    }
+
+    [Fact]
+    public async Task An_error_is_still_written_when_the_settings_store_fails()
+    {
+        using var host = await StartAsync(services =>
+        {
+            services.AddSingleton<Eolent.Kernel.Settings.ISettingStore, FailingStore>();
+            services.AddEolentSettings();
+        });
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/empty", r => r.Headers.Add("Accept-Language", "cs"));
+
+        AssertProblem(response, body, 409, "Shop.Orders.Empty");
+        Assert.Equal("Objednávka je prázdná", body.GetProperty("title").GetString());
+    }
+
     [Fact]
     public async Task An_unexpected_exception_is_a_500_without_any_internal_detail()
     {
