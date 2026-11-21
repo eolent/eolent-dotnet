@@ -64,13 +64,16 @@ namespace Eolent.Samples.Minimal
     }
 
     /// <summary>What a client sends to create a widget.</summary>
-    internal sealed record CreateWidget(string? Name);
+    internal sealed record CreateWidget(string Name);
+
+    /// <summary>What a client sends to change a widget: a JSON Merge Patch, so every property is optional and an absent one is left alone.</summary>
+    internal sealed record UpdateWidget(string? Name = null);
 
     /// <summary>A widget as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4).</summary>
     internal sealed record WidgetResponse(Guid Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
     /// <summary>The envelope of a list (spec/api-conventions.md section 5).</summary>
-    internal sealed record ListResponse<T>(IReadOnlyList<T> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount);
+    internal sealed record ListResponse<T>(IReadOnlyList<T> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
 
     /// <summary>The rules of a widget, in a FluentValidation validator; the bridge turns a failure into the validation error of the error format.</summary>
     internal sealed class CreateWidgetValidator : AbstractValidator<CreateWidget>
@@ -106,6 +109,7 @@ namespace Eolent.Samples.Minimal
             endpoints.MapPost("/api/v1/widgets", (Func<HttpContext, SampleContext, IUnitOfWork, IIdGenerator, TimeProvider, Task<IResult>>)CreateAsync)
                 .RequirePermission("Widgets.Widgets.Create")
                 .EolentOperation(Module, "widgetsWidgetsCreate", Tenancy.TenantScoped, "Widget", "Create a widget.")
+                .Accepts<CreateWidget>("application/json")
                 .Produces<WidgetResponse>(StatusCodes.Status201Created);
             endpoints.MapGet("/api/v1/widgets/{widgetId}", (Func<string, SampleContext, Task<IResult>>)GetAsync)
                 .RequirePermission("Widgets.Widgets.Read")
@@ -114,6 +118,7 @@ namespace Eolent.Samples.Minimal
             endpoints.MapPatch("/api/v1/widgets/{widgetId}", (Func<string, HttpContext, SampleContext, IUnitOfWork, TimeProvider, Task<IResult>>)UpdateAsync)
                 .RequirePermission("Widgets.Widgets.Update")
                 .EolentOperation(Module, "widgetsWidgetsUpdate", Tenancy.TenantScoped, "Widget", "Change a widget (JSON Merge Patch).")
+                .Accepts<UpdateWidget>("application/merge-patch+json", "application/json")
                 .Produces<WidgetResponse>(StatusCodes.Status200OK);
             return endpoints;
         }
@@ -123,11 +128,11 @@ namespace Eolent.Samples.Minimal
         private static async Task<IResult> CreateAsync(HttpContext context, SampleContext db, IUnitOfWork unit, IIdGenerator ids, TimeProvider time)
         {
             // A body that is not JSON is a Malformed validation error (the problem-details middleware); a body that is JSON but not valid is the validator's.
-            var request = await context.Request.ReadFromJsonAsync<CreateWidget>(context.RequestAborted).ConfigureAwait(false) ?? new CreateWidget(null);
+            var request = await context.Request.ReadFromJsonAsync<CreateWidget>(context.RequestAborted).ConfigureAwait(false) ?? new CreateWidget(null!);
             new CreateWidgetValidator().Validate(request).ThrowIfInvalid();
 
             var now = time.GetUtcNow();
-            var widget = new Widget { Id = ids.NewId(), Name = request.Name!, CreatedAt = now, UpdatedAt = now };
+            var widget = new Widget { Id = ids.NewId(), Name = request.Name, CreatedAt = now, UpdatedAt = now };
             db.Widgets.Add(widget);
             await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
             return Results.Created($"/api/v1/widgets/{widget.Id}", Show(widget));
@@ -158,7 +163,7 @@ namespace Eolent.Samples.Minimal
             if (patch.TryGetProperty("name", out var name))
             {
                 var text = name.ValueKind == JsonValueKind.String ? name.GetString() : null;
-                new CreateWidgetValidator().Validate(new CreateWidget(text)).ThrowIfInvalid();
+                new CreateWidgetValidator().Validate(new CreateWidget(text!)).ThrowIfInvalid();
                 widget.Name = text!;
                 widget.UpdatedAt = time.GetUtcNow();
             }

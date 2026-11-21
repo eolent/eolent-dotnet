@@ -167,7 +167,7 @@ public sealed class AuditApiTests : IDisposable
                         context.RequestServices.GetRequiredService<TestContext>().Customers.Add(new Customer { Name = "Via API" });
                         await context.RequestServices.GetRequiredService<IUnitOfWork>().CommitAsync(context.RequestAborted);
                         return Results.StatusCode(StatusCodes.Status201Created);
-                    }).RequirePermission("Shop.Customers.Create").EolentOperation("shop", "shopCustomersCreate", Tenancy.TenantScoped, "Customer").Produces(StatusCodes.Status201Created);
+                    }).RequirePermission("Shop.Customers.Create").EolentOperation("shop", "shopCustomersCreate", Tenancy.TenantScoped, "Customer").Produces(StatusCodes.Status201Created).Accepts<NewCustomer>("application/json");
                     endpoints.MapGet("/api/v1/ping", () => Results.Json(new { pong = true })).RequireAuthenticatedCaller().EolentOperation("shop", "shopPing", Tenancy.TenantScoped);
                     endpoints.MapGet("/api/v1/rollback", async (HttpContext context) =>
                     {
@@ -518,6 +518,8 @@ public sealed class AuditApiTests : IDisposable
             Assert.Equal(Tenancy.TenantScoped, o.Tenancy);
         });
     }
+
+    private sealed record NewCustomer(string? Name);
 
     private sealed class FailingWriter : IOutboxWriter
     {
@@ -876,6 +878,9 @@ public sealed class AuditApiTests : IDisposable
         Assert.True(list.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("properties").TryGetProperty("nextCursor", out _));
         var created = doc.GetProperty("paths").GetProperty("/api/v1/customers").GetProperty("post").GetProperty("responses");
         Assert.True(created.TryGetProperty("201", out _));
+        var body = doc.GetProperty("paths").GetProperty("/api/v1/customers").GetProperty("post").GetProperty("requestBody");
+        Assert.True(body.GetProperty("required").GetBoolean());
+        Assert.True(body.GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("properties").TryGetProperty("name", out _));
         Assert.False(created.TryGetProperty("200", out _));
         Assert.Equal("http", doc.GetProperty("components").GetProperty("securitySchemes").GetProperty("bearerAuth").GetProperty("type").GetString());
         Assert.False(doc.GetProperty("paths").TryGetProperty("/openapi/v1.json", out _));
