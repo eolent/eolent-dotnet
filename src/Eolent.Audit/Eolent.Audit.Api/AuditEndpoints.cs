@@ -76,7 +76,7 @@ public static class AuditEndpoints
         var page = await context.RequestServices.GetRequiredService<IAuditLogReader>().ListAsync(query, context.RequestAborted).ConfigureAwait(false);
         var response = new JsonObject { ["items"] = new JsonArray([.. page.Items.Select(static e => Item(e))]) };
         response["nextCursor"] = page.HasMore && page.Items.Count > 0
-            ? codec.Encode(CursorPurpose, request.Sort, [page.Items[^1].OccurredAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture), page.Items[^1].Id.ToString()])
+            ? codec.Encode(CursorPurpose, request, [page.Items[^1].OccurredAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture), page.Items[^1].Id.ToString()])
             : null;
         if (page.Total is { } total)
         {
@@ -94,7 +94,7 @@ public static class AuditEndpoints
             return null;
         }
 
-        var position = codec.Decode(CursorPurpose, request.Sort, request.Cursor);
+        var position = codec.Decode(CursorPurpose, request, request.Cursor);
         return position.Count == 2
             && DateTimeOffset.TryParse(position[0], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var at)
             && Guid.TryParse(position[1], out var id)

@@ -253,6 +253,7 @@ public sealed class AuditApiTests : IDisposable
     [InlineData("filter[actor.id]=not-a-guid", "filter[actor.id]")]
     [InlineData("filter[occurredAt][gte]=yesterday", "filter[occurredAt][gte]")]
     [InlineData("filter[occurredAt][between]=2026-01-01", "filter[occurredAt][between]")]
+    [InlineData("filter[occurredAt]=2026-11-21T09:00:00Z", "filter[occurredAt]")]
     [InlineData("sort=kind", "sort")]
     [InlineData("sort=-occurredAt,occurredAt", "sort")]
     [InlineData("limit=0", "limit")]
@@ -284,6 +285,24 @@ public sealed class AuditApiTests : IDisposable
         var (changed, body) = await Get(host, $"/api/v1/audit-logs?limit=1&sort=occurredAt&cursor={cursor}", Reader);
 
         Assert.Equal(HttpStatusCode.BadRequest, changed.StatusCode);
+        Assert.Contains(body.GetProperty("errors").EnumerateArray(), static item => item.GetProperty("parameter").GetString() == "cursor");
+    }
+
+    [Fact]
+    public async Task A_cursor_cannot_be_used_with_other_filters()
+    {
+        var host = await StartAsync();
+        await SeedAsync(host, TenantA, 4, "a");
+        var (_, first) = await Get(host, "/api/v1/audit-logs?limit=1&filter[kind]=create", Reader);
+        var cursor = Uri.EscapeDataString(first.GetProperty("nextCursor").GetString()!);
+
+        var (same, _) = await Get(host, $"/api/v1/audit-logs?limit=1&filter[kind]=create&cursor={cursor}", Reader);
+        var (other, body) = await Get(host, $"/api/v1/audit-logs?limit=1&filter[kind]=update&cursor={cursor}", Reader);
+        var (none, _) = await Get(host, $"/api/v1/audit-logs?limit=1&cursor={cursor}", Reader);
+
+        Assert.Equal(HttpStatusCode.OK, same.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, other.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, none.StatusCode);
         Assert.Contains(body.GetProperty("errors").EnumerateArray(), static item => item.GetProperty("parameter").GetString() == "cursor");
     }
 

@@ -79,6 +79,15 @@ public sealed class ListRequest
 
     /// <summary>Whether the response includes <c>totalCount</c>.</summary>
     public bool IncludeTotal { get; init; }
+
+    /// <summary>What a cursor is bound to: the order, the filters and the search. A cursor issued for one of these is not accepted under another.</summary>
+    public string CursorScope
+        => string.Join('|', [
+            string.Join(',', Sort.Select(static s => (s.Descending ? "-" : string.Empty) + s.Property)),
+            string.Join('&', Equal.OrderBy(static p => p.Key, StringComparer.Ordinal).Select(static p => p.Key + "=" + string.Join(',', p.Value.Select(static v => Convert.ToString(v, CultureInfo.InvariantCulture))))),
+            string.Join('&', Ranges.OrderBy(static r => r.Property, StringComparer.Ordinal).ThenBy(static r => r.Operator, StringComparer.Ordinal).Select(static r => r.Property + "[" + r.Operator + "]=" + Convert.ToString(r.Value, CultureInfo.InvariantCulture))),
+            Search ?? string.Empty,
+        ]);
 }
 
 /// <summary>Parses <c>limit</c>, <c>cursor</c>, <c>sort</c>, <c>includeTotal</c>, <c>q</c> and <c>filter[...]</c> (spec/api-conventions.md section 5).</summary>
@@ -190,7 +199,9 @@ public static class ListQueryParser
         var rest = close > 0 ? key[(close + 1)..] : "?";
         var op = rest.Length == 0 ? null : rest.StartsWith('[') && rest.EndsWith(']') ? rest[1..^1] : "?";
         var filter = spec.Filterable.FirstOrDefault(f => f.Name == name);
-        if (filter is null || (op is not null && (!filter.Range || !RangeOperators.Contains(op, StringComparer.Ordinal))))
+        // A timestamp is filtered by range only: an instant is never equal to a typed value in a useful way, and a filter must never be accepted and then do nothing.
+        var unsupported = filter is null || (op is not null && (!filter.Range || !RangeOperators.Contains(op, StringComparer.Ordinal))) || (op is null && filter.Type == ListFilterType.Timestamp);
+        if (filter is null || unsupported || (op is null && equal.ContainsKey(name)))
         {
             problems.Add(ValidationItem.InvalidParameter(key));
             return;
@@ -223,7 +234,7 @@ public static class ListQueryParser
 
 /// <summary>
 /// Protects the cursors of list operations: opaque, signed and encrypted (ASP.NET Core data protection), valid for a limited time (spec/api-conventions.md section 5: cursors are opaque and
-/// expire), and bound to the sort of the request so a cursor cannot be replayed under another order. The position inside is a list of strings the module chose.
+/// expire), and bound to the sort, filters and search of the request so a cursor cannot be replayed under another order or another filter. The position inside is a list of strings the module chose.
 /// </summary>
 public sealed class ListCursorCodec
 {
@@ -239,27 +250,27 @@ public sealed class ListCursorCodec
         _provider = provider;
     }
 
-    /// <summary>The cursor for the position after the last item of a page. <paramref name="purpose"/> names the operation, <paramref name="sort"/> the order.</summary>
-    public string Encode(string purpose, IReadOnlyList<ListSort> sort, IReadOnlyList<string> position)
+    /// <summary>The cursor for the position after the last item of a page. <paramref name="purpose"/> names the operation; the cursor is bound to the order, filters and search of <paramref name="request"/>.</summary>
+    public string Encode(string purpose, ListRequest request, IReadOnlyList<string> position)
     {
         ArgumentException.ThrowIfNullOrEmpty(purpose);
-        ArgumentNullException.ThrowIfNull(sort);
+        ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(position);
-        var json = JsonSerializer.Serialize(new Payload(Signature(sort), position));
+        var json = JsonSerializer.Serialize(new Payload(request.CursorScope, position));
         return Protector(purpose).Protect(json, Lifetime);
     }
 
-    /// <summary>The position in <paramref name="cursor"/>.</summary>
+    /// <summary>The position in <paramref name="cursor"/>, issued for the same operation, order, filters and search as <paramref name="request"/>.</summary>
     /// <exception cref="EolentValidationException"><c>400 Eolent.Validation</c> for the parameter <c>cursor</c>: it was not issued for this operation and order, was changed, or has expired.</exception>
-    public IReadOnlyList<string> Decode(string purpose, IReadOnlyList<ListSort> sort, string cursor)
+    public IReadOnlyList<string> Decode(string purpose, ListRequest request, string cursor)
     {
         ArgumentException.ThrowIfNullOrEmpty(purpose);
-        ArgumentNullException.ThrowIfNull(sort);
+        ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrEmpty(cursor);
         try
         {
             var payload = JsonSerializer.Deserialize<Payload>(Protector(purpose).Unprotect(cursor));
-            if (payload is { Position: not null } && payload.Sort == Signature(sort))
+            if (payload is { Position: not null } && payload.Scope == request.CursorScope)
             {
                 return payload.Position;
             }
@@ -276,11 +287,9 @@ public sealed class ListCursorCodec
         throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
     }
 
-    private static string Signature(IReadOnlyList<ListSort> sort) => string.Join(',', sort.Select(static s => (s.Descending ? "-" : string.Empty) + s.Property));
-
     private ITimeLimitedDataProtector Protector(string purpose) => _provider.CreateProtector("Eolent.ListCursor", purpose).ToTimeLimitedDataProtector();
 
-    private sealed record Payload(string Sort, IReadOnlyList<string>? Position);
+    private sealed record Payload(string Scope, IReadOnlyList<string>? Position);
 }
 
 /// <summary>Registers the list query services.</summary>
