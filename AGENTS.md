@@ -156,6 +156,12 @@ src/Eolent.Identity/Eolent.Identity.Api/
 - `MapEolentOpenApi` also runs `ManifestOperations.Check` before it serves the description (`OpenApiOptions.CheckManifests`, on by default), so a host whose manifests disagree with its code gets no description. Hosts and tests with ad hoc endpoints that no manifest lists set it to false.
 
 
+### The test token issuer (D11a)
+
+- `Eolent.Kernel.Testing` is for tests, samples and conformance runs, **never for production**: `TestTokenIssuer` creates an RSA key and issues signed JWTs for `TestPrincipal`s (`sub`, `tenant_id` unless a host principal, `principal_type` `agent` with `on_behalf_of` for an agent), and `services.AddEolentTestAuthentication(issuer)` configures JWT bearer authentication that accepts only that issuer's tokens (issuer, audience, key, RS256, a 5 second clock skew, claim names left as in the token, which is what `ClaimsCaller` reads); call `app.UseEolentTestAuthentication()` (that is `UseAuthentication`) before `UseEolentAuthenticationCheck` and `UseEolentTenancy`.
+- `ConformanceFixture` holds the principals of the hub's conformance fixtures with fixed ids that match its `fixtures/example.json` (tenant A `6b1f0f7e-...`, tenant B `c2d4e6f8-...`): `UserA`, `UserB`, `UserALimited`, `Host`, `HostSwitch`, `AgentA`. `issuer.ConformanceTokens()` gives each principal's token under the environment variable the fixtures file names (`EOLENT_TOKEN_TENANT_A`, `EOLENT_TOKEN_TENANT_B`, `EOLENT_TOKEN_TENANT_A_LIMITED`, `EOLENT_TOKEN_HOST`, `EOLENT_TOKEN_HOST_SWITCH`, `EOLENT_TOKEN_AGENT_A`). What each principal may do is a grant in the host's `IGrantStore` (for the host that D12 and D13 build); the token only says who it is. A real deployment validates the tokens of its identity provider with the same `AddJwtBearer` and its own authority.
+- The dependency is `Microsoft.AspNetCore.Authentication.JwtBearer` 10.0.15 (MIT), recorded in ADR 0005 (hub PR eolent/eolent#32, which must be merged first).
+
 ## Rules
 
 1. Warnings are errors. Do not suppress an analyzer to make the build pass; fix the code, or discuss a change in `.editorconfig` in its own pull request.
