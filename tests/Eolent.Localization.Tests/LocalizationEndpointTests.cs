@@ -75,7 +75,11 @@ public sealed class LocalizationEndpointTests
                 app.UseEolentProblemDetails();
                 app.UseRouting();
                 app.UseEolentTenancy();
-                app.UseEndpoints(endpoints => endpoints.MapEolentLocalization());
+                app.UseEndpoints(endpoints =>
+                {
+                    endpoints.MapEolentLocalization();
+                    endpoints.MapEolentOpenApi();
+                });
             }));
         return await host.StartAsync();
     }
@@ -227,6 +231,24 @@ public sealed class LocalizationEndpointTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("en", body.GetProperty("culture").GetString());
         Assert.Equal(plain.GetRawText(), body.GetRawText());
+    }
+
+    [Fact]
+    public async Task The_public_operation_is_described_without_security_and_with_its_response_schema()
+    {
+        using var host = await StartAsync();
+
+        var (response, doc) = await Get(host, "/openapi/v1.json");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var operation = doc.GetProperty("paths").GetProperty("/api/v1/localization/resources/{culture}").GetProperty("get");
+        Assert.Equal("localizationResourcesGet", operation.GetProperty("operationId").GetString());
+        Assert.Equal("none", operation.GetProperty("x-eolent-tenancy").GetString());
+        Assert.False(operation.TryGetProperty("security", out _));
+        Assert.False(operation.TryGetProperty("x-eolent-permission", out _));
+        var schema = operation.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("properties");
+        Assert.True(schema.TryGetProperty("culture", out _));
+        Assert.True(schema.TryGetProperty("messages", out _));
     }
 
     [Fact]

@@ -54,7 +54,8 @@ public static class LocalizationEndpoints
             }
 
             return Results.Json(result.Resources);
-        }).WithMetadata(new EolentTenancyAttribute(Tenancy.None), new EndpointNameMetadata("localizationResourcesGet"));
+        }).EolentOperation("localization", "localizationResourcesGet", Tenancy.None, summary: "The messages of every installed module for a culture, with the culture fallback already applied. Public.")
+            .Produces<Eolent.Localization.Contracts.LocalizationResources>(StatusCodes.Status200OK);
     }
 
     // If-None-Match is a list of entity tags, or *. A weak tag matches too: for a GET the comparison is weak (RFC 9110 section 13.1.2).

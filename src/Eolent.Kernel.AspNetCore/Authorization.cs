@@ -398,7 +398,7 @@ public static class AuthorizationExtensions
             var features = await services.GetRequiredService<IFeatureChecker>().GetAllAsync(tenant, context.RequestAborted).ConfigureAwait(false);
             context.Response.Headers.CacheControl = "private, no-store";
             return Results.Json(new { tenantId = tenant, permissions = permissions.Order(StringComparer.Ordinal).ToArray(), features }, statusCode: StatusCodes.Status200OK);
-        }).RequireAuthenticatedCaller().WithMetadata(new EolentTenancyAttribute(Kernel.Manifests.Tenancy.TenantScoped), new EndpointNameMetadata("identityMeAccessGet"));
+        }).RequireAuthenticatedCaller().EolentOperation("identity", "identityMeAccessGet", Kernel.Manifests.Tenancy.TenantScoped, summary: "What the current caller may do in the current tenant: the permissions and the features.");
     }
 
     /// <summary>Registers <see cref="PermissionTenantSwitchPolicy"/> as the tenant switch policy, replacing the default that lets nobody switch.</summary>

@@ -51,10 +51,11 @@ public static class AuditEndpoints
         ArgumentNullException.ThrowIfNull(endpoints);
         endpoints.MapGet("/api/v1/audit-logs", (Func<HttpContext, System.Threading.Tasks.Task<IResult>>)ListAsync)
             .RequirePermission(ReadPermission)
-            .WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("auditAuditLogsList"));
+            .EolentOperation("audit", "auditAuditLogsList", Tenancy.TenantScoped, "AuditEntry", "The audit log of the current tenant, newest first.")
+            .EolentList(Spec);
         endpoints.MapGet("/api/v1/audit-logs/{id}", (string id, HttpContext context) => GetAsync(id, context))
             .RequirePermission(ReadPermission)
-            .WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("auditAuditLogsGet"));
+            .EolentOperation("audit", "auditAuditLogsGet", Tenancy.TenantScoped, "AuditEntry", "One entry of the audit log of the current tenant.");
         return endpoints;
     }
 

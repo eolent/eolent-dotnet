@@ -1,0 +1,80 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Eolent.Kernel.AspNetCore.Tests;
+
+/// <summary>The checks of spec/api-conventions.md section 9 that the code makes on its own operations.</summary>
+public sealed class OpenApiChecksTests
+{
+    private sealed class Shop : IEolentModule
+    {
+        private const string Manifest = """
+            { "manifestVersion": "0.2", "name": "user-admin", "version": "0.1.0",
+              "permissions": [{ "name": "UserAdmin.Users" }],
+              "features": [{ "name": "UserAdmin.Premium", "valueType": "boolean", "default": false }, { "name": "UserAdmin.Limit", "valueType": "integer", "default": 1 }],
+              "entities": [{ "name": "User" }] }
+            """;
+
+        public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load(Manifest, "user-admin", options);
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+    }
+
+    private static IModuleCatalog Catalog()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddEolent(b => b.AddModule(new Shop()));
+        return services.BuildServiceProvider().GetRequiredService<IModuleCatalog>();
+    }
+
+    private static DeclaredOperation Operation(string id = "userAdminUsersList", string path = "/api/v1/users", string module = "user-admin", string? permission = "UserAdmin.Users", string? feature = null, Tenancy tenancy = Tenancy.TenantScoped, string? entity = "User")
+        => new(module, id, "GET", path, null, permission, feature, tenancy, entity, new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse(path), 0, EndpointMetadataCollection.Empty, null));
+
+    [Fact]
+    public void A_conforming_operation_has_no_problems_and_the_module_part_follows_the_conversion()
+    {
+        Assert.Empty(OpenApiChecks.Check([Operation(), Operation("userAdminUsersGet", "/api/v1/users/{userId}"), Operation("userAdminUsersDeactivate", "/api/v1/users/{userId}/actions/deactivate")], Catalog()));
+        Assert.Equal("userAdmin", ManifestNaming.CamelModule("user-admin"));
+        Assert.Equal("billingInvoices", ManifestNaming.CamelModule("billing.invoices"));
+    }
+
+    [Theory]
+    [InlineData("userAdminUsersList", "/api/v1/users", "operationId")]
+    [InlineData("usersList", "/api/v1/other", "followed by PascalCase")]
+    [InlineData("userAdmin", "/api/v1/other", "followed by PascalCase")]
+    [InlineData("useradminUsersList", "/api/v1/other", "followed by PascalCase")]
+    [InlineData("userAdminUsersX", "/api/v2/users", "not /api/v1/")]
+    [InlineData("userAdminUsersY", "/api/v1/Users", "lower-case hyphenated")]
+    [InlineData("userAdminUsersZ", "/api/v1/users/{userId}/actions/{action}", "templated verb")]
+    public void A_name_or_path_that_does_not_follow_the_profile_is_reported(string id, string path, string expected)
+    {
+        var operations = id == "userAdminUsersList" ? [Operation(), Operation()] : new List<DeclaredOperation> { Operation(id, path) };
+
+        var problems = OpenApiChecks.Check(operations, Catalog());
+
+        Assert.Contains(problems, p => p.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_permission_feature_entity_or_module_that_is_not_declared_is_reported()
+    {
+        var catalog = Catalog();
+
+        Assert.Contains(OpenApiChecks.Check([Operation(permission: "Other.Thing")], catalog), static p => p.Contains("does not declare", StringComparison.Ordinal));
+        Assert.Contains(OpenApiChecks.Check([Operation(feature: "UserAdmin.Limit")], catalog), static p => p.Contains("as a boolean", StringComparison.Ordinal));
+        Assert.Contains(OpenApiChecks.Check([Operation(feature: "UserAdmin.Premium", tenancy: Tenancy.None)], catalog), static p => p.Contains("belongs on tenantScoped", StringComparison.Ordinal));
+        Assert.Contains(OpenApiChecks.Check([Operation(entity: "Ghost")], catalog), static p => p.Contains("entity", StringComparison.Ordinal));
+        Assert.Contains(OpenApiChecks.Check([Operation(module: "ghost", id: "ghostUsersList")], catalog), static p => p.Contains("not installed", StringComparison.Ordinal));
+        Assert.Empty(OpenApiChecks.Check([Operation(feature: "UserAdmin.Premium")], catalog));
+    }
+}
