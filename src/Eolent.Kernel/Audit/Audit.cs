@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Identifiers;
@@ -117,11 +118,36 @@ public static class AuditLimits
     public const int TraceId = 64;
 }
 
+/// <summary>The operation of the current request, for the <c>operation</c> field of its audit entries. The authorization middleware sets it from the endpoint's <c>operationId</c>.</summary>
+public static class AmbientAuditOperation
+{
+    private static readonly AsyncLocal<string?> Value = new();
+
+    /// <summary>The <c>operationId</c> of the current request, or null outside a request.</summary>
+    public static string? Current => Value.Value;
+
+    /// <summary>Makes <paramref name="operationId"/> current until the returned object is disposed.</summary>
+    public static IDisposable Use(string? operationId)
+    {
+        var previous = Value.Value;
+        Value.Value = operationId is { Length: > 0 and <= AuditLimits.Operation } ? operationId : null;
+        return new Restore(previous);
+    }
+
+    private sealed class Restore(string? previous) : IDisposable
+    {
+        public void Dispose() => Value.Value = previous;
+    }
+}
+
 /// <summary>Settings of audit recording.</summary>
 public sealed class AuditOptions
 {
     /// <summary>The most items one entry's change set holds; more are cut and the entry says so with <c>changesTruncated</c> (spec/audit.md section 5).</summary>
     public int MaxChanges { get; set; } = 100;
+
+    /// <summary>How many denied attempts of one actor are recorded per minute, across all tenants (spec/audit.md section 1); more are counted and summarised.</summary>
+    public int DeniedPerMinute { get; set; } = 30;
 
 }
 
@@ -221,6 +247,11 @@ public sealed class AuditEntryFactory
             ["resource"] = Resource(resourceType, resourceId),
             ["traceId"] = TraceId(),
         };
+        if (AmbientAuditOperation.Current is { } operation)
+        {
+            entry["operation"] = operation;
+        }
+
         if (context.ActorType == ActorType.Agent)
         {
             entry["onBehalfOf"] = new JsonObject { ["type"] = "user", ["id"] = context.OnBehalfOf };
@@ -236,6 +267,58 @@ public sealed class AuditEntryFactory
             }
         }
 
+        return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id);
+    }
+
+    /// <summary>
+    /// The audit event of a denied attempt (spec/audit.md section 1): <paramref name="caller"/> lacked the permission of the operation or its feature was off. It has <c>outcome</c> <c>denied</c>,
+    /// the <paramref name="kind"/> of the attempted operation, the resolved tenant (null for an operation that has none), and a resource that names the entity but never an id: whether an id is visible
+    /// to the tenant is not looked up for a request that was refused, so the entry never reveals it. With <paramref name="suppressed"/> it is the summary of a rate-limit window: no resource,
+    /// <c>suppressed</c> set.
+    /// </summary>
+    public EventEnvelope CreateDenied(Caller caller, Guid? tenantId, AuditKind kind, string? operation, string? resourceType, int? suppressed = null)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        var id = _ids.NewId();
+        var actorType = caller.Kind == PrincipalKind.Agent ? ActorType.Agent : ActorType.User;
+        var actor = new JsonObject { ["type"] = actorType.ToString().ToLowerInvariant(), ["id"] = caller.Id };
+        if (caller.Kind == PrincipalKind.Host)
+        {
+            actor["level"] = "host";
+        }
+
+        var entry = new JsonObject
+        {
+            ["id"] = id,
+            ["occurredAt"] = _time.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture),
+            ["tenantId"] = tenantId,
+            ["actor"] = actor,
+            ["kind"] = KindName(kind),
+            ["outcome"] = "denied",
+            ["traceId"] = TraceId(),
+        };
+        if (operation is { Length: > 0 and <= AuditLimits.Operation })
+        {
+            entry["operation"] = operation;
+        }
+
+        if (suppressed is null && resourceType is not null)
+        {
+            entry["resource"] = new JsonObject { ["type"] = resourceType };
+        }
+
+        if (caller.Kind == PrincipalKind.Agent)
+        {
+            entry["onBehalfOf"] = new JsonObject { ["type"] = "user", ["id"] = caller.OnBehalfOf };
+        }
+
+        if (suppressed is { } count)
+        {
+            entry["suppressed"] = count;
+        }
+
+        // The envelope is stamped with the actor and tenant of this attempt, whatever the ambient context says.
+        using var scope = AmbientEventContext.Use(new EventContext(tenantId, actorType, caller.Id, caller.Kind == PrincipalKind.Agent ? caller.OnBehalfOf : null));
         return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id);
     }
 

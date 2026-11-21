@@ -3,7 +3,9 @@ using System.Linq;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Events;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Builder;
@@ -199,10 +201,13 @@ public sealed class AuthorizationMiddleware
         var services = context.RequestServices;
         var resolvedTenant = services.GetService<ITenantContext>()?.CurrentTenantId;
         var caller = ClaimsCaller.From(context.User, resolvedTenant);
+        var operation = context.GetEndpoint()?.Metadata.GetMetadata<EndpointNameMetadata>()?.EndpointName;
         if (permission is null && feature is null && !authenticated)
         {
             // No requirement, but the endpoint code may still ask who is calling.
             using (AmbientCaller.Use(caller))
+            using (AmbientEventContext.Use(CallerEvents.ContextOf(caller, resolvedTenant)))
+            using (AmbientAuditOperation.Use(operation))
             {
                 await _next(context).ConfigureAwait(false);
             }
@@ -217,21 +222,34 @@ public sealed class AuthorizationMiddleware
 
         context.Items[typeof(Caller)] = caller;
 
-        if (permission is not null)
+        try
         {
-            if (caller.TenantId is null && caller.Kind != PrincipalKind.Host)
+            if (permission is not null)
             {
-                throw new InvalidOperationException($"The operation requires the permission \"{permission}\" of a tenant principal but no tenant is resolved: mark it tenantScoped, or require a host permission.");
+                if (caller.TenantId is null && caller.Kind != PrincipalKind.Host)
+                {
+                    throw new InvalidOperationException($"The operation requires the permission \"{permission}\" of a tenant principal but no tenant is resolved: mark it tenantScoped, or require a host permission.");
+                }
+
+                await services.GetRequiredService<IPermissionChecker>().RequireAsync(caller, permission, context.RequestAborted).ConfigureAwait(false);
             }
 
-            await services.GetRequiredService<IPermissionChecker>().RequireAsync(caller, permission, context.RequestAborted).ConfigureAwait(false);
+            if (feature is not null)
+            {
+                // Features are evaluated for the resolved tenant: a feature gate on an operation with no tenant is a defect of the operation.
+                var tenant = resolvedTenant ?? throw new InvalidOperationException($"The operation is gated by the feature \"{feature}\" but has no tenant: x-eolent-feature belongs on tenantScoped operations only.");
+                await services.GetRequiredService<IFeatureChecker>().RequireEnabledAsync(tenant, feature, context.RequestAborted).ConfigureAwait(false);
+            }
         }
-
-        if (feature is not null)
+        catch (EolentException refusal) when (refusal.Code is "Eolent.Forbidden" or "Eolent.FeatureDisabled")
         {
-            // Features are evaluated for the resolved tenant: a feature gate on an operation with no tenant is a defect of the operation.
-            var tenant = resolvedTenant ?? throw new InvalidOperationException($"The operation is gated by the feature \"{feature}\" but has no tenant: x-eolent-feature belongs on tenantScoped operations only.");
-            await services.GetRequiredService<IFeatureChecker>().RequireEnabledAsync(tenant, feature, context.RequestAborted).ConfigureAwait(false);
+            // The attempt is audited (spec/audit.md section 1), best effort: the recorder never throws, and the response is the refusal as it is without auditing.
+            if (services.GetService<IDeniedAuditRecorder>() is { } recorder)
+            {
+                await recorder.RecordAsync(new DeniedAttempt(caller, resolvedTenant, operation, context.Request.Method, context.Request.Path.Value ?? string.Empty), CancellationToken.None).ConfigureAwait(false);
+            }
+
+            throw;
         }
 
         // The proof, for the endpoint filter, that the permission and feature checks above ran and passed for this request.
@@ -239,6 +257,8 @@ public sealed class AuthorizationMiddleware
 
         // The caller is current for the rest of the request, like the tenant: handlers, the unit of work and the audit read it through ICallerAccessor.
         using (AmbientCaller.Use(caller))
+        using (AmbientEventContext.Use(CallerEvents.ContextOf(caller, resolvedTenant)))
+        using (AmbientAuditOperation.Use(operation))
         {
             await _next(context).ConfigureAwait(false);
         }

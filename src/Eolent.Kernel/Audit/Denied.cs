@@ -1,0 +1,240 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Events;
+using Eolent.Kernel.Modules;
+using Microsoft.Extensions.Logging;
+
+namespace Eolent.Kernel.Audit;
+
+/// <summary>Writes events to the outbox in a transaction of their own, apart from any unit of work: for audit entries that have no change to commit with.</summary>
+public interface IOutboxWriter
+{
+    /// <summary>Saves <paramref name="envelopes"/> to the outbox so the dispatcher delivers them. Throws when they could not be saved.</summary>
+    Task WriteAsync(IReadOnlyList<EventEnvelope> envelopes, CancellationToken cancellationToken);
+}
+
+/// <summary>A request that was refused for want of a permission or an enabled feature.</summary>
+/// <param name="Caller">The caller.</param>
+/// <param name="TenantId">The resolved tenant; null for an operation that has none.</param>
+/// <param name="OperationId">The <c>operationId</c> of the endpoint, when it has one.</param>
+/// <param name="HttpMethod">The HTTP method, which gives the kind of the attempted operation.</param>
+/// <param name="Path">The request path, for recognising a custom action (<c>/actions/</c>).</param>
+public sealed record DeniedAttempt(Caller Caller, Guid? TenantId, string? OperationId, string HttpMethod, string Path);
+
+/// <summary>Records the denied attempts of spec/audit.md section 1. Best effort: it never throws, so recording never changes the response.</summary>
+public interface IDeniedAuditRecorder
+{
+    /// <summary>Records the attempt, or counts it when the actor is over the rate limit.</summary>
+    Task RecordAsync(DeniedAttempt attempt, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// The rate limit of denied entries (spec/audit.md section 1): at most <see cref="AuditOptions.DeniedPerMinute"/> entries per actor per minute across all tenants; further attempts are
+/// counted. When the window has ended, the actor's next denied attempt first gets one summary entry for the old window (the tenant, kind and operation of the last attempt that was not recorded,
+/// and the number that were not), then starts a new window. There is no timer: a count that no later attempt closes is lost, which the specification allows.
+/// </summary>
+public sealed class DeniedAuditLimiter
+{
+    private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
+
+    // A window that nobody closed is forgotten after this long, so a one-off burst by many actors never keeps memory.
+    private static readonly TimeSpan Forget = TimeSpan.FromMinutes(15);
+
+    private readonly object _gate = new();
+    private readonly Dictionary<Guid, State> _states = [];
+    private readonly AuditOptions _options;
+    private DateTimeOffset _nextSweep = DateTimeOffset.MinValue;
+
+    /// <summary>Creates the limiter.</summary>
+    public DeniedAuditLimiter(AuditOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _options = options;
+    }
+
+    /// <summary>What to publish for an attempt: the summary of the window that ended, and whether this attempt gets its own entry.</summary>
+    /// <param name="Record">True when the attempt is recorded; false when it is only counted.</param>
+    /// <param name="Summary">The summary of a window that ended with attempts that were not recorded, or null.</param>
+    public sealed record Decision(bool Record, Suppressed? Summary);
+
+    /// <summary>The attempts of a window that were counted and not recorded.</summary>
+    /// <param name="Caller">The actor.</param>
+    /// <param name="Count">How many.</param>
+    /// <param name="TenantId">The tenant of the last one.</param>
+    /// <param name="Kind">The kind of the last one.</param>
+    /// <param name="OperationId">The operation of the last one.</param>
+    /// <param name="ResourceType">The entity of the last one's operation.</param>
+    public sealed record Suppressed(Caller Caller, int Count, Guid? TenantId, AuditKind Kind, string? OperationId, string? ResourceType);
+
+    /// <summary>Counts an attempt by <paramref name="caller"/> at <paramref name="now"/> and says what to publish.</summary>
+    public Decision Admit(Caller caller, Guid? tenantId, AuditKind kind, string? operationId, string? resourceType, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        lock (_gate)
+        {
+            SweepIfDue(now);
+            Suppressed? summary = null;
+            if (_states.TryGetValue(caller.Id, out var state) && now >= state.WindowStart + Window)
+            {
+                if (state.Count > 0)
+                {
+                    summary = new Suppressed(state.Caller, state.Count, state.TenantId, state.Kind, state.OperationId, state.ResourceType);
+                }
+
+                _states.Remove(caller.Id);
+                state = null;
+            }
+
+            state ??= _states[caller.Id] = new State { WindowStart = now, Caller = caller };
+            if (state.Recorded < _options.DeniedPerMinute)
+            {
+                state.Recorded++;
+                return new Decision(true, summary);
+            }
+
+            state.Count++;
+            (state.Caller, state.TenantId, state.Kind, state.OperationId, state.ResourceType) = (caller, tenantId, kind, operationId, resourceType);
+            return new Decision(false, summary);
+        }
+    }
+
+    private void SweepIfDue(DateTimeOffset now)
+    {
+        if (now < _nextSweep)
+        {
+            return;
+        }
+
+        _nextSweep = now + Window;
+        foreach (var (actor, state) in _states.ToArray())
+        {
+            if (now >= state.WindowStart + Forget || (now >= state.WindowStart + Window && state.Count == 0))
+            {
+                _states.Remove(actor);
+            }
+        }
+    }
+
+    private sealed class State
+    {
+        public required DateTimeOffset WindowStart { get; init; }
+
+        public int Recorded { get; set; }
+
+        public int Count { get; set; }
+
+        public required Caller Caller { get; set; }
+
+        public Guid? TenantId { get; set; }
+
+        public AuditKind Kind { get; set; }
+
+        public string? OperationId { get; set; }
+
+        public string? ResourceType { get; set; }
+    }
+}
+
+/// <inheritdoc />
+public sealed partial class DeniedAuditRecorder : IDeniedAuditRecorder
+{
+    // A refusal is answered at once: the audit write gets this long.
+    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(3);
+
+    private readonly IModuleCatalog _catalog;
+    private readonly AuditEntryFactory _factory;
+    private readonly DeniedAuditLimiter _limiter;
+    private readonly IOutboxWriter _writer;
+    private readonly TimeProvider _time;
+    private readonly ILogger<DeniedAuditRecorder> _logger;
+
+    /// <summary>Creates the recorder.</summary>
+    public DeniedAuditRecorder(IModuleCatalog catalog, AuditEntryFactory factory, DeniedAuditLimiter limiter, IOutboxWriter writer, TimeProvider time, ILogger<DeniedAuditRecorder> logger)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(factory);
+        ArgumentNullException.ThrowIfNull(limiter);
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(time);
+        ArgumentNullException.ThrowIfNull(logger);
+        _catalog = catalog;
+        _factory = factory;
+        _limiter = limiter;
+        _writer = writer;
+        _time = time;
+        _logger = logger;
+    }
+
+    /// <inheritdoc />
+    public async Task RecordAsync(DeniedAttempt attempt, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(attempt);
+        try
+        {
+            var kind = KindOf(attempt.HttpMethod, attempt.Path);
+            var resourceType = ResourceTypeOf(attempt.OperationId);
+            var decision = _limiter.Admit(attempt.Caller, attempt.TenantId, kind, attempt.OperationId, resourceType, _time.GetUtcNow());
+            var envelopes = new List<EventEnvelope>(2);
+            if (decision.Summary is { } summary)
+            {
+                envelopes.Add(_factory.CreateDenied(summary.Caller, summary.TenantId, summary.Kind, summary.OperationId, null, summary.Count));
+            }
+
+            if (decision.Record)
+            {
+                envelopes.Add(_factory.CreateDenied(attempt.Caller, attempt.TenantId, kind, attempt.OperationId, resourceType));
+            }
+
+            if (envelopes.Count > 0)
+            {
+                // The request may already be aborted by the client; the entry of the refusal is still written, within its own budget.
+                using var budget = new CancellationTokenSource(Budget);
+                await _writer.WriteAsync(envelopes, budget.Token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Best effort (spec/audit.md section 1): a refusal is answered as it would be without auditing, and a lost entry is logged.
+            LogLost(exception, attempt.OperationId ?? attempt.Path);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The audit entry of a denied attempt on {Operation} could not be recorded")]
+    private partial void LogLost(Exception exception, string operation);
+
+    private static AuditKind KindOf(string method, string path) => method.ToUpperInvariant() switch
+    {
+        "GET" or "HEAD" => AuditKind.Read,
+        "POST" when path.Contains("/actions/", StringComparison.Ordinal) => AuditKind.Action,
+        "POST" => AuditKind.Create,
+        "PUT" or "PATCH" => AuditKind.Update,
+        "DELETE" => AuditKind.Delete,
+        _ => AuditKind.Action,
+    };
+
+    // The entity the operation names, as module.Entity; nothing for an operation that names none.
+    private string? ResourceTypeOf(string? operationId)
+    {
+        if (operationId is null)
+        {
+            return null;
+        }
+
+        foreach (var manifest in _catalog.Manifests)
+        {
+            foreach (var operation in manifest.Operations)
+            {
+                if (operation.OperationId == operationId)
+                {
+                    return operation.Entity is { } entity ? Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity : null;
+                }
+            }
+        }
+
+        return null;
+    }
+}
