@@ -36,6 +36,9 @@ public sealed class ManifestOperationsTests
         if (Environment.GetEnvironmentVariable("EOLENT_UPDATE_MANIFESTS") == "1")
         {
             ManifestOperations.Update(ManifestPath(), operations, "localization");
+
+            // The module under test was loaded from the embedded copy, which only a build refreshes: this run rewrites the file, the next one checks it.
+            return;
         }
 
         var problems = ManifestOperations.Check(operations, app.Services.GetRequiredService<IModuleCatalog>());
