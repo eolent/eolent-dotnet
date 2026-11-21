@@ -176,7 +176,7 @@ public sealed class EventEnvelopeFactory
             case JsonValueKind.Object:
                 foreach (var property in element.EnumerateObject())
                 {
-                    if (Audit.AuditRedaction.IsSecret(property.Name, sensitive))
+                    if (Audit.AuditRedaction.IsSpecSecret(property.Name, sensitive))
                     {
                         return property.Name;
                     }

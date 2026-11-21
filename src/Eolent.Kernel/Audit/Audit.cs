@@ -108,18 +108,30 @@ public sealed class AuditOptions
 
 /// <summary>
 /// Which properties are recorded as redacted (spec/audit.md section 5): names ending in a secret word, and the ones the manifest lists. The list adds <c>hash</c> to the specification's words
-/// (the specification allows more), so a stored password hash, which can be attacked offline, is never recorded.
+/// (the specification allows more), so a stored password hash, which can be attacked offline, is never recorded. Events keep the specification's rule (<see cref="IsSpecSecret"/>).
 /// </summary>
 public static class AuditRedaction
 {
-    private static readonly string[] Suffixes = ["password", "secret", "token", "apikey", "privatekey", "hash"];
+    private static readonly string[] SpecSuffixes = ["password", "secret", "token", "apikey", "privatekey"];
+    private static readonly string[] OwnSuffixes = ["hash"];
 
     /// <summary>True when the property named <paramref name="name"/> (compared without case) is secret or listed in <paramref name="sensitive"/>.</summary>
     public static bool IsSecret(string name, IReadOnlyList<string> sensitive)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(sensitive);
-        return Suffixes.Any(suffix => name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+        return IsSpecSecret(name, sensitive) || OwnSuffixes.Any(suffix => name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The rule of the specification alone (spec/audit.md section 5, spec/events.md section 4): the names ending in a secret word and the ones the manifest lists. Events refuse exactly
+    /// these, so an event with a property such as <c>contentHash</c> is still accepted although the audit log would redact it.
+    /// </summary>
+    public static bool IsSpecSecret(string name, IReadOnlyList<string> sensitive)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(sensitive);
+        return SpecSuffixes.Any(suffix => name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             || sensitive.Any(listed => string.Equals(listed, name, StringComparison.OrdinalIgnoreCase));
     }
 }

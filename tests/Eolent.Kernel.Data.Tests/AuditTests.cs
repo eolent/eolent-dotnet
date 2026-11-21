@@ -500,6 +500,13 @@ namespace Eolent.Kernel.Data.Tests
         }
 
         [Theory]
+        [InlineData("passwordHash", false)]
+        [InlineData("contentHash", false)]
+        [InlineData("apiToken", true)]
+        public void Events_keep_the_rule_of_the_specification_without_hash(string name, bool secret)
+            => Assert.Equal(secret, AuditRedaction.IsSpecSecret(name, []));
+
+        [Theory]
         [InlineData("apiToken", true)]
         [InlineData("PasswordHash", true)]
         [InlineData("passwordSalt", false)]
