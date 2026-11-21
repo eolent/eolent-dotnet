@@ -22,3 +22,11 @@ public sealed class PostgreSqlOutboxTests(PostgreSqlFixture fixture) : OutboxCon
     [Fact]
     public Task A_commit_the_database_rejects_saves_neither_the_change_nor_its_event() => RejectedCommitSavesNothingAsync();
 }
+
+/// <summary>The audit store and log reader on a real PostgreSql: the idempotent insert and its race, the column limits, keyset paging and filters.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlAuditStoreTests(PostgreSqlFixture fixture) : Eolent.Audit.Data.Contract.AuditStoreContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}

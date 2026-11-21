@@ -401,7 +401,8 @@
         "dependencies": {
           "Eolent.Audit.Application": "[0.1.0-alpha.0, )",
           "Eolent.Audit.Infrastructure": "[0.1.0-alpha.0, )",
-          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel.AspNetCore": "[0.1.0-alpha.0, )"
         }
       },
       "eolent.audit.application": {

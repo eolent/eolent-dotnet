@@ -1,0 +1,360 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Security.Claims;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Audit.Api;
+using Eolent.Kernel.AspNetCore;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Data;
+using Eolent.Kernel.Events;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Outbox;
+using Eolent.Kernel.Persistence;
+using Eolent.Kernel.Tenants;
+using Eolent.Shop.Domain;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Eolent.Audit.Tests;
+
+/// <summary>The read operations of the audit log through the real pipeline: permission, tenant isolation, paging, filters, sorting (spec/audit.md section 6).</summary>
+public sealed class AuditApiTests : IDisposable
+{
+    private static readonly Guid TenantA = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
+    private static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
+    private static readonly Guid Reader = Guid.Parse("11111111-0000-4000-8000-000000000001");
+    private static readonly Guid Writer = Guid.Parse("11111111-0000-4000-8000-000000000002");
+    private static readonly Guid Outsider = Guid.Parse("11111111-0000-4000-8000-000000000003");
+
+    private const string ShopManifest = """
+        { "manifestVersion": "0.2", "name": "shop", "version": "0.1.0",
+          "entities": [{ "name": "Customer" }, { "name": "Region", "tenancy": "none" }] }
+        """;
+
+    private sealed class ShopModule : IEolentModule
+    {
+        public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load(ShopManifest, "shop", options);
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+    }
+
+    private sealed class TestContext(DbContextOptions<TestContext> options, ITenantContext tenant, IModuleCatalog? catalog = null, IEnumerable<IModuleModel>? models = null)
+        : EolentDbContext(options, tenant, catalog, models)
+    {
+        public DbSet<Customer> Customers => Set<Customer>();
+
+        public DbSet<Region> Regions => Set<Region>();
+    }
+
+    private sealed class Directory : ITenantDirectory
+    {
+        public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(id == TenantA || id == TenantB ? new TenantInfo(id, id == TenantA ? "acme" : "globex", TenantStatus.Active) : null);
+
+        public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(null);
+    }
+
+    private sealed class Clock(DateTimeOffset start) : TimeProvider
+    {
+        private DateTimeOffset _now = start;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Advance(TimeSpan by) => _now += by;
+    }
+
+    private readonly InMemoryGrantStore _grants = new();
+    private readonly Clock _clock = new(new DateTimeOffset(2026, 11, 21, 9, 0, 0, TimeSpan.Zero));
+    private IHost? _host;
+
+    public void Dispose() => _host?.Dispose();
+
+    private async Task<IHost> StartAsync()
+    {
+        var database = Guid.NewGuid().ToString();
+        _grants.Set(Reader, TenantA, false, "Audit.AuditLogs.Read");
+        _grants.Set(Outsider, TenantA, false, "Audit.AuditLogs");
+        _host = await new HostBuilder().ConfigureWebHost(web => web
+            .UseTestServer()
+            .ConfigureServices(services =>
+            {
+                services.AddLogging();
+                services.AddRouting();
+                services.AddEolent(b =>
+                {
+                    b.AddModule(new AuditModule());
+                    b.AddModule(new ShopModule());
+                });
+                services.AddEolentTenancy();
+                services.AddEolentAuthorization();
+                services.AddEolentListQueries();
+                services.AddSingleton<ITenantDirectory, Directory>();
+                services.AddSingleton<IGrantStore>(_grants);
+                services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
+                services.AddSingleton<TimeProvider>(_clock);
+                services.AddEolentData<TestContext>((_, options) => options.UseInMemoryDatabase(database));
+                services.AddEolentAudit();
+            })
+            .Configure(app =>
+            {
+                app.UseEolentProblemDetails();
+                app.Use(async (context, next) =>
+                {
+                    if (context.Request.Headers.TryGetValue("X-Test-Sub", out var sub))
+                    {
+                        var claims = new List<Claim> { new(EolentClaims.Subject, sub.ToString()), new(EolentClaims.Tenant, context.Request.Headers["X-Test-Tenant"].ToString()) };
+                        context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
+                    }
+
+                    await next(context);
+                });
+                app.UseRouting();
+                app.UseEolentAuthenticationCheck();
+                app.UseEolentTenancy();
+                app.UseEolentAuthorization();
+                app.UseEndpoints(endpoints => endpoints.MapEolentAudit());
+            })).StartAsync();
+        return _host;
+    }
+
+    // Changes one minute apart as the writer, in the tenant, then delivers all audit events.
+    private async Task SeedAsync(IHost host, Guid tenant, int count, string prefix)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            using var tenantScope = AmbientTenantContext.Use(tenant);
+            using var eventScope = AmbientEventContext.Use(new EventContext(tenant, ActorType.User, i % 2 == 0 ? Writer : Reader));
+            await using var scope = host.Services.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<TestContext>().Customers.Add(new Customer { Name = prefix + i });
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+            _clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        var dispatcher = new OutboxDispatcher(host.Services.GetRequiredService<IServiceScopeFactory>(), new OutboxOptions(), _clock, host.Services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<OutboxDispatcher>>());
+        await dispatcher.DispatchDueAsync(CancellationToken.None);
+    }
+
+    private static async Task<(HttpResponseMessage Response, JsonElement Body)> Get(IHost host, string url, Guid? sub = null, Guid? tenant = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (sub is { } caller)
+        {
+            request.Headers.Add("X-Test-Sub", caller.ToString());
+            request.Headers.Add("X-Test-Tenant", (tenant ?? TenantA).ToString());
+        }
+
+        var response = await host.GetTestClient().SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        return (response, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+    }
+
+    private static List<string> Ids(JsonElement body) => [.. body.GetProperty("items").EnumerateArray().Select(static i => i.GetProperty("id").GetString()!)];
+
+    [Fact]
+    public async Task A_caller_without_the_permission_is_refused_and_one_without_a_token_is_unauthenticated()
+    {
+        var host = await StartAsync();
+        await SeedAsync(host, TenantA, 1, "a");
+
+        var (anonymous, _) = await Get(host, "/api/v1/audit-logs");
+        var (denied, deniedBody) = await Get(host, "/api/v1/audit-logs", Outsider);
+        var (allowed, _) = await Get(host, "/api/v1/audit-logs", Reader);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal("Eolent.Forbidden", deniedBody.GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.True(allowed.Headers.CacheControl is { NoStore: true, Private: true });
+    }
+
+    [Fact]
+    public async Task The_list_is_newest_first_and_pages_without_gaps_or_repeats_by_cursor()
+    {
+        var host = await StartAsync();
+        await SeedAsync(host, TenantA, 5, "a");
+
+        var all = Ids((await Get(host, "/api/v1/audit-logs?limit=200", Reader)).Body);
+        var seen = new List<string>();
+        string? cursor = null;
+        var pages = 0;
+        do
+        {
+            var (response, body) = await Get(host, "/api/v1/audit-logs?limit=2" + (cursor is null ? string.Empty : "&cursor=" + Uri.EscapeDataString(cursor)), Reader);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            seen.AddRange(Ids(body));
+            cursor = body.GetProperty("nextCursor").ValueKind == JsonValueKind.Null ? null : body.GetProperty("nextCursor").GetString();
+            pages++;
+        }
+        while (cursor is not null && pages < 10);
+
+        Assert.Equal(5, all.Count);
+        Assert.Equal(all, seen);
+        Assert.Equal(3, pages);
+        var (_, ascending) = await Get(host, "/api/v1/audit-logs?sort=occurredAt", Reader);
+        Assert.Equal(Enumerable.Reverse(all), Ids(ascending));
+        var times = (await Get(host, "/api/v1/audit-logs", Reader)).Body.GetProperty("items").EnumerateArray().Select(static i => i.GetProperty("occurredAt").GetDateTimeOffset()).ToList();
+        Assert.Equal(times.OrderByDescending(static t => t), times);
+    }
+
+    [Fact]
+    public async Task The_total_is_there_only_when_asked_for()
+    {
+        var host = await StartAsync();
+        await SeedAsync(host, TenantA, 3, "a");
+
+        var (_, without) = await Get(host, "/api/v1/audit-logs?limit=1", Reader);
+        var (_, with) = await Get(host, "/api/v1/audit-logs?limit=1&includeTotal=true", Reader);
+
+        Assert.False(without.TryGetProperty("totalCount", out _));
+        Assert.Equal(3, with.GetProperty("totalCount").GetInt32());
+        Assert.Single(with.GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Filters_select_entries_and_a_list_of_values_means_any_of()
+    {
+        var host = await StartAsync();
+        await SeedAsync(host, TenantA, 4, "a");
+        var all = (await Get(host, "/api/v1/audit-logs?sort=occurredAt", Reader)).Body.GetProperty("items").EnumerateArray().ToList();
+
+        var (_, byActor) = await Get(host, $"/api/v1/audit-logs?filter[actor.id]={Writer}", Reader);
+        var (_, anyOf) = await Get(host, $"/api/v1/audit-logs?filter[actor.id]={Writer},{Reader}", Reader);
+        var (_, none) = await Get(host, "/api/v1/audit-logs?filter[kind]=delete", Reader);
+        var (_, kind) = await Get(host, "/api/v1/audit-logs?filter[kind]=create&filter[outcome]=succeeded&filter[actor.type]=user", Reader);
+        var second = all[1].GetProperty("occurredAt").GetString()!;
+        var third = all[2].GetProperty("occurredAt").GetString()!;
+        var (_, range) = await Get(host, $"/api/v1/audit-logs?filter[occurredAt][gte]={Uri.EscapeDataString(second)}&filter[occurredAt][lt]={Uri.EscapeDataString(third)}", Reader);
+        var (_, resource) = await Get(host, $"/api/v1/audit-logs?filter[resource.type]=Shop.Customer&filter[resource.id]={all[0].GetProperty("resource").GetProperty("id").GetString()}", Reader);
+        var (_, trace) = await Get(host, $"/api/v1/audit-logs?filter[traceId]={all[3].GetProperty("traceId").GetString()}", Reader);
+
+        Assert.Equal(2, Ids(byActor).Count);
+        Assert.Equal(4, Ids(anyOf).Count);
+        Assert.Empty(Ids(none));
+        Assert.Equal(4, Ids(kind).Count);
+        Assert.Equal([all[1].GetProperty("id").GetString()!], Ids(range));
+        Assert.Equal([all[0].GetProperty("id").GetString()!], Ids(resource));
+        Assert.Contains(all[3].GetProperty("id").GetString(), Ids(trace));
+    }
+
+    [Theory]
+    [InlineData("filter[nothing]=1", "filter[nothing]")]
+    [InlineData("filter[kind][gte]=a", "filter[kind][gte]")]
+    [InlineData("filter[actor.id]=not-a-guid", "filter[actor.id]")]
+    [InlineData("filter[occurredAt][gte]=yesterday", "filter[occurredAt][gte]")]
+    [InlineData("filter[occurredAt][between]=2026-01-01", "filter[occurredAt][between]")]
+    [InlineData("sort=kind", "sort")]
+    [InlineData("sort=-occurredAt,occurredAt", "sort")]
+    [InlineData("limit=0", "limit")]
+    [InlineData("limit=201", "limit")]
+    [InlineData("limit=abc", "limit")]
+    [InlineData("includeTotal=maybe", "includeTotal")]
+    [InlineData("q=text", "q")]
+    [InlineData("cursor=garbage", "cursor")]
+    public async Task A_parameter_the_operation_does_not_support_is_a_validation_error_not_ignored(string query, string parameter)
+    {
+        var host = await StartAsync();
+        await SeedAsync(host, TenantA, 1, "a");
+
+        var (response, body) = await Get(host, "/api/v1/audit-logs?" + query, Reader);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("Eolent.Validation", body.GetProperty("code").GetString());
+        Assert.Contains(body.GetProperty("errors").EnumerateArray(), item => item.GetProperty("parameter").GetString() == parameter);
+    }
+
+    [Fact]
+    public async Task A_cursor_cannot_be_used_with_another_order()
+    {
+        var host = await StartAsync();
+        await SeedAsync(host, TenantA, 3, "a");
+        var (_, first) = await Get(host, "/api/v1/audit-logs?limit=1", Reader);
+        var cursor = Uri.EscapeDataString(first.GetProperty("nextCursor").GetString()!);
+
+        var (changed, body) = await Get(host, $"/api/v1/audit-logs?limit=1&sort=occurredAt&cursor={cursor}", Reader);
+
+        Assert.Equal(HttpStatusCode.BadRequest, changed.StatusCode);
+        Assert.Contains(body.GetProperty("errors").EnumerateArray(), static item => item.GetProperty("parameter").GetString() == "cursor");
+    }
+
+    [Fact]
+    public async Task Only_the_current_tenants_entries_are_visible_including_under_filters_and_by_id()
+    {
+        var host = await StartAsync();
+        await SeedAsync(host, TenantA, 2, "a");
+        await SeedAsync(host, TenantB, 3, "b");
+        _grants.Set(Reader, TenantB, false, "Audit.AuditLogs.Read");
+
+        var (_, listA) = await Get(host, "/api/v1/audit-logs?includeTotal=true", Reader, TenantA);
+        var (_, listB) = await Get(host, "/api/v1/audit-logs?includeTotal=true", Reader, TenantB);
+        var (_, filtered) = await Get(host, $"/api/v1/audit-logs?filter[kind]=create&filter[actor.id]={Writer},{Reader}&includeTotal=true", Reader, TenantA);
+        var idOfB = Ids(listB)[0];
+        var (foreign, foreignBody) = await Get(host, "/api/v1/audit-logs/" + idOfB, Reader, TenantA);
+        var (missing, missingBody) = await Get(host, "/api/v1/audit-logs/" + Guid.NewGuid(), Reader, TenantA);
+        var (notAGuid, _) = await Get(host, "/api/v1/audit-logs/nope", Reader, TenantA);
+        var (own, ownBody) = await Get(host, "/api/v1/audit-logs/" + Ids(listA)[0], Reader, TenantA);
+
+        Assert.Equal(2, listA.GetProperty("totalCount").GetInt32());
+        Assert.Equal(3, listB.GetProperty("totalCount").GetInt32());
+        Assert.Equal(2, filtered.GetProperty("totalCount").GetInt32());
+        Assert.Empty(Ids(listA).Intersect(Ids(listB)));
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, notAGuid.StatusCode);
+
+        // The response for another tenant's entry is the response for one that does not exist, down to the code and title.
+        Assert.Equal(missingBody.GetProperty("code").GetString(), foreignBody.GetProperty("code").GetString());
+        Assert.Equal(missingBody.GetProperty("title").GetString(), foreignBody.GetProperty("title").GetString());
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+        Assert.Equal(Ids(listA)[0], ownBody.GetProperty("id").GetString());
+        Assert.Equal(TenantA.ToString(), ownBody.GetProperty("tenantId").GetString());
+    }
+
+    [Fact]
+    public async Task The_log_has_no_operation_that_creates_changes_or_deletes_an_entry()
+    {
+        var host = await StartAsync();
+        await SeedAsync(host, TenantA, 1, "a");
+        var id = Ids((await Get(host, "/api/v1/audit-logs", Reader)).Body)[0];
+
+        foreach (var method in new[] { HttpMethod.Post, HttpMethod.Put, HttpMethod.Patch, HttpMethod.Delete })
+        {
+            foreach (var url in new[] { "/api/v1/audit-logs", "/api/v1/audit-logs/" + id })
+            {
+                using var request = new HttpRequestMessage(method, url);
+                request.Headers.Add("X-Test-Sub", Reader.ToString());
+                request.Headers.Add("X-Test-Tenant", TenantA.ToString());
+                var response = await host.GetTestClient().SendAsync(request);
+                Assert.True(response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotFound, $"{method} {url} gave {(int)response.StatusCode}");
+            }
+        }
+
+        Assert.Single(Ids((await Get(host, "/api/v1/audit-logs", Reader)).Body));
+    }
+
+    [Fact]
+    public async Task The_manifest_declares_exactly_the_two_read_operations()
+    {
+        var host = await StartAsync();
+
+        var manifest = host.Services.GetRequiredService<IModuleCatalog>().Find("audit")!;
+
+        Assert.Equal(["auditAuditLogsGet", "auditAuditLogsList"], manifest.Operations.Select(static o => o.OperationId).Order(StringComparer.Ordinal));
+        Assert.All(manifest.Operations, static o =>
+        {
+            Assert.Equal("GET", o.Method);
+            Assert.Equal("Audit.AuditLogs.Read", o.Permission);
+            Assert.Equal(Tenancy.TenantScoped, o.Tenancy);
+        });
+    }
+}

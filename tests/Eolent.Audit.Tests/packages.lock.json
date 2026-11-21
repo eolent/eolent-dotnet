@@ -2,6 +2,12 @@
   "version": 2,
   "dependencies": {
     "net10.0": {
+      "Microsoft.AspNetCore.TestHost": {
+        "type": "Direct",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "mQWzQqmw2DX3Ofm9S46WkFVRFmKyy6bMwsToAoDdQcK1paSQ6LT8BY3O4VXm1dRTSEIn/4x5A+Q4tzD9jgwJ9Q=="
+      },
       "Microsoft.EntityFrameworkCore.InMemory": {
         "type": "Direct",
         "requested": "[10.0.15, )",
@@ -212,7 +218,8 @@
         "dependencies": {
           "Eolent.Audit.Application": "[0.1.0-alpha.0, )",
           "Eolent.Audit.Infrastructure": "[0.1.0-alpha.0, )",
-          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel.AspNetCore": "[0.1.0-alpha.0, )"
         }
       },
       "eolent.audit.application": {
@@ -244,6 +251,12 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )"
+        }
+      },
+      "eolent.kernel.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )"
         }
       },
       "eolent.kernel.data": {

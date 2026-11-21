@@ -2,14 +2,19 @@
 
   <PropertyGroup>
     <RootNamespace>Eolent.Audit.Api</RootNamespace>
-    <Description>The audit module: its manifest and its registration. The read API follows (D10c).</Description>
+    <Description>The audit module: its manifest and its registration. The read operations of the log.</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="module.json" />
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
     <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
     <ProjectReference Include="..\Eolent.Audit.Application\Eolent.Audit.Application.csproj" />
     <ProjectReference Include="..\Eolent.Audit.Infrastructure\Eolent.Audit.Infrastructure.csproj" />
