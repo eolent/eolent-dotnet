@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Outbox;
 using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.Audit;
@@ -325,4 +326,68 @@ public sealed partial class DeniedAuditRecorder : IDeniedAuditRecorder
             .SelectMany(static m => m.Operations.Select(o => (o.OperationId, Type: o.Entity is { } e ? Manifests.ManifestNaming.PascalModule(m.Name) + "." + e : null)))
             .GroupBy(static p => p.OperationId, StringComparer.Ordinal)
             .ToDictionary(static g => g.Key, static g => g.First().Type, StringComparer.Ordinal));
+}
+
+/// <summary>
+/// Records the actions of spec/audit.md section 1: a custom action, or another mutating operation that changes no field of the entity itself, on an entity whose manifest has <c>auditing</c>. The entry
+/// has <c>kind</c> <c>action</c> and the <c>action</c> name, and it is added to the outbox of the current unit of work, so it is committed with the changes of the action or not at all: an action that fails
+/// before its commit leaves no entry.
+/// </summary>
+public interface IAuditTrail
+{
+    /// <summary>
+    /// Adds the entry of <paramref name="action"/> on the entity <paramref name="entity"/> of <paramref name="moduleName"/>; nothing when the entity's manifest turns auditing off. <paramref name="action"/> is the
+    /// action name as in its path (<c>deactivate</c>), or the <c>operationId</c> of another mutating operation. The entry is saved when the unit of work commits.
+    /// </summary>
+    /// <exception cref="ArgumentException">The module or entity is not declared, or the action name is not a name.</exception>
+    void RecordAction(string moduleName, string entity, string? resourceId, string action);
+}
+
+/// <inheritdoc />
+public sealed class AuditTrail : IAuditTrail
+{
+    private readonly IModuleCatalog _catalog;
+    private readonly AuditEntryFactory _factory;
+    private readonly IOutbox _outbox;
+    private readonly Tenants.ITenantContext _tenant;
+
+    /// <summary>Creates the trail.</summary>
+    public AuditTrail(IModuleCatalog catalog, AuditEntryFactory factory, IOutbox outbox, Tenants.ITenantContext tenant)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(factory);
+        ArgumentNullException.ThrowIfNull(outbox);
+        ArgumentNullException.ThrowIfNull(tenant);
+        _catalog = catalog;
+        _factory = factory;
+        _outbox = outbox;
+        _tenant = tenant;
+    }
+
+    /// <inheritdoc />
+    public void RecordAction(string moduleName, string entity, string? resourceId, string action)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(moduleName);
+        ArgumentException.ThrowIfNullOrEmpty(entity);
+        ArgumentException.ThrowIfNullOrEmpty(action);
+        if (action.Length > 100 || !action.All(static c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+        {
+            throw new ArgumentException($"\"{action}\" is not an action name: letters, digits and hyphens, at most 100 characters.", nameof(action));
+        }
+
+        var manifest = _catalog.Find(moduleName) ?? throw new ArgumentException($"The module \"{moduleName}\" is not installed.", nameof(moduleName));
+        var declared = manifest.Entities.FirstOrDefault(e => e.Name == entity) ?? throw new ArgumentException($"The module \"{moduleName}\" declares no entity \"{entity}\".", nameof(entity));
+        if (!declared.Auditing)
+        {
+            return;
+        }
+
+        if (resourceId is { Length: > AuditLimits.ResourceId })
+        {
+            resourceId = null;
+        }
+
+        var tenantId = declared.Tenancy == Manifests.Tenancy.TenantScoped ? _tenant.RequireTenantId() : (Guid?)null;
+        _outbox.Add(_factory.CreateChange(AuditKind.Action, Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity, resourceId, tenantId, [], action));
+    }
 }

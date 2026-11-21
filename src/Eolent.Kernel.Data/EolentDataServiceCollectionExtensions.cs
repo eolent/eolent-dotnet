@@ -57,6 +57,7 @@ public static class EolentAuditServiceCollectionExtensions
         services.TryAddSingleton<DeniedAuditLimiter>();
         services.TryAddScoped<IDeniedAuditRecorder, DeniedAuditRecorder>();
         services.TryAddScoped<ITenantSwitchAuditor, TenantSwitchAuditor>();
+        services.TryAddScoped<IAuditTrail, AuditTrail>();
         return services;
     }
 }

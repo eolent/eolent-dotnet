@@ -43,7 +43,7 @@ public sealed class AuditApiTests : IDisposable
         { "manifestVersion": "0.2", "name": "shop", "version": "0.1.0",
           "permissions": [{ "name": "Shop.Customers" }, { "name": "Shop.Customers.Create", "parent": "Shop.Customers" }],
           "features": [{ "name": "Shop.Premium", "valueType": "boolean", "default": false }],
-          "entities": [{ "name": "Customer" }, { "name": "Region", "tenancy": "none" }],
+          "entities": [{ "name": "Customer" }, { "name": "Region", "tenancy": "none" }, { "name": "Note", "auditing": false }],
           "operations": [
             { "operationId": "shopCustomersCreate", "method": "POST", "path": "/api/v1/customers", "permission": "Shop.Customers.Create", "entity": "Customer" },
             { "operationId": "shopPremiumList", "method": "GET", "path": "/api/v1/premium", "permission": "Shop.Customers.Create", "feature": "Shop.Premium", "entity": "Customer" } ] }
@@ -170,6 +170,24 @@ public sealed class AuditApiTests : IDisposable
                         await Task.CompletedTask;
                         throw new InvalidOperationException("the mutation failed before the commit");
                     }).RequireAuthenticatedCaller().WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("shopRollback"));
+                    endpoints.MapPost("/api/v1/customers/{id}/actions/deactivate", async (string id, HttpContext context) =>
+                    {
+                        context.RequestServices.GetRequiredService<IAuditTrail>().RecordAction("shop", "Customer", id, "deactivate");
+                        await context.RequestServices.GetRequiredService<IUnitOfWork>().CommitAsync(context.RequestAborted);
+                        return Results.Json(new { done = true });
+                    }).RequirePermission("Shop.Customers.Create").WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("shopCustomersDeactivate"));
+                    endpoints.MapPost("/api/v1/customers/{id}/actions/explode", async (string id, HttpContext context) =>
+                    {
+                        context.RequestServices.GetRequiredService<IAuditTrail>().RecordAction("shop", "Customer", id, "explode");
+                        await Task.CompletedTask;
+                        throw new InvalidOperationException("the action failed before its commit");
+                    }).RequirePermission("Shop.Customers.Create").WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("shopCustomersExplode"));
+                    endpoints.MapPost("/api/v1/notes/{id}/actions/pin", async (string id, HttpContext context) =>
+                    {
+                        context.RequestServices.GetRequiredService<IAuditTrail>().RecordAction("shop", "Note", id, "pin");
+                        await context.RequestServices.GetRequiredService<IUnitOfWork>().CommitAsync(context.RequestAborted);
+                        return Results.Json(new { done = true });
+                    }).RequirePermission("Shop.Customers.Create").WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("shopNotesPin"));
                     endpoints.MapGet("/api/v1/health", () => Results.Json(new { ok = true })).RequireAuthenticatedCaller().WithMetadata(new EolentTenancyAttribute(Tenancy.None), new EndpointNameMetadata("shopHealth"));
                     endpoints.MapGet("/api/v1/premium", () => "premium").RequirePermission("Shop.Customers.Create").RequireFeature("Shop.Premium").WithMetadata(new EolentTenancyAttribute(Tenancy.TenantScoped), new EndpointNameMetadata("shopPremiumList"));
                 });
@@ -741,5 +759,45 @@ public sealed class AuditApiTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal("Eolent.Forbidden", body.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task A_custom_action_leaves_an_action_entry_that_is_committed_with_the_action_and_a_failed_action_leaves_none()
+    {
+        var host = await StartAsync();
+        var customer = Guid.Parse("44444444-0000-4000-8000-000000000001");
+
+        var (done, _) = await Send(host, HttpMethod.Post, $"/api/v1/customers/{customer}/actions/deactivate", Writer);
+        var (failed, _) = await Send(host, HttpMethod.Post, $"/api/v1/customers/{customer}/actions/explode", Writer);
+        var (note, _) = await Send(host, HttpMethod.Post, $"/api/v1/notes/{customer}/actions/pin", Writer);
+        await DispatchAsync(host);
+
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, note.StatusCode);
+        var (_, list) = await Get(host, "/api/v1/audit-logs?limit=200", Reader);
+        var entry = Assert.Single(list.GetProperty("items").EnumerateArray());
+        Assert.Equal("action", entry.GetProperty("kind").GetString());
+        Assert.Equal("deactivate", entry.GetProperty("action").GetString());
+        Assert.Equal("succeeded", entry.GetProperty("outcome").GetString());
+        Assert.Equal("shopCustomersDeactivate", entry.GetProperty("operation").GetString());
+        Assert.Equal("Shop.Customer", entry.GetProperty("resource").GetProperty("type").GetString());
+        Assert.Equal(customer.ToString(), entry.GetProperty("resource").GetProperty("id").GetString());
+        Assert.Equal(Writer.ToString(), entry.GetProperty("actor").GetProperty("id").GetString());
+        Assert.False(entry.TryGetProperty("changes", out _));
+    }
+
+    [Theory]
+    [InlineData("shop", "Customer", "bad name")]
+    [InlineData("shop", "Customer", "drop/table")]
+    [InlineData("shop", "Nothing", "ok")]
+    [InlineData("nothing", "Customer", "ok")]
+    public async Task An_action_that_names_nothing_real_is_refused_when_it_is_recorded(string module, string entity, string action)
+    {
+        var host = await StartAsync();
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        await using var scope = host.Services.CreateAsyncScope();
+
+        Assert.Throws<ArgumentException>(() => scope.ServiceProvider.GetRequiredService<IAuditTrail>().RecordAction(module, entity, "1", action));
     }
 }

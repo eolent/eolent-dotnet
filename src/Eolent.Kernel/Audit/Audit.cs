@@ -222,7 +222,7 @@ public sealed class AuditEntryFactory
     /// entity that belongs to no tenant; it decides the event type and must be the tenant of the event context.
     /// </summary>
     /// <exception cref="InvalidOperationException">The audit module is not installed, or the actor or tenant of the context is not valid for an event.</exception>
-    public EventEnvelope CreateChange(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes)
+    public EventEnvelope CreateChange(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string? action = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(resourceType);
         ArgumentNullException.ThrowIfNull(changes);
@@ -250,6 +250,11 @@ public sealed class AuditEntryFactory
         if (AmbientAuditOperation.Current is { } operation)
         {
             entry["operation"] = operation;
+        }
+
+        if (action is not null)
+        {
+            entry["action"] = action;
         }
 
         if (context.ActorType == ActorType.Agent)
