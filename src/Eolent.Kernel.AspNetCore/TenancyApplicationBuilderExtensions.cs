@@ -37,6 +37,14 @@ public static class TenancyApplicationBuilderExtensions
             throw new InvalidOperationException("UseEolentTenancy needs services.AddEolent(...), which registers the messages of its error responses.");
         }
 
+        // A host principal that may switch tenants must be audited (spec/audit.md section 1: operator access to a tenant is never allowed to go unrecorded), so switching without the audit
+        // services is refused at startup instead of being served unrecorded.
+        if (app.ApplicationServices.GetService(typeof(Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)) is Microsoft.Extensions.DependencyInjection.IServiceProviderIsService known
+            && known.IsService(typeof(Eolent.Kernel.AspNetCore.ITenantSwitchPolicy)) && !known.IsService(typeof(Eolent.Kernel.Audit.ITenantSwitchAuditor)))
+        {
+            throw new InvalidOperationException("Host principals may switch tenants (an ITenantSwitchPolicy is registered) but nothing audits it: call services.AddEolentAudit() (with AddEolentData and the audit module) or do not register a tenant switch policy.");
+        }
+
         return app.UseMiddleware<TenantResolutionMiddleware>();
     }
 

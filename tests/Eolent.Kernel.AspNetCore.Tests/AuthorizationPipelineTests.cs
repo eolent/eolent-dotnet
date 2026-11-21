@@ -72,6 +72,14 @@ public sealed class AuthorizationPipelineTests
         }
     }
 
+    /// <summary>Stands in for the audit of tenant switches, which these tests do not exercise (the audit module's tests do).</summary>
+    private sealed class NoAudit : Eolent.Kernel.Audit.ITenantSwitchAuditor
+    {
+        public Task RecordAcceptedAsync(Eolent.Kernel.Authorization.Caller host, Guid tenantId, string? operationId, System.Threading.CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task RecordRefusedAsync(Eolent.Kernel.Authorization.Caller host, Eolent.Kernel.Audit.NamedTenant named, string? operationId, System.Threading.CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     private sealed class Stores
     {
         public InMemoryGrantStore Grants { get; } = new();
@@ -92,6 +100,7 @@ public sealed class AuthorizationPipelineTests
                 services.AddEolentTenancy();
                 services.AddEolentAuthorization();
                 services.AddEolentPermissionTenantSwitch();
+                services.AddScoped<Eolent.Kernel.Audit.ITenantSwitchAuditor, NoAudit>();
                 services.AddSingleton<ITenantDirectory, Directory>();
                 services.AddSingleton<IGrantStore>(stores.Grants);
                 services.AddSingleton<IFeatureOverrideStore>(stores.Overrides);

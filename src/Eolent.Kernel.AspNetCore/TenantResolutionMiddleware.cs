@@ -88,7 +88,19 @@ public sealed partial class TenantResolutionMiddleware
             {
                 // The refusal is answered first and the tenant is looked up after, so the response is the same whether or not the named tenant exists (spec/audit.md section 1).
                 var named = new NamedTenant(Guid.TryParse(signals.Header, out var headerId) ? headerId : null, TenantResolver.HostLabel(signals.HostName, services.GetRequiredService<TenancyOptions>()));
-                context.Response.OnCompleted(() => auditor.RecordRefusedAsync(refused, named, operationId, CancellationToken.None));
+                // After the response the request's scope may be gone: the entry is recorded from a scope of its own.
+                var scopes = services.GetRequiredService<IServiceScopeFactory>();
+                context.Response.OnCompleted(async () =>
+                {
+                    var scope = scopes.CreateAsyncScope();
+                    await using (scope.ConfigureAwait(false))
+                    {
+                        if (scope.ServiceProvider.GetService<ITenantSwitchAuditor>() is { } own)
+                        {
+                            await own.RecordRefusedAsync(refused, named, operationId, CancellationToken.None).ConfigureAwait(false);
+                        }
+                    }
+                });
             }
 
             await ProblemResponder.WriteAsync(context, ProblemOf(error)).ConfigureAwait(false);
@@ -96,11 +108,13 @@ public sealed partial class TenantResolutionMiddleware
         }
 
         // A host principal acting within a tenant: recorded before anything else is done, and the request fails if it cannot be (spec/audit.md section 1).
-        if (signals.IsHostPrincipal && resolution.Tenant is { } switched && auditor is not null && ClaimsCaller.From(user, switched.Id) is { } host)
+        if (signals.IsHostPrincipal && resolution.Tenant is { } switched && ClaimsCaller.From(user, switched.Id) is { } host)
         {
             try
             {
-                await auditor.RecordAcceptedAsync(host, switched.Id, operationId, context.RequestAborted).ConfigureAwait(false);
+                // No auditor registered is a failure, not a pass: startup refuses it, and this is the last guard.
+                var required = auditor ?? throw new InvalidOperationException("A host principal switched tenants but no ITenantSwitchAuditor is registered.");
+                await required.RecordAcceptedAsync(host, switched.Id, operationId, context.RequestAborted).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
             {

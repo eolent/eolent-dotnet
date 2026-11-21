@@ -707,6 +707,20 @@ public sealed class AuditApiTests : IDisposable
     }
 
     [Fact]
+    public async Task The_entry_of_a_refused_switch_is_recorded_even_when_the_tenant_directory_lives_in_the_request_scope()
+    {
+        var host = await StartAsync(services => services.AddScoped<ITenantDirectory, Directory>());
+
+        var (response, _) = await SendAsHost(host, "/api/v1/ping", Intruder, TenantA);
+        await WaitForOutboxAsync(host, 1);
+        await DispatchAsync(host);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var (_, list) = await Get(host, "/api/v1/audit-logs?limit=200", Reader);
+        Assert.Single(Switches(list));
+    }
+
+    [Fact]
     public async Task A_refused_switch_whose_entry_cannot_be_written_is_still_answered_as_without_auditing()
     {
         var host = await StartAsync(services => services.AddSingleton<IOutboxWriter, FailingWriter>());

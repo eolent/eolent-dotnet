@@ -163,7 +163,7 @@ public interface ITenantSwitchAuditor
 /// <inheritdoc />
 public sealed partial class TenantSwitchAuditor : ITenantSwitchAuditor
 {
-    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(3);
 
     private readonly AuditEntryFactory _factory;
     private readonly IOutboxWriter _writer;
