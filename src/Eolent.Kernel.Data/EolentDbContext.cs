@@ -74,6 +74,7 @@ public abstract class EolentDbContext : DbContext
     /// <inheritdoc />
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        EnforceAppendOnly();
         EnforceTenancy();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
@@ -81,8 +82,18 @@ public abstract class EolentDbContext : DbContext
     /// <inheritdoc />
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        EnforceAppendOnly();
         EnforceTenancy();
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void EnforceAppendOnly()
+    {
+        var entry = ChangeTracker.Entries<Eolent.Kernel.Domain.IAppendOnly>().FirstOrDefault(static e => e.State is EntityState.Modified or EntityState.Deleted);
+        if (entry is not null)
+        {
+            throw new InvalidOperationException($"{entry.Metadata.DisplayName()} is append-only: a row is written once and is never changed or deleted.");
+        }
     }
 
     private void EnforceTenancy()

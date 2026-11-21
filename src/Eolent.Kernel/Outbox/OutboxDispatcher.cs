@@ -91,6 +91,10 @@ public sealed partial class OutboxDispatcher
     [LoggerMessage(Level = LogLevel.Warning, Message = "Delivery of event {EventId} ({EventType}) failed on attempt {Attempt}; marked dead: {Dead}")]
     private partial void LogDeliveryFailed(Exception exception, Guid eventId, string eventType, int attempt, bool dead);
 
+    // The alert of spec/audit.md section 1.1 and spec/events.md section 5: an event that could not be delivered after every attempt stays in the outbox as dead and is never dropped.
+    [LoggerMessage(Level = LogLevel.Error, Message = "Event {EventId} ({EventType}) could not be delivered after {Attempt} attempts and is kept as dead for an operator")]
+    private partial void LogDead(Exception exception, Guid eventId, string eventType, int attempt);
+
     private async Task DeliverAsync(IOutboxStore store, OutboxMessage message, CancellationToken cancellationToken)
     {
         try
@@ -130,7 +134,15 @@ public sealed partial class OutboxDispatcher
             var attempts = message.Attempts + 1;
             var dead = attempts >= _options.MaxAttempts;
             var delay = BackoffDelay(attempts);
-            LogDeliveryFailed(exception, message.Id, message.Type, attempts, dead);
+            if (dead)
+            {
+                LogDead(exception, message.Id, message.Type, attempts);
+            }
+            else
+            {
+                LogDeliveryFailed(exception, message.Id, message.Type, attempts, dead);
+            }
+
             await store.MarkFailedAsync(message.Id, Describe(exception), _time.GetUtcNow() + delay, dead, cancellationToken).ConfigureAwait(false);
         }
     }

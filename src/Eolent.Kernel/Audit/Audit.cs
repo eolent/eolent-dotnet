@@ -98,6 +98,25 @@ public sealed class AuditChange
     }
 }
 
+/// <summary>
+/// The longest values of the entry fields the audit store keeps in columns it filters on. The schema sets no limit, so the producer stays within them (a longer resource id is left out of the entry)
+/// and the consumer refuses an entry that exceeds them with a clear message, instead of failing on the database.
+/// </summary>
+public static class AuditLimits
+{
+    /// <summary>The longest <c>resource.type</c>.</summary>
+    public const int ResourceType = 200;
+
+    /// <summary>The longest <c>resource.id</c>.</summary>
+    public const int ResourceId = 200;
+
+    /// <summary>The longest <c>operation</c>.</summary>
+    public const int Operation = 200;
+
+    /// <summary>The longest <c>traceId</c>.</summary>
+    public const int TraceId = 64;
+}
+
 /// <summary>Settings of audit recording.</summary>
 public sealed class AuditOptions
 {
