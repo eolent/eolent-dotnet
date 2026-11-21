@@ -287,6 +287,16 @@ public static class OpenApiChecks
             }
 
             var methods = endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
+            if (declared is not null)
+            {
+                var statuses = endpoint.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Where(static p => p.StatusCode is >= 200 and < 300).Select(static p => p.StatusCode)
+                    .Concat(endpoint.Metadata.GetOrderedMetadata<EolentResponseSchemaAttribute>().Select(static p => p.StatusCode)).ToList();
+                if (statuses.Count != statuses.Distinct().Count())
+                {
+                    problems.Add($"the operation \"{declared.OperationId}\" declares its success status more than once (Produces and ProducesSchema for the same code): declare each status once");
+                }
+            }
+
             if (declared is not null && methods is not { Count: 1 })
             {
                 problems.Add($"the operation \"{declared.OperationId}\" is mapped for no method or for several: map one method per operation, so each has its own operationId");
@@ -337,7 +347,7 @@ public static class OpenApiChecks
                 problems.Add($"{subject} must be the module \"{ManifestNaming.CamelModule(operation.Module)}\" followed by PascalCase resource and action");
             }
 
-            if (!operation.Path.StartsWith("/api/v1/", StringComparison.Ordinal) || operation.Path.Split('/').Any(static s => s.Length > 0 && !s.StartsWith('{') && !s.All(static c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-' || c == '.')))
+            if (!operation.Path.StartsWith("/api/v1/", StringComparison.Ordinal) || operation.Path.Split('/').Any(static s => s.Length > 0 && !s.StartsWith('{') && !s.All(static c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-')))
             {
                 problems.Add($"{subject} has the path \"{operation.Path}\", which is not /api/v1/ followed by lower-case hyphenated segments");
             }

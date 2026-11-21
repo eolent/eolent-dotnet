@@ -101,6 +101,16 @@ public sealed class OpenApiChecksTests
     }
 
     [Fact]
+    public void A_status_declared_twice_and_a_path_segment_with_a_dot_are_reported()
+    {
+        var operation = new EolentOperationAttribute("user-admin", "userAdminUsersGet", Tenancy.TenantScoped, "User", null);
+        var twice = new DefaultEndpointDataSource(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/api/v1/users"), 0, new EndpointMetadataCollection(operation, new HttpMethodMetadata(["GET"]), new ProducesResponseTypeMetadata(200), new EolentResponseSchemaAttribute(200, new System.Text.Json.Nodes.JsonObject())), null));
+
+        Assert.Contains(OpenApiChecks.Check([twice], Catalog()), static p => p.Contains("more than once", StringComparison.Ordinal));
+        Assert.Contains(OpenApiChecks.Check([Operation(id: "userAdminUsersDotted", path: "/api/v1/user.list")], Catalog()), static p => p.Contains("lower-case hyphenated", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_permission_feature_entity_or_module_that_is_not_declared_is_reported()
     {
         var catalog = Catalog();

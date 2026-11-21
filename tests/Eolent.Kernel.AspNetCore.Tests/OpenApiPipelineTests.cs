@@ -1,0 +1,99 @@
+using System;
+using System.Net;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Tenants;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Eolent.Kernel.AspNetCore.Tests;
+
+/// <summary>The description through the real pipeline, for the kernel's own stopgap operation.</summary>
+public sealed class OpenApiPipelineTests
+{
+    private sealed class Named(string name) : IEolentModule
+    {
+        public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load($$"""{ "manifestVersion": "0.2", "name": "{{name}}", "version": "0.1.0" }""", name, options);
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+    }
+
+    private sealed class Directory : ITenantDirectory
+    {
+        public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(null);
+
+        public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(null);
+    }
+
+    private static async Task<IHost> StartAsync(string module, string? accessModule)
+    {
+        return await new HostBuilder().ConfigureWebHost(web => web
+            .UseTestServer()
+            .ConfigureServices(services =>
+            {
+                services.AddLogging();
+                services.AddRouting();
+                services.AddEolent(b => b.AddModule(new Named(module)));
+                services.AddEolentTenancy();
+                services.AddEolentAuthorization();
+                services.AddSingleton<ITenantDirectory, Directory>();
+                services.AddSingleton<IGrantStore, InMemoryGrantStore>();
+                services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
+            })
+            .Configure(app =>
+            {
+                app.UseEolentProblemDetails();
+                app.UseRouting();
+                app.UseEndpoints(endpoints =>
+                {
+                    if (accessModule is null)
+                    {
+                        endpoints.MapEolentAccess();
+                    }
+                    else
+                    {
+                        endpoints.MapEolentAccess(accessModule);
+                    }
+
+                    endpoints.MapEolentOpenApi();
+                });
+            })).StartAsync();
+    }
+
+    [Fact]
+    public async Task The_access_operation_is_described_under_the_module_that_owns_it()
+    {
+        using var host = await StartAsync("identity", null);
+
+        var response = await host.GetTestClient().GetAsync(new Uri("/openapi/v1.json", UriKind.Relative));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var operation = doc.GetProperty("paths").GetProperty("/api/v1/me/access").GetProperty("get");
+        Assert.Equal("identityMeAccessGet", operation.GetProperty("operationId").GetString());
+        Assert.Equal("identity", operation.GetProperty("tags")[0].GetString());
+    }
+
+    [Fact]
+    public async Task A_host_without_the_identity_module_names_the_module_that_owns_the_access_operation_or_gets_no_description()
+    {
+        using var without = await StartAsync("shop", null);
+        using var named = await StartAsync("shop", "shop");
+
+        var refused = await without.GetTestClient().GetAsync(new Uri("/openapi/v1.json", UriKind.Relative));
+        var described = await named.GetTestClient().GetAsync(new Uri("/openapi/v1.json", UriKind.Relative));
+
+        Assert.Equal(HttpStatusCode.InternalServerError, refused.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, described.StatusCode);
+        Assert.Contains("shopMeAccessGet", await described.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+}
