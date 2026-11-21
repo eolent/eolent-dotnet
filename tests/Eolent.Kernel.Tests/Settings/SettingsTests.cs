@@ -105,6 +105,39 @@ public sealed class SettingsTests
     }
 
     [Fact]
+    public async Task A_stored_number_outside_the_int_range_is_ignored_when_read_as_int()
+    {
+        var store = new InMemorySettingStore();
+        using var host = Host(store: store);
+        using var scope = host.CreateScope();
+        var settings = scope.ServiceProvider.GetRequiredService<ISettings>();
+        await store.SetAsync(Length, SettingLevel.Global, null, null, JsonSerializer.SerializeToElement(5_000_000_000L), default);
+
+        Assert.Equal(12, await settings.GetAsync<int>(Length, SettingContext.Global));
+        Assert.Equal(5_000_000_000L, await settings.GetAsync<long>(Length, SettingContext.Global));
+        Assert.Null(await settings.GetAtLevelAsync<int>(Length, SettingLevel.Global, SettingContext.Global));
+    }
+
+    [Fact]
+    public async Task An_expired_entry_of_another_tenant_is_swept()
+    {
+        var time = new ManualTime(new DateTimeOffset(2026, 11, 21, 8, 0, 0, TimeSpan.Zero));
+        var store = new InMemorySettingStore();
+        using var host = Host(time, store);
+        using var scope = host.CreateScope();
+        var settings = scope.ServiceProvider.GetRequiredService<ISettings>();
+        var cache = host.GetRequiredService<SettingCache>();
+
+        await settings.GetAsync<int>(Length, new SettingContext(TenantA));
+        // A tenant setting reads two levels: tenant and global.
+        Assert.Equal(2, cache.Count);
+        time.Advance(TimeSpan.FromMinutes(2));
+        await settings.GetAsync<int>(Length, new SettingContext(TenantB));
+
+        Assert.Equal(2, cache.Count);
+    }
+
+    [Fact]
     public async Task An_undeclared_name_or_a_wrong_requested_type_throws()
     {
         using var host = Host();

@@ -88,8 +88,11 @@ public interface IMessageLocalizer
     /// <summary>Like <see cref="Localize"/> but a UI label with no message in any culture is the key itself.</summary>
     LocalizedText LocalizeOrKey(string key, LocalizationContext context, IReadOnlyDictionary<string, object?>? arguments = null);
 
-    /// <summary>Every message for a culture with the fallback applied, except the tenant step (spec/localization.md section 6).</summary>
-    IReadOnlyDictionary<string, string> All(string culture);
+    /// <summary>
+    /// Every message for a culture with the fallback applied, except the tenant step (spec/localization.md section 6). <paramref name="deploymentDefault"/> is the
+    /// deployment default culture (from <see cref="IDefaultCultureProvider.GetDeploymentDefaultAsync"/>), the same step 4 the server chain uses.
+    /// </summary>
+    IReadOnlyDictionary<string, string> All(string culture, string deploymentDefault = "en");
 }
 
 /// <summary>The default <see cref="IMessageLocalizer"/>.</summary>
@@ -141,14 +144,15 @@ public sealed partial class MessageLocalizer : IMessageLocalizer
         => Localize(key, context, arguments) ?? new LocalizedText(key, UntranslatedCulture);
 
     /// <inheritdoc />
-    public IReadOnlyDictionary<string, string> All(string culture)
+    public IReadOnlyDictionary<string, string> All(string culture, string deploymentDefault = "en")
     {
         ArgumentException.ThrowIfNullOrEmpty(culture);
+        ArgumentException.ThrowIfNullOrEmpty(deploymentDefault);
         var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var key in _catalog.Keys)
         {
             // Messages with arguments cannot be formatted for the frontend, which formats them itself: the raw ICU message is returned.
-            foreach (var candidate in Chain(key, culture, null, "en"))
+            foreach (var candidate in Chain(key, culture, null, deploymentDefault))
             {
                 var message = _catalog.Find(candidate, key);
                 if (message is not null)

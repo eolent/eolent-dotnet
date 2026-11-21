@@ -77,10 +77,7 @@ public sealed class ProblemDetailsPipelineTests
                 services.AddEolent(b =>
                 {
                     b.AddModule(new ShopModule());
-                    if (configure is not null)
-                    {
-                        b.AddModule(new LocalizationModule());
-                    }
+                    b.AddModule(new LocalizationModule());
                 });
                 services.AddEolentTenancy();
                 services.AddSingleton<ITenantDirectory, Directory>();

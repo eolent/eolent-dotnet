@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -113,10 +112,43 @@ public interface ISettings
     Task RemoveAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default);
 }
 
-/// <summary>The cache of values read from the store, shared by all requests of the process.</summary>
-internal sealed class SettingCache
+/// <summary>The cache of values read from the store, shared by all requests of the process. Registered by <c>AddEolentSettings</c>.</summary>
+public sealed class SettingCache
 {
-    public ConcurrentDictionary<(string Name, SettingLevel Level, Guid? Tenant, Guid? User), (DateTimeOffset Expires, JsonElement? Value)> Entries { get; } = new();
+    private long _generation;
+    private long _nextSweepTicks;
+
+    internal ConcurrentDictionary<(string Name, SettingLevel Level, Guid? Tenant, Guid? User), (DateTimeOffset Expires, JsonElement? Value)> Entries { get; } = new();
+
+    /// <summary>How many values are cached.</summary>
+    public int Count => Entries.Count;
+
+    /// <summary>Changes with every invalidation, so a read that started before a write can tell its value may be stale and does not cache it.</summary>
+    internal long Generation => Interlocked.Read(ref _generation);
+
+    internal void Invalidate((string Name, SettingLevel Level, Guid? Tenant, Guid? User) key)
+    {
+        Interlocked.Increment(ref _generation);
+        Entries.TryRemove(key, out _);
+    }
+
+    /// <summary>Drops expired entries, at most once per <paramref name="interval"/>, so entries of tenants and users that stopped asking do not pile up.</summary>
+    internal void SweepIfDue(DateTimeOffset now, TimeSpan interval)
+    {
+        var due = Interlocked.Read(ref _nextSweepTicks);
+        if (now.UtcTicks < due || Interlocked.CompareExchange(ref _nextSweepTicks, now.UtcTicks + Math.Max(interval.Ticks, TimeSpan.TicksPerSecond), due) != due)
+        {
+            return;
+        }
+
+        foreach (var entry in Entries)
+        {
+            if (entry.Value.Expires <= now)
+            {
+                Entries.TryRemove(entry);
+            }
+        }
+    }
 }
 
 internal sealed class SettingsService : ISettings
@@ -158,15 +190,15 @@ internal sealed class SettingsService : ISettings
             }
 
             var value = await ReadAsync(name, level, who, cancellationToken).ConfigureAwait(false);
-            if (value is { } found && Convert(setting.ValueType, found) is { } typed)
+            if (value is { } found && Convert(setting.ValueType, found) is { } typed && Fit(typed, typeof(T)) is { } fitted)
             {
-                return (T)ToRequested(typed, typeof(T));
+                return (T)fitted;
             }
         }
 
         // An invalid stored value is ignored, so a bad value can never break a read: the default applies.
         var fallback = setting.Default is { } declared && Convert(setting.ValueType, declared) is { } fromManifest ? fromManifest : TypeDefault(setting.ValueType);
-        return (T)ToRequested(fallback, typeof(T));
+        return (T)(Fit(fallback, typeof(T)) ?? Fit(TypeDefault(setting.ValueType), typeof(T))!);
     }
 
     public async Task<T?> GetAtLevelAsync<T>(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default)
@@ -181,7 +213,7 @@ internal sealed class SettingsService : ISettings
         }
 
         var value = await ReadAsync(name, level, who, cancellationToken).ConfigureAwait(false);
-        return value is { } found && Convert(setting.ValueType, found) is { } typed ? (T)ToRequested(typed, typeof(T)) : null;
+        return value is { } found && Convert(setting.ValueType, found) is { } typed && Fit(typed, typeof(T)) is { } fitted ? (T)fitted : null;
     }
 
     public async Task<string?> GetStringAtLevelAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default)
@@ -211,7 +243,7 @@ internal sealed class SettingsService : ISettings
         }
 
         await _store.SetAsync(name, level, Owner(level, who).Tenant, Owner(level, who).User, element, cancellationToken).ConfigureAwait(false);
-        _cache.Entries.TryRemove((name, level, Owner(level, who).Tenant, Owner(level, who).User), out _);
+        _cache.Invalidate((name, level, Owner(level, who).Tenant, Owner(level, who).User));
     }
 
     public async Task RemoveAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default)
@@ -220,7 +252,7 @@ internal sealed class SettingsService : ISettings
         var who = Resolve(context);
         CheckLevel(setting, level, who);
         await _store.RemoveAsync(name, level, Owner(level, who).Tenant, Owner(level, who).User, cancellationToken).ConfigureAwait(false);
-        _cache.Entries.TryRemove((name, level, Owner(level, who).Tenant, Owner(level, who).User), out _);
+        _cache.Invalidate((name, level, Owner(level, who).Tenant, Owner(level, who).User));
     }
 
     private ManifestSetting Find(string name)
@@ -283,8 +315,16 @@ internal sealed class SettingsService : ISettings
             return cached.Value;
         }
 
+        var generation = _cache.Generation;
         var value = await _store.GetAsync(name, level, tenant, user, cancellationToken).ConfigureAwait(false);
-        _cache.Entries[key] = (now + _options.CacheDuration, value);
+
+        // A write that finished while the store was being read may have made this value stale: serve it once, do not keep it.
+        if (_cache.Generation == generation)
+        {
+            _cache.Entries[key] = (now + _options.CacheDuration, value);
+            _cache.SweepIfDue(now, _options.CacheDuration);
+        }
+
         return value;
     }
 
@@ -303,8 +343,9 @@ internal sealed class SettingsService : ISettings
         }
     }
 
-    private static object ToRequested(object value, Type requested)
-        => requested == typeof(int) ? System.Convert.ToInt32(value, CultureInfo.InvariantCulture) : value;
+    // A stored whole number outside the int range cannot be read as int: null, so the next level or the default applies like for any other bad value.
+    private static object? Fit(object value, Type requested)
+        => requested == typeof(int) ? value is long whole && whole is >= int.MinValue and <= int.MaxValue ? (int)whole : null : value;
 
     private static object? Convert(ManifestValueType type, JsonElement element) => type switch
     {
