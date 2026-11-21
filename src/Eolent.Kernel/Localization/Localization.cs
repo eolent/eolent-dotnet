@@ -2,6 +2,8 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Linq;
 using Jeffijoe.MessageFormat;
 using Microsoft.Extensions.Logging;
@@ -29,27 +31,29 @@ public interface IMessageCatalog
 public interface IDefaultCultureProvider
 {
     /// <summary>The deployment's default culture: the global value of <c>Localization.DefaultCulture</c>, <c>en</c> unless the deployment sets it.</summary>
-    string DeploymentDefault { get; }
+    Task<string> GetDeploymentDefaultAsync(CancellationToken cancellationToken);
 
-    /// <summary>The default culture of a tenant, or null when none is resolved or the tenant sets none.</summary>
-    string? TenantDefault(Guid? tenantId);
+    /// <summary>The default culture of a tenant (its value of the setting), or null when none is resolved or the tenant sets none.</summary>
+    Task<string?> GetTenantDefaultAsync(Guid? tenantId, CancellationToken cancellationToken);
 }
 
-/// <summary>The default culture without a settings system: always <c>en</c> (or the culture it is given).</summary>
+/// <summary>The default culture without a settings system: always <c>en</c> (or the culture it is given), and no tenant default.</summary>
 public sealed class FixedDefaultCultureProvider : IDefaultCultureProvider
 {
+    private readonly string _deploymentDefault;
+
     /// <summary>Creates the provider.</summary>
     public FixedDefaultCultureProvider(string deploymentDefault = "en")
     {
         ArgumentException.ThrowIfNullOrEmpty(deploymentDefault);
-        DeploymentDefault = deploymentDefault;
+        _deploymentDefault = deploymentDefault;
     }
 
     /// <inheritdoc />
-    public string DeploymentDefault { get; }
+    public Task<string> GetDeploymentDefaultAsync(CancellationToken cancellationToken) => Task.FromResult(_deploymentDefault);
 
     /// <inheritdoc />
-    public string? TenantDefault(Guid? tenantId) => null;
+    public Task<string?> GetTenantDefaultAsync(Guid? tenantId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 }
 
 /// <summary>A message in a culture. <see cref="Culture"/> is the culture that supplied the text, for <c>Content-Language</c>.</summary>
@@ -57,10 +61,12 @@ public sealed class FixedDefaultCultureProvider : IDefaultCultureProvider
 /// <param name="Culture">The culture of the file the text came from.</param>
 public sealed record LocalizedText(string Text, string Culture);
 
-/// <summary>What a request says about the language: the culture chosen from <c>Accept-Language</c> and the tenant's default.</summary>
+/// <summary>What a request says about the language, resolved once: the culture chosen from <c>Accept-Language</c> and the default cultures of the tenant and the deployment.</summary>
 /// <param name="ChosenCulture">The culture chosen with <see cref="IMessageLocalizer.ChooseCulture"/>, or null when none matched.</param>
-/// <param name="TenantId">The tenant, whose default culture is step 3 of the fallback; null when none is resolved.</param>
-public sealed record LocalizationContext(string? ChosenCulture, Guid? TenantId = null)
+/// <param name="TenantId">The tenant of the request, or null.</param>
+/// <param name="TenantDefaultCulture">The tenant's default culture (step 3 of the fallback), or null.</param>
+/// <param name="DeploymentDefaultCulture">The deployment's default culture (step 4), <c>en</c> unless the deployment sets it.</param>
+public sealed record LocalizationContext(string? ChosenCulture, Guid? TenantId = null, string? TenantDefaultCulture = null, string DeploymentDefaultCulture = "en")
 {
     /// <summary>No preference: the fallback starts at the tenant or deployment default.</summary>
     public static LocalizationContext None { get; } = new((string?)null);
@@ -93,17 +99,14 @@ public sealed partial class MessageLocalizer : IMessageLocalizer
     public const string UntranslatedCulture = "und";
 
     private readonly IMessageCatalog _catalog;
-    private readonly IDefaultCultureProvider _defaults;
     private readonly ILogger<MessageLocalizer> _logger;
     private readonly ConcurrentDictionary<string, MessageFormatter> _formatters = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Creates the localizer.</summary>
-    public MessageLocalizer(IMessageCatalog catalog, IDefaultCultureProvider defaults, ILogger<MessageLocalizer>? logger = null)
+    public MessageLocalizer(IMessageCatalog catalog, ILogger<MessageLocalizer>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
-        ArgumentNullException.ThrowIfNull(defaults);
         _catalog = catalog;
-        _defaults = defaults;
         _logger = logger ?? NullLogger<MessageLocalizer>.Instance;
     }
 
@@ -115,7 +118,7 @@ public sealed partial class MessageLocalizer : IMessageLocalizer
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
         ArgumentNullException.ThrowIfNull(context);
-        foreach (var culture in Chain(key, context.ChosenCulture, _defaults.TenantDefault(context.TenantId)))
+        foreach (var culture in Chain(key, context.ChosenCulture, context.TenantDefaultCulture, context.DeploymentDefaultCulture))
         {
             var message = _catalog.Find(culture, key);
             if (message is null)
@@ -145,7 +148,7 @@ public sealed partial class MessageLocalizer : IMessageLocalizer
         foreach (var key in _catalog.Keys)
         {
             // Messages with arguments cannot be formatted for the frontend, which formats them itself: the raw ICU message is returned.
-            foreach (var candidate in Chain(key, culture, null))
+            foreach (var candidate in Chain(key, culture, null, "en"))
             {
                 var message = _catalog.Find(candidate, key);
                 if (message is not null)
@@ -159,7 +162,7 @@ public sealed partial class MessageLocalizer : IMessageLocalizer
         return result;
     }
 
-    private IEnumerable<string> Chain(string key, string? chosen, string? tenantDefault)
+    private IEnumerable<string> Chain(string key, string? chosen, string? tenantDefault, string deploymentDefault)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         IEnumerable<string> Steps()
@@ -177,7 +180,7 @@ public sealed partial class MessageLocalizer : IMessageLocalizer
                 yield return tenantDefault;
             }
 
-            yield return _defaults.DeploymentDefault;
+            yield return deploymentDefault;
             yield return "en";
             if (_catalog.DefaultCultureOf(key) is { } own)
             {

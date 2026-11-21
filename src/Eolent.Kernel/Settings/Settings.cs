@@ -1,0 +1,375 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Errors;
+using Eolent.Kernel.Localization;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Tenants;
+
+namespace Eolent.Kernel.Settings;
+
+/// <summary>The level a setting value is stored at.</summary>
+public enum SettingLevel
+{
+    /// <summary>One value for the deployment.</summary>
+    Global,
+
+    /// <summary>A value of one tenant, overriding the global one.</summary>
+    Tenant,
+
+    /// <summary>A value of one user in a tenant, overriding the tenant and global ones.</summary>
+    User,
+}
+
+/// <summary>Who a setting is read or written for.</summary>
+/// <param name="TenantId">The tenant, or null for the deployment level.</param>
+/// <param name="UserId">The user, or null for the tenant or deployment level.</param>
+public sealed record SettingContext(Guid? TenantId = null, Guid? UserId = null)
+{
+    /// <summary>The deployment itself: no tenant, no user.</summary>
+    public static SettingContext Global { get; } = new();
+}
+
+/// <summary>Where setting values are stored. The settings and features module (D16) implements it over a database.</summary>
+public interface ISettingStore
+{
+    /// <summary>The value stored at exactly this level, or null when none is set.</summary>
+    Task<JsonElement?> GetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, CancellationToken cancellationToken);
+
+    /// <summary>Stores a value at this level, replacing the earlier one.</summary>
+    Task SetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, JsonElement value, CancellationToken cancellationToken);
+
+    /// <summary>Removes the value at this level, so the next level (or the default) applies again.</summary>
+    Task RemoveAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, CancellationToken cancellationToken);
+}
+
+/// <summary>An in-memory <see cref="ISettingStore"/> for tests, samples and development.</summary>
+public sealed class InMemorySettingStore : ISettingStore
+{
+    private readonly ConcurrentDictionary<(string Name, SettingLevel Level, Guid? Tenant, Guid? User), JsonElement> _values = new();
+
+    /// <inheritdoc />
+    public Task<JsonElement?> GetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, CancellationToken cancellationToken)
+        => Task.FromResult(_values.TryGetValue((name, level, tenantId, userId), out var value) ? (JsonElement?)value : null);
+
+    /// <inheritdoc />
+    public Task SetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, JsonElement value, CancellationToken cancellationToken)
+    {
+        _values[(name, level, tenantId, userId)] = value.Clone();
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task RemoveAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, CancellationToken cancellationToken)
+    {
+        _values.TryRemove((name, level, tenantId, userId), out _);
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>Settings of the settings system.</summary>
+public sealed class SettingsOptions
+{
+    /// <summary>How long a value read from the store is cached in the process. A write through <see cref="ISettings"/> drops the entry at once; a write by another instance reaches this one within this time.</summary>
+    public TimeSpan CacheDuration { get; set; } = TimeSpan.FromSeconds(30);
+}
+
+/// <summary>Reads and writes the settings that modules declare in their manifests.</summary>
+public interface ISettings
+{
+    /// <summary>
+    /// The effective value for <paramref name="context"/> (the current tenant and user when null): the most specific level that the setting's declared scope allows and
+    /// that has a value (user, then tenant, then global), otherwise the manifest default, otherwise <c>false</c>, <c>0</c> or the empty string. <typeparamref name="T"/> is
+    /// <see cref="bool"/>, <see cref="long"/> or <see cref="int"/>, <see cref="double"/> or <see cref="string"/>, matching the setting's value type.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The setting is not declared by any installed module, or <typeparamref name="T"/> does not match its value type.</exception>
+    Task<T> GetAsync<T>(string name, SettingContext? context = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The value stored at exactly <paramref name="level"/> for <paramref name="context"/>, or null when the level has none (no fallback, no default): what a settings page
+    /// shows as "overridden here".
+    /// </summary>
+    Task<T?> GetAtLevelAsync<T>(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default)
+        where T : struct;
+
+    /// <summary>The string stored at exactly <paramref name="level"/>, or null.</summary>
+    Task<string?> GetStringAtLevelAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stores a value. The level must be one the setting's scope allows (a <c>global</c> setting only at the global level, a <c>tenant</c> setting at global and tenant level), a
+    /// tenant or user level needs the tenant (and user) in <paramref name="context"/>, and the value must have the setting's type.
+    /// </summary>
+    /// <exception cref="EolentValidationException"><c>400 Eolent.Validation</c>: the level or the value is not acceptable.</exception>
+    Task SetAsync(string name, SettingLevel level, object value, SettingContext? context = null, CancellationToken cancellationToken = default);
+
+    /// <summary>Removes the value at a level, so the next level or the default applies again.</summary>
+    Task RemoveAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default);
+}
+
+/// <summary>The cache of values read from the store, shared by all requests of the process.</summary>
+internal sealed class SettingCache
+{
+    public ConcurrentDictionary<(string Name, SettingLevel Level, Guid? Tenant, Guid? User), (DateTimeOffset Expires, JsonElement? Value)> Entries { get; } = new();
+}
+
+internal sealed class SettingsService : ISettings
+{
+    private readonly IModuleCatalog _modules;
+    private readonly ISettingStore _store;
+    private readonly SettingCache _cache;
+    private readonly SettingsOptions _options;
+    private readonly TimeProvider _time;
+    private readonly ITenantContext? _tenant;
+    private readonly ICallerAccessor? _caller;
+
+    public SettingsService(IModuleCatalog modules, ISettingStore store, SettingCache cache, SettingsOptions options, TimeProvider time, ITenantContext? tenant = null, ICallerAccessor? caller = null)
+    {
+        ArgumentNullException.ThrowIfNull(modules);
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(time);
+        _modules = modules;
+        _store = store;
+        _cache = cache;
+        _options = options;
+        _time = time;
+        _tenant = tenant;
+        _caller = caller;
+    }
+
+    public async Task<T> GetAsync<T>(string name, SettingContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var setting = Find(name);
+        CheckType(setting, typeof(T));
+        var who = Resolve(context);
+        foreach (var level in LevelsFor(setting.Scope))
+        {
+            if (!HasOwner(level, who))
+            {
+                continue;
+            }
+
+            var value = await ReadAsync(name, level, who, cancellationToken).ConfigureAwait(false);
+            if (value is { } found && Convert(setting.ValueType, found) is { } typed)
+            {
+                return (T)ToRequested(typed, typeof(T));
+            }
+        }
+
+        // An invalid stored value is ignored, so a bad value can never break a read: the default applies.
+        var fallback = setting.Default is { } declared && Convert(setting.ValueType, declared) is { } fromManifest ? fromManifest : TypeDefault(setting.ValueType);
+        return (T)ToRequested(fallback, typeof(T));
+    }
+
+    public async Task<T?> GetAtLevelAsync<T>(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default)
+        where T : struct
+    {
+        var setting = Find(name);
+        CheckType(setting, typeof(T));
+        var who = Resolve(context);
+        if (!LevelsFor(setting.Scope).Contains(level) || !HasOwner(level, who))
+        {
+            return null;
+        }
+
+        var value = await ReadAsync(name, level, who, cancellationToken).ConfigureAwait(false);
+        return value is { } found && Convert(setting.ValueType, found) is { } typed ? (T)ToRequested(typed, typeof(T)) : null;
+    }
+
+    public async Task<string?> GetStringAtLevelAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var setting = Find(name);
+        CheckType(setting, typeof(string));
+        var who = Resolve(context);
+        if (!LevelsFor(setting.Scope).Contains(level) || !HasOwner(level, who))
+        {
+            return null;
+        }
+
+        var value = await ReadAsync(name, level, who, cancellationToken).ConfigureAwait(false);
+        return value is { } found ? Convert(setting.ValueType, found) as string : null;
+    }
+
+    public async Task SetAsync(string name, SettingLevel level, object value, SettingContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var setting = Find(name);
+        var who = Resolve(context);
+        CheckLevel(setting, level, who);
+        var element = JsonSerializer.SerializeToElement(value);
+        if (Convert(setting.ValueType, element) is null)
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.Invalid", "/value")]);
+        }
+
+        await _store.SetAsync(name, level, Owner(level, who).Tenant, Owner(level, who).User, element, cancellationToken).ConfigureAwait(false);
+        _cache.Entries.TryRemove((name, level, Owner(level, who).Tenant, Owner(level, who).User), out _);
+    }
+
+    public async Task RemoveAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var setting = Find(name);
+        var who = Resolve(context);
+        CheckLevel(setting, level, who);
+        await _store.RemoveAsync(name, level, Owner(level, who).Tenant, Owner(level, who).User, cancellationToken).ConfigureAwait(false);
+        _cache.Entries.TryRemove((name, level, Owner(level, who).Tenant, Owner(level, who).User), out _);
+    }
+
+    private ManifestSetting Find(string name)
+        => _modules.Manifests.SelectMany(static m => m.Settings).FirstOrDefault(s => s.Name == name)
+            ?? throw new InvalidOperationException($"The setting \"{name}\" is not declared by any installed module.");
+
+    private SettingContext Resolve(SettingContext? context)
+    {
+        if (context is not null)
+        {
+            return context;
+        }
+
+        // Without an explicit context: the tenant of the request and, for a person, the user of the request.
+        var user = _caller?.Current is { Kind: PrincipalKind.User } caller ? caller.Id : (Guid?)null;
+        return new SettingContext(_tenant?.CurrentTenantId, user);
+    }
+
+    private static IEnumerable<SettingLevel> LevelsFor(SettingScope scope) => scope switch
+    {
+        SettingScope.User => [SettingLevel.User, SettingLevel.Tenant, SettingLevel.Global],
+        SettingScope.Tenant => [SettingLevel.Tenant, SettingLevel.Global],
+        _ => [SettingLevel.Global],
+    };
+
+    private static bool HasOwner(SettingLevel level, SettingContext who) => level switch
+    {
+        SettingLevel.User => who.TenantId is not null && who.UserId is not null,
+        SettingLevel.Tenant => who.TenantId is not null,
+        _ => true,
+    };
+
+    private static (Guid? Tenant, Guid? User) Owner(SettingLevel level, SettingContext who) => level switch
+    {
+        SettingLevel.User => (who.TenantId, who.UserId),
+        SettingLevel.Tenant => (who.TenantId, null),
+        _ => (null, null),
+    };
+
+    private static void CheckLevel(ManifestSetting setting, SettingLevel level, SettingContext who)
+    {
+        if (!LevelsFor(setting.Scope).Contains(level))
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "/level")]);
+        }
+
+        if (!HasOwner(level, who))
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", level == SettingLevel.User && who.TenantId is not null ? "/userId" : "/tenantId")]);
+        }
+    }
+
+    private async Task<JsonElement?> ReadAsync(string name, SettingLevel level, SettingContext who, CancellationToken cancellationToken)
+    {
+        var (tenant, user) = Owner(level, who);
+        var key = (name, level, tenant, user);
+        var now = _time.GetUtcNow();
+        if (_cache.Entries.TryGetValue(key, out var cached) && cached.Expires > now)
+        {
+            return cached.Value;
+        }
+
+        var value = await _store.GetAsync(name, level, tenant, user, cancellationToken).ConfigureAwait(false);
+        _cache.Entries[key] = (now + _options.CacheDuration, value);
+        return value;
+    }
+
+    private static void CheckType(ManifestSetting setting, Type requested)
+    {
+        var ok = setting.ValueType switch
+        {
+            ManifestValueType.Boolean => requested == typeof(bool),
+            ManifestValueType.WholeNumber => requested == typeof(long) || requested == typeof(int),
+            ManifestValueType.Number => requested == typeof(double),
+            _ => requested == typeof(string),
+        };
+        if (!ok)
+        {
+            throw new InvalidOperationException($"The setting \"{setting.Name}\" has the value type {setting.ValueType}, which cannot be read as {requested.Name}.");
+        }
+    }
+
+    private static object ToRequested(object value, Type requested)
+        => requested == typeof(int) ? System.Convert.ToInt32(value, CultureInfo.InvariantCulture) : value;
+
+    private static object? Convert(ManifestValueType type, JsonElement element) => type switch
+    {
+        ManifestValueType.Boolean when element.ValueKind is JsonValueKind.True or JsonValueKind.False => element.GetBoolean(),
+        ManifestValueType.WholeNumber when element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var whole) => whole,
+        ManifestValueType.Number when element.ValueKind == JsonValueKind.Number => element.GetDouble(),
+        ManifestValueType.Text when element.ValueKind == JsonValueKind.String => element.GetString() ?? string.Empty,
+        _ => null,
+    };
+
+    private static object TypeDefault(ManifestValueType type) => type switch
+    {
+        ManifestValueType.Boolean => false,
+        ManifestValueType.WholeNumber => 0L,
+        ManifestValueType.Number => 0.0,
+        _ => string.Empty,
+    };
+}
+
+/// <summary>
+/// The default cultures of spec/localization.md section 5, from the setting <c>Localization.DefaultCulture</c> (declared by the platform module
+/// <c>localization</c>): the tenant's own value is step 3, the global value step 4. Where no installed module declares the setting, there is no tenant default and the deployment default is <c>en</c>.
+/// </summary>
+public sealed class SettingsDefaultCultureProvider : IDefaultCultureProvider
+{
+    /// <summary>The setting, declared by the localization module.</summary>
+    public const string SettingName = "Localization.DefaultCulture";
+
+    private readonly ISettings _settings;
+    private readonly IModuleCatalog _modules;
+
+    /// <summary>Creates the provider.</summary>
+    public SettingsDefaultCultureProvider(ISettings settings, IModuleCatalog modules)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(modules);
+        _settings = settings;
+        _modules = modules;
+    }
+
+    /// <inheritdoc />
+    public async Task<string> GetDeploymentDefaultAsync(CancellationToken cancellationToken)
+    {
+        if (!Declared())
+        {
+            return "en";
+        }
+
+        var value = await _settings.GetStringAtLevelAsync(SettingName, SettingLevel.Global, SettingContext.Global, cancellationToken).ConfigureAwait(false);
+        return Valid(value) ?? "en";
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> GetTenantDefaultAsync(Guid? tenantId, CancellationToken cancellationToken)
+    {
+        if (tenantId is null || !Declared())
+        {
+            return null;
+        }
+
+        return Valid(await _settings.GetStringAtLevelAsync(SettingName, SettingLevel.Tenant, new SettingContext(tenantId), cancellationToken).ConfigureAwait(false));
+    }
+
+    private bool Declared() => _modules.Manifests.Any(static m => m.Settings.Any(static s => s.Name == SettingName));
+
+    // A culture that is not a well-formed tag is ignored, so a bad value can never break error responses.
+    private static string? Valid(string? tag) => CultureNegotiator.IsValidTag(tag) ? tag : null;
+}

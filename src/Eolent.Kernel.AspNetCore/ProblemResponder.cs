@@ -56,6 +56,12 @@ public sealed record ProblemSpec(string Code, int Status, IReadOnlyDictionary<st
 /// </summary>
 public static class ProblemResponder
 {
+    // The tenancy middleware's ambient context has ended when an exception reaches the outer middleware, so the tenant it resolved is kept on the request.
+    private static Guid? TenantOf(HttpContext context, IServiceProvider services)
+        => context.Items.TryGetValue(TenantResolutionMiddleware.ResolvedTenantItem, out var resolved)
+            ? resolved as Guid?
+            : services.GetService<ITenantContext>()?.CurrentTenantId;
+
     /// <summary>Writes <paramref name="problem"/> as the response of <paramref name="context"/>. The response must not have started.</summary>
     public static async Task WriteAsync(HttpContext context, ProblemSpec problem)
     {
@@ -63,9 +69,7 @@ public static class ProblemResponder
         ArgumentNullException.ThrowIfNull(problem);
 
         var localizer = context.RequestServices.GetRequiredService<IMessageLocalizer>();
-        var tenant = context.RequestServices.GetService<ITenantContext>()?.CurrentTenantId;
-        var chosen = localizer.ChooseCulture(context.Request.Headers.AcceptLanguage.ToString());
-        var localization = new LocalizationContext(chosen, tenant);
+        var localization = await context.RequestServices.GetRequiredService<LocalizationContextFactory>().CreateAsync(context.Request.Headers.AcceptLanguage.ToString(), TenantOf(context, context.RequestServices), context.RequestAborted).ConfigureAwait(false);
         var arguments = problem.Arguments ?? new Dictionary<string, object?>();
 
         var title = localizer.LocalizeOrKey(problem.Code + ".Title", localization);

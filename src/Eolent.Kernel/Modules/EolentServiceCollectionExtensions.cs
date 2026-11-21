@@ -7,6 +7,7 @@ using Eolent.Kernel.Identifiers;
 using Eolent.Kernel.Localization;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Outbox;
+using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -49,6 +50,7 @@ public static class EolentServiceCollectionExtensions
         services.AddSingleton<IPermissionCatalog>(new PermissionCatalog(catalog));
         services.TryAddSingleton<IDefaultCultureProvider, FixedDefaultCultureProvider>();
         services.TryAddSingleton<IMessageLocalizer, MessageLocalizer>();
+        services.TryAddScoped<LocalizationContextFactory>();
         services.AddSingleton(builder.Events);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IIdGenerator, GuidV7IdGenerator>();
@@ -61,6 +63,27 @@ public static class EolentServiceCollectionExtensions
             module.ConfigureServices(services);
         }
 
+        return services;
+    }
+
+    /// <summary>
+    /// Adds the settings system: <see cref="ISettings"/> over an <see cref="ISettingStore"/> that the host or the settings and features module (D16) supplies, and the
+    /// default cultures taken from the setting <c>Localization.DefaultCulture</c> instead of the fixed <c>en</c>.
+    /// </summary>
+    public static IServiceCollection AddEolentSettings(this IServiceCollection services, Action<SettingsOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        var options = new SettingsOptions();
+        configure?.Invoke(options);
+        if (options.CacheDuration < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(configure), "SettingsOptions.CacheDuration must not be negative.");
+        }
+
+        services.AddSingleton(options);
+        services.TryAddSingleton<SettingCache>();
+        services.TryAddScoped<ISettings, Eolent.Kernel.Settings.SettingsService>();
+        services.Replace(ServiceDescriptor.Scoped<IDefaultCultureProvider, SettingsDefaultCultureProvider>());
         return services;
     }
 

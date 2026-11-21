@@ -52,7 +52,21 @@ public sealed class ProblemDetailsPipelineTests
         }
     }
 
-    private static async Task<IHost> StartAsync()
+    private sealed class LocalizationModule : IEolentModule
+    {
+        private const string Manifest = """
+            { "manifestVersion": "0.2", "name": "localization", "version": "0.1.0",
+              "settings": [{ "name": "Localization.DefaultCulture", "valueType": "string", "default": "en", "scope": "tenant" }] }
+            """;
+
+        public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load(Manifest, "localization", options);
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+    }
+
+    private static async Task<IHost> StartAsync(Action<IServiceCollection>? configure = null)
     {
         var host = new HostBuilder().ConfigureWebHost(web => web
             .UseTestServer()
@@ -60,9 +74,17 @@ public sealed class ProblemDetailsPipelineTests
             {
                 services.AddLogging();
                 services.AddRouting();
-                services.AddEolent(b => b.AddModule(new ShopModule()));
+                services.AddEolent(b =>
+                {
+                    b.AddModule(new ShopModule());
+                    if (configure is not null)
+                    {
+                        b.AddModule(new LocalizationModule());
+                    }
+                });
                 services.AddEolentTenancy();
                 services.AddSingleton<ITenantDirectory, Directory>();
+                configure?.Invoke(services);
             })
             .Configure(app =>
             {
@@ -148,6 +170,27 @@ public sealed class ProblemDetailsPipelineTests
         Assert.Equal("Objednávka o-1 nemá řádky.", czechBody.GetProperty("detail").GetString());
         Assert.Equal("cs", czech.Content.Headers.ContentLanguage.Single());
         Assert.Equal(englishBody.GetProperty("code").GetString(), czechBody.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task The_default_culture_setting_of_the_tenant_decides_when_the_request_names_no_culture()
+    {
+        var store = new Eolent.Kernel.Settings.InMemorySettingStore();
+        await store.SetAsync("Localization.DefaultCulture", Eolent.Kernel.Settings.SettingLevel.Tenant, Tenant, null, JsonSerializer.SerializeToElement("cs"), default);
+        using var host = await StartAsync(services =>
+        {
+            services.AddSingleton<Eolent.Kernel.Settings.ISettingStore>(store);
+            services.AddEolentSettings();
+        });
+        var client = host.GetTestClient();
+
+        var (fallback, fallbackBody) = await Send(client, HttpMethod.Get, "/api/v1/orders/empty");
+        var (named, namedBody) = await Send(client, HttpMethod.Get, "/api/v1/orders/empty", r => r.Headers.Add("Accept-Language", "en"));
+
+        Assert.Equal("Objednávka je prázdná", fallbackBody.GetProperty("title").GetString());
+        Assert.Equal("cs", fallback.Content.Headers.ContentLanguage.Single());
+        Assert.Equal("Order is empty", namedBody.GetProperty("title").GetString());
+        Assert.Equal("en", named.Content.Headers.ContentLanguage.Single());
     }
 
     [Fact]
