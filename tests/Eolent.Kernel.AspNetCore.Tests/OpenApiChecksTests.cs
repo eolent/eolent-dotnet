@@ -170,6 +170,17 @@ public sealed class OpenApiChecksTests
     }
 
     [Fact]
+    public void A_duplicate_operation_is_reported_by_the_manifest_check_not_thrown()
+    {
+        var twice = new List<DeclaredOperation> { Declared("userAdminUsersList", "/api/v1/users"), Declared("userAdminUsersList", "/api/v1/other") };
+        var catalog = CatalogWith(ManifestOperations.Generate([Declared("userAdminUsersList", "/api/v1/users")], "user-admin").ToJsonString());
+
+        var problems = ManifestOperations.Check(twice, catalog);
+
+        Assert.Contains(problems, static p => p.Contains("more than once", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Update_rewrites_only_the_operations_of_a_manifest_file_and_changes_nothing_when_they_agree()
     {
         var path = Path.Combine(Path.GetTempPath(), "eolent-" + Guid.NewGuid().ToString("N") + ".json");

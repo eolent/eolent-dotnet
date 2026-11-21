@@ -441,8 +441,25 @@ public static class ManifestOperations
         var problems = new List<string>();
         foreach (var manifest in catalog.Manifests)
         {
-            var generated = Generate(operations, manifest.Name).Select(static n => n!.AsObject()).ToDictionary(static o => o["operationId"]!.GetValue<string>(), StringComparer.Ordinal);
-            var listed = manifest.Operations.ToDictionary(static o => o.OperationId, StringComparer.Ordinal);
+            // A duplicate is a problem to report with the others, never an exception: OpenApiChecks reports it too, but this check also runs on its own.
+            var generated = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+            foreach (var item in Generate(operations, manifest.Name).Select(static n => n!.AsObject()))
+            {
+                var duplicate = item["operationId"]!.GetValue<string>();
+                if (!generated.TryAdd(duplicate, item))
+                {
+                    problems.Add($"the code declares the operation \"{duplicate}\" of \"{manifest.Name}\" more than once");
+                }
+            }
+
+            var listed = new Dictionary<string, ManifestOperation>(StringComparer.Ordinal);
+            foreach (var operation in manifest.Operations)
+            {
+                if (!listed.TryAdd(operation.OperationId, operation))
+                {
+                    problems.Add($"the manifest of \"{manifest.Name}\" lists the operation \"{operation.OperationId}\" more than once");
+                }
+            }
             foreach (var id in generated.Keys.Where(id => !listed.ContainsKey(id)))
             {
                 problems.Add($"the module \"{manifest.Name}\" does not list the operation \"{id}\" that its code declares: regenerate the manifest operations (ManifestOperations.Update)");
