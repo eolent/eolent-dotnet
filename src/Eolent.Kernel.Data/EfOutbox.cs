@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Domain;
+using Eolent.Kernel.Events;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -20,13 +21,34 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
     where TContext : EolentDbContext
 {
     private readonly TContext _context;
+    private readonly AuditChangeRecorder? _audit;
 
     /// <summary>Creates the unit of work.</summary>
-    public EfUnitOfWork(TContext context, DomainEventDispatcher domainEvents, IOutbox outbox, TimeProvider time, OutboxSignal? signal = null)
+    /// <param name="context">The context whose changes are saved.</param>
+    /// <param name="domainEvents">Dispatches domain events.</param>
+    /// <param name="outbox">The events this unit of work publishes.</param>
+    /// <param name="time">The clock.</param>
+    /// <param name="signal">Wakes the dispatcher after a commit.</param>
+    /// <param name="audit">Records the audit entries of the changes in the same transaction; null when the application does not call <c>AddEolentAudit</c>, in which case nothing is audited.</param>
+    public EfUnitOfWork(TContext context, DomainEventDispatcher domainEvents, IOutbox outbox, TimeProvider time, OutboxSignal? signal = null, AuditChangeRecorder? audit = null)
         : base(domainEvents, outbox, time, signal)
     {
         ArgumentNullException.ThrowIfNull(context);
         _context = context;
+        _audit = audit;
+    }
+
+    /// <inheritdoc />
+    protected override IReadOnlyList<EventEnvelope> ChangeEvents()
+    {
+        if (_audit is null)
+        {
+            return [];
+        }
+
+        // Handlers of domain events may have changed more entities; the entries describe everything that is saved.
+        _context.ChangeTracker.DetectChanges();
+        return _audit.Collect(_context.ChangeTracker);
     }
 
     /// <inheritdoc />

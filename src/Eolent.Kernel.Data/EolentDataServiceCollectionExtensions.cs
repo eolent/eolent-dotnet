@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -25,6 +26,31 @@ public static class EolentDataServiceCollectionExtensions
         services.TryAddScoped<EolentDbContext>(static sp => sp.GetRequiredService<TContext>());
         services.TryAddScoped<IUnitOfWork, EfUnitOfWork<TContext>>();
         services.TryAddScoped<IOutboxStore, EfOutboxStore<TContext>>();
+        return services;
+    }
+}
+
+/// <summary>Audit recording of the data layer.</summary>
+public static class EolentAuditServiceCollectionExtensions
+{
+    /// <summary>
+    /// Turns on audit recording (spec/audit.md): every unit of work writes an <c>audit.entry.recorded</c> event for each change to an entity whose manifest has <c>auditing</c>,
+    /// in the same transaction as the change. The audit module's manifest, which declares the events, must be installed, or the first commit with an audited change fails.
+    /// Changes saved without the unit of work are not audited.
+    /// </summary>
+    public static IServiceCollection AddEolentAudit(this IServiceCollection services, Action<AuditOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        var options = new AuditOptions();
+        configure?.Invoke(options);
+        if (options.MaxChanges < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(configure), "AuditOptions.MaxChanges must be at least 1.");
+        }
+
+        services.AddSingleton(options);
+        services.TryAddScoped<AuditEntryFactory>();
+        services.TryAddScoped<AuditChangeRecorder>();
         return services;
     }
 }
