@@ -80,11 +80,10 @@ public sealed partial class TenantResolutionMiddleware
             token => policy is null ? Task.FromResult(false) : policy.CanSwitchTenantsAsync(user, token),
             context.RequestAborted).ConfigureAwait(false);
 
-        var auditor = services.GetService<ITenantSwitchAuditor>();
         var operationId = endpoint.Metadata.GetMetadata<EndpointNameMetadata>()?.EndpointName;
         if (resolution.Error is { } error)
         {
-            if (error == TenantError.Forbidden && signals.IsHostPrincipal && auditor is not null && ClaimsCaller.From(user, null) is { } refused)
+            if (error == TenantError.Forbidden && signals.IsHostPrincipal && ClaimsCaller.From(user, null) is { } refused)
             {
                 // The refusal is answered first and the tenant is looked up after, so the response is the same whether or not the named tenant exists (spec/audit.md section 1).
                 var named = new NamedTenant(Guid.TryParse(signals.Header, out var headerId) ? headerId : null, TenantResolver.HostLabel(signals.HostName, services.GetRequiredService<TenancyOptions>()));
@@ -125,7 +124,7 @@ public sealed partial class TenantResolutionMiddleware
             try
             {
                 // No auditor registered is a failure, not a pass: startup refuses it, and this is the last guard.
-                var required = auditor ?? throw new InvalidOperationException("A host principal switched tenants but no ITenantSwitchAuditor is registered.");
+                var required = services.GetService<ITenantSwitchAuditor>() ?? throw new InvalidOperationException("A host principal switched tenants but no ITenantSwitchAuditor is registered.");
                 await required.RecordAcceptedAsync(host, switched.Id, operationId, context.RequestAborted).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
