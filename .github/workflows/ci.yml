@@ -125,6 +125,10 @@ jobs:
           EOLENT_REQUIRE_ALL_PRINCIPALS=1 \
           EOLENT_AUDIT_WAIT_MS=30000 \
           node --test hub/conformance/tests/*.test.mjs
+      - name: Paging under every declared sort, one item at a time
+        run: |
+          set -a; . "$RUNNER_TEMP/tokens.env"; set +a
+          EOLENT_BASE_URL=http://localhost:8080 node samples/minimal/check-paging.mjs
       - name: The sample's log
         if: failure()
         run: cat "$RUNNER_TEMP/sample.log"
