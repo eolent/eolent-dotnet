@@ -1,5 +1,7 @@
 using System;
 using System.Security.Claims;
+using System.Threading;
+using System.Threading.Tasks;
 using Eolent.Kernel.Manifests;
 
 namespace Eolent.Kernel.AspNetCore;
@@ -25,5 +27,5 @@ public sealed class EolentTenancyAttribute : Attribute
 public interface ITenantSwitchPolicy
 {
     /// <summary>True when <paramref name="principal"/> may act within a tenant it names.</summary>
-    bool CanSwitchTenants(ClaimsPrincipal principal);
+    Task<bool> CanSwitchTenantsAsync(ClaimsPrincipal principal, CancellationToken cancellationToken);
 }

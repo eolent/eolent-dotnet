@@ -81,7 +81,7 @@ public static class TenantResolver
         Tenancy operation,
         ITenantDirectory directory,
         TenancyOptions options,
-        Func<bool> canSwitchTenants,
+        Func<CancellationToken, Task<bool>> canSwitchTenants,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(signals);
@@ -160,7 +160,7 @@ public static class TenantResolver
         Tenancy operation,
         ITenantDirectory directory,
         TenancyOptions options,
-        Func<bool> canSwitchTenants,
+        Func<CancellationToken, Task<bool>> canSwitchTenants,
         CancellationToken cancellationToken)
     {
         var canActInSuspended = false;
@@ -169,7 +169,7 @@ public static class TenantResolver
             if (signals.IsHostPrincipal)
             {
                 // The permission is checked before any tenant is looked up, so the answer never depends on whether the tenant exists.
-                if (!canSwitchTenants())
+                if (!await canSwitchTenants(cancellationToken).ConfigureAwait(false))
                 {
                     return Fail(TenantError.Forbidden);
                 }

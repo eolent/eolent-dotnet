@@ -70,7 +70,7 @@ public sealed class TenantResolutionMiddleware
             operation,
             services.GetRequiredService<ITenantDirectory>(),
             services.GetRequiredService<TenancyOptions>(),
-            () => policy?.CanSwitchTenants(user) ?? false,
+            token => policy is null ? Task.FromResult(false) : policy.CanSwitchTenantsAsync(user, token),
             context.RequestAborted).ConfigureAwait(false);
 
         if (resolution.Error is { } error)
