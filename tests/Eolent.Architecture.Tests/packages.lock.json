@@ -432,6 +432,32 @@
           "FluentValidation": "[12.2.0, )"
         }
       },
+      "eolent.localization": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Localization.Api": "[0.1.0-alpha.0, )",
+          "Eolent.Localization.Application": "[0.1.0-alpha.0, )",
+          "Eolent.Localization.Contracts": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.localization.api": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel.AspNetCore": "[0.1.0-alpha.0, )",
+          "Eolent.Localization.Application": "[0.1.0-alpha.0, )",
+          "Eolent.Localization.Contracts": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.localization.application": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Localization.Contracts": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.localization.contracts": {
+        "type": "Project"
+      },
       "FluentValidation": {
         "type": "CentralTransitive",
         "requested": "[12.2.0, )",

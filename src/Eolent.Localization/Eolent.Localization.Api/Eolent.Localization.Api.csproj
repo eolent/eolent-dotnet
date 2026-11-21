@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Localization.Api</RootNamespace>
+    <Description>The localization module: its manifest, the setting Localization.DefaultCulture and the public operation localizationResourcesGet.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="module.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
+    <ProjectReference Include="..\Eolent.Localization.Application\Eolent.Localization.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Localization.Contracts\Eolent.Localization.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Localization</RootNamespace>
+    <Description>The Eolent localization module: install this package, add LocalizationModule and call MapEolentLocalization.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Localization.Api\Eolent.Localization.Api.csproj" />
+    <ProjectReference Include="..\Eolent.Localization.Application\Eolent.Localization.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Localization.Contracts\Eolent.Localization.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

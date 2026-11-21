@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Localization.Contracts</RootNamespace>
+    <Description>The types of the localization module's public operation: the response of localizationResourcesGet.</Description>
+  </PropertyGroup>
+
+</Project>

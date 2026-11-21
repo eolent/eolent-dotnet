@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Localization.Application</RootNamespace>
+    <Description>Use cases of the localization module: the messages of every installed module for a culture.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <ProjectReference Include="..\Eolent.Localization.Contracts\Eolent.Localization.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>
