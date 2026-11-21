@@ -9,6 +9,7 @@ using Eolent.Kernel.Domain;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 
@@ -25,14 +26,17 @@ public sealed class AuditChangeRecorder
 
     private readonly IModuleCatalog _catalog;
     private readonly AuditEntryFactory _factory;
+    private readonly ITenantContext _tenant;
 
     /// <summary>Creates the recorder.</summary>
-    public AuditChangeRecorder(IModuleCatalog catalog, AuditEntryFactory factory)
+    public AuditChangeRecorder(IModuleCatalog catalog, AuditEntryFactory factory, ITenantContext tenant)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(factory);
+        ArgumentNullException.ThrowIfNull(tenant);
         _catalog = catalog;
         _factory = factory;
+        _tenant = tenant;
     }
 
     /// <summary>The audit events of everything the tracker holds as added, modified or deleted. Call after <c>DetectChanges</c>.</summary>
@@ -47,14 +51,13 @@ public sealed class AuditChangeRecorder
                 continue;
             }
 
-            var (kind, changes) = Describe(entry, entity);
-            if (kind == AuditKind.Update && changes.Count == 0)
+            var resourceType = ManifestNaming.PascalModule(module.Name) + "." + entity.Name;
+            var resourceId = ResourceId(entry);
+            var tenantId = TenantOf(entry, entity);
+            foreach (var (kind, changes) in Describe(entry, entity))
             {
-                // Modified with no property that changed (only the tenant stamp or a concurrency token): nothing to record.
-                continue;
+                events.Add(_factory.CreateChange(kind, resourceType, resourceId, tenantId, changes));
             }
-
-            events.Add(_factory.CreateChange(kind, ManifestNaming.PascalModule(module.Name) + "." + entity.Name, ResourceId(entry), entity.Tenancy == Tenancy.TenantScoped, changes));
         }
 
         return events;
@@ -75,32 +78,49 @@ public sealed class AuditChangeRecorder
         return null;
     }
 
-    private static Guid? ResourceId(EntityEntry entry)
+    // The entity's own tenant (a row that is added has it stamped only when it is saved, so a row with none yet belongs to the current tenant, which is the one the save will stamp).
+    private Guid? TenantOf(EntityEntry entry, ManifestEntity entity)
     {
-        var key = entry.Metadata.FindPrimaryKey();
-        return key is { Properties.Count: 1 } && key.Properties[0].ClrType == typeof(Guid) ? (Guid?)entry.Property(key.Properties[0].Name).CurrentValue : null;
+        if (entity.Tenancy != Tenancy.TenantScoped)
+        {
+            return null;
+        }
+
+        var tenant = entry.Entity is ITenantScoped scoped && scoped.TenantId != Guid.Empty ? scoped.TenantId : _tenant.RequireTenantId();
+        return tenant;
     }
 
-    private static (AuditKind Kind, List<AuditChange> Changes) Describe(EntityEntry entry, ManifestEntity entity)
+    // The key as text, whatever its type; a composite key names no single resource, so the entry has no id.
+    private static string? ResourceId(EntityEntry entry)
+    {
+        var key = entry.Metadata.FindPrimaryKey();
+        return key is { Properties.Count: 1 } ? Convert.ToString(entry.Property(key.Properties[0].Name).CurrentValue, System.Globalization.CultureInfo.InvariantCulture) : null;
+    }
+
+    private static List<(AuditKind Kind, List<AuditChange> Changes)> Describe(EntityEntry entry, ManifestEntity entity)
     {
         if (entry.State == EntityState.Deleted)
         {
-            return (AuditKind.Delete, []);
+            return [(AuditKind.Delete, [])];
         }
 
+        var result = new List<(AuditKind, List<AuditChange>)>();
+        var skip = new HashSet<string>(StringComparer.Ordinal);
         if (entry.State == EntityState.Modified && entry.Entity is ISoftDeletable)
         {
             var was = (bool)entry.Property(nameof(ISoftDeletable.IsDeleted)).OriginalValue!;
             var now = (bool)entry.Property(nameof(ISoftDeletable.IsDeleted)).CurrentValue!;
             if (was != now)
             {
-                return (now ? AuditKind.Delete : AuditKind.Restore, []);
+                // The flag is what the delete or restore entry says; any other property changed in the same save is an update of its own.
+                result.Add((now ? AuditKind.Delete : AuditKind.Restore, []));
+                skip.Add(nameof(ISoftDeletable.IsDeleted));
             }
         }
 
         var added = entry.State == EntityState.Added;
         var changes = new List<AuditChange>();
-        foreach (var property in entry.Properties.Where(static p => !p.Metadata.IsShadowProperty() && !p.Metadata.IsConcurrencyToken))
+        foreach (var property in entry.Properties.Where(p => !p.Metadata.IsShadowProperty() && !p.Metadata.IsConcurrencyToken && !skip.Contains(p.Metadata.Name)))
         {
             var name = property.Metadata.Name;
             var path = "/" + Pointer(JsonNamingPolicy.CamelCase.ConvertName(name));
@@ -118,7 +138,13 @@ public sealed class AuditChangeRecorder
             }
         }
 
-        return (added ? AuditKind.Create : AuditKind.Update, changes);
+        // Modified with no property that changed (only the tenant stamp or a concurrency token): nothing to record.
+        if (added || changes.Count > 0)
+        {
+            result.Add((added ? AuditKind.Create : AuditKind.Update, changes));
+        }
+
+        return result;
     }
 
     private static JsonNode? ToNode(object? value) => value is null ? null : JsonSerializer.SerializeToNode(value, value.GetType(), ValueOptions);

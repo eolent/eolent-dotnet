@@ -303,6 +303,32 @@ namespace Eolent.Kernel.Data.Tests
         }
 
         [Fact]
+        public async Task A_soft_delete_with_other_changes_in_the_same_save_keeps_both()
+        {
+            using var host = new Host();
+            Guid id = default;
+            await host.CommitAsync(db =>
+            {
+                var customer = new Customer { Name = "Jana" };
+                id = customer.Id;
+                db.Customers.Add(customer);
+                return Task.CompletedTask;
+            });
+            await host.CommitAsync(async db =>
+            {
+                var customer = await db.Customers.SingleAsync(c => c.Id == id);
+                customer.IsDeleted = true;
+                customer.Name = "Jana (left)";
+            });
+
+            var events = (await host.EventsAsync()).Skip(1).Select(Entry).ToList();
+
+            Assert.Equal(["delete", "update"], events.Select(e => e.GetProperty("kind").GetString()));
+            Assert.Equal("Jana (left)", Change(events[1], "/name").GetProperty("new").GetString());
+            Assert.DoesNotContain("/isDeleted", events[1].GetProperty("changes").EnumerateArray().Select(c => c.GetProperty("path").GetString()));
+        }
+
+        [Fact]
         public async Task An_entity_that_is_not_tenant_scoped_goes_to_the_host_event_and_one_with_auditing_off_to_none()
         {
             using var host = new Host();

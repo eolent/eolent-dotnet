@@ -103,6 +103,7 @@ public sealed class AuditOptions
 {
     /// <summary>The most items one entry's change set holds; more are cut and the entry says so with <c>changesTruncated</c> (spec/audit.md section 5).</summary>
     public int MaxChanges { get; set; } = 100;
+
 }
 
 /// <summary>Which properties are recorded as redacted (spec/audit.md section 5): names ending in a secret word, and the ones the manifest lists.</summary>
@@ -157,17 +158,23 @@ public sealed class AuditEntryFactory
     }
 
     /// <summary>
-    /// The audit event of a change of <paramref name="resourceType"/> (for example <c>Identity.User</c>). <paramref name="tenantScoped"/> says whether the entity belongs to a tenant, which
-    /// decides the event type and the entry's <c>tenantId</c>.
+    /// The audit event of a change of <paramref name="resourceType"/> (for example <c>Identity.User</c>). <paramref name="tenantId"/> is the tenant of the changed entity, or null for an
+    /// entity that belongs to no tenant; it decides the event type and must be the tenant of the event context.
     /// </summary>
     /// <exception cref="InvalidOperationException">The audit module is not installed, or the actor or tenant of the context is not valid for an event.</exception>
-    public EventEnvelope CreateChange(AuditKind kind, string resourceType, Guid? resourceId, bool tenantScoped, IReadOnlyList<AuditChange> changes)
+    public EventEnvelope CreateChange(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes)
     {
         ArgumentException.ThrowIfNullOrEmpty(resourceType);
         ArgumentNullException.ThrowIfNull(changes);
         var context = _context.Current;
         var id = _ids.NewId();
-        var tenantId = tenantScoped ? context.TenantId : null;
+
+        // The tenant of an entry is the tenant of the changed entity, never a guess from the context: an entry that belongs to a tenant must reach that tenant's log, and one that
+        // names another tenant than its event would be filed under the wrong one.
+        if (tenantId is not null && tenantId != context.TenantId)
+        {
+            throw new InvalidOperationException($"The audit entry is for tenant {tenantId} but the event context has tenant {context.TenantId?.ToString() ?? "none"}; an entry is never filed under a tenant other than its own.");
+        }
 
         var entry = new JsonObject
         {
@@ -177,7 +184,7 @@ public sealed class AuditEntryFactory
             ["actor"] = Actor(context),
             ["kind"] = KindName(kind),
             ["outcome"] = "succeeded",
-            ["resource"] = new JsonObject { ["type"] = resourceType, ["id"] = resourceId },
+            ["resource"] = Resource(resourceType, resourceId),
             ["traceId"] = TraceId(),
         };
         if (context.ActorType == ActorType.Agent)
@@ -187,7 +194,7 @@ public sealed class AuditEntryFactory
 
         if (changes.Count > 0)
         {
-            var cap = Math.Max(1, _options.MaxChanges);
+            var cap = _options.MaxChanges;
             entry["changes"] = new JsonArray([.. changes.Take(cap).Select(static c => (JsonNode)c.ToJson())]);
             if (changes.Count > cap)
             {
@@ -196,6 +203,17 @@ public sealed class AuditEntryFactory
         }
 
         return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id);
+    }
+
+    private static JsonObject Resource(string type, string? id)
+    {
+        var resource = new JsonObject { ["type"] = type };
+        if (id is not null)
+        {
+            resource["id"] = id;
+        }
+
+        return resource;
     }
 
     private JsonObject Actor(EventContext context)

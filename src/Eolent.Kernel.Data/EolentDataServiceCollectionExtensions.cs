@@ -48,6 +48,8 @@ public static class EolentAuditServiceCollectionExtensions
             throw new ArgumentOutOfRangeException(nameof(configure), "AuditOptions.MaxChanges must be at least 1.");
         }
 
+        // Called twice, the last options win and there is still one registration.
+        services.RemoveAll<AuditOptions>();
         services.AddSingleton(options);
         services.TryAddScoped<AuditEntryFactory>();
         services.TryAddScoped<AuditChangeRecorder>();
