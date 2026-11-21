@@ -80,6 +80,12 @@ public static class EolentServiceCollectionExtensions
             throw new ArgumentOutOfRangeException(nameof(configure), "SettingsOptions.CacheDuration must not be negative.");
         }
 
+        // Error responses read the default culture from the settings, so a missing store would break the error path itself: fail at startup instead.
+        if (!services.Any(static d => d.ServiceType == typeof(ISettingStore)))
+        {
+            throw new InvalidOperationException("AddEolentSettings needs an ISettingStore: register one (InMemorySettingStore for development) before calling it.");
+        }
+
         services.AddSingleton(options);
         services.TryAddSingleton<SettingCache>();
         services.TryAddScoped<ISettings, Eolent.Kernel.Settings.SettingsService>();

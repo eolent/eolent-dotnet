@@ -138,6 +138,14 @@ public sealed class SettingsTests
     }
 
     [Fact]
+    public void Adding_settings_without_a_store_fails_at_startup()
+    {
+        var services = new ServiceCollection();
+
+        Assert.Throws<InvalidOperationException>(() => services.AddEolentSettings());
+    }
+
+    [Fact]
     public async Task An_undeclared_name_or_a_wrong_requested_type_throws()
     {
         using var host = Host();

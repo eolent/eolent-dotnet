@@ -322,6 +322,12 @@ internal sealed class SettingsService : ISettings
         if (_cache.Generation == generation)
         {
             _cache.Entries[key] = (now + _options.CacheDuration, value);
+            if (_cache.Generation != generation)
+            {
+                // A write landed while the entry was being stored: drop it so the next read goes to the store.
+                _cache.Entries.TryRemove(key, out _);
+            }
+
             _cache.SweepIfDue(now, _options.CacheDuration);
         }
 

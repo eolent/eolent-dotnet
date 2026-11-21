@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Localization;
@@ -69,7 +70,7 @@ public static class ProblemResponder
         ArgumentNullException.ThrowIfNull(problem);
 
         var localizer = context.RequestServices.GetRequiredService<IMessageLocalizer>();
-        var localization = await context.RequestServices.GetRequiredService<LocalizationContextFactory>().CreateAsync(context.Request.Headers.AcceptLanguage.ToString(), TenantOf(context, context.RequestServices), context.RequestAborted).ConfigureAwait(false);
+        var localization = await context.RequestServices.GetRequiredService<LocalizationContextFactory>().CreateAsync(context.Request.Headers.AcceptLanguage.ToString(), TenantOf(context, context.RequestServices), CancellationToken.None).ConfigureAwait(false);
         var arguments = problem.Arguments ?? new Dictionary<string, object?>();
 
         var title = localizer.LocalizeOrKey(problem.Code + ".Title", localization);
