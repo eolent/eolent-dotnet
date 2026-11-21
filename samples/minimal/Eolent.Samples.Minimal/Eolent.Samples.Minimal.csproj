@@ -3,7 +3,6 @@
   <PropertyGroup>
     <RootNamespace>Eolent.Samples.Minimal</RootNamespace>
     <IsPackable>false</IsPackable>
-    <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

@@ -16,7 +16,7 @@ namespace Eolent.Samples.Minimal;
 internal static class Development
 {
     /// <summary>The tenants of the conformance fixtures.</summary>
-    public sealed class FixtureTenants : ITenantDirectory
+    internal sealed class FixtureTenants : ITenantDirectory
     {
         private static readonly TenantInfo[] Tenants =
         [

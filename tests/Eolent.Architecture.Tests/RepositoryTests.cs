@@ -24,7 +24,7 @@ public sealed class RepositoryTests
     {
         var samples = Path.Combine(Root, "samples");
         var packable = Directory.Exists(samples)
-            ? Directory.EnumerateFiles(samples, "*.csproj", SearchOption.AllDirectories).Where(static p => !p.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            ? Directory.EnumerateFiles(samples, "*.csproj", SearchOption.AllDirectories).Where(p => !Path.GetRelativePath(samples, p).Split(Path.DirectorySeparatorChar).Contains("obj"))
                 .Where(static p => !File.ReadAllText(p).Contains("<IsPackable>false</IsPackable>", StringComparison.Ordinal)).ToList()
             : [];
 

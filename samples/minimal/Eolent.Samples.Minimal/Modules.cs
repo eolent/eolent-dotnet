@@ -19,7 +19,7 @@ internal static class SampleManifests
 }
 
 /// <summary>The sample's one module: a tenant-scoped entity, its permissions, its messages in two languages.</summary>
-public sealed class WidgetsModule : EolentModule
+internal sealed class WidgetsModule : EolentModule
 {
     public override ModuleManifest LoadManifest(ManifestOptions options) => SampleManifests.Load("modules/widgets.module.json", options);
 
@@ -29,7 +29,7 @@ public sealed class WidgetsModule : EolentModule
 }
 
 /// <summary>A stand-in for the tenants module (D15): it only declares the permission to act within a tenant.</summary>
-public sealed class TenantsStandInModule : EolentModule
+internal sealed class TenantsStandInModule : EolentModule
 {
     public override ModuleManifest LoadManifest(ManifestOptions options) => SampleManifests.Load("modules/tenants.module.json", options);
 

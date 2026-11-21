@@ -24,7 +24,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Eolent.Widgets.Domain
 {
     /// <summary>The sample entity. It implements <see cref="ITenantScoped"/> because the manifest says tenantScoped: the data layer then isolates its rows by tenant.</summary>
-    public sealed class Widget : ITenantScoped
+    internal sealed class Widget : ITenantScoped
     {
         public Guid Id { get; set; }
 
@@ -43,7 +43,7 @@ namespace Eolent.Widgets.Domain
 namespace Eolent.Samples.Minimal
 {
     /// <summary>The application's context: the sample entity and, through the modules' models, the audit tables and the outbox.</summary>
-    public sealed class SampleContext(DbContextOptions<SampleContext> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
+    internal sealed class SampleContext(DbContextOptions<SampleContext> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
         : EolentDbContext(options, tenant, catalog, models)
     {
         public DbSet<Widget> Widgets => Set<Widget>();
@@ -64,16 +64,16 @@ namespace Eolent.Samples.Minimal
     }
 
     /// <summary>What a client sends to create a widget.</summary>
-    public sealed record CreateWidget(string? Name);
+    internal sealed record CreateWidget(string? Name);
 
     /// <summary>A widget as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4).</summary>
-    public sealed record WidgetResponse(Guid Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    internal sealed record WidgetResponse(Guid Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
     /// <summary>The envelope of a list (spec/api-conventions.md section 5).</summary>
-    public sealed record ListResponse<T>(IReadOnlyList<T> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount);
+    internal sealed record ListResponse<T>(IReadOnlyList<T> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount);
 
     /// <summary>The rules of a widget, in a FluentValidation validator; the bridge turns a failure into the validation error of the error format.</summary>
-    public sealed class CreateWidgetValidator : AbstractValidator<CreateWidget>
+    internal sealed class CreateWidgetValidator : AbstractValidator<CreateWidget>
     {
         public CreateWidgetValidator()
         {
@@ -82,7 +82,7 @@ namespace Eolent.Samples.Minimal
     }
 
     /// <summary>The operations of the widgets module. Each is declared once, with <c>EolentOperation</c>: the OpenAPI description and the manifest operations are generated from these declarations.</summary>
-    public static class WidgetEndpoints
+    internal static class WidgetEndpoints
     {
         public const string Module = "widgets";
 

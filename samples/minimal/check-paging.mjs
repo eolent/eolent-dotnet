@@ -14,28 +14,30 @@ const call = async (path, init = {}) => {
 
 const run = Date.now().toString(36);
 const made = [];
-for (const name of ["pear", "apple", "fig", "apple", "cherry"]) {
+// Mixed case, accents and equal names: the order is the database's collation, which JavaScript's sort does not know, so the pages are compared with the unpaged list in the same sort.
+for (const name of ["pear", "Apple", "apple", "Éclair", "éclair", "Zebra", "zebra", "fig", "apple"]) {
   const res = await call("/api/v1/widgets", { method: "POST", body: JSON.stringify({ name: `${name} ${run}` }) });
   assert.equal(res.status, 201);
   made.push(res.body);
 }
 
+const filter = `filter[name]=${made.map((w) => encodeURIComponent(w.name)).join(",")}`;
+
 for (const sort of ["name", "-name", "createdAt", "-createdAt"]) {
+  const whole = await call(`/api/v1/widgets?limit=200&sort=${sort}&${filter}`);
+  assert.equal(whole.status, 200);
+  assert.equal(whole.body.items.length, made.length, `sort=${sort}: the unpaged list has every widget`);
+
   const seen = [];
   let cursor;
   for (let page = 0; page < 1000; page++) {
-    const res = await call(`/api/v1/widgets?limit=1&sort=${sort}&filter[name]=${made.map((w) => encodeURIComponent(w.name)).join(",")}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+    const res = await call(`/api/v1/widgets?limit=1&sort=${sort}&${filter}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
     assert.equal(res.status, 200, `sort=${sort} page ${page}: ${JSON.stringify(res.body)}`);
     seen.push(...res.body.items);
     cursor = res.body.nextCursor;
     if (!cursor) break;
   }
-  assert.equal(seen.length, made.length, `sort=${sort}: every widget exactly once`);
-  assert.equal(new Set(seen.map((w) => w.id)).size, made.length, `sort=${sort}: no widget twice`);
-  const key = sort.replace("-", "");
-  const sorted = [...seen].sort((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0));
-  if (sort.startsWith("-")) sorted.reverse();
-  assert.deepEqual(seen.map((w) => w[key]), sorted.map((w) => w[key]), `sort=${sort}: in order`);
+  assert.deepEqual(seen.map((w) => w.id), whole.body.items.map((w) => w.id), `sort=${sort}: the pages, one item each, are the unpaged list in the same order`);
 }
 
-console.log("Paging under name and createdAt, both directions: ok");
+console.log("Paging under name and createdAt, both directions, with mixed-case and accented names: ok");
