@@ -45,6 +45,9 @@ namespace Eolent.Shop.Domain
         public Dictionary<string, string>? Settings { get; set; }
 
         public bool IsDeleted { get; set; }
+
+        [Eolent.Kernel.Audit.AuditIgnore]
+        public DateTimeOffset? UpdatedAt { get; set; }
     }
 
     public sealed class Product
@@ -269,6 +272,31 @@ namespace Eolent.Kernel.Data.Tests
             Assert.Equal("jana@example.com", Change(entry, "/email").GetProperty("old").GetString());
             Assert.Equal(JsonValueKind.Null, Change(entry, "/age").GetProperty("old").ValueKind);
             Assert.Equal(41, Change(entry, "/age").GetProperty("new").GetInt32());
+        }
+
+        [Fact]
+        public async Task A_property_marked_to_be_ignored_is_not_in_the_change_set()
+        {
+            using var host = new Host();
+            Guid id = default;
+            await host.CommitAsync(db =>
+            {
+                var customer = new Customer { Name = "Jana", UpdatedAt = DateTimeOffset.UtcNow };
+                id = customer.Id;
+                db.Customers.Add(customer);
+                return Task.CompletedTask;
+            });
+            await host.CommitAsync(async db =>
+            {
+                var customer = await db.Customers.SingleAsync(c => c.Id == id);
+                customer.Name = "Jana N";
+                customer.UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            });
+
+            var events = await host.EventsAsync();
+
+            Assert.DoesNotContain("/updatedAt", events[0].Data.GetProperty("changes").EnumerateArray().Select(c => c.GetProperty("path").GetString()));
+            Assert.Equal(["/name"], events[1].Data.GetProperty("changes").EnumerateArray().Select(c => c.GetProperty("path").GetString()!));
         }
 
         [Fact]

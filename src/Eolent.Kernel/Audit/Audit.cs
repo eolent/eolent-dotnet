@@ -36,6 +36,15 @@ public enum AuditKind
     TenantSwitch,
 }
 
+/// <summary>
+/// Keeps a property out of the change sets of audit entries: bookkeeping that changes with every change and says nothing about it (an <c>UpdatedAt</c> stamp, a row version). A change set then lists exactly the
+/// properties a caller changed (spec/audit.md section 5).
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, AllowMultiple = false)]
+public sealed class AuditIgnoreAttribute : Attribute
+{
+}
+
 /// <summary>One item of the change set of an entry (spec/audit.md section 5).</summary>
 public sealed class AuditChange
 {

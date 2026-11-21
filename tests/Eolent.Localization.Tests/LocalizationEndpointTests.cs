@@ -132,6 +132,18 @@ public sealed class LocalizationEndpointTests
     }
 
     [Fact]
+    public async Task The_messages_of_the_platform_come_in_czech_too()
+    {
+        using var host = await StartAsync();
+
+        var (_, czech) = await Get(host, "/api/v1/localization/resources/cs");
+        var (_, english) = await Get(host, "/api/v1/localization/resources/en");
+
+        Assert.Equal("Nenalezeno", czech.GetProperty("messages").GetProperty("Eolent.NotFound.Title").GetString());
+        Assert.Equal("Not found", english.GetProperty("messages").GetProperty("Eolent.NotFound.Title").GetString());
+    }
+
+    [Fact]
     public async Task A_region_is_served_from_its_language_and_an_unsupported_culture_from_the_default()
     {
         using var host = await StartAsync();

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Samples.Minimal</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="modules\widgets.module.json" LogicalName="modules/widgets.module.json" />
+    <EmbeddedResource Include="modules\tenants.module.json" LogicalName="modules/tenants.module.json" />
+    <EmbeddedResource Include="i18n\**\*.json" LogicalName="i18n/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Eolent.Audit\Eolent.Audit\Eolent.Audit.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Kernel.Data.PostgreSql\Eolent.Kernel.Data.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Kernel.Testing\Eolent.Kernel.Testing.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Localization\Eolent.Localization\Eolent.Localization.csproj" />
+  </ItemGroup>
+
+</Project>

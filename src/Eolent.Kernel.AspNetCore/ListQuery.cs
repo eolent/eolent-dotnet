@@ -114,10 +114,19 @@ public static class ListQueryParser
         var query = request.Query;
 
         var limit = DefaultLimit;
-        if (query.TryGetValue("limit", out var limitText) && !(int.TryParse(limitText.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out limit) && limit is >= 1 and <= MaxLimit))
+        if (query.TryGetValue("limit", out var limitText))
         {
-            problems.Add(ValidationItem.InvalidParameter("limit"));
-            limit = DefaultLimit;
+            if (!int.TryParse(limitText.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out limit))
+            {
+                // A number too large for an int is out of range as well; text is not a valid value.
+                problems.Add(limitText.ToString().Length > 0 && limitText.ToString().All(char.IsAsciiDigit) ? new ValidationItem("Eolent.Validation.OutOfRange", null, "limit") : ValidationItem.InvalidParameter("limit"));
+                limit = DefaultLimit;
+            }
+            else if (limit is < 1 or > MaxLimit)
+            {
+                problems.Add(new ValidationItem("Eolent.Validation.OutOfRange", null, "limit"));
+                limit = DefaultLimit;
+            }
         }
 
         var includeTotal = false;
@@ -179,7 +188,14 @@ public static class ListQueryParser
         {
             var descending = part.StartsWith('-');
             var name = descending ? part[1..] : part;
-            if (!spec.Sortable.Contains(name, StringComparer.Ordinal) || sort.Any(s => s.Property == name) || sort.Count >= MaxSortKeys)
+            if (!spec.Sortable.Contains(name, StringComparer.Ordinal))
+            {
+                // A property the operation does not declare as sortable: refused, never ignored (spec/api-conventions.md section 5).
+                problems.Add(new ValidationItem("Eolent.Validation.UnknownValue", null, "sort"));
+                return [spec.DefaultSort];
+            }
+
+            if (sort.Any(s => s.Property == name) || sort.Count >= MaxSortKeys)
             {
                 problems.Add(ValidationItem.InvalidParameter("sort"));
                 return [spec.DefaultSort];
@@ -201,7 +217,14 @@ public static class ListQueryParser
         var filter = spec.Filterable.FirstOrDefault(f => f.Name == name);
         // A timestamp is filtered by range only: an instant is never equal to a typed value in a useful way, and a filter must never be accepted and then do nothing.
         var unsupported = filter is null || (op is not null && (!filter.Range || !RangeOperators.Contains(op, StringComparer.Ordinal))) || (op is null && filter.Type == ListFilterType.Timestamp);
-        if (filter is null || unsupported || (op is null && equal.ContainsKey(name)))
+        if (filter is null || unsupported)
+        {
+            // A filter on a property or with an operator the operation does not declare: refused, never ignored.
+            problems.Add(new ValidationItem("Eolent.Validation.UnknownValue", null, key));
+            return;
+        }
+
+        if (op is null && equal.ContainsKey(name))
         {
             problems.Add(ValidationItem.InvalidParameter(key));
             return;

@@ -17,6 +17,14 @@ public sealed class AuthorizationOptions
     /// the value must be at most 60 seconds; the default is 30.
     /// </summary>
     public TimeSpan CacheDuration { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Whether the host-level grants of a host principal may include permissions with scope <c>tenant</c>, which then pass in every tenant the principal acts within (by <c>Tenants.Tenants.Switch</c>). Off by default:
+    /// a host principal then holds host permissions only, and an operator who switches into a tenant can use only what host permissions allow. The conformance fixtures assume an operator that can read a tenant's data
+    /// (a host-level role that names those tenant permissions), so a deployment that wants operators to work inside tenants turns it on. Only host-level roles count, which no tenant administrator manages; grants
+    /// stored for a tenant never apply to a host principal.
+    /// </summary>
+    public bool HostPrincipalsMayHoldTenantPermissions { get; set; }
 }
 
 /// <summary>Decides what a caller may do (spec/permissions.md sections 1 and 2).</summary>
@@ -140,9 +148,9 @@ internal sealed class PermissionChecker : IPermissionChecker
         {
             case PrincipalKind.Host:
             {
-                // Host roles live outside every tenant; a host principal acting in a tenant still holds only its host grants, and only host permissions.
+                // Host roles live outside every tenant; a host principal acting in a tenant still holds only its host-level grants: host permissions, and tenant permissions only when the deployment allows it.
                 var grants = await _grants.GetGrantsAsync(caller.Id, null, cancellationToken).ConfigureAwait(false);
-                return HostOnly(grants.Permissions);
+                return _options.HostPrincipalsMayHoldTenantPermissions ? Declared(grants.Permissions) : HostOnly(grants.Permissions);
             }
 
             case PrincipalKind.User:
@@ -174,6 +182,10 @@ internal sealed class PermissionChecker : IPermissionChecker
 
     private static Guid RequireTenant(Caller caller)
         => caller.TenantId ?? throw new InvalidOperationException($"A {caller.Kind} caller acts in a tenant; none is set.");
+
+    // A name that no installed module declares is no permission, whoever's grant it is.
+    private HashSet<string> Declared(IEnumerable<string> names)
+        => names.Where(n => _catalog.FindPermission(n) is not null).ToHashSet(StringComparer.Ordinal);
 
     // A host principal holds host permissions only, the mirror of TenantOnly: a tenant permission stored as a host grant never passes, so it cannot be used in any tenant a host principal switches into.
     private HashSet<string> HostOnly(IEnumerable<string> names)

@@ -67,3 +67,64 @@ jobs:
           -override license-overrides.json
           -ignore license-ignored-packages.json
           -o Table
+
+  # The contract gate (plan item D12): the hub's black-box conformance suite runs against the sample host (samples/minimal) on a real PostgreSQL, with every principal of the fixtures.
+  # The hub commit is pinned so that a change of the suite is a deliberate update of this file; change HUB_REF when the specification and the suite move.
+  conformance:
+    name: conformance (sample)
+    runs-on: ubuntu-latest
+    env:
+      HUB_REF: 33a2a3642d6f06d8acac8ced7ec4f1698bdae32e
+      SAMPLE: samples/minimal/Eolent.Samples.Minimal
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: eolent_sample
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore -c Release ${{ env.SAMPLE }}
+      - name: The manifest operations match the code (they are generated, never written by hand)
+        run: dotnet run --no-build -c Release --project ${{ env.SAMPLE }} -- --manifests=check
+      - uses: actions/checkout@v4
+        with:
+          repository: eolent/eolent
+          ref: ${{ env.HUB_REF }}
+          path: hub
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Start the sample host
+        run: |
+          EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample" \
+          EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/tokens.env" \
+          ASPNETCORE_URLS=http://localhost:8080 \
+          nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/sample.log" 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://localhost:8080/openapi/v1.json; then exit 0; fi
+            sleep 1
+          done
+          echo "The sample host did not start"; cat "$RUNNER_TEMP/sample.log"; exit 1
+      - name: Conformance suite
+        run: |
+          set -a; . "$RUNNER_TEMP/tokens.env"; set +a
+          EOLENT_BASE_URL=http://localhost:8080 \
+          EOLENT_FIXTURES="$GITHUB_WORKSPACE/samples/minimal/conformance-fixtures.json" \
+          EOLENT_REQUIRE_ALL_PRINCIPALS=1 \
+          EOLENT_AUDIT_WAIT_MS=30000 \
+          node --test hub/conformance/tests/*.test.mjs
+      - name: The sample's log
+        if: failure()
+        run: cat "$RUNNER_TEMP/sample.log"

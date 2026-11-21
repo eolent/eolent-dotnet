@@ -15,7 +15,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Manifests\Schema\module.schema.json" LogicalName="Eolent.Kernel.module.schema.json" />
-    <EmbeddedResource Include="Localization\Platform\en.json" LogicalName="Eolent.Kernel.platform.en.json" />
+    <EmbeddedResource Include="Localization\Platform\*.json" LogicalName="Eolent.Kernel.platform.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

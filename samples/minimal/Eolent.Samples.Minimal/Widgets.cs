@@ -1,0 +1,239 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading.Tasks;
+using Eolent.Kernel.AspNetCore;
+using Eolent.Kernel.Audit;
+using Eolent.Kernel.Data;
+using Eolent.Kernel.Errors;
+using Eolent.Kernel.Identifiers;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Persistence;
+using Eolent.Kernel.Tenants;
+using Eolent.Kernel.Validation;
+using Eolent.Widgets.Domain;
+using FluentValidation;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eolent.Widgets.Domain
+{
+    /// <summary>The sample entity. It implements <see cref="ITenantScoped"/> because the manifest says tenantScoped: the data layer then isolates its rows by tenant.</summary>
+    public sealed class Widget : ITenantScoped
+    {
+        public Guid Id { get; set; }
+
+        public Guid TenantId { get; set; }
+
+        public string Name { get; set; } = string.Empty;
+
+        public DateTimeOffset CreatedAt { get; set; }
+
+        /// <summary>Bookkeeping that changes with every change: kept out of the change sets of the audit entries.</summary>
+        [AuditIgnore]
+        public DateTimeOffset UpdatedAt { get; set; }
+    }
+}
+
+namespace Eolent.Samples.Minimal
+{
+    /// <summary>The application's context: the sample entity and, through the modules' models, the audit tables and the outbox.</summary>
+    public sealed class SampleContext(DbContextOptions<SampleContext> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
+        : EolentDbContext(options, tenant, catalog, models)
+    {
+        public DbSet<Widget> Widgets => Set<Widget>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            modelBuilder.Entity<Widget>(widget =>
+            {
+                widget.ToTable("widgets");
+                widget.HasKey(static w => w.Id);
+                widget.Property(static w => w.Id).ValueGeneratedNever();
+                widget.Property(static w => w.Name).HasMaxLength(100).IsRequired();
+                widget.HasIndex(static w => new { w.TenantId, w.Name });
+                widget.HasIndex(static w => new { w.TenantId, w.CreatedAt });
+            });
+        }
+    }
+
+    /// <summary>What a client sends to create a widget.</summary>
+    public sealed record CreateWidget(string? Name);
+
+    /// <summary>A widget as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4).</summary>
+    public sealed record WidgetResponse(Guid Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+
+    /// <summary>The envelope of a list (spec/api-conventions.md section 5).</summary>
+    public sealed record ListResponse<T>(IReadOnlyList<T> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount);
+
+    /// <summary>The rules of a widget, in a FluentValidation validator; the bridge turns a failure into the validation error of the error format.</summary>
+    public sealed class CreateWidgetValidator : AbstractValidator<CreateWidget>
+    {
+        public CreateWidgetValidator()
+        {
+            RuleFor(static w => w.Name).NotEmpty().MaximumLength(100);
+        }
+    }
+
+    /// <summary>The operations of the widgets module. Each is declared once, with <c>EolentOperation</c>: the OpenAPI description and the manifest operations are generated from these declarations.</summary>
+    public static class WidgetEndpoints
+    {
+        public const string Module = "widgets";
+
+        private const string CursorPurpose = "widgets";
+
+        private static readonly ListQuerySpec Spec = new()
+        {
+            Filterable = [new("name")],
+            Sortable = ["name", "createdAt"],
+            DefaultSort = new ListSort("createdAt", Descending: true),
+        };
+
+        public static IEndpointRouteBuilder MapEolentWidgets(this IEndpointRouteBuilder endpoints)
+        {
+            ArgumentNullException.ThrowIfNull(endpoints);
+            endpoints.MapGet("/api/v1/widgets", (Func<HttpContext, SampleContext, ListCursorCodec, Task<IResult>>)ListAsync)
+                .RequirePermission("Widgets.Widgets.Read")
+                .EolentOperation(Module, "widgetsWidgetsList", Tenancy.TenantScoped, "Widget", "The widgets of the current tenant.")
+                .EolentList(Spec)
+                .Produces<ListResponse<WidgetResponse>>(StatusCodes.Status200OK);
+            endpoints.MapPost("/api/v1/widgets", (Func<HttpContext, SampleContext, IUnitOfWork, IIdGenerator, TimeProvider, Task<IResult>>)CreateAsync)
+                .RequirePermission("Widgets.Widgets.Create")
+                .EolentOperation(Module, "widgetsWidgetsCreate", Tenancy.TenantScoped, "Widget", "Create a widget.")
+                .Produces<WidgetResponse>(StatusCodes.Status201Created);
+            endpoints.MapGet("/api/v1/widgets/{widgetId}", (Func<string, SampleContext, Task<IResult>>)GetAsync)
+                .RequirePermission("Widgets.Widgets.Read")
+                .EolentOperation(Module, "widgetsWidgetsGet", Tenancy.TenantScoped, "Widget", "One widget of the current tenant.")
+                .Produces<WidgetResponse>(StatusCodes.Status200OK);
+            endpoints.MapPatch("/api/v1/widgets/{widgetId}", (Func<string, HttpContext, SampleContext, IUnitOfWork, TimeProvider, Task<IResult>>)UpdateAsync)
+                .RequirePermission("Widgets.Widgets.Update")
+                .EolentOperation(Module, "widgetsWidgetsUpdate", Tenancy.TenantScoped, "Widget", "Change a widget (JSON Merge Patch).")
+                .Produces<WidgetResponse>(StatusCodes.Status200OK);
+            return endpoints;
+        }
+
+        private static WidgetResponse Show(Widget widget) => new(widget.Id, widget.Name, widget.CreatedAt, widget.UpdatedAt);
+
+        private static async Task<IResult> CreateAsync(HttpContext context, SampleContext db, IUnitOfWork unit, IIdGenerator ids, TimeProvider time)
+        {
+            // A body that is not JSON is a Malformed validation error (the problem-details middleware); a body that is JSON but not valid is the validator's.
+            var request = await context.Request.ReadFromJsonAsync<CreateWidget>(context.RequestAborted).ConfigureAwait(false) ?? new CreateWidget(null);
+            new CreateWidgetValidator().Validate(request).ThrowIfInvalid();
+
+            var now = time.GetUtcNow();
+            var widget = new Widget { Id = ids.NewId(), Name = request.Name!, CreatedAt = now, UpdatedAt = now };
+            db.Widgets.Add(widget);
+            await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
+            return Results.Created($"/api/v1/widgets/{widget.Id}", Show(widget));
+        }
+
+        private static async Task<IResult> GetAsync(string widgetId, SampleContext db)
+        {
+            // An id that is not a UUID names nothing, like an id of another tenant: the same 404.
+            var widget = Guid.TryParse(widgetId, out var id) ? await db.Widgets.AsNoTracking().SingleOrDefaultAsync(w => w.Id == id).ConfigureAwait(false) : null;
+            return widget is null ? throw EolentException.NotFound() : Results.Ok(Show(widget));
+        }
+
+        private static async Task<IResult> UpdateAsync(string widgetId, HttpContext context, SampleContext db, IUnitOfWork unit, TimeProvider time)
+        {
+            var patch = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+            if (patch.ValueKind != JsonValueKind.Object)
+            {
+                throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+            }
+
+            var widget = Guid.TryParse(widgetId, out var id) ? await db.Widgets.SingleOrDefaultAsync(w => w.Id == id, context.RequestAborted).ConfigureAwait(false) : null;
+            if (widget is null)
+            {
+                throw EolentException.NotFound();
+            }
+
+            // JSON Merge Patch: a property that is absent is left alone; the name cannot be cleared.
+            if (patch.TryGetProperty("name", out var name))
+            {
+                var text = name.ValueKind == JsonValueKind.String ? name.GetString() : null;
+                new CreateWidgetValidator().Validate(new CreateWidget(text)).ThrowIfInvalid();
+                widget.Name = text!;
+                widget.UpdatedAt = time.GetUtcNow();
+            }
+
+            await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
+            return Results.Ok(Show(widget));
+        }
+
+        private static async Task<IResult> ListAsync(HttpContext context, SampleContext db, ListCursorCodec codec)
+        {
+            var request = ListQueryParser.Parse(context.Request, Spec);
+            if (request.Sort.Count > 1)
+            {
+                throw new EolentValidationException([ValidationItem.InvalidParameter("sort")]);
+            }
+
+            var sort = request.Sort[0];
+            var cancellation = context.RequestAborted;
+            IQueryable<Widget> widgets = db.Widgets.AsNoTracking();
+            if (request.Equal.TryGetValue("name", out var names))
+            {
+                var wanted = names.Cast<string>().ToList();
+                widgets = widgets.Where(w => wanted.Contains(w.Name));
+            }
+
+            int? total = request.IncludeTotal ? await widgets.CountAsync(cancellation).ConfigureAwait(false) : null;
+
+            // Keyset paging on the sorted property and the id: stable while widgets are added, and the cursor holds the position of the last item.
+            var position = request.Cursor is null ? null : codec.Decode(CursorPurpose, request, request.Cursor);
+            if (position is not null && (position.Count != 2 || !Guid.TryParse(position[1], out _)))
+            {
+                throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
+            }
+
+            var after = position is null ? Guid.Empty : Guid.Parse(position[1]);
+            IOrderedQueryable<Widget> ordered;
+            if (sort.Property == "name")
+            {
+                if (position is not null)
+                {
+                    var name = position[0];
+                    widgets = sort.Descending
+                        ? widgets.Where(w => w.Name.CompareTo(name) < 0 || (w.Name == name && w.Id.CompareTo(after) < 0))
+                        : widgets.Where(w => w.Name.CompareTo(name) > 0 || (w.Name == name && w.Id.CompareTo(after) > 0));
+                }
+
+                ordered = sort.Descending ? widgets.OrderByDescending(static w => w.Name).ThenByDescending(static w => w.Id) : widgets.OrderBy(static w => w.Name).ThenBy(static w => w.Id);
+            }
+            else
+            {
+                if (position is not null)
+                {
+                    if (!DateTimeOffset.TryParse(position[0], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var created))
+                    {
+                        throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
+                    }
+
+                    widgets = sort.Descending
+                        ? widgets.Where(w => w.CreatedAt < created || (w.CreatedAt == created && w.Id.CompareTo(after) < 0))
+                        : widgets.Where(w => w.CreatedAt > created || (w.CreatedAt == created && w.Id.CompareTo(after) > 0));
+                }
+
+                ordered = sort.Descending ? widgets.OrderByDescending(static w => w.CreatedAt).ThenByDescending(static w => w.Id) : widgets.OrderBy(static w => w.CreatedAt).ThenBy(static w => w.Id);
+            }
+
+            var rows = await ordered.Take(request.Limit + 1).ToListAsync(cancellation).ConfigureAwait(false);
+            var page = rows.Take(request.Limit).ToList();
+            string? next = null;
+            if (rows.Count > request.Limit)
+            {
+                var last = page[^1];
+                next = codec.Encode(CursorPurpose, request, [sort.Property == "name" ? last.Name : last.CreatedAt.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), last.Id.ToString()]);
+            }
+
+            return Results.Json(new ListResponse<WidgetResponse>([.. page.Select(Show)], next, total));
+        }
+    }
+}
