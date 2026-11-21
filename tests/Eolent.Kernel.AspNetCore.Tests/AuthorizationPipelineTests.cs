@@ -339,4 +339,61 @@ public sealed class AuthorizationPipelineTests
             Assert.Equal("nobody", nobody);
         }
     }
+
+    [Fact]
+    public void UseEolentAuthorization_without_the_services_or_the_stores_is_refused_at_startup()
+    {
+        var bare = new ServiceCollection();
+        bare.AddLogging();
+        bare.AddRouting();
+        bare.AddEolent(_ => { });
+        using var bareProvider = bare.BuildServiceProvider();
+        var noAuthorization = new Microsoft.AspNetCore.Builder.ApplicationBuilder(bareProvider);
+
+        var noStores = new ServiceCollection();
+        noStores.AddLogging();
+        noStores.AddEolent(_ => { });
+        noStores.AddEolentAuthorization();
+        using var noStoresProvider = noStores.BuildServiceProvider();
+        var withoutStores = new Microsoft.AspNetCore.Builder.ApplicationBuilder(noStoresProvider);
+
+        Assert.Contains("AddEolentAuthorization", Assert.Throws<InvalidOperationException>(() => noAuthorization.UseEolentAuthorization()).Message, StringComparison.Ordinal);
+        Assert.Contains("IGrantStore", Assert.Throws<InvalidOperationException>(() => withoutStores.UseEolentAuthorization()).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_access_endpoint_still_answers_when_the_authorization_middleware_is_not_in_the_pipeline()
+    {
+        var stores = new Stores();
+        using var host = await new HostBuilder().ConfigureWebHost(web => web
+            .UseTestServer()
+            .ConfigureServices(services =>
+            {
+                services.AddLogging();
+                services.AddRouting();
+                services.AddEolent(b => b.AddModule(new Tenants()).AddModule(new Module()));
+                services.AddEolentTenancy();
+                services.AddEolentAuthorization();
+                services.AddSingleton<ITenantDirectory, Directory>();
+                services.AddSingleton<IGrantStore>(stores.Grants);
+                services.AddSingleton<IFeatureOverrideStore>(stores.Overrides);
+            })
+            .Configure(app =>
+            {
+                app.UseEolentProblemDetails();
+                app.Use((context, next) =>
+                {
+                    context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(EolentClaims.Subject, Jana.ToString()), new Claim(EolentClaims.Tenant, TenantA.ToString())], "test"));
+                    return next(context);
+                });
+                app.UseRouting();
+                app.UseEolentTenancy();
+                app.UseEndpoints(endpoints => endpoints.MapEolentAccess());
+            })).StartAsync();
+        stores.Grants.Set(Jana, TenantA, false, "Shop.Orders");
+
+        var response = await host.GetTestClient().GetAsync("/api/v1/me/access");
+
+        Assert.Equal(200, (int)response.StatusCode);
+    }
 }

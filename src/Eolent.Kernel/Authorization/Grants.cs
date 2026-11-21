@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,7 +13,7 @@ namespace Eolent.Kernel.Authorization;
 public sealed record Grants(bool IsTenantAdministrator, IReadOnlySet<string> Permissions)
 {
     /// <summary>No role, no permission.</summary>
-    public static Grants None { get; } = new(false, new HashSet<string>(StringComparer.Ordinal));
+    public static Grants None { get; } = new(false, FrozenSet<string>.Empty);
 }
 
 /// <summary>
@@ -32,7 +33,7 @@ public sealed class InMemoryGrantStore : IGrantStore
 
     /// <summary>Sets the grants of a principal in a tenant (null for host level), replacing earlier ones.</summary>
     public void Set(Guid principalId, Guid? tenantId, bool isTenantAdministrator, params string[] permissions)
-        => _grants[(principalId, tenantId)] = new Grants(isTenantAdministrator, new HashSet<string>(permissions, StringComparer.Ordinal));
+        => _grants[(principalId, tenantId)] = new Grants(isTenantAdministrator, permissions.ToFrozenSet(StringComparer.Ordinal));
 
     /// <summary>Removes the grants of a principal in a tenant.</summary>
     public void Remove(Guid principalId, Guid? tenantId) => _grants.TryRemove((principalId, tenantId), out _);

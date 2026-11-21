@@ -254,9 +254,17 @@ public static class AuthorizationExtensions
     public static IApplicationBuilder UseEolentAuthorization(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
-        if (app.ApplicationServices.GetService(typeof(IPermissionCatalog)) is null || app.ApplicationServices.GetService(typeof(IServiceScopeFactory)) is null)
+        // Check registrations without resolving them: the stores are usually scoped, which the root provider cannot resolve.
+        var registered = app.ApplicationServices.GetService<IServiceProviderIsService>()
+            ?? throw new InvalidOperationException("The service provider cannot tell which services are registered.");
+        if (!registered.IsService(typeof(AuthorizationOptions)))
         {
             throw new InvalidOperationException("UseEolentAuthorization needs services.AddEolent(...) and services.AddEolentAuthorization().");
+        }
+
+        if (!registered.IsService(typeof(IGrantStore)) || !registered.IsService(typeof(IFeatureOverrideStore)))
+        {
+            throw new InvalidOperationException("UseEolentAuthorization needs an IGrantStore and an IFeatureOverrideStore: the identity module and the settings and features module supply them, or register the in-memory ones for tests and development.");
         }
 
         return app.UseMiddleware<AuthorizationMiddleware>();
@@ -273,8 +281,10 @@ public static class AuthorizationExtensions
         return endpoints.MapGet("/api/v1/me/access", async (HttpContext context) =>
         {
             var services = context.RequestServices;
-            var caller = (Caller)context.Items[typeof(Caller)]!;
             var tenant = services.GetRequiredService<ITenantContext>().RequireTenantId();
+
+            // Read from the token again instead of relying on the authorization middleware having run: the endpoint answers or fails on its own terms.
+            var caller = ClaimsCaller.From(context.User, tenant) ?? throw EolentException.Unauthenticated();
             var permissions = await services.GetRequiredService<IPermissionChecker>().GetEffectivePermissionsAsync(caller, context.RequestAborted).ConfigureAwait(false);
             var features = await services.GetRequiredService<IFeatureChecker>().GetAllAsync(tenant, context.RequestAborted).ConfigureAwait(false);
             context.Response.Headers.CacheControl = "private, no-store";
