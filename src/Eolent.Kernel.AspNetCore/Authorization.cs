@@ -384,9 +384,10 @@ public static class AuthorizationExtensions
     /// tenant administrator's computed set included), sorted, and the value of every feature. Tenant-scoped, authenticated, no permission, never cached.
     /// The identity module (D14) takes the endpoint over.
     /// </summary>
-    public static IEndpointConventionBuilder MapEolentAccess(this IEndpointRouteBuilder endpoints)
+    public static IEndpointConventionBuilder MapEolentAccess(this IEndpointRouteBuilder endpoints, string module = "identity")
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        ArgumentException.ThrowIfNullOrEmpty(module);
         return endpoints.MapGet("/api/v1/me/access", async (HttpContext context) =>
         {
             var services = context.RequestServices;
@@ -398,7 +399,7 @@ public static class AuthorizationExtensions
             var features = await services.GetRequiredService<IFeatureChecker>().GetAllAsync(tenant, context.RequestAborted).ConfigureAwait(false);
             context.Response.Headers.CacheControl = "private, no-store";
             return Results.Json(new { tenantId = tenant, permissions = permissions.Order(StringComparer.Ordinal).ToArray(), features }, statusCode: StatusCodes.Status200OK);
-        }).RequireAuthenticatedCaller().WithMetadata(new EolentTenancyAttribute(Kernel.Manifests.Tenancy.TenantScoped), new EndpointNameMetadata("identityMeAccessGet"));
+        }).RequireAuthenticatedCaller().EolentOperation(module, Kernel.Manifests.ManifestNaming.CamelModule(module) + "MeAccessGet", Kernel.Manifests.Tenancy.TenantScoped, summary: "What the current caller may do in the current tenant: the permissions and the features.");
     }
 
     /// <summary>Registers <see cref="PermissionTenantSwitchPolicy"/> as the tenant switch policy, replacing the default that lets nobody switch.</summary>

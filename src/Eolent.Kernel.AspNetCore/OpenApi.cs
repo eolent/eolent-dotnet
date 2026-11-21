@@ -1,0 +1,424 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Schema;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Eolent.Kernel.AspNetCore;
+
+/// <summary>What <c>info</c> of the OpenAPI description says: the application's own API, not the specification (spec/api-conventions.md section 8).</summary>
+public sealed class OpenApiOptions
+{
+    /// <summary>The title of the API.</summary>
+    public string Title { get; set; } = "Eolent API";
+
+    /// <summary>The version of the application's own API.</summary>
+    public string Version { get; set; } = "1.0.0";
+}
+
+/// <summary>
+/// Builds the OpenAPI 3.1 description of the operations of the installed modules (spec/api-conventions.md): every endpoint declared with <c>EolentOperation</c> becomes an operation with its
+/// <c>operationId</c>, the module as tag, <c>x-eolent-permission</c>, <c>x-eolent-feature</c>, <c>x-eolent-tenancy</c>, the bearer security, the list parameters and extensions, and the problem
+/// responses. The description is generated from the code; nothing in it is written by hand.
+/// </summary>
+public static class OpenApiDocument
+{
+    private static readonly JsonSerializerOptions SchemaOptions = new(JsonSerializerDefaults.Web) { TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() };
+
+    /// <summary>The operations of an endpoint data source: the same list the manifest <c>operations</c> are generated from.</summary>
+    public static IReadOnlyList<DeclaredOperation> Operations(IEnumerable<EndpointDataSource> sources)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        var found = new List<DeclaredOperation>();
+        foreach (var endpoint in sources.SelectMany(static s => s.Endpoints).OfType<RouteEndpoint>())
+        {
+            if (endpoint.Metadata.GetMetadata<EolentOperationAttribute>() is not { } operation)
+            {
+                continue;
+            }
+
+            var methods = endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
+            var method = methods is { Count: > 0 } ? methods[0] : "GET";
+            found.Add(new DeclaredOperation(
+                operation.Module,
+                operation.OperationId,
+                method.ToUpperInvariant(),
+                PathOf(endpoint.RoutePattern),
+                operation.Summary,
+                endpoint.Metadata.GetMetadata<RequirePermissionAttribute>()?.Permission,
+                endpoint.Metadata.GetMetadata<RequireFeatureAttribute>()?.Feature,
+                operation.Tenancy,
+                operation.Entity,
+                endpoint));
+        }
+
+        return [.. found.OrderBy(static o => o.Path, StringComparer.Ordinal).ThenBy(static o => o.Method, StringComparer.Ordinal)];
+    }
+
+    /// <summary>Builds the description.</summary>
+    public static JsonObject Build(IEnumerable<EndpointDataSource> sources, OpenApiOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        ArgumentNullException.ThrowIfNull(options);
+        var paths = new JsonObject();
+        foreach (var operation in Operations(sources))
+        {
+            var item = paths[operation.Path] as JsonObject ?? (JsonObject)(paths[operation.Path] = new JsonObject());
+            item[operation.Method.ToLowerInvariant()] = Describe(operation);
+        }
+
+        return new JsonObject
+        {
+            ["openapi"] = "3.1.0",
+            ["info"] = new JsonObject { ["title"] = options.Title, ["version"] = options.Version },
+            ["paths"] = paths,
+            ["components"] = new JsonObject
+            {
+                ["securitySchemes"] = new JsonObject { ["bearerAuth"] = new JsonObject { ["type"] = "http", ["scheme"] = "bearer" } },
+                ["schemas"] = new JsonObject { ["Problem"] = ProblemSchema() },
+            },
+        };
+    }
+
+    private static string PathOf(RoutePattern pattern)
+        => string.Concat(pattern.PathSegments.Select(static segment => "/" + string.Concat(segment.Parts.Select(static part => part switch
+        {
+            RoutePatternParameterPart parameter => "{" + parameter.Name + "}",
+            RoutePatternLiteralPart literal => literal.Content,
+            _ => string.Empty,
+        }))));
+
+    private static JsonObject Describe(DeclaredOperation operation)
+    {
+        var metadata = operation.Endpoint.Metadata;
+        var secured = operation.Permission is not null || operation.Feature is not null || metadata.GetMetadata<AuthenticatedAttribute>() is not null;
+        var description = new JsonObject
+        {
+            ["operationId"] = operation.OperationId,
+            ["tags"] = new JsonArray(operation.Module),
+        };
+        if (operation.Summary is not null)
+        {
+            description["summary"] = operation.Summary;
+        }
+
+        if (operation.Permission is not null)
+        {
+            description["x-eolent-permission"] = operation.Permission;
+        }
+
+        if (operation.Feature is not null)
+        {
+            description["x-eolent-feature"] = operation.Feature;
+        }
+
+        description["x-eolent-tenancy"] = operation.Tenancy == Tenancy.None ? "none" : "tenantScoped";
+        if (secured)
+        {
+            description["security"] = new JsonArray(new JsonObject { ["bearerAuth"] = new JsonArray() });
+        }
+
+        var parameters = new JsonArray();
+        foreach (var parameter in operation.Endpoint.RoutePattern.Parameters)
+        {
+            var guid = parameter.ParameterPolicies.Any(static p => p.Content == "guid");
+            var schema = new JsonObject { ["type"] = "string" };
+            if (guid)
+            {
+                schema["format"] = "uuid";
+            }
+
+            parameters.Add(new JsonObject { ["name"] = parameter.Name, ["in"] = "path", ["required"] = true, ["schema"] = schema });
+        }
+
+        var list = metadata.GetMetadata<EolentListAttribute>()?.Spec;
+        if (list is not null)
+        {
+            AddListParameters(parameters, description, list);
+        }
+
+        if (parameters.Count > 0)
+        {
+            description["parameters"] = parameters;
+        }
+
+        description["responses"] = Responses(operation, metadata, secured, list is not null);
+        return description;
+    }
+
+    private static void AddListParameters(JsonArray parameters, JsonObject description, ListQuerySpec spec)
+    {
+        parameters.Add(Query("limit", new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = ListQueryParser.MaxLimit, ["default"] = ListQueryParser.DefaultLimit }));
+        parameters.Add(Query("cursor", new JsonObject { ["type"] = "string" }));
+        parameters.Add(Query("sort", new JsonObject { ["type"] = "string" }));
+        parameters.Add(Query("includeTotal", new JsonObject { ["type"] = "boolean", ["default"] = false }));
+        if (spec.Searchable)
+        {
+            parameters.Add(Query("q", new JsonObject { ["type"] = "string" }));
+        }
+
+        description["x-eolent-sortable"] = new JsonArray([.. spec.Sortable.Select(static s => (JsonNode)JsonValue.Create(s)!)]);
+        description["x-eolent-filterable"] = new JsonArray([.. spec.Filterable.Select(static f => (JsonNode)JsonValue.Create(f.Name)!)]);
+        description["x-eolent-searchable"] = spec.Searchable;
+    }
+
+    private static JsonObject Query(string name, JsonObject schema) => new() { ["name"] = name, ["in"] = "query", ["schema"] = schema };
+
+    private static JsonObject Responses(DeclaredOperation operation, EndpointMetadataCollection metadata, bool secured, bool list)
+    {
+        var responses = new JsonObject();
+        var produced = metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Where(static p => p.StatusCode is >= 200 and < 300).ToList();
+        var written = metadata.GetOrderedMetadata<EolentResponseSchemaAttribute>().ToList();
+        if (produced.Count == 0 && written.Count == 0)
+        {
+            // Only a GET has a success that can be assumed; every other operation declares its own (Produces), which OpenApiChecks requires.
+            responses["200"] = new JsonObject { ["description"] = operation.Summary ?? "Success" };
+        }
+
+        foreach (var response in written)
+        {
+            responses[response.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new JsonObject
+            {
+                ["description"] = operation.Summary ?? "Success",
+                ["content"] = new JsonObject { ["application/json"] = new JsonObject { ["schema"] = response.Schema.DeepClone() } },
+            };
+        }
+
+        foreach (var response in produced)
+        {
+            var entry = new JsonObject { ["description"] = operation.Summary ?? "Success" };
+            if (response.Type is { } type && type != typeof(void))
+            {
+                entry["content"] = new JsonObject { ["application/json"] = new JsonObject { ["schema"] = JsonSchemaExporter.GetJsonSchemaAsNode(SchemaOptions, type) } };
+            }
+
+            responses[response.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture)] = entry;
+        }
+
+        if (list || operation.Endpoint.RoutePattern.Parameters.Count > 0 || operation.Tenancy == Tenancy.TenantScoped)
+        {
+            responses["400"] = ProblemResponse("The request is malformed or fails validation, or a tenant is required.");
+        }
+
+        if (secured)
+        {
+            responses["401"] = ProblemResponse("Missing, invalid or expired credentials.");
+        }
+
+        if (operation.Permission is not null || operation.Feature is not null || operation.Tenancy == Tenancy.TenantScoped)
+        {
+            responses["403"] = ProblemResponse("The caller lacks the permission, the feature is off, or the tenant is suspended or does not match.");
+        }
+
+        if (operation.Endpoint.RoutePattern.Parameters.Count > 0)
+        {
+            responses["404"] = ProblemResponse("The resource does not exist or is not visible to the caller.");
+        }
+
+        return responses;
+    }
+
+    private static JsonObject ProblemResponse(string description) => new()
+    {
+        ["description"] = description,
+        ["content"] = new JsonObject { ["application/problem+json"] = new JsonObject { ["schema"] = new JsonObject { ["$ref"] = "#/components/schemas/Problem" } } },
+    };
+
+    private static JsonObject ProblemSchema() => new()
+    {
+        ["type"] = "object",
+        ["required"] = new JsonArray("type", "title", "status", "code", "traceId"),
+        ["properties"] = new JsonObject
+        {
+            ["type"] = new JsonObject { ["type"] = "string" },
+            ["title"] = new JsonObject { ["type"] = "string" },
+            ["status"] = new JsonObject { ["type"] = "integer" },
+            ["detail"] = new JsonObject { ["type"] = "string" },
+            ["instance"] = new JsonObject { ["type"] = "string" },
+            ["code"] = new JsonObject { ["type"] = "string" },
+            ["traceId"] = new JsonObject { ["type"] = "string" },
+            ["errors"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "object" } },
+            ["errorsTruncated"] = new JsonObject { ["type"] = "boolean" },
+        },
+        ["additionalProperties"] = true,
+    };
+}
+
+/// <summary>An operation as declared in code, from which the description and the manifest <c>operations</c> are generated.</summary>
+/// <param name="Module">The owning module.</param>
+/// <param name="OperationId">The <c>operationId</c>.</param>
+/// <param name="Method">The HTTP method, upper case.</param>
+/// <param name="Path">The path with <c>{parameters}</c>.</param>
+/// <param name="Summary">The sentence that describes it.</param>
+/// <param name="Permission">The permission it needs.</param>
+/// <param name="Feature">The feature that must be on.</param>
+/// <param name="Tenancy">Its tenancy.</param>
+/// <param name="Entity">The manifest entity it is about.</param>
+/// <param name="Endpoint">The endpoint, for further metadata.</param>
+public sealed record DeclaredOperation(string Module, string OperationId, string Method, string Path, string? Summary, string? Permission, string? Feature, Tenancy Tenancy, string? Entity, RouteEndpoint Endpoint);
+
+/// <summary>The conformance checks of spec/api-conventions.md section 9 that the code can make on its own operations.</summary>
+public static class OpenApiChecks
+{
+    /// <summary>
+    /// The problems of the endpoints themselves: an endpoint under <c>/api/v1/</c> that is not declared with <c>EolentOperation</c> would be missing from the description, and an operation
+    /// mapped for more than one method would be described as one, so both are refused; then the problems of the declared operations.
+    /// </summary>
+    public static IReadOnlyList<string> Check(IEnumerable<EndpointDataSource> sources, IModuleCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        var problems = new List<string>();
+        foreach (var endpoint in sources.SelectMany(static s => s.Endpoints).OfType<RouteEndpoint>())
+        {
+            var path = endpoint.RoutePattern.RawText ?? string.Empty;
+            var declared = endpoint.Metadata.GetMetadata<EolentOperationAttribute>();
+            if (declared is null && path.StartsWith("/api/v1/", StringComparison.Ordinal))
+            {
+                problems.Add($"the endpoint \"{path}\" is under /api/v1/ but is not declared with EolentOperation, so it would be missing from the description and the manifest");
+            }
+
+            var methods = endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
+            if (declared is not null)
+            {
+                var statuses = endpoint.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Where(static p => p.StatusCode is >= 200 and < 300).Select(static p => p.StatusCode)
+                    .Concat(endpoint.Metadata.GetOrderedMetadata<EolentResponseSchemaAttribute>().Select(static p => p.StatusCode)).ToList();
+                if (statuses.Count != statuses.Distinct().Count())
+                {
+                    problems.Add($"the operation \"{declared.OperationId}\" declares its success status more than once (Produces and ProducesSchema for the same code): declare each status once");
+                }
+            }
+
+            if (declared is not null && methods is not { Count: 1 })
+            {
+                problems.Add($"the operation \"{declared.OperationId}\" is mapped for no method or for several: map one method per operation, so each has its own operationId");
+            }
+
+            // A GET answers 200 unless it says otherwise; any other operation says what it answers (201 for a create, 204 for a delete, 202 for work that goes on), or the description would guess.
+            if (declared is not null && methods is { Count: 1 } && !string.Equals(methods[0], "GET", StringComparison.OrdinalIgnoreCase)
+                && !endpoint.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Any(static p => p.StatusCode is >= 200 and < 300)
+                && !endpoint.Metadata.GetOrderedMetadata<EolentResponseSchemaAttribute>().Any())
+            {
+                problems.Add($"the operation \"{declared.OperationId}\" ({methods[0]}) does not declare its success status: add Produces(201), Produces(204), Produces<T>(..) or ProducesSchema(..)");
+            }
+        }
+
+        problems.AddRange(Check(OpenApiDocument.Operations(sources), catalog));
+        return problems;
+    }
+
+    /// <summary>The problems of <paramref name="operations"/> against <paramref name="catalog"/>; empty when they conform.</summary>
+    public static IReadOnlyList<string> Check(IReadOnlyList<DeclaredOperation> operations, IModuleCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(operations);
+        ArgumentNullException.ThrowIfNull(catalog);
+        var problems = new List<string>();
+        foreach (var duplicate in operations.GroupBy(static o => o.OperationId, StringComparer.Ordinal).Where(static g => g.Count() > 1))
+        {
+            problems.Add($"the operationId \"{duplicate.Key}\" is declared by more than one endpoint");
+        }
+
+        foreach (var duplicate in operations.GroupBy(static o => o.Method + " " + o.Path, StringComparer.Ordinal).Where(static g => g.Count() > 1))
+        {
+            problems.Add($"the method and path \"{duplicate.Key}\" are declared by more than one operation");
+        }
+
+        foreach (var operation in operations)
+        {
+            var subject = $"operation \"{operation.OperationId}\"";
+            var manifest = catalog.Find(operation.Module);
+            if (manifest is null)
+            {
+                problems.Add($"{subject} belongs to the module \"{operation.Module}\", which is not installed");
+                continue;
+            }
+
+            if (!operation.OperationId.StartsWith(ManifestNaming.CamelModule(operation.Module), StringComparison.Ordinal) || operation.OperationId.Length <= ManifestNaming.CamelModule(operation.Module).Length
+                || !char.IsUpper(operation.OperationId[ManifestNaming.CamelModule(operation.Module).Length]) || !operation.OperationId.All(char.IsAsciiLetterOrDigit))
+            {
+                problems.Add($"{subject} must be the module \"{ManifestNaming.CamelModule(operation.Module)}\" followed by PascalCase resource and action");
+            }
+
+            if (!operation.Path.StartsWith("/api/v1/", StringComparison.Ordinal) || operation.Path.Split('/').Any(static s => s.Length > 0 && !s.StartsWith('{') && !s.All(static c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-')))
+            {
+                problems.Add($"{subject} has the path \"{operation.Path}\", which is not /api/v1/ followed by lower-case hyphenated segments");
+            }
+
+            if (operation.Path.Contains("{action", StringComparison.Ordinal) || operation.Path.Contains("{verb", StringComparison.Ordinal))
+            {
+                problems.Add($"{subject} has a templated verb in its path: every custom action is a literal path with its own operationId");
+            }
+
+            if (operation.Permission is not null && !manifest.Permissions.Any(p => p.Name == operation.Permission))
+            {
+                problems.Add($"{subject} needs the permission \"{operation.Permission}\", which the module \"{operation.Module}\" does not declare");
+            }
+
+            if (operation.Feature is not null && !manifest.Features.Any(f => f.Name == operation.Feature && f.ValueType == ManifestValueType.Boolean))
+            {
+                problems.Add($"{subject} is gated by the feature \"{operation.Feature}\", which the module \"{operation.Module}\" does not declare as a boolean");
+            }
+
+            if (operation.Feature is not null && operation.Tenancy == Tenancy.None)
+            {
+                problems.Add($"{subject} is gated by a feature but has no tenant: x-eolent-feature belongs on tenantScoped operations");
+            }
+
+            if (operation.Entity is not null && !manifest.Entities.Any(e => e.Name == operation.Entity))
+            {
+                problems.Add($"{subject} is about the entity \"{operation.Entity}\", which the module \"{operation.Module}\" does not declare");
+            }
+        }
+
+        return problems;
+    }
+}
+
+/// <summary>Serves the description.</summary>
+public static class OpenApiEndpoints
+{
+    /// <summary>
+    /// Maps <c>GET /openapi/v1.json</c>: the OpenAPI 3.1 description of the operations declared with <c>EolentOperation</c>, public, and checked against the manifests when it is first built (an operation that
+    /// does not conform makes the request fail with a 500 that names the problems in the log, and so does an endpoint under <c>/api/v1/</c> that is not declared). The description is built once and again
+    /// only when the endpoints change. Call it after the operations are mapped.
+    /// </summary>
+    public static IEndpointConventionBuilder MapEolentOpenApi(this IEndpointRouteBuilder endpoints, Action<OpenApiOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        var options = new OpenApiOptions();
+        configure?.Invoke(options);
+        // Built and checked once, and again only when the endpoints change.
+        var gate = new object();
+        (Microsoft.Extensions.Primitives.IChangeToken Token, string Json)? cached = null;
+        return endpoints.MapGet("/openapi/v1.json", (HttpContext context) =>
+        {
+            var sources = context.RequestServices.GetRequiredService<EndpointDataSource>();
+            string json;
+            lock (gate)
+            {
+                if (cached is not { } current || current.Token.HasChanged)
+                {
+                    var problems = OpenApiChecks.Check([sources], context.RequestServices.GetRequiredService<IModuleCatalog>());
+                    if (problems.Count > 0)
+                    {
+                        throw new InvalidOperationException("The API description does not conform to spec/api-conventions.md: " + string.Join("; ", problems));
+                    }
+
+                    cached = (sources.GetChangeToken(), OpenApiDocument.Build([sources], options).ToJsonString());
+                }
+
+                json = cached.Value.Json;
+            }
+
+            return Results.Text(json, "application/json");
+        }).WithMetadata(new EolentTenancyAttribute(Tenancy.None));
+    }
+}
