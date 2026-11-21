@@ -157,7 +157,11 @@ public sealed class AuditApiTests : IDisposable
                 app.UseEndpoints(endpoints =>
                 {
                     endpoints.MapEolentAudit();
-                    endpoints.MapEolentOpenApi(options => options.Version = "9.9.9");
+                    endpoints.MapEolentOpenApi(options =>
+                    {
+                        options.Version = "9.9.9";
+                        options.CheckManifests = false; // the test shop endpoints are ad hoc and not in a manifest; the audit module has its own check
+                    });
                     endpoints.MapPost("/api/v1/customers", async (HttpContext context) =>
                     {
                         context.RequestServices.GetRequiredService<TestContext>().Customers.Add(new Customer { Name = "Via API" });

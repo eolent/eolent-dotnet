@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.IO;
 using System.Threading.Tasks;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
@@ -121,5 +123,85 @@ public sealed class OpenApiChecksTests
         Assert.Contains(OpenApiChecks.Check([Operation(entity: "Ghost")], catalog), static p => p.Contains("entity", StringComparison.Ordinal));
         Assert.Contains(OpenApiChecks.Check([Operation(module: "ghost", id: "ghostUsersList")], catalog), static p => p.Contains("not installed", StringComparison.Ordinal));
         Assert.Empty(OpenApiChecks.Check([Operation(feature: "UserAdmin.Premium")], catalog));
+    }
+
+    private static DeclaredOperation Declared(string id, string path, string? summary = null)
+        => new("user-admin", id, "GET", path, summary, "UserAdmin.Users", null, Tenancy.TenantScoped, "User", new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse(path), 0, EndpointMetadataCollection.Empty, null));
+
+    private sealed class Listing(string operationsJson) : IEolentModule
+    {
+        public ModuleManifest LoadManifest(ManifestOptions options)
+        {
+            var json = "{ \"manifestVersion\": \"0.2\", \"name\": \"user-admin\", \"version\": \"0.1.0\", \"permissions\": [{ \"name\": \"UserAdmin.Users\" }], \"entities\": [{ \"name\": \"User\" }], \"operations\": " + operationsJson + " }";
+            return ManifestLoader.Load(json, "user-admin", options);
+        }
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+    }
+
+    private static IModuleCatalog CatalogWith(string operationsJson)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddEolent(b => b.AddModule(new Listing(operationsJson)));
+        return services.BuildServiceProvider().GetRequiredService<IModuleCatalog>();
+    }
+
+    [Fact]
+    public void The_generated_manifest_operations_say_what_the_code_declares_and_the_check_finds_every_kind_of_drift()
+    {
+        var code = new List<DeclaredOperation> { Declared("userAdminUsersList", "/api/v1/users", "The users."), Declared("userAdminUsersGet", "/api/v1/users/{userId}") };
+
+        var generated = ManifestOperations.Generate(code, "user-admin");
+        var matching = CatalogWith(generated.ToJsonString());
+
+        Assert.Equal(2, generated.Count);
+        Assert.Equal("The users.", generated[0]!["description"]!.GetValue<string>());
+        Assert.Equal("tenantScoped", generated[0]!["tenancy"]!.GetValue<string>());
+        Assert.Empty(ManifestOperations.Check(code, matching));
+
+        // Missing in the manifest, extra in the manifest, and a field that differs.
+        Assert.Contains(ManifestOperations.Check(code, CatalogWith("[]")), static p => p.Contains("does not list the operation \"userAdminUsersList\"", StringComparison.Ordinal));
+        Assert.Contains(ManifestOperations.Check([], matching), static p => p.Contains("does not declare", StringComparison.Ordinal));
+        var changed = code.Select(static o => o with { Summary = o.Summary is null ? null : "Other words." }).ToList();
+        Assert.Contains(ManifestOperations.Check(changed, matching), static p => p.Contains("description is \"The users.\" in the manifest and \"Other words.\" in the code", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_duplicate_operation_is_reported_by_the_manifest_check_not_thrown()
+    {
+        var twice = new List<DeclaredOperation> { Declared("userAdminUsersList", "/api/v1/users"), Declared("userAdminUsersList", "/api/v1/other") };
+        var catalog = CatalogWith(ManifestOperations.Generate([Declared("userAdminUsersList", "/api/v1/users")], "user-admin").ToJsonString());
+
+        var problems = ManifestOperations.Check(twice, catalog);
+
+        Assert.Contains(problems, static p => p.Contains("more than once", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Update_rewrites_only_the_operations_of_a_manifest_file_and_changes_nothing_when_they_agree()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "eolent-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllText(path, "{ \"name\": \"user-admin\", \"version\": \"0.1.0\", \"displayName\": \"Users\", \"operations\": [{ \"operationId\": \"old\", \"method\": \"GET\", \"path\": \"/api/v1/old\" }] }");
+            var code = new List<DeclaredOperation> { Declared("userAdminUsersList", "/api/v1/users") };
+
+            var first = ManifestOperations.Update(path, code, "user-admin");
+            var second = ManifestOperations.Update(path, code, "user-admin");
+
+            Assert.True(first);
+            Assert.False(second);
+            var text = File.ReadAllText(path);
+            Assert.Contains("\"displayName\": \"Users\"", text, StringComparison.Ordinal);
+            Assert.Contains("userAdminUsersList", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"old\"", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 }
