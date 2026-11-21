@@ -89,7 +89,8 @@ internal sealed class PermissionChecker : IPermissionChecker
     public async Task<IReadOnlySet<string>> GetEffectivePermissionsAsync(Caller caller, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(caller);
-        var key = (caller.Kind, caller.Id, caller.TenantId, caller.OnBehalfOf);
+        // A host principal's permissions do not depend on the tenant it acts in, so it has one entry however many tenants it switches into.
+        var key = (caller.Kind, caller.Id, caller.Kind == PrincipalKind.Host ? null : caller.TenantId, caller.OnBehalfOf);
         var now = _time.GetUtcNow();
         if (_cache.Entries.TryGetValue(key, out var cached) && cached.Expires > now)
         {

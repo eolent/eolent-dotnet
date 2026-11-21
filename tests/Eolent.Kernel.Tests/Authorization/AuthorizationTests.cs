@@ -182,6 +182,20 @@ public sealed class AuthorizationTests
     }
 
     [Fact]
+    public async Task A_host_principal_has_one_cache_entry_however_many_tenants_it_switches_into()
+    {
+        using var f = new Fixture();
+        f.Grants.Set(Operator, null, false, "Tenants.Tenants.Switch");
+        var host = new Caller(PrincipalKind.Host, Operator);
+
+        await f.Checker.GetEffectivePermissionsAsync(host.In(TenantA), CancellationToken.None);
+        await f.Checker.GetEffectivePermissionsAsync(host.In(TenantB), CancellationToken.None);
+        await f.Checker.GetEffectivePermissionsAsync(host, CancellationToken.None);
+
+        Assert.Single(f.Provider.GetRequiredService<EffectivePermissionCache>().Entries);
+    }
+
+    [Fact]
     public async Task An_agent_holds_at_most_what_the_user_holds_and_only_what_was_granted_to_it()
     {
         using var f = new Fixture();
