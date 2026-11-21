@@ -112,11 +112,13 @@ jobs:
           EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/tokens.env" \
           ASPNETCORE_URLS=http://localhost:8080 \
           nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/sample.log" 2>&1 &
+          pid=$!
           for i in $(seq 1 60); do
             if curl -fsS -o /dev/null http://localhost:8080/openapi/v1.json; then exit 0; fi
+            if ! kill -0 "$pid" 2>/dev/null; then echo "The sample host exited while starting"; cat "$RUNNER_TEMP/sample.log"; exit 1; fi
             sleep 1
           done
-          echo "The sample host did not start"; cat "$RUNNER_TEMP/sample.log"; exit 1
+          echo "The sample host did not answer within 60 seconds"; cat "$RUNNER_TEMP/sample.log"; exit 1
       - name: Conformance suite
         run: |
           set -a; . "$RUNNER_TEMP/tokens.env"; set +a

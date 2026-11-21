@@ -30,8 +30,8 @@ builder.Services.AddEolent(modules =>
 });
 builder.Services.AddEolentTenancy();
 builder.Services.AddSingleton<ITenantDirectory, Development.FixtureTenants>();
-// WARNING: this lets a host-level role name tenant permissions, which then pass in EVERY tenant that operator switches into. Turn it on only for operators you mean to give that reach; a copy of this sample should not do it by default.
-// The conformance fixtures have an operator who can read a tenant's data once it acts within it: its host-level role names the tenant permissions, which this option lets it hold.
+// The kernel's default is OFF. The sample turns the option on only because the conformance fixtures have an operator who reads a tenant's data once it acts within it (its host-level role names tenant
+// permissions). WARNING: such a permission passes in EVERY tenant that operator switches into; do not copy this line unless you mean to give operators that reach.
 builder.Services.AddEolentAuthorization(options => options.HostPrincipalsMayHoldTenantPermissions = true);
 builder.Services.AddEolentPermissionTenantSwitch();
 builder.Services.AddSingleton<IGrantStore>(Development.Grants());

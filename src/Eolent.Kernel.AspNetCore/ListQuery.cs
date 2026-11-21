@@ -114,12 +114,13 @@ public static class ListQueryParser
         var query = request.Query;
 
         var limit = DefaultLimit;
-        if (query.TryGetValue("limit", out var limitText))
+        if (query.TryGetValue("limit", out var limitValues))
         {
-            if (!int.TryParse(limitText.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out limit))
+            var limitText = limitValues.ToString();
+            if (!int.TryParse(limitText, NumberStyles.None, CultureInfo.InvariantCulture, out limit))
             {
                 // A number too large for an int is out of range as well; text is not a valid value.
-                problems.Add(limitText.ToString().Length > 0 && limitText.ToString().All(char.IsAsciiDigit) ? new ValidationItem("Eolent.Validation.OutOfRange", null, "limit") : ValidationItem.InvalidParameter("limit"));
+                problems.Add(limitText.Length > 0 && limitText.All(char.IsAsciiDigit) ? new ValidationItem("Eolent.Validation.OutOfRange", null, "limit") : ValidationItem.InvalidParameter("limit"));
                 limit = DefaultLimit;
             }
             else if (limit is < 1 or > MaxLimit)
