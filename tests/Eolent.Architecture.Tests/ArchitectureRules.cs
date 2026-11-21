@@ -167,6 +167,18 @@ internal static class ArchitectureRules
     }
 
     /// <summary>
+    /// The test token issuer (<c>Eolent.Kernel.Testing</c>) accepts tokens that it signs with a key it generates and switches off HTTPS metadata: it exists for tests, samples and conformance runs and must never
+    /// reach a production package. No source project (the kernel, a module layer or a module package) may reference it; the tests and the samples may.
+    /// </summary>
+    public static IReadOnlyList<string> TestingProjectScope(ProjectGraph graph)
+    {
+        const string Testing = "Eolent.Kernel.Testing";
+        return [.. graph.Sources
+            .Where(p => p.Name != Testing && p.ProjectReferences.Contains(Testing))
+            .Select(p => $"{p.Name} references {Testing}: the test token issuer is for tests, samples and conformance runs, never for a package that is published")];
+    }
+
+    /// <summary>
     /// The packages of the optional SQL Server package (ADR 0005, rule 2: two Microsoft-licensed binaries are accepted there and nowhere
     /// else) must not reach any other source project: no other project references the SQL Server project, and none references the SQL Server
     /// driver packages itself.
