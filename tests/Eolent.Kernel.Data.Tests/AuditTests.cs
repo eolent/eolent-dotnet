@@ -76,6 +76,7 @@ namespace Eolent.Kernel.Data.Tests
     public sealed class AuditTests
     {
         private static readonly Guid Tenant = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
+        private static readonly Guid Other = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
         private static readonly Guid Jana = Guid.Parse("11111111-0000-4000-8000-000000000001");
         private static readonly Guid Bot = Guid.Parse("22222222-0000-4000-8000-000000000001");
 
@@ -470,6 +471,32 @@ namespace Eolent.Kernel.Data.Tests
             var entry = Entry(Assert.Single(await host.EventsAsync()));
             Assert.Equal("Shop.Numbered", entry.GetProperty("resource").GetProperty("type").GetString());
             Assert.False(entry.GetProperty("resource").TryGetProperty("id", out var idValue), idValue.ToString());
+
+            // The placeholder is not stated as the created value either.
+            Assert.Equal(["/label"], entry.GetProperty("changes").EnumerateArray().Select(c => c.GetProperty("path").GetString()!));
+        }
+
+        [Fact]
+        public async Task Failures_of_tenancy_surface_as_the_exceptions_of_the_data_layer()
+        {
+            using var host = new Host();
+
+            // No tenant established while the save is attempted.
+            await using (var scope = host.Provider.CreateAsyncScope())
+            {
+                scope.ServiceProvider.GetRequiredService<ShopContext>().Customers.Add(new Customer { Name = "Jana", TenantId = Other });
+                using var eventScope = AmbientEventContext.Use(new EventContext(Tenant, ActorType.User, Jana));
+                await Assert.ThrowsAsync<TenantRequiredException>(() => scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
+            }
+
+            // A row that names another tenant than the current one is refused with a message about the row, and nothing is saved.
+            using var tenant = AmbientTenantContext.Use(Tenant);
+            using var actor = AmbientEventContext.Use(new EventContext(Tenant, ActorType.User, Jana));
+            await using var other = host.Provider.CreateAsyncScope();
+            other.ServiceProvider.GetRequiredService<ShopContext>().Customers.Add(new Customer { Name = "Jana", TenantId = Other });
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => other.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
+            Assert.Contains("not to the current tenant", error.Message, StringComparison.Ordinal);
+            Assert.Empty(await host.EventsAsync());
         }
 
         [Theory]

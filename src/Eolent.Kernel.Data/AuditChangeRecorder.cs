@@ -79,7 +79,7 @@ public sealed class AuditChangeRecorder
         return null;
     }
 
-    // The entity's own tenant (a row that is added has it stamped only when it is saved, so a row with none yet belongs to the current tenant, which is the one the save will stamp).
+    // The tenant of the entry: the current tenant, which is the one the save stamps on an added row and the only one a row may belong to (EnforceTenancy); no tenant at all is TenantRequiredException.
     private Guid? TenantOf(EntityEntry entry, ManifestEntity entity)
     {
         if (entity.Tenancy != Tenancy.TenantScoped)
@@ -87,8 +87,14 @@ public sealed class AuditChangeRecorder
             return null;
         }
 
-        var tenant = entry.Entity is ITenantScoped scoped && scoped.TenantId != Guid.Empty ? scoped.TenantId : _tenant.RequireTenantId();
-        return tenant;
+        // The same refusal as the save would give, said before the entry is built, so the error names the row and its tenant.
+        var current = _tenant.RequireTenantId();
+        if (entry.Entity is ITenantScoped { TenantId: var own } && own != Guid.Empty && own != current)
+        {
+            throw new InvalidOperationException($"{entry.Metadata.DisplayName()} belongs to tenant {own}, not to the current tenant {current}. A row belongs to the tenant that creates it.");
+        }
+
+        return current;
     }
 
     // The key as text, whatever its type; a composite key names no single resource, so the entry has no id.
@@ -101,17 +107,21 @@ public sealed class AuditChangeRecorder
         }
 
         var property = entry.Property(key.Properties[0].Name);
-        var value = property.CurrentValue;
+        return IsPlaceholder(entry, property) ? null : Convert.ToString(property.CurrentValue, System.Globalization.CultureInfo.InvariantCulture);
+    }
 
-        // The entry is written before the save, so a key the database generates (identity, sequence) has no value yet: only a temporary or default placeholder. The entry then names no id
-        // rather than a wrong one; keys the application assigns (Guid ids) are always known.
-        var clrDefault = value is not null && value.GetType().IsValueType ? Activator.CreateInstance(value.GetType()) : null;
-        if (entry.State == EntityState.Added && (property.IsTemporary || (key.Properties[0].ValueGenerated.HasFlag(ValueGenerated.OnAdd) && Equals(value, clrDefault))))
+    // The entry is written before the save, so a key the database generates (identity, sequence) has no value yet: only a temporary or default placeholder. Neither the resource id nor the
+    // change set states it as a fact; keys the application assigns (Guid ids) are always known.
+    private static bool IsPlaceholder(EntityEntry entry, PropertyEntry property)
+    {
+        if (entry.State != EntityState.Added || !property.Metadata.IsPrimaryKey())
         {
-            return null;
+            return false;
         }
 
-        return Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+        var value = property.CurrentValue;
+        var clrDefault = value is not null && value.GetType().IsValueType ? Activator.CreateInstance(value.GetType()) : null;
+        return property.IsTemporary || (property.Metadata.ValueGenerated.HasFlag(ValueGenerated.OnAdd) && Equals(value, clrDefault));
     }
 
     private static List<(AuditKind Kind, List<AuditChange> Changes)> Describe(EntityEntry entry, ManifestEntity entity)
@@ -144,7 +154,7 @@ public sealed class AuditChangeRecorder
             var secret = AuditRedaction.IsSecret(name, entity.SensitiveProperties);
             if (added)
             {
-                if (property.CurrentValue is not null)
+                if (property.CurrentValue is not null && !IsPlaceholder(entry, property))
                 {
                     changes.Add(secret ? AuditChange.Secret(path) : AuditChange.Created(path, ToNode(property.CurrentValue)));
                 }

@@ -16,8 +16,6 @@ namespace Eolent.Kernel.Events;
 /// </summary>
 public sealed class EventEnvelopeFactory
 {
-    private static readonly string[] RedactedSuffixes = ["password", "secret", "token", "apikey", "privatekey"];
-
     private static readonly JsonSerializerOptions DataOptions = new(JsonSerializerDefaults.Web);
 
     private readonly IModuleCatalog _catalog;
@@ -178,8 +176,7 @@ public sealed class EventEnvelopeFactory
             case JsonValueKind.Object:
                 foreach (var property in element.EnumerateObject())
                 {
-                    if (RedactedSuffixes.Any(suffix => property.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-                        || sensitive.Any(name => string.Equals(name, property.Name, StringComparison.OrdinalIgnoreCase)))
+                    if (Audit.AuditRedaction.IsSecret(property.Name, sensitive))
                     {
                         return property.Name;
                     }
