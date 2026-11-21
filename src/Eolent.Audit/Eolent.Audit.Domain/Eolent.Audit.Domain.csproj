@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Audit.Domain</RootNamespace>
+    <Description>The audit log entries of the audit module: append-only records of changes.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Audit.Application</RootNamespace>
+    <Description>Use cases of the audit module: consuming audit events into the log.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <ProjectReference Include="..\Eolent.Audit.Domain\Eolent.Audit.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

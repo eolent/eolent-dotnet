@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Audit</RootNamespace>
+    <Description>The Eolent audit module: install this package and add AuditModule.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Audit.Api\Eolent.Audit.Api.csproj" />
+    <ProjectReference Include="..\Eolent.Audit.Application\Eolent.Audit.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Audit.Domain\Eolent.Audit.Domain.csproj" />
+    <ProjectReference Include="..\Eolent.Audit.Infrastructure\Eolent.Audit.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

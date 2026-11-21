@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Audit.Infrastructure</RootNamespace>
+    <Description>The audit module's store over EF Core: the tables of the log and the append-only writer.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <ProjectReference Include="..\Eolent.Audit.Application\Eolent.Audit.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Audit.Domain\Eolent.Audit.Domain.csproj" />
+  </ItemGroup>
+
+</Project>
