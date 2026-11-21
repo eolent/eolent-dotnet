@@ -174,6 +174,10 @@ public sealed class AuditApiTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal("Eolent.Forbidden", deniedBody.GetProperty("code").GetString());
+
+        // Error responses are never cached either: the problem writer sets no-store for every one.
+        Assert.True(denied.Headers.CacheControl is { NoStore: true });
+        Assert.True(anonymous.Headers.CacheControl is { NoStore: true });
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.True(allowed.Headers.CacheControl is { NoStore: true, Private: true });
     }
