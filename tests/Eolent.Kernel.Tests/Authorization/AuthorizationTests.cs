@@ -182,6 +182,23 @@ public sealed class AuthorizationTests
     }
 
     [Fact]
+    public async Task When_the_deployment_allows_it_a_host_level_role_can_name_tenant_permissions_and_only_a_host_level_role_counts()
+    {
+        using var f = new Fixture(options => options.HostPrincipalsMayHoldTenantPermissions = true);
+        f.Grants.Set(Operator, null, false, "Tenants.Tenants.Switch", "Identity.Users", "Identity.Made.Up");
+        f.Grants.Set(Operator, TenantA, false, "Identity.Users.Create");
+        var host = new Caller(PrincipalKind.Host, Operator);
+
+        var inA = await f.Checker.GetEffectivePermissionsAsync(host.In(TenantA), CancellationToken.None);
+        var inB = await f.Checker.GetEffectivePermissionsAsync(host.In(TenantB), CancellationToken.None);
+
+        // The same host-level grants in every tenant; a name no module declares is no permission; a grant stored for a tenant never reaches a host principal.
+        Assert.Equal(["Identity.Users", "Tenants.Tenants.Switch"], inA.Order(StringComparer.Ordinal));
+        Assert.Equal(inA.Order(StringComparer.Ordinal), inB.Order(StringComparer.Ordinal));
+        Assert.False(await f.Checker.HasAsync(host.In(TenantA), "Identity.Users.Create", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task A_host_principal_has_one_cache_entry_however_many_tenants_it_switches_into()
     {
         using var f = new Fixture();

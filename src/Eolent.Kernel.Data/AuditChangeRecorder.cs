@@ -150,7 +150,7 @@ public sealed class AuditChangeRecorder
 
         var added = entry.State == EntityState.Added;
         var changes = new List<AuditChange>();
-        foreach (var property in entry.Properties.Where(p => !p.Metadata.IsShadowProperty() && !p.Metadata.IsConcurrencyToken && !skip.Contains(p.Metadata.Name)))
+        foreach (var property in entry.Properties.Where(p => !p.Metadata.IsShadowProperty() && !p.Metadata.IsConcurrencyToken && !skip.Contains(p.Metadata.Name) && p.Metadata.PropertyInfo?.GetCustomAttributes(typeof(AuditIgnoreAttribute), false).Length is null or 0))
         {
             var name = property.Metadata.Name;
             var path = "/" + Pointer(JsonNamingPolicy.CamelCase.ConvertName(name));

@@ -20,6 +20,18 @@ public sealed class RepositoryTests
     }
 
     [Fact]
+    public void A_sample_is_never_packed_so_it_cannot_be_published_as_a_package()
+    {
+        var samples = Path.Combine(Root, "samples");
+        var packable = Directory.Exists(samples)
+            ? Directory.EnumerateFiles(samples, "*.csproj", SearchOption.AllDirectories).Where(p => !Path.GetRelativePath(samples, p).Split(Path.DirectorySeparatorChar).Contains("obj"))
+                .Where(static p => !File.ReadAllText(p).Contains("<IsPackable>false</IsPackable>", StringComparison.Ordinal)).ToList()
+            : [];
+
+        Assert.True(packable.Count == 0, "These sample projects must set <IsPackable>false</IsPackable>: " + string.Join(", ", packable));
+    }
+
+    [Fact]
     public void Projects_follow_the_naming_and_folder_layout()
     {
         Assert.Empty(ArchitectureRules.Layout(Graph));

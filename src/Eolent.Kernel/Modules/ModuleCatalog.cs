@@ -100,11 +100,19 @@ internal sealed class ModuleCatalog : IModuleCatalog
         return (new ModuleCatalog([.. ordered.Select(static item => item.Manifest)]), [.. ordered.Select(static item => item.Module)], new MessageCatalog(resources));
     }
 
+    // The messages of the platform, one file per culture (platform/en.json, platform/cs.json, ...); English is the default and must exist.
     private static List<ResourceFile> PlatformMessages()
     {
-        using var stream = typeof(ModuleCatalog).Assembly.GetManifestResourceStream("Eolent.Kernel.platform.en.json")
-            ?? throw new InvalidOperationException("The platform messages are missing from the kernel assembly.");
-        return [ResourceFile.Parse("platform/en.json", stream, new List<string>())];
+        var assembly = typeof(ModuleCatalog).Assembly;
+        var files = new List<ResourceFile>();
+        foreach (var name in assembly.GetManifestResourceNames().Where(static n => n.StartsWith("Eolent.Kernel.platform.", StringComparison.Ordinal) && n.EndsWith(".json", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
+        {
+            using var stream = assembly.GetManifestResourceStream(name)!;
+            var culture = name["Eolent.Kernel.platform.".Length..^".json".Length];
+            files.Add(ResourceFile.Parse($"platform/{culture}.json", stream, new List<string>()));
+        }
+
+        return files.Any(static f => f.Culture == "en") ? files : throw new InvalidOperationException("The platform messages are missing from the kernel assembly.");
     }
 
     private static List<string> CheckSet(IReadOnlyList<ModuleManifest> manifests)

@@ -1,0 +1,87 @@
+{
+  "manifestVersion": "0.2",
+  "name": "widgets",
+  "version": "0.1.0-alpha.0",
+  "displayName": "Widgets",
+  "description": "The sample module: one tenant-scoped entity with create, read, list and update.",
+  "permissions": [
+    {
+      "name": "Widgets.Widgets",
+      "displayName": "Widgets"
+    },
+    {
+      "name": "Widgets.Widgets.Read",
+      "displayName": "Read widgets",
+      "parent": "Widgets.Widgets"
+    },
+    {
+      "name": "Widgets.Widgets.Create",
+      "displayName": "Create widgets",
+      "parent": "Widgets.Widgets"
+    },
+    {
+      "name": "Widgets.Widgets.Update",
+      "displayName": "Change widgets",
+      "parent": "Widgets.Widgets"
+    }
+  ],
+  "entities": [
+    {
+      "name": "Widget",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    }
+  ],
+  "localization": {
+    "defaultCulture": "en",
+    "resources": [
+      "i18n/en.json",
+      "i18n/cs.json"
+    ]
+  },
+  "operations": [
+    {
+      "operationId": "widgetsMeAccessGet",
+      "method": "GET",
+      "path": "/api/v1/me/access",
+      "description": "What the current caller may do in the current tenant: the permissions and the features.",
+      "tenancy": "tenantScoped"
+    },
+    {
+      "operationId": "widgetsWidgetsList",
+      "method": "GET",
+      "path": "/api/v1/widgets",
+      "description": "The widgets of the current tenant.",
+      "permission": "Widgets.Widgets.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Widget"
+    },
+    {
+      "operationId": "widgetsWidgetsCreate",
+      "method": "POST",
+      "path": "/api/v1/widgets",
+      "description": "Create a widget.",
+      "permission": "Widgets.Widgets.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Widget"
+    },
+    {
+      "operationId": "widgetsWidgetsGet",
+      "method": "GET",
+      "path": "/api/v1/widgets/{widgetId}",
+      "description": "One widget of the current tenant.",
+      "permission": "Widgets.Widgets.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Widget"
+    },
+    {
+      "operationId": "widgetsWidgetsUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/widgets/{widgetId}",
+      "description": "Change a widget (JSON Merge Patch).",
+      "permission": "Widgets.Widgets.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Widget"
+    }
+  ]
+}

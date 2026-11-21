@@ -398,6 +398,24 @@ public sealed class AuditApiTests : IDisposable
         Assert.Contains(body.GetProperty("errors").EnumerateArray(), item => item.GetProperty("parameter").GetString() == parameter);
     }
 
+    [Theory]
+    [InlineData("filter[nothing]=1", "Eolent.Validation.UnknownValue", "filter[nothing]")]
+    [InlineData("filter[kind][gte]=a", "Eolent.Validation.UnknownValue", "filter[kind][gte]")]
+    [InlineData("sort=kind", "Eolent.Validation.UnknownValue", "sort")]
+    [InlineData("limit=0", "Eolent.Validation.OutOfRange", "limit")]
+    [InlineData("limit=201", "Eolent.Validation.OutOfRange", "limit")]
+    [InlineData("limit=99999999999", "Eolent.Validation.OutOfRange", "limit")]
+    [InlineData("limit=abc", "Eolent.Validation.Invalid", "limit")]
+    [InlineData("filter[actor.id]=nope", "Eolent.Validation.Invalid", "filter[actor.id]")]
+    public async Task The_validation_item_says_what_is_wrong_with_the_parameter(string query, string code, string parameter)
+    {
+        var host = await StartAsync();
+
+        var (_, body) = await Get(host, "/api/v1/audit-logs?" + query, Reader);
+
+        Assert.Contains(body.GetProperty("errors").EnumerateArray(), item => item.GetProperty("code").GetString() == code && item.GetProperty("parameter").GetString() == parameter);
+    }
+
     [Fact]
     public async Task A_cursor_cannot_be_used_with_another_order()
     {
