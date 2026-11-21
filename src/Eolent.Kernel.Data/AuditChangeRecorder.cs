@@ -156,12 +156,12 @@ public sealed class AuditChangeRecorder
             {
                 if (property.CurrentValue is not null && !IsPlaceholder(entry, property))
                 {
-                    changes.Add(secret ? AuditChange.Secret(path) : AuditChange.Created(path, ToNode(property.CurrentValue)));
+                    changes.Add(secret ? AuditChange.Secret(path) : Created(path, property.CurrentValue));
                 }
             }
             else if (property.IsModified && !Equals(property.OriginalValue, property.CurrentValue))
             {
-                changes.Add(secret ? AuditChange.Secret(path) : AuditChange.Changed(path, ToNode(property.OriginalValue), ToNode(property.CurrentValue)));
+                changes.Add(secret ? AuditChange.Secret(path) : Changed(path, property.OriginalValue, property.CurrentValue));
             }
         }
 
@@ -175,6 +175,27 @@ public sealed class AuditChangeRecorder
     }
 
     private static JsonNode? ToNode(object? value) => value is null ? null : JsonSerializer.SerializeToNode(value, value.GetType(), ValueOptions);
+
+    // A value that is a JSON object or array can hold a secret under a key (a settings blob with an apiToken). The property is then recorded as changed without its values, like a secret property:
+    // the entry must never carry the secret, and recording must never fail the save of an entity because of what it holds.
+    private static bool HoldsSecret(JsonNode? node) => node switch
+    {
+        JsonObject o => o.Any(static p => AuditRedaction.IsSecret(p.Key, []) || HoldsSecret(p.Value)),
+        JsonArray a => a.Any(static item => HoldsSecret(item)),
+        _ => false,
+    };
+
+    private static AuditChange Created(string path, object value)
+    {
+        var node = ToNode(value);
+        return HoldsSecret(node) ? AuditChange.Secret(path) : AuditChange.Created(path, node);
+    }
+
+    private static AuditChange Changed(string path, object? oldValue, object? newValue)
+    {
+        var (before, after) = (ToNode(oldValue), ToNode(newValue));
+        return HoldsSecret(before) || HoldsSecret(after) ? AuditChange.Secret(path) : AuditChange.Changed(path, before, after);
+    }
 
     private static string Pointer(string name) => name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
 }

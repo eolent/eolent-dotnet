@@ -42,6 +42,8 @@ namespace Eolent.Shop.Domain
 
         public string? InternalNote { get; set; }
 
+        public Dictionary<string, string>? Settings { get; set; }
+
         public bool IsDeleted { get; set; }
     }
 
@@ -109,6 +111,18 @@ namespace Eolent.Kernel.Data.Tests
             public DbSet<Cache> Caches => Set<Cache>();
 
             public DbSet<Numbered> Numbers => Set<Numbered>();
+
+            protected override void OnModelCreating(ModelBuilder modelBuilder)
+            {
+                base.OnModelCreating(modelBuilder);
+                modelBuilder.Entity<Customer>().Property(static c => c.Settings).HasConversion(
+                    static v => JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
+                    static v => JsonSerializer.Deserialize<Dictionary<string, string>>(v, (JsonSerializerOptions?)null),
+                    new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<Dictionary<string, string>?>(
+                        static (a, b) => JsonSerializer.Serialize(a, (JsonSerializerOptions?)null) == JsonSerializer.Serialize(b, (JsonSerializerOptions?)null),
+                        static v => v == null ? 0 : JsonSerializer.Serialize(v, (JsonSerializerOptions?)null).GetHashCode(StringComparison.Ordinal),
+                        static v => v == null ? null : new Dictionary<string, string>(v)));
+            }
         }
 
         private sealed class Json(string json, string name) : IEolentModule
@@ -293,6 +307,30 @@ namespace Eolent.Kernel.Data.Tests
         }
 
         [Fact]
+        public async Task A_json_value_that_holds_a_secret_key_is_recorded_as_changed_without_values_and_does_not_fail_the_save()
+        {
+            using var host = new Host();
+            await host.CommitAsync(db =>
+            {
+                db.Customers.Add(new Customer { Name = "Jana", Settings = new Dictionary<string, string> { ["theme"] = "dark", ["apiToken"] = "tok-123" } });
+                return Task.CompletedTask;
+            });
+            await host.CommitAsync(db =>
+            {
+                db.Customers.Add(new Customer { Name = "Eva", Settings = new Dictionary<string, string> { ["theme"] = "dark" } });
+                return Task.CompletedTask;
+            });
+
+            var events = await host.EventsAsync();
+
+            var secret = Change(Entry(events[0]), "/settings");
+            Assert.True(secret.GetProperty("redacted").GetBoolean());
+            Assert.False(secret.TryGetProperty("new", out _));
+            Assert.DoesNotContain("tok-123", events[0].Data.GetRawText(), StringComparison.Ordinal);
+            Assert.Equal("dark", Change(Entry(events[1]), "/settings").GetProperty("new").GetProperty("theme").GetString());
+        }
+
+        [Fact]
         public async Task Soft_delete_restore_and_hard_delete_are_recorded_by_kind()
         {
             using var host = new Host();
@@ -333,9 +371,10 @@ namespace Eolent.Kernel.Data.Tests
                 customer.Name = "Jana (left)";
             });
 
-            var events = (await host.EventsAsync()).Skip(1).Select(Entry).ToList();
+            var events = (await host.EventsAsync()).Skip(1).Select(Entry).OrderBy(static e => e.GetProperty("kind").GetString(), StringComparer.Ordinal).ToList();
 
-            Assert.Equal(["delete", "update"], events.Select(e => e.GetProperty("kind").GetString()));
+            // Both entries come from one save, so their order is not part of the contract.
+            Assert.Equal(["delete", "update"], events.Select(e => e.GetProperty("kind").GetString()).Order(StringComparer.Ordinal));
             Assert.Equal("Jana (left)", Change(events[1], "/name").GetProperty("new").GetString());
             Assert.DoesNotContain("/isDeleted", events[1].GetProperty("changes").EnumerateArray().Select(c => c.GetProperty("path").GetString()));
         }
