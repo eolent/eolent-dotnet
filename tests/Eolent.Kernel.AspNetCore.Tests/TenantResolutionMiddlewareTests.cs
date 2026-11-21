@@ -8,8 +8,12 @@ using System.Threading.Tasks;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Eolent.Kernel.AspNetCore.Tests;
 
@@ -25,9 +29,41 @@ public sealed class TenantResolutionMiddlewareTests
         public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(new[] { A, B }.FirstOrDefault(t => t.Slug == slug));
     }
 
+    /// <summary>Stands in for the audit of tenant switches, which these tests do not exercise (the audit module's tests do).</summary>
+    private sealed class NoAudit : Eolent.Kernel.Audit.ITenantSwitchAuditor
+    {
+        public Task RecordAcceptedAsync(Eolent.Kernel.Authorization.Caller host, Guid tenantId, string? operationId, System.Threading.CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task RecordRefusedAsync(Eolent.Kernel.Authorization.Caller host, Eolent.Kernel.Audit.NamedTenant named, string? operationId, System.Threading.CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     private sealed class AllowSwitch : ITenantSwitchPolicy
     {
         public Task<bool> CanSwitchTenantsAsync(ClaimsPrincipal principal, System.Threading.CancellationToken cancellationToken) => Task.FromResult(true);
+    }
+
+    [Fact]
+    public async Task Switching_tenants_without_the_audit_services_is_refused_at_startup()
+    {
+        var host = new HostBuilder().ConfigureWebHost(web => web
+            .UseTestServer()
+            .ConfigureServices(services =>
+            {
+                services.AddLogging();
+                services.AddRouting();
+                services.AddEolent(_ => { });
+                services.AddEolentTenancy();
+                services.AddSingleton<ITenantDirectory, Directory>();
+                services.AddSingleton<ITenantSwitchPolicy, AllowSwitch>();
+            })
+            .Configure(app =>
+            {
+                app.UseRouting();
+                app.UseEolentTenancy();
+            }));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync());
+        Assert.Contains("nothing audits it", error.Message, StringComparison.Ordinal);
     }
 
     private sealed record Outcome(int Status, string? Code, JsonElement? Body, Guid? TenantSeenByEndpoint, bool EndpointRan, string? ContentType);
@@ -49,6 +85,7 @@ public sealed class TenantResolutionMiddlewareTests
         if (allowSwitch)
         {
             services.AddSingleton<ITenantSwitchPolicy, AllowSwitch>();
+            services.AddScoped<Eolent.Kernel.Audit.ITenantSwitchAuditor, NoAudit>();
         }
 
         using var provider = services.BuildServiceProvider();

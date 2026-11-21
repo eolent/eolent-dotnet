@@ -139,6 +139,104 @@ public sealed class DeniedAuditLimiter
     }
 }
 
+/// <summary>The tenant a refused host principal named: by id (header) or by the label of the host name.</summary>
+/// <param name="TenantId">The id from the header, when given.</param>
+/// <param name="Slug">The slug from the host name, when given.</param>
+public sealed record NamedTenant(Guid? TenantId, string? Slug);
+
+/// <summary>Records tenant switches of host principals (spec/audit.md section 1).</summary>
+public interface ITenantSwitchAuditor
+{
+    /// <summary>
+    /// Records an accepted switch durably, in a transaction of its own, and returns only when it is saved. Throws when it cannot be saved: the request must then fail with <c>503 Eolent.Unavailable</c>,
+    /// because operator access to a tenant is never allowed to go unrecorded.
+    /// </summary>
+    Task RecordAcceptedAsync(Caller host, Guid tenantId, string? operationId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records a refused switch (a host principal named a tenant without the switching permission). Best effort and never throws. It looks the named tenant up, so call it after the response has been
+    /// sent: the entry's tenant is the named tenant when it exists and none when it does not, and the response must not depend on which.
+    /// </summary>
+    Task RecordRefusedAsync(Caller host, NamedTenant named, string? operationId, CancellationToken cancellationToken);
+}
+
+/// <inheritdoc />
+public sealed partial class TenantSwitchAuditor : ITenantSwitchAuditor
+{
+    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(3);
+
+    private readonly AuditEntryFactory _factory;
+    private readonly IOutboxWriter _writer;
+    private readonly DeniedAuditLimiter _limiter;
+    private readonly Tenants.ITenantDirectory _directory;
+    private readonly TimeProvider _time;
+    private readonly ILogger<TenantSwitchAuditor> _logger;
+
+    /// <summary>Creates the auditor.</summary>
+    public TenantSwitchAuditor(AuditEntryFactory factory, IOutboxWriter writer, DeniedAuditLimiter limiter, Tenants.ITenantDirectory directory, TimeProvider time, ILogger<TenantSwitchAuditor> logger)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(limiter);
+        ArgumentNullException.ThrowIfNull(directory);
+        ArgumentNullException.ThrowIfNull(time);
+        ArgumentNullException.ThrowIfNull(logger);
+        _factory = factory;
+        _writer = writer;
+        _limiter = limiter;
+        _directory = directory;
+        _time = time;
+        _logger = logger;
+    }
+
+    /// <inheritdoc />
+    public async Task RecordAcceptedAsync(Caller host, Guid tenantId, string? operationId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        await _writer.WriteAsync([_factory.CreateTenantSwitch(host, tenantId, operationId)], cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task RecordRefusedAsync(Caller host, NamedTenant named, string? operationId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(named);
+        try
+        {
+            using var budget = new CancellationTokenSource(Budget);
+
+            // The entry belongs to the tenant that was named, if there is one: its administrators see that a host principal tried to enter and was refused. A name that matches no tenant is a host entry,
+            // so the entry reveals nothing about a tenant that does not exist.
+            var found = named.TenantId is { } id
+                ? await _directory.FindByIdAsync(id, budget.Token).ConfigureAwait(false)
+                : named.Slug is { } slug ? await _directory.FindBySlugAsync(slug, budget.Token).ConfigureAwait(false) : null;
+            var decision = _limiter.Admit(host, found?.Id, AuditKind.TenantSwitch, operationId, null, _time.GetUtcNow());
+            var envelopes = new List<EventEnvelope>(2);
+            if (decision.Summary is { } summary)
+            {
+                envelopes.Add(_factory.CreateDenied(summary.Caller, summary.TenantId, summary.Kind, summary.OperationId, null, summary.Count));
+            }
+
+            if (decision.Record)
+            {
+                envelopes.Add(_factory.CreateDenied(host, found?.Id, AuditKind.TenantSwitch, operationId, null));
+            }
+
+            if (envelopes.Count > 0)
+            {
+                await _writer.WriteAsync(envelopes, budget.Token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            LogLost(exception);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The audit entry of a refused tenant switch could not be recorded")]
+    private partial void LogLost(Exception exception);
+}
+
 /// <inheritdoc />
 public sealed partial class DeniedAuditRecorder : IDeniedAuditRecorder
 {

@@ -1,10 +1,14 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.AspNetCore;
 
@@ -13,7 +17,7 @@ namespace Eolent.Kernel.AspNetCore;
 /// that cannot be resolved is answered here with the error of the contract and never reaches the endpoint. Place it after
 /// authentication and routing and before authorization: <c>UseRouting(); UseAuthentication(); UseEolentTenancy();</c>.
 /// </summary>
-public sealed class TenantResolutionMiddleware
+public sealed partial class TenantResolutionMiddleware
 {
     /// <summary>The claim that carries the tenant id in an access token.</summary>
     public const string TenantClaim = "tenant_id";
@@ -76,10 +80,63 @@ public sealed class TenantResolutionMiddleware
             token => policy is null ? Task.FromResult(false) : policy.CanSwitchTenantsAsync(user, token),
             context.RequestAborted).ConfigureAwait(false);
 
+        var operationId = endpoint.Metadata.GetMetadata<EndpointNameMetadata>()?.EndpointName;
         if (resolution.Error is { } error)
         {
+            if (error == TenantError.Forbidden && signals.IsHostPrincipal && ClaimsCaller.From(user, null) is { } refused)
+            {
+                // The refusal is answered first and the tenant is looked up after, so the response is the same whether or not the named tenant exists (spec/audit.md section 1).
+                var named = new NamedTenant(Guid.TryParse(signals.Header, out var headerId) ? headerId : null, TenantResolver.HostLabel(signals.HostName, services.GetRequiredService<TenancyOptions>()));
+                // After the response the request's scope may be gone: the entry is recorded from a scope of its own.
+                var scopes = services.GetRequiredService<IServiceScopeFactory>();
+                var logger = services.GetService<ILoggerFactory>()?.CreateLogger("Eolent.Tenancy");
+                context.Response.OnCompleted(async () =>
+                {
+                    // Best effort all the way: building the scope or the auditor can fail as well as writing, and nothing may escape after the response has been sent.
+                    try
+                    {
+                        var scope = scopes.CreateAsyncScope();
+                        await using (scope.ConfigureAwait(false))
+                        {
+                            if (scope.ServiceProvider.GetService<ITenantSwitchAuditor>() is { } own)
+                            {
+                                await own.RecordRefusedAsync(refused, named, operationId, CancellationToken.None).ConfigureAwait(false);
+                            }
+                        }
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        if (logger is not null)
+                        {
+                            LogRefusalNotRecorded(logger, exception);
+                        }
+                    }
+                });
+            }
+
             await ProblemResponder.WriteAsync(context, ProblemOf(error)).ConfigureAwait(false);
             return;
+        }
+
+        // A host principal acting within a tenant: recorded before anything else is done, and the request fails if it cannot be (spec/audit.md section 1).
+        if (signals.IsHostPrincipal && resolution.Tenant is { } switched && ClaimsCaller.From(user, switched.Id) is { } host)
+        {
+            try
+            {
+                // No auditor registered is a failure, not a pass: startup refuses it, and this is the last guard.
+                var required = services.GetService<ITenantSwitchAuditor>() ?? throw new InvalidOperationException("A host principal switched tenants but no ITenantSwitchAuditor is registered.");
+                await required.RecordAcceptedAsync(host, switched.Id, operationId, context.RequestAborted).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
+            {
+                if (services.GetService<ILoggerFactory>()?.CreateLogger("Eolent.Tenancy") is { } logger)
+                {
+                    LogSwitchNotRecorded(logger, exception);
+                }
+
+                await ProblemResponder.WriteAsync(context, new ProblemSpec("Eolent.Unavailable", StatusCodes.Status503ServiceUnavailable)).ConfigureAwait(false);
+                return;
+            }
         }
 
         // The ambient tenant context ends with this call, but an error that surfaces in the outer problem-details middleware still has to be localized for the tenant.
@@ -91,6 +148,12 @@ public sealed class TenantResolutionMiddleware
             await _next(context).ConfigureAwait(false);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The audit entry of a refused tenant switch could not be recorded")]
+    private static partial void LogRefusalNotRecorded(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The tenant switch of a host principal could not be recorded; the request is refused")]
+    private static partial void LogSwitchNotRecorded(ILogger logger, Exception exception);
 
     private static ProblemSpec ProblemOf(TenantError error)
         => new(error.Code, error.Status, null, error.Parameter is null ? null : [ValidationItem.InvalidParameter(error.Parameter)]);
