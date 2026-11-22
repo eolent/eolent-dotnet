@@ -35,6 +35,17 @@ public sealed class SqlServerTenantIsolationTests(SqlServerFixture fixture) : Te
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>Money on a real SQL Server: decimal(19,4) and nchar(3).</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerMoneyTests(SqlServerFixture fixture) : MoneyContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task Filters_and_sorting_on_the_amount_run_in_the_database() => FiltersAndSortingOnTheAmountRunInTheDatabaseAsync();
+}
+
 /// <summary>The idempotency store on a real SQL Server: the claim in the transaction of the work, and the unique index that decides a race.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

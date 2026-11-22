@@ -35,6 +35,17 @@ public sealed class PostgreSqlTenantIsolationTests(PostgreSqlFixture fixture) : 
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>Money on a real PostgreSQL: numeric(19,4) and char(3).</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlMoneyTests(PostgreSqlFixture fixture) : MoneyContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task Filters_and_sorting_on_the_amount_run_in_the_database() => FiltersAndSortingOnTheAmountRunInTheDatabaseAsync();
+}
+
 /// <summary>The idempotency store on a real PostgreSQL: the claim in the transaction of the work, and the unique index that decides a race.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
