@@ -12,6 +12,17 @@ public sealed class PostgreSqlTenantIsolationTests(PostgreSqlFixture fixture) : 
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The idempotency store on a real PostgreSQL: the claim in the transaction of the work, and the unique index that decides a race.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlIdempotencyTests(PostgreSqlFixture fixture) : IdempotencyContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task Of_two_requests_that_claim_the_same_key_only_one_commits() => OnlyOneOfTwoClaimsCommitsAsync();
+}
+
 /// <summary>The optimistic concurrency contract on a real PostgreSQL: the version in the WHERE clause of the UPDATE.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]

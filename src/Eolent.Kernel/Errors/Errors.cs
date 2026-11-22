@@ -106,6 +106,9 @@ public class EolentException : Exception
     /// <summary><c>412 Eolent.PreconditionFailed</c>: <c>If-Match</c> does not match the current version of the resource, or the resource changed while the request was being handled.</summary>
     public static EolentException PreconditionFailed() => new("Eolent.PreconditionFailed", 412);
 
+    /// <summary><c>422 Eolent.IdempotencyKeyReuse</c>: the <c>Idempotency-Key</c> was used with a different request.</summary>
+    public static EolentException IdempotencyKeyReuse() => new("Eolent.IdempotencyKeyReuse", 422);
+
     /// <summary>A module error with its named message arguments.</summary>
     public static EolentException Of(string code, int status, params (string Name, object? Value)[] arguments)
         => new(code, status, ToDictionary(arguments));

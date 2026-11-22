@@ -26,6 +26,8 @@ public static class EolentDataServiceCollectionExtensions
         services.TryAddScoped<EolentDbContext>(static sp => sp.GetRequiredService<TContext>());
         services.TryAddScoped<IUnitOfWork, EfUnitOfWork<TContext>>();
         services.TryAddScoped<IOutboxStore, EfOutboxStore<TContext>>();
+        services.TryAddScoped<EfIdempotencyStore<TContext>>();
+        services.TryAddScoped<Eolent.Kernel.Idempotency.IIdempotencyStore>(static sp => sp.GetRequiredService<EfIdempotencyStore<TContext>>());
         services.TryAddSingleton<IOutboxWriter, EfOutboxWriter<TContext>>();
         return services;
     }

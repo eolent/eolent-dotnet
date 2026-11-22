@@ -12,6 +12,17 @@ public sealed class SqlServerTenantIsolationTests(SqlServerFixture fixture) : Te
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The idempotency store on a real SQL Server: the claim in the transaction of the work, and the unique index that decides a race.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerIdempotencyTests(SqlServerFixture fixture) : IdempotencyContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task Of_two_requests_that_claim_the_same_key_only_one_commits() => OnlyOneOfTwoClaimsCommitsAsync();
+}
+
 /// <summary>The optimistic concurrency contract on a real SQL Server: the version in the WHERE clause of the UPDATE.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

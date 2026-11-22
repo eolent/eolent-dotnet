@@ -43,6 +43,9 @@ public abstract class EolentDbContext : DbContext
     /// <summary>The outbox of events committed with the changes (spec/events.md section 5). Written by the unit of work, read by the dispatcher.</summary>
     public DbSet<OutboxRow> Outbox => Set<OutboxRow>();
 
+    /// <summary>The keys of <c>Idempotency-Key</c> requests and their stored responses.</summary>
+    public DbSet<IdempotencyRow> Idempotency => Set<IdempotencyRow>();
+
     /// <summary>The tenant the query filters use. Throws when none is established, so no query runs across tenants. Public because EF evaluates the filter through it.</summary>
     /// <exception cref="TenantRequiredException">No tenant is established.</exception>
     public Guid CurrentTenantId => _tenant.RequireTenantId();
@@ -54,6 +57,7 @@ public abstract class EolentDbContext : DbContext
         base.OnModelCreating(modelBuilder);
 
         OutboxRow.Configure(modelBuilder);
+        IdempotencyRow.Configure(modelBuilder);
         foreach (var module in _moduleModels)
         {
             module.Configure(modelBuilder);
