@@ -1,5 +1,6 @@
 using System;
 using Eolent.Kernel.Domain;
+using Eolent.Kernel.Monetary;
 using Eolent.Kernel.Numbering;
 using Eolent.Kernel.Tenants;
 
@@ -21,6 +22,18 @@ public sealed class Currency
     public Guid Id { get; set; } = Guid.CreateVersion7();
 
     public string Code { get; set; } = string.Empty;
+}
+
+/// <summary>Holds amounts of money: the contract of the money mapping.</summary>
+public sealed class Charge : ITenantScoped
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid TenantId { get; set; }
+
+    public Money Price { get; set; }
+
+    public Money Tax { get; set; }
 }
 
 /// <summary>Takes its number from a gap-free series when it is saved: the contract of the sequence service.</summary>

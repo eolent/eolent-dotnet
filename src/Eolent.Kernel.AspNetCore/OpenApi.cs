@@ -36,7 +36,32 @@ public sealed class OpenApiOptions
 /// </summary>
 public static class OpenApiDocument
 {
-    private static readonly JsonSchemaExporterOptions ExporterOptions = new() { TreatNullObliviousAsNonNullable = true };
+    private static readonly JsonSchemaExporterOptions ExporterOptions = new()
+    {
+        TreatNullObliviousAsNonNullable = true,
+        TransformSchemaNode = static (context, schema) =>
+        {
+            // Money and currencies have converters of their own, so the exporter cannot see their shape: describe it as the converters write it.
+            var type = Nullable.GetUnderlyingType(context.TypeInfo.Type) ?? context.TypeInfo.Type;
+            if (type == typeof(Eolent.Kernel.Monetary.Money))
+            {
+                return new JsonObject
+                {
+                    ["type"] = "object",
+                    ["description"] = "An amount of money. The amount is a decimal number as a string, with at least the decimals of the currency.",
+                    ["properties"] = new JsonObject
+                    {
+                        ["amount"] = new JsonObject { ["type"] = "string", ["pattern"] = "^-?[0-9]+(\\.[0-9]+)?$" },
+                        ["currency"] = new JsonObject { ["type"] = "string", ["pattern"] = "^[A-Z]{3}$" },
+                    },
+                    ["required"] = new JsonArray("amount", "currency"),
+                    ["additionalProperties"] = false,
+                };
+            }
+
+            return type == typeof(Eolent.Kernel.Monetary.Currency) ? new JsonObject { ["type"] = "string", ["pattern"] = "^[A-Z]{3}$", ["description"] = "An ISO 4217 currency code." } : schema;
+        },
+    };
 
     private static readonly JsonSerializerOptions SchemaOptions = new(JsonSerializerDefaults.Web) { TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(), NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict };
 
@@ -96,7 +121,7 @@ public static class OpenApiDocument
     }
 
     // The schema of a body type. The type itself is never null (a body that is JSON null is not one), so the root is not made nullable; properties follow the nullable annotations of the type.
-    private static JsonNode SchemaOf(Type type)
+    internal static JsonNode SchemaOf(Type type)
     {
         var schema = JsonSchemaExporter.GetJsonSchemaAsNode(SchemaOptions, type, ExporterOptions);
         if (schema is JsonObject { } root && root["type"] is JsonArray { Count: > 0 } kinds)

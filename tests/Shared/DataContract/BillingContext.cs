@@ -14,6 +14,8 @@ public sealed class BillingContext(DbContextOptions<BillingContext> options, ITe
 
     public DbSet<Currency> Currencies => Set<Currency>();
 
+    public DbSet<Charge> Charges => Set<Charge>();
+
     public DbSet<Ticket> Tickets => Set<Ticket>();
 
     public DbSet<LateEntity> Late => Set<LateEntity>();
@@ -22,6 +24,7 @@ public sealed class BillingContext(DbContextOptions<BillingContext> options, ITe
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.Entity<Currency>();
+        modelBuilder.Entity<Charge>(charge => charge.OwnsMoney(static c => c.Price).OwnsMoney(static c => c.Tax));
         modelBuilder.Entity<LateEntity>(); // after the base call, on purpose
     }
 }

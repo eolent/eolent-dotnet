@@ -35,7 +35,18 @@ public sealed class SqlServerTenantIsolationTests(SqlServerFixture fixture) : Te
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
-/// <summary>The sequence service on a real SQL Server: the counter statement and its lock, concurrent savers and a failed save.</summary>
+/// <summary>Money on a real SQL Server: the amount and the currency columns, the scale and magnitude guards, filters and sorting.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerMoneyTests(SqlServerFixture fixture) : MoneyContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task Filters_and_sorting_on_the_amount_run_in_the_database() => FiltersAndSortingOnTheAmountRunInTheDatabaseAsync();
+}
+
+/// <summary>The sequence service on a real SQL Server: the counter statement and its lock, concurrent savers, a failed save, a failed commit and the transaction of the caller.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
 public sealed class SqlServerSequenceTests(SqlServerFixture fixture) : SequenceContract

@@ -35,7 +35,18 @@ public sealed class PostgreSqlTenantIsolationTests(PostgreSqlFixture fixture) : 
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
-/// <summary>The sequence service on a real PostgreSQL: the counter statement and its lock, concurrent savers and a failed save.</summary>
+/// <summary>Money on a real PostgreSQL: the amount and the currency columns, the scale and magnitude guards, filters and sorting.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlMoneyTests(PostgreSqlFixture fixture) : MoneyContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task Filters_and_sorting_on_the_amount_run_in_the_database() => FiltersAndSortingOnTheAmountRunInTheDatabaseAsync();
+}
+
+/// <summary>The sequence service on a real PostgreSQL: the counter statement and its lock, concurrent savers, a failed save, a failed commit and the transaction of the caller.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
 public sealed class PostgreSqlSequenceTests(PostgreSqlFixture fixture) : SequenceContract
