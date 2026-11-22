@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Eolent.Kernel.Audit;
 using Eolent.Kernel.Domain;
 using Eolent.Kernel.Errors;
+using Eolent.Kernel.Idempotency;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
@@ -25,6 +26,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
 {
     private readonly TContext _context;
     private readonly AuditChangeRecorder? _audit;
+    private readonly EfIdempotencyStore<TContext>? _idempotency;
 
     /// <summary>Creates the unit of work.</summary>
     /// <param name="context">The context whose changes are saved.</param>
@@ -33,12 +35,14 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
     /// <param name="time">The clock.</param>
     /// <param name="signal">Wakes the dispatcher after a commit.</param>
     /// <param name="audit">Records the audit entries of the changes in the same transaction; null when the application does not call <c>AddEolentAudit</c>, in which case nothing is audited.</param>
-    public EfUnitOfWork(TContext context, DomainEventDispatcher domainEvents, IOutbox outbox, TimeProvider time, OutboxSignal? signal = null, AuditChangeRecorder? audit = null)
+    /// <param name="idempotency">Holds the claims of <c>Idempotency-Key</c> requests, which are saved in the same transaction as the changes; null when the application has no idempotency store.</param>
+    public EfUnitOfWork(TContext context, DomainEventDispatcher domainEvents, IOutbox outbox, TimeProvider time, OutboxSignal? signal = null, AuditChangeRecorder? audit = null, EfIdempotencyStore<TContext>? idempotency = null)
         : base(domainEvents, outbox, time, signal)
     {
         ArgumentNullException.ThrowIfNull(context);
         _context = context;
         _audit = audit;
+        _idempotency = idempotency;
     }
 
     /// <inheritdoc />
@@ -74,15 +78,48 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
             });
         }
 
+        // The claims of Idempotency-Key requests are saved with the work, in this transaction.
+        var claims = _idempotency is null ? [] : await _idempotency.TakeClaimsAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var claim in claims)
+        {
+            _context.Add(claim);
+        }
+
         try
         {
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            _idempotency?.MarkCommitted(claims);
         }
         catch (DbUpdateConcurrencyException exception) when (exception.Entries.Any(static e => e.Entity is Eolent.Kernel.Domain.IVersioned))
         {
             // Somebody changed or deleted a versioned row after this request read it: the version the caller named is stale (spec/api-conventions.md section 7).
             throw EolentException.PreconditionFailed();
         }
+        catch (DbUpdateException exception) when (_idempotency is not null && claims.Count > 0)
+        {
+            // A failed save with a claim in it: a unique violation of the key, or the delete of an expired row of the key that another request already replaced (a concurrency exception, zero rows affected).
+            // If another request with the same key committed first, this request's work was not saved and the caller answers from the winner.
+            if (await AnyClaimLostAsync(claims, cancellationToken).ConfigureAwait(false))
+            {
+                throw new IdempotencyConflictException("Another request claimed the same idempotency key first.", exception);
+            }
+
+            throw;
+        }
+    }
+
+    private async Task<bool> AnyClaimLostAsync(IReadOnlyList<IdempotencyRow> claims, CancellationToken cancellationToken)
+    {
+        foreach (var claim in claims)
+        {
+            // The failed save left the claim tracked as added; a query on the same context with no tracking sees what is committed.
+            if (await _idempotency!.ExistsAsync(claim, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 

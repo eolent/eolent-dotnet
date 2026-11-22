@@ -128,6 +128,7 @@ namespace Eolent.Samples.Minimal
             endpoints.MapPost("/api/v1/widgets", (Func<HttpContext, SampleContext, IUnitOfWork, IIdGenerator, TimeProvider, Task<IResult>>)CreateAsync)
                 .RequirePermission("Widgets.Widgets.Create")
                 .EolentOperation(Module, "widgetsWidgetsCreate", Tenancy.TenantScoped, "Widget", "Create a widget.")
+                .Idempotent()
                 .Accepts<CreateWidget>("application/json")
                 .EmitsETag()
                 .Produces<WidgetResponse>(StatusCodes.Status201Created);

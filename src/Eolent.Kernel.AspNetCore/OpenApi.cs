@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
+using Eolent.Kernel.Idempotency;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Microsoft.AspNetCore.Builder;
@@ -164,6 +165,11 @@ public static class OpenApiDocument
             AddListParameters(parameters, description, list);
         }
 
+        if (metadata.GetMetadata<EolentIdempotentAttribute>() is not null)
+        {
+            parameters.Add(new JsonObject { ["name"] = "Idempotency-Key", ["in"] = "header", ["required"] = false, ["description"] = "A key chosen by the client for this request: a repeated request with the same key and body returns the original response, the same key with another body is refused with 422.", ["schema"] = new JsonObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = IdempotencyLimits.MaxKeyLength } });
+        }
+
         if (metadata.GetMetadata<EolentIfMatchAttribute>() is not null)
         {
             // spec/api-conventions.md section 7: the header is declared as required so that generated clients send it.
@@ -254,6 +260,12 @@ public static class OpenApiDocument
                     success["headers"] = new JsonObject { ["ETag"] = new JsonObject { ["description"] = "The strong entity tag of the resource: its version in double quotes.", ["schema"] = new JsonObject { ["type"] = "string" } } };
                 }
             }
+        }
+
+        if (metadata.GetMetadata<EolentIdempotentAttribute>() is not null)
+        {
+            responses["422"] = ProblemResponse("The Idempotency-Key was used with a different request.");
+            responses["503"] = ProblemResponse("A request with the same Idempotency-Key is still being processed, or the service is unavailable; retry after the number of seconds in the Retry-After header.");
         }
 
         if (metadata.GetMetadata<EolentIfMatchAttribute>() is not null)

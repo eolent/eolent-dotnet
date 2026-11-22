@@ -16,6 +16,12 @@ public sealed class InMemoryTenantIsolationTests : TenantIsolationContract
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseInMemoryDatabase(database);
 }
 
+/// <summary>The idempotency store on the in-memory provider (no transactions, so the race of two commits is checked on the real databases).</summary>
+public sealed class InMemoryIdempotencyTests : IdempotencyContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseInMemoryDatabase(database);
+}
+
 /// <summary>The optimistic concurrency contract on the in-memory provider.</summary>
 public sealed class InMemoryVersioningTests : VersioningContract
 {
