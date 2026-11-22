@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
@@ -11,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Eolent.Kernel.Data;
 
@@ -82,7 +84,14 @@ public abstract class EolentDbContext : DbContext
         EnforceAppendOnly();
         EnforceTenancy();
         StampVersions();
-        return base.SaveChanges(acceptAllChangesOnSuccess);
+        try
+        {
+            return base.SaveChanges(acceptAllChangesOnSuccess);
+        }
+        catch (RetryLimitExceededException exception)
+        {
+            throw Unavailable(exception);
+        }
     }
 
     /// <inheritdoc />
@@ -91,8 +100,25 @@ public abstract class EolentDbContext : DbContext
         EnforceAppendOnly();
         EnforceTenancy();
         StampVersions();
-        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        return SaveWithMappedRetryAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
+
+    private async Task<int> SaveWithMappedRetryAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RetryLimitExceededException exception)
+        {
+            throw Unavailable(exception);
+        }
+    }
+
+    // The database kept failing in ways that may pass and the retries of the provider are used up: every save of an Eolent context answers the same, 503 Eolent.Unavailable with the cause kept for the log,
+    // so the client is asked to try again instead of getting a 500.
+    private static EolentUnavailableException Unavailable(RetryLimitExceededException exception)
+        => new("The database is temporarily unavailable; the retries are used up.", exception);
 
     // Every added or changed row of a versioned entity gets a new version, which is the value the next change must name in If-Match. The old value stays as the original value of the
     // concurrency token, so the UPDATE only matches a row nobody else changed in the meantime.
