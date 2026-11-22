@@ -4,6 +4,29 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Eolent.Kernel.Data.PostgreSql.Tests;
 
+/// <summary>The provider options: a transient failure is retried unless the application turns it off.</summary>
+public sealed class PostgreSqlRetryTests
+{
+    // A context type of its own: EF builds the model once per context type, and the contracts use BillingContext with module models.
+    private sealed class RetryContext(DbContextOptions<RetryContext> options) : DbContext(options);
+
+    private static bool Retries(bool? retryOnTransientFailure)
+    {
+        var builder = new DbContextOptionsBuilder<RetryContext>();
+        _ = retryOnTransientFailure is { } flag
+            ? builder.UseEolentPostgreSql("Host=localhost;Database=none", retryOnTransientFailure: flag)
+            : builder.UseEolentPostgreSql("Host=localhost;Database=none");
+        using var context = new RetryContext(builder.Options);
+        return context.Database.CreateExecutionStrategy().RetriesOnFailure;
+    }
+
+    [Fact]
+    public void Transient_failures_are_retried_by_default() => Assert.True(Retries(null));
+
+    [Fact]
+    public void The_retry_can_be_turned_off() => Assert.False(Retries(false));
+}
+
 /// <summary>The tenant isolation contract on a real PostgreSQL: the filter, the stamp, and the tenant in the SQL of every UPDATE and DELETE.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
