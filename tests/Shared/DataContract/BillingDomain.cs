@@ -1,6 +1,7 @@
 using System;
 using Eolent.Kernel.Domain;
 using Eolent.Kernel.Monetary;
+using Eolent.Kernel.Numbering;
 using Eolent.Kernel.Tenants;
 
 namespace Eolent.Billing.Domain;
@@ -33,6 +34,28 @@ public sealed class Charge : ITenantScoped
     public Money Price { get; set; }
 
     public Money Tax { get; set; }
+}
+
+/// <summary>Takes its number from a gap-free series when it is saved: the contract of the sequence service.</summary>
+public sealed class Ticket : ITenantScoped, IRequiresNumber
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid TenantId { get; set; }
+
+    public string Series { get; set; } = "tickets";
+
+    public long? Counter { get; set; }
+
+    public string? NumberSequenceKey { get; private set; }
+
+    public void Request(string key) => NumberSequenceKey = key;
+
+    public void AssignNumber(long counter)
+    {
+        Counter = counter;
+        NumberSequenceKey = null;
+    }
 }
 
 /// <summary>Declared tenantScoped in the manifest but written without ITenantScoped, to prove the model check refuses it.</summary>

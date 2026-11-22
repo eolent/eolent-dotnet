@@ -35,7 +35,7 @@ public sealed class SqlServerTenantIsolationTests(SqlServerFixture fixture) : Te
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
-/// <summary>Money on a real SQL Server: decimal(19,4) and nchar(3).</summary>
+/// <summary>Money on a real SQL Server: the amount and the currency columns, the scale and magnitude guards, filters and sorting.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
 public sealed class SqlServerMoneyTests(SqlServerFixture fixture) : MoneyContract
@@ -44,6 +44,26 @@ public sealed class SqlServerMoneyTests(SqlServerFixture fixture) : MoneyContrac
 
     [Fact]
     public Task Filters_and_sorting_on_the_amount_run_in_the_database() => FiltersAndSortingOnTheAmountRunInTheDatabaseAsync();
+}
+
+/// <summary>The sequence service on a real SQL Server: the counter statement and its lock, concurrent savers, a failed save, a failed commit and the transaction of the caller.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerSequenceTests(SqlServerFixture fixture) : SequenceContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task Concurrent_savers_get_distinct_numbers_without_gaps() => ConcurrentSaversGetDistinctNumbersWithoutGapsAsync();
+
+    [Fact]
+    public Task A_failed_save_loses_no_number() => AFailedSaveLosesNoNumberAsync();
+
+    [Fact]
+    public Task A_save_inside_the_transaction_of_the_caller_uses_it() => ASaveInsideTheTransactionOfTheCallerUsesItAsync();
+
+    [Fact]
+    public Task A_commit_that_fails_once_is_retried_and_the_entity_is_stored() => ACommitThatFailsOnceIsRetriedAndTheEntityIsStoredAsync();
 }
 
 /// <summary>The idempotency store on a real SQL Server: the claim in the transaction of the work, and the unique index that decides a race.</summary>

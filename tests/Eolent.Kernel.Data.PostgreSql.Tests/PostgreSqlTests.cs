@@ -35,7 +35,7 @@ public sealed class PostgreSqlTenantIsolationTests(PostgreSqlFixture fixture) : 
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
-/// <summary>Money on a real PostgreSQL: numeric(19,4) and char(3).</summary>
+/// <summary>Money on a real PostgreSQL: the amount and the currency columns, the scale and magnitude guards, filters and sorting.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
 public sealed class PostgreSqlMoneyTests(PostgreSqlFixture fixture) : MoneyContract
@@ -44,6 +44,26 @@ public sealed class PostgreSqlMoneyTests(PostgreSqlFixture fixture) : MoneyContr
 
     [Fact]
     public Task Filters_and_sorting_on_the_amount_run_in_the_database() => FiltersAndSortingOnTheAmountRunInTheDatabaseAsync();
+}
+
+/// <summary>The sequence service on a real PostgreSQL: the counter statement and its lock, concurrent savers, a failed save, a failed commit and the transaction of the caller.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlSequenceTests(PostgreSqlFixture fixture) : SequenceContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task Concurrent_savers_get_distinct_numbers_without_gaps() => ConcurrentSaversGetDistinctNumbersWithoutGapsAsync();
+
+    [Fact]
+    public Task A_failed_save_loses_no_number() => AFailedSaveLosesNoNumberAsync();
+
+    [Fact]
+    public Task A_save_inside_the_transaction_of_the_caller_uses_it() => ASaveInsideTheTransactionOfTheCallerUsesItAsync();
+
+    [Fact]
+    public Task A_commit_that_fails_once_is_retried_and_the_entity_is_stored() => ACommitThatFailsOnceIsRetriedAndTheEntityIsStoredAsync();
 }
 
 /// <summary>The idempotency store on a real PostgreSQL: the claim in the transaction of the work, and the unique index that decides a race.</summary>
