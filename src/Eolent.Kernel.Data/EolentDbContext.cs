@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Numbering;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -48,6 +49,9 @@ public abstract class EolentDbContext : DbContext
     /// <summary>The keys of <c>Idempotency-Key</c> requests and their stored responses.</summary>
     public DbSet<IdempotencyRow> Idempotency => Set<IdempotencyRow>();
 
+    /// <summary>The series of gap-free numbers of the tenants.</summary>
+    public DbSet<SequenceRow> Sequences => Set<SequenceRow>();
+
     /// <summary>The tenant the query filters use. Throws when none is established, so no query runs across tenants. Public because EF evaluates the filter through it.</summary>
     /// <exception cref="TenantRequiredException">No tenant is established.</exception>
     public Guid CurrentTenantId => _tenant.RequireTenantId();
@@ -60,6 +64,7 @@ public abstract class EolentDbContext : DbContext
 
         OutboxRow.Configure(modelBuilder);
         IdempotencyRow.Configure(modelBuilder);
+        SequenceRow.Configure(modelBuilder);
         foreach (var module in _moduleModels)
         {
             module.Configure(modelBuilder);
@@ -84,6 +89,12 @@ public abstract class EolentDbContext : DbContext
         EnforceAppendOnly();
         EnforceTenancy();
         StampVersions();
+        if (NumberRequests().Count > 0)
+        {
+            // The counters are taken inside an asynchronous transaction with the save; a synchronous save would have to block on it.
+            throw new NotSupportedException("An entity that waits for a number from a sequence (IRequiresNumber) is saved with SaveChangesAsync, or through the unit of work.");
+        }
+
         try
         {
             return base.SaveChanges(acceptAllChangesOnSuccess);
@@ -107,11 +118,50 @@ public abstract class EolentDbContext : DbContext
     {
         try
         {
-            return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+            var numbered = NumberRequests();
+            return numbered.Count == 0
+                ? await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false)
+                : await SaveNumberedAsync(numbered, acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
         }
         catch (RetryLimitExceededException exception)
         {
             throw Unavailable(exception);
+        }
+    }
+
+    private List<(IRequiresNumber Entity, string Key)> NumberRequests()
+        => [.. ChangeTracker.Entries<IRequiresNumber>().Where(static e => e.State is EntityState.Added or EntityState.Modified && e.Entity.NumberSequenceKey is not null).Select(static e => (e.Entity, e.Entity.NumberSequenceKey!))];
+
+    // Entities that need a number from a gap-free series: the counters are taken and the entities saved in ONE transaction. The statement that advances a counter locks its row until the transaction ends, so
+    // concurrent savers of the same series queue up, and a save that fails rolls the counter back: no number is ever lost to a failed save. A transient failure repeats the whole attempt, numbers included.
+    private async Task<int> SaveNumberedAsync(List<(IRequiresNumber Entity, string Key)> requests, bool acceptAllChangesOnSuccess, CancellationToken cancellationToken)
+    {
+        var tenant = _tenant.RequireTenantId();
+        if (Database.ProviderName?.Contains("InMemory", StringComparison.Ordinal) == true)
+        {
+            // No transactions here (tests only): the counter is a tracked change saved with the entity.
+            await AssignNumbersAsync(requests, tenant, cancellationToken).ConfigureAwait(false);
+            return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            var transaction = await Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            await using (transaction.ConfigureAwait(false))
+            {
+                await AssignNumbersAsync(requests, tenant, cancellationToken).ConfigureAwait(false);
+                var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                return saved;
+            }
+        }).ConfigureAwait(false);
+    }
+
+    private async Task AssignNumbersAsync(List<(IRequiresNumber Entity, string Key)> requests, Guid tenant, CancellationToken cancellationToken)
+    {
+        foreach (var (entity, key) in requests)
+        {
+            entity.AssignNumber(await SequenceCounter.NextAsync(this, tenant, key, cancellationToken).ConfigureAwait(false));
         }
     }
 

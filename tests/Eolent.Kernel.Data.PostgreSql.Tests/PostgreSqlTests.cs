@@ -35,6 +35,20 @@ public sealed class PostgreSqlTenantIsolationTests(PostgreSqlFixture fixture) : 
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The sequence service on a real PostgreSQL: the counter statement and its lock, concurrent savers and a failed save.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlSequenceTests(PostgreSqlFixture fixture) : SequenceContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task Concurrent_savers_get_distinct_numbers_without_gaps() => ConcurrentSaversGetDistinctNumbersWithoutGapsAsync();
+
+    [Fact]
+    public Task A_failed_save_loses_no_number() => AFailedSaveLosesNoNumberAsync();
+}
+
 /// <summary>The idempotency store on a real PostgreSQL: the claim in the transaction of the work, and the unique index that decides a race.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]

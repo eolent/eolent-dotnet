@@ -35,6 +35,20 @@ public sealed class SqlServerTenantIsolationTests(SqlServerFixture fixture) : Te
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The sequence service on a real SQL Server: the counter statement and its lock, concurrent savers and a failed save.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerSequenceTests(SqlServerFixture fixture) : SequenceContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task Concurrent_savers_get_distinct_numbers_without_gaps() => ConcurrentSaversGetDistinctNumbersWithoutGapsAsync();
+
+    [Fact]
+    public Task A_failed_save_loses_no_number() => AFailedSaveLosesNoNumberAsync();
+}
+
 /// <summary>The idempotency store on a real SQL Server: the claim in the transaction of the work, and the unique index that decides a race.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

@@ -1,0 +1,92 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Numbering;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eolent.Kernel.Data;
+
+/// <summary>The administration of sequences over an <see cref="EolentDbContext"/>. Scoped, with the context of the request.</summary>
+/// <typeparam name="TContext">The application's context.</typeparam>
+public sealed class EfSequenceAdmin<TContext> : ISequenceAdmin
+    where TContext : EolentDbContext
+{
+    private readonly TContext _context;
+
+    /// <summary>Creates the administration.</summary>
+    public EfSequenceAdmin(TContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    /// <inheritdoc />
+    public async Task EnsureAsync(string key, long first, CancellationToken cancellationToken)
+    {
+        ValidateKey(key);
+        var exists = await _context.Set<SequenceRow>().AnyAsync(r => r.Key == key, cancellationToken).ConfigureAwait(false)
+            || _context.ChangeTracker.Entries<SequenceRow>().Any(e => e.State == EntityState.Added && e.Entity.Key == key);
+        if (!exists)
+        {
+            _context.Add(new SequenceRow { Id = Guid.CreateVersion7(), Key = key, Current = first - 1 });
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<long?> LastAsync(string key, CancellationToken cancellationToken)
+    {
+        ValidateKey(key);
+        var row = await _context.Set<SequenceRow>().AsNoTracking().SingleOrDefaultAsync(r => r.Key == key, cancellationToken).ConfigureAwait(false);
+        return row?.Current;
+    }
+
+    internal static void ValidateKey(string key)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        if (key.Length > SequenceLimits.MaxKeyLength)
+        {
+            throw new ArgumentException($"A sequence key is at most {SequenceLimits.MaxKeyLength} characters.", nameof(key));
+        }
+    }
+}
+
+/// <summary>Takes the next counter of a series with one atomic statement per provider.</summary>
+internal static class SequenceCounter
+{
+    /// <summary>
+    /// Advances the series and returns the new counter. On PostgreSQL and SQL Server this is a single UPDATE that returns the new value and keeps the row locked until the transaction that runs it ends; a series that does not exist is an error.
+    /// The caller runs it inside the transaction of the save.
+    /// </summary>
+    public static async Task<long> NextAsync(EolentDbContext context, Guid tenantId, string key, CancellationToken cancellationToken)
+    {
+        var provider = context.Database.ProviderName ?? string.Empty;
+        List<long> values;
+        if (provider.Contains("Npgsql", StringComparison.Ordinal))
+        {
+            values = await context.Database.SqlQuery<long>($"UPDATE eolent_sequences SET \"Current\" = \"Current\" + 1 WHERE \"TenantId\" = {tenantId} AND \"Key\" = {key} RETURNING \"Current\" AS \"Value\"").ToListAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else if (provider.Contains("SqlServer", StringComparison.Ordinal))
+        {
+            values = await context.Database.SqlQuery<long>($"UPDATE eolent_sequences SET [Current] = [Current] + 1 OUTPUT inserted.[Current] AS [Value] WHERE [TenantId] = {tenantId} AND [Key] = {key}").ToListAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            // Providers without transactions or raw SQL (the in-memory provider of the tests): a tracked change that is saved with the entity, atomic with it. No lock, so only for tests.
+            var row = await context.Set<SequenceRow>().SingleOrDefaultAsync(r => r.Key == key, cancellationToken).ConfigureAwait(false);
+            if (row is null)
+            {
+                throw Missing(key);
+            }
+
+            row.Current++;
+            return row.Current;
+        }
+
+        return values.Count == 1 ? values[0] : throw Missing(key);
+    }
+
+    private static InvalidOperationException Missing(string key)
+        => new($"The sequence '{key}' does not exist for the current tenant. Create it with ISequenceAdmin.EnsureAsync, in the same unit of work that creates what owns it, before an entity asks for a number from it.");
+}

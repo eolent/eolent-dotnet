@@ -14,6 +14,8 @@ public sealed class BillingContext(DbContextOptions<BillingContext> options, ITe
 
     public DbSet<Currency> Currencies => Set<Currency>();
 
+    public DbSet<Ticket> Tickets => Set<Ticket>();
+
     public DbSet<LateEntity> Late => Set<LateEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
