@@ -11,6 +11,7 @@ using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Net.Http.Headers;
 
 namespace Eolent.Kernel.AspNetCore;
 
@@ -87,6 +88,9 @@ public static partial class ProblemResponder
             ? resolved as Guid?
             : services.GetService<ITenantContext>()?.CurrentTenantId;
 
+    /// <summary>The <c>Retry-After</c> of a 503 that set none: the seconds to wait. It matches the longest delay between the retries of the data providers (2 seconds), after which the same call is worth trying again.</summary>
+    public const string UnavailableRetryAfterSeconds = "2";
+
     /// <summary>Writes <paramref name="problem"/> as the response of <paramref name="context"/>. The response must not have started.</summary>
     public static async Task WriteAsync(HttpContext context, ProblemSpec problem)
     {
@@ -118,6 +122,12 @@ public static partial class ProblemResponder
         if (problem.Status == StatusCodes.Status401Unauthorized)
         {
             context.Response.Headers.WWWAuthenticate = "Bearer";
+        }
+
+        // spec/error-format.md section 2: a 503 SHOULD carry Retry-After; a handler that knows better (a longer wait) has already set its own.
+        if (problem.Status == StatusCodes.Status503ServiceUnavailable && !context.Response.Headers.ContainsKey(HeaderNames.RetryAfter))
+        {
+            context.Response.Headers.RetryAfter = UnavailableRetryAfterSeconds;
         }
 
         await using var writer = new Utf8JsonWriter(context.Response.BodyWriter);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -106,6 +107,7 @@ public sealed class ProblemDetailsPipelineTests
                         context.Response.Headers.SetCookie = "session=abc; Path=/; HttpOnly";
                         throw EolentException.NotFound();
                     });
+                    endpoints.MapGet("/api/v1/orders/unavailable", (HttpContext _) => throw new EolentUnavailableException("the database is down", new TimeoutException()));
                     endpoints.MapGet("/api/v1/orders/missing", (HttpContext _) => throw EolentException.NotFound());
                     endpoints.MapGet("/api/v1/orders/invalid", (HttpContext _) => throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", "/email"), ValidationItem.InvalidParameter("sort")]));
                     endpoints.MapGet("/api/v1/orders/many", (HttpContext _) => throw new EolentValidationException([.. Enumerable.Range(0, 150).Select(i => new ValidationItem("Eolent.Validation.Invalid", "/items/" + i))]));
@@ -146,6 +148,20 @@ public sealed class ProblemDetailsPipelineTests
         Assert.False(string.IsNullOrEmpty(body.GetProperty("title").GetString()));
         Assert.False(string.IsNullOrEmpty(body.GetProperty("traceId").GetString()));
         Assert.Contains("no-store", response.Headers.CacheControl?.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_503_carries_Retry_After_and_never_the_cause()
+    {
+        using var host = await StartAsync();
+        using var client = host.GetTestClient();
+
+        var (response, body) = await Send(client, HttpMethod.Get, "/api/v1/orders/unavailable");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("2", string.Join(",", response.Headers.GetValues("Retry-After")));
+        Assert.Equal("Eolent.Unavailable", body.GetProperty("code").GetString());
+        Assert.DoesNotContain("the database is down", body.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
