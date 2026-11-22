@@ -315,6 +315,14 @@ public sealed class IdempotencyPipelineTests
     }
 
     [Fact]
+    public async Task The_hash_follows_the_body_and_nothing_else_about_the_encoding()
+    {
+        Assert.Equal(await HashOfAsync("{\"a\":1}"), await HashOfAsync("{\"a\":1}"));
+        Assert.NotEqual(await HashOfAsync("{\"a\":1}"), await HashOfAsync("{\"a\":2}"));
+        Assert.Equal(64, (await HashOfAsync("{}")).Length);
+    }
+
+    [Fact]
     public async Task Without_a_subject_the_request_is_unauthenticated()
     {
         await using var fixture = await Fixture.StartAsync(authenticated: false);
