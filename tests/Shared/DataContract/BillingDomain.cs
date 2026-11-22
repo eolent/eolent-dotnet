@@ -1,15 +1,18 @@
 using System;
+using Eolent.Kernel.Domain;
 using Eolent.Kernel.Tenants;
 
 namespace Eolent.Billing.Domain;
 
-public sealed class Invoice : ITenantScoped
+public sealed class Invoice : ITenantScoped, IVersioned
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
 
     public Guid TenantId { get; set; }
 
     public string Number { get; set; } = string.Empty;
+
+    public string Version { get; set; } = string.Empty;
 }
 
 public sealed class Currency

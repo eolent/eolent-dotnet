@@ -12,6 +12,14 @@ public sealed class PostgreSqlTenantIsolationTests(PostgreSqlFixture fixture) : 
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The optimistic concurrency contract on a real PostgreSQL: the version in the WHERE clause of the UPDATE.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlVersioningTests(PostgreSqlFixture fixture) : VersioningContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
 /// <summary>The unit of work and the outbox on a real PostgreSQL, including a rollback that only a database transaction gives.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]

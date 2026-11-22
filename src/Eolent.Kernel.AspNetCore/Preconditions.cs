@@ -1,0 +1,79 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using Eolent.Kernel.Domain;
+using Eolent.Kernel.Errors;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Net.Http.Headers;
+
+namespace Eolent.Kernel.AspNetCore;
+
+/// <summary>Declares that an operation needs <c>If-Match</c> (spec/api-conventions.md section 7); read by the OpenAPI generator.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
+public sealed class EolentIfMatchAttribute : Attribute;
+
+/// <summary>Declares that an operation's success responses carry the <c>ETag</c> of the resource; read by the OpenAPI generator.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
+public sealed class EolentETagAttribute : Attribute;
+
+/// <summary>Optimistic concurrency at the HTTP edge: <c>ETag</c> on responses and <c>If-Match</c> on changes of an <see cref="IVersioned"/> resource.</summary>
+public static class EolentPreconditions
+{
+    /// <summary>The strong entity tag of a version: <c>"&lt;version&gt;"</c>.</summary>
+    public static string ETagOf(IVersioned resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return string.Create(CultureInfo.InvariantCulture, $"\"{resource.Version}\"");
+    }
+
+    /// <summary>Puts the <c>ETag</c> of the resource on the response.</summary>
+    public static void SetETag(this HttpResponse response, IVersioned resource)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        response.Headers.ETag = ETagOf(resource);
+    }
+
+    /// <summary>
+    /// Checks <c>If-Match</c> against the current version of the resource, with the strong comparison of RFC 9110 section 13.1.1: no header is <c>428</c>; a header that names no tag
+    /// (a value that is not an entity tag, or a weak tag) or one that is not the current version is <c>412</c>; <c>*</c> matches any existing resource.
+    /// The caller loaded <paramref name="current"/>, so a resource that does not exist is a <c>404</c> before this runs.
+    /// </summary>
+    /// <exception cref="EolentException">428 when the header is missing, 412 when it does not match.</exception>
+    public static void CheckIfMatch(this HttpRequest request, IVersioned current)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(current);
+        var raw = request.Headers.IfMatch;
+        if (raw.Count == 0 || raw.All(static v => string.IsNullOrWhiteSpace(v)))
+        {
+            throw EolentException.PreconditionRequired();
+        }
+
+        var tags = request.GetTypedHeaders().IfMatch;
+        var expected = ETagOf(current);
+        var matches = tags.Any(tag => tag.Equals(EntityTagHeaderValue.Any) || (!tag.IsWeak && string.Equals(tag.Tag.Value, expected, StringComparison.Ordinal)));
+        if (!matches)
+        {
+            throw EolentException.PreconditionFailed();
+        }
+    }
+
+    /// <summary>Declares that the operation requires <c>If-Match</c>: the generated description lists the header as required and the <c>412</c> and <c>428</c> responses.</summary>
+    public static TBuilder RequiresIfMatch<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.WithMetadata(new EolentIfMatchAttribute());
+        return builder;
+    }
+
+    /// <summary>Declares that the operation's success responses carry the <c>ETag</c> header of the resource.</summary>
+    public static TBuilder EmitsETag<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.WithMetadata(new EolentETagAttribute());
+        return builder;
+    }
+}

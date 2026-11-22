@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Audit;
 using Eolent.Kernel.Domain;
+using Eolent.Kernel.Errors;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
@@ -73,7 +74,15 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
             });
         }
 
-        await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateConcurrencyException exception) when (exception.Entries.Any(static e => e.Entity is Eolent.Kernel.Domain.IVersioned))
+        {
+            // Somebody changed or deleted a versioned row after this request read it: the version the caller named is stale (spec/api-conventions.md section 7).
+            throw EolentException.PreconditionFailed();
+        }
     }
 }
 

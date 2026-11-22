@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Audit;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.Domain;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Identifiers;
 using Eolent.Kernel.Manifests;
@@ -24,7 +25,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Eolent.Widgets.Domain
 {
     /// <summary>The sample entity. It implements <see cref="ITenantScoped"/> because the manifest says tenantScoped: the data layer then isolates its rows by tenant.</summary>
-    internal sealed class Widget : ITenantScoped
+    internal sealed class Widget : ITenantScoped, IVersioned
     {
         public Guid Id { get; set; }
 
@@ -33,6 +34,10 @@ namespace Eolent.Widgets.Domain
         public string Name { get; set; } = string.Empty;
 
         public DateTimeOffset CreatedAt { get; set; }
+
+        /// <summary>The concurrency token and the version the API shows; the data layer sets it on every change. Not audited: it changes with every change.</summary>
+        [AuditIgnore]
+        public string Version { get; set; } = string.Empty;
 
         /// <summary>Bookkeeping that changes with every change: kept out of the change sets of the audit entries.</summary>
         [AuditIgnore]
@@ -73,8 +78,8 @@ namespace Eolent.Samples.Minimal
         public string Name { get; init; } = string.Empty;
     }
 
-    /// <summary>A widget as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4).</summary>
-    internal sealed record WidgetResponse(Guid Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    /// <summary>A widget as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4); <c>version</c> is the concurrency token (section 7), also sent as the <c>ETag</c>.</summary>
+    internal sealed record WidgetResponse(Guid Id, string Name, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
     /// <summary>The envelope of a list (spec/api-conventions.md section 5).</summary>
     internal sealed record ListResponse<T>(IReadOnlyList<T> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
@@ -124,20 +129,24 @@ namespace Eolent.Samples.Minimal
                 .RequirePermission("Widgets.Widgets.Create")
                 .EolentOperation(Module, "widgetsWidgetsCreate", Tenancy.TenantScoped, "Widget", "Create a widget.")
                 .Accepts<CreateWidget>("application/json")
+                .EmitsETag()
                 .Produces<WidgetResponse>(StatusCodes.Status201Created);
-            endpoints.MapGet("/api/v1/widgets/{widgetId}", (Func<string, SampleContext, Task<IResult>>)GetAsync)
+            endpoints.MapGet("/api/v1/widgets/{widgetId}", (Func<string, HttpContext, SampleContext, Task<IResult>>)GetAsync)
                 .RequirePermission("Widgets.Widgets.Read")
                 .EolentOperation(Module, "widgetsWidgetsGet", Tenancy.TenantScoped, "Widget", "One widget of the current tenant.")
+                .EmitsETag()
                 .Produces<WidgetResponse>(StatusCodes.Status200OK);
             endpoints.MapPatch("/api/v1/widgets/{widgetId}", (Func<string, HttpContext, SampleContext, IUnitOfWork, TimeProvider, Task<IResult>>)UpdateAsync)
                 .RequirePermission("Widgets.Widgets.Update")
                 .EolentOperation(Module, "widgetsWidgetsUpdate", Tenancy.TenantScoped, "Widget", "Change a widget (JSON Merge Patch).")
                 .Accepts<UpdateWidget>("application/merge-patch+json", "application/json")
+                .RequiresIfMatch()
+                .EmitsETag()
                 .Produces<WidgetResponse>(StatusCodes.Status200OK);
             return endpoints;
         }
 
-        private static WidgetResponse Show(Widget widget) => new(widget.Id, widget.Name, widget.CreatedAt, widget.UpdatedAt);
+        private static WidgetResponse Show(Widget widget) => new(widget.Id, widget.Name, widget.Version, widget.CreatedAt, widget.UpdatedAt);
 
         private static async Task<IResult> CreateAsync(HttpContext context, SampleContext db, IUnitOfWork unit, IIdGenerator ids, TimeProvider time)
         {
@@ -150,28 +159,38 @@ namespace Eolent.Samples.Minimal
             var widget = new Widget { Id = ids.NewId(), Name = request.Name, CreatedAt = now, UpdatedAt = now };
             db.Widgets.Add(widget);
             await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
+            context.Response.SetETag(widget);
             return Results.Created($"/api/v1/widgets/{widget.Id}", Show(widget));
         }
 
-        private static async Task<IResult> GetAsync(string widgetId, SampleContext db)
+        private static async Task<IResult> GetAsync(string widgetId, HttpContext context, SampleContext db)
         {
             // An id that is not a UUID names nothing, like an id of another tenant: the same 404.
             var widget = Guid.TryParse(widgetId, out var id) ? await db.Widgets.AsNoTracking().SingleOrDefaultAsync(w => w.Id == id).ConfigureAwait(false) : null;
-            return widget is null ? throw EolentException.NotFound() : Results.Ok(Show(widget));
+            if (widget is null)
+            {
+                throw EolentException.NotFound();
+            }
+
+            context.Response.SetETag(widget);
+            return Results.Ok(Show(widget));
         }
 
         private static async Task<IResult> UpdateAsync(string widgetId, HttpContext context, SampleContext db, IUnitOfWork unit, TimeProvider time)
         {
-            var patch = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
-            if (patch.ValueKind != JsonValueKind.Object)
-            {
-                throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
-            }
-
             var widget = Guid.TryParse(widgetId, out var id) ? await db.Widgets.SingleOrDefaultAsync(w => w.Id == id, context.RequestAborted).ConfigureAwait(false) : null;
             if (widget is null)
             {
                 throw EolentException.NotFound();
+            }
+
+            // The precondition comes before the body is looked at: a stale or missing If-Match is 412 or 428 whatever the body says.
+            context.Request.CheckIfMatch(widget);
+
+            var patch = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+            if (patch.ValueKind != JsonValueKind.Object)
+            {
+                throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
             }
 
             // JSON Merge Patch: a property that is absent is left alone; the name cannot be cleared.
@@ -187,6 +206,7 @@ namespace Eolent.Samples.Minimal
             }
 
             await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
+            context.Response.SetETag(widget);
             return Results.Ok(Show(widget));
         }
 
