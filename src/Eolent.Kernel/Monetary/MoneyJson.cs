@@ -63,10 +63,23 @@ public sealed class MoneyJsonConverter : JsonConverter<Money>
     public override void Write(Utf8JsonWriter writer, Money value, JsonSerializerOptions options)
     {
         ArgumentNullException.ThrowIfNull(writer);
+        var code = Transport(value.Currency);
         writer.WriteStartObject();
         writer.WriteString("amount", value.Amount.ToString("F" + Math.Max(value.Currency.Decimals, Money.Scale(value.Amount)), CultureInfo.InvariantCulture));
-        writer.WriteString("currency", value.Currency.Code);
+        writer.WriteString("currency", code);
         writer.WriteEndObject();
+    }
+
+    internal static string Transport(Currency currency)
+    {
+        try
+        {
+            return currency.CodeForTransport();
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new JsonException(exception.Message, exception);
+        }
     }
 }
 
@@ -90,6 +103,6 @@ public sealed class CurrencyJsonConverter : JsonConverter<Currency>
     public override void Write(Utf8JsonWriter writer, Currency value, JsonSerializerOptions options)
     {
         ArgumentNullException.ThrowIfNull(writer);
-        writer.WriteStringValue(value.Code);
+        writer.WriteStringValue(MoneyJsonConverter.Transport(value));
     }
 }

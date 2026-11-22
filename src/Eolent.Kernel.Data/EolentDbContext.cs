@@ -83,6 +83,7 @@ public abstract class EolentDbContext : DbContext
     {
         EnforceAppendOnly();
         EnforceTenancy();
+        EnforceMoneyScale();
         StampVersions();
         try
         {
@@ -99,6 +100,7 @@ public abstract class EolentDbContext : DbContext
     {
         EnforceAppendOnly();
         EnforceTenancy();
+        EnforceMoneyScale();
         StampVersions();
         return SaveWithMappedRetryAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
@@ -122,6 +124,24 @@ public abstract class EolentDbContext : DbContext
 
     // Every added or changed row of a versioned entity gets a new version, which is the value the next change must name in If-Match. The old value stays as the original value of the
     // concurrency token, so the UPDATE only matches a row nobody else changed in the meantime.
+    // The database rounds an amount that has more decimals than the column silently; the explicit rounding of the domain would then be undone without anyone choosing it. Refuse such an amount before the save.
+    private void EnforceMoneyScale()
+    {
+        foreach (var entry in ChangeTracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified))
+        {
+            foreach (var property in entry.Metadata.GetComplexProperties().Where(static p => p.ClrType == typeof(Eolent.Kernel.Monetary.Money)))
+            {
+                var money = (Eolent.Kernel.Monetary.Money)entry.ComplexProperty(property).CurrentValue!;
+                // Only the code of the currency is stored, so a currency that the code alone cannot carry (custom decimals) is refused here with a clear message, not deep inside the save.
+                _ = money.Currency.CodeForTransport();
+                if (money.Amount != decimal.Round(money.Amount, MoneyMapping.Scale))
+                {
+                    throw new InvalidOperationException($"{entry.Metadata.DisplayName()}.{property.Name} is {money}, which has more than {MoneyMapping.Scale} decimals; the database would round it silently. Round money in the domain before saving.");
+                }
+            }
+        }
+    }
+
     private void StampVersions()
     {
         ChangeTracker.DetectChanges();

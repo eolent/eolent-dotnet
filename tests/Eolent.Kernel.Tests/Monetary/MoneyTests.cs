@@ -143,6 +143,27 @@ public sealed class MoneyTests
         Assert.Equal("\"CZK\"", JsonSerializer.Serialize(Czk));
     }
 
+    [Fact]
+    public void A_currency_with_decimals_of_its_own_is_in_process_only_and_the_wire_refuses_it()
+    {
+        var unit = Currency.Of("XAU", 0);
+        Assert.False(unit.HasStandardDecimals);
+        Assert.True(Czk.HasStandardDecimals);
+        Assert.False(default(Currency).HasStandardDecimals);
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize(new Money(1m, unit)));
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize(unit));
+        Assert.Throws<InvalidOperationException>(() => unit.CodeForTransport());
+        // A code whose ISO decimals are given explicitly the same is still standard.
+        Assert.True(Currency.Of("CZK", 2).HasStandardDecimals);
+    }
+
+    [Fact]
+    public void Money_with_no_currency_cannot_be_written()
+    {
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize(default(Money)));
+        Assert.Throws<InvalidOperationException>(() => default(Currency).CodeForTransport());
+    }
+
     [Theory]
     [InlineData("{\"amount\":\"1\"}")]
     [InlineData("{\"currency\":\"CZK\"}")]

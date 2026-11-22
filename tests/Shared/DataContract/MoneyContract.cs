@@ -52,6 +52,44 @@ public abstract class MoneyContract
         Assert.Equal(3, charges[3].Price.Currency.Decimals);
     }
 
+    [Fact]
+    public async Task An_amount_with_more_decimals_than_the_column_is_refused_before_the_database_rounds_it_silently()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(Tenant);
+        await using var db = Context(database);
+        db.Charges.Add(new Charge { Price = new Money(1.23456m, KernelCurrency.Of("CZK")), Tax = new Money(0m, KernelCurrency.Of("CZK")) });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => db.SaveChangesAsync());
+
+        Assert.Contains("more than 4 decimals", error.Message, StringComparison.Ordinal);
+        await using var check = Context(database);
+        Assert.Equal(0, await check.Charges.CountAsync());
+    }
+
+    [Fact]
+    public async Task An_amount_with_trailing_zeros_beyond_the_scale_is_the_same_value_and_is_accepted()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(Tenant);
+        await using var db = Context(database);
+        db.Charges.Add(new Charge { Price = new Money(1.230000m, KernelCurrency.Of("CZK")), Tax = new Money(0m, KernelCurrency.Of("CZK")) });
+        await db.SaveChangesAsync();
+        await using var read = Context(database);
+        Assert.Equal(1.23m, (await read.Charges.AsNoTracking().SingleAsync()).Price.Amount);
+    }
+
+    [Fact]
+    public async Task A_currency_with_custom_decimals_cannot_be_stored()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(Tenant);
+        await using var db = Context(database);
+        db.Charges.Add(new Charge { Price = new Money(1m, KernelCurrency.Of("XAU", 0)), Tax = new Money(0m, KernelCurrency.Of("CZK")) });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => db.SaveChangesAsync());
+    }
+
     /// <summary>Run by the real databases: the in-memory provider cannot translate a member of a complex property.</summary>
     protected async Task FiltersAndSortingOnTheAmountRunInTheDatabaseAsync()
     {

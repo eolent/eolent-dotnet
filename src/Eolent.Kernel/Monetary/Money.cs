@@ -48,6 +48,13 @@ public readonly record struct Currency
     /// <summary>Whether this is <c>default</c>, which is not a currency.</summary>
     public bool IsDefault => Code is null;
 
+    /// <summary>Whether the decimals are the ones <see cref="Of(string)"/> gives for the code, so that the code alone carries the currency across JSON and the database.</summary>
+    public bool HasStandardDecimals => !IsDefault && Of(Code).Decimals == Decimals;
+
+    /// <summary>The code, for storing or sending; refuses a currency that the code alone cannot carry (a default, or custom decimals).</summary>
+    public string CodeForTransport()
+        => HasStandardDecimals ? Code : throw new InvalidOperationException(IsDefault ? "Money needs a currency." : $"The currency {Code} has custom decimals ({Decimals}); only the code is sent or stored, so a currency must have the decimals ISO gives its code.");
+
     /// <summary>The currency with the code, with the decimals ISO 4217 gives it.</summary>
     /// <exception cref="ArgumentException">The code is not three letters A to Z.</exception>
     public static Currency Of(string code)
@@ -56,7 +63,7 @@ public readonly record struct Currency
         return new Currency(code, ZeroDecimals.Contains(code, StringComparer.Ordinal) ? 0 : ThreeDecimals.Contains(code, StringComparer.Ordinal) ? 3 : FourDecimals.Contains(code, StringComparer.Ordinal) ? 4 : 2);
     }
 
-    /// <summary>A currency with decimals of its own (a code that ISO does not list, a unit of account).</summary>
+    /// <summary>A currency with decimals of its own (a code that ISO does not list, a unit of account). **In-process only**: JSON and the database carry only the code, so they refuse a currency whose decimals differ from what <see cref="Of(string)"/> gives for the code (<see cref="HasStandardDecimals"/>).</summary>
     public static Currency Of(string code, int decimals)
     {
         Validate(code);
