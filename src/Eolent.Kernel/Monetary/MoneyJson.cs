@@ -7,7 +7,7 @@ namespace Eolent.Kernel.Monetary;
 
 /// <summary>
 /// Money in JSON: <c>{ "amount": "1234.50", "currency": "CZK" }</c>. The amount is a string so that no client turns it into a floating-point number on the way; it always has at least the decimals of the currency.
-/// Reading also accepts a JSON number for the amount. A money value with no currency, a currency that is not three letters, or an amount that is not a decimal is refused.
+/// Reading also accepts a JSON number for the amount. Reading is lenient about decimals: an amount with more decimals than the currency comes in as it is, and rounding it is the caller's job (<c>Round</c>); the data layer refuses to save money that is not rounded to four decimals. A money value with no currency, a currency that is not three letters, or an amount that is not a decimal is refused.
 /// </summary>
 public sealed class MoneyJsonConverter : JsonConverter<Money>
 {

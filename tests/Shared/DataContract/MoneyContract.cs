@@ -68,6 +68,19 @@ public abstract class MoneyContract
     }
 
     [Fact]
+    public async Task An_amount_that_is_too_large_for_the_column_is_refused_with_a_clear_message()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(Tenant);
+        await using var db = Context(database);
+        db.Charges.Add(new Charge { Price = new Money(1_000_000_000_000_000m, KernelCurrency.Of("CZK")), Tax = new Money(0m, KernelCurrency.Of("CZK")) });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => db.SaveChangesAsync());
+
+        Assert.Contains("too large", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_amount_with_trailing_zeros_beyond_the_scale_is_the_same_value_and_is_accepted()
     {
         var database = Guid.NewGuid().ToString();

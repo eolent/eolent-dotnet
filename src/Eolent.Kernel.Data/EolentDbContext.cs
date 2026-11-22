@@ -122,26 +122,48 @@ public abstract class EolentDbContext : DbContext
     private static EolentUnavailableException Unavailable(RetryLimitExceededException exception)
         => new("The database is temporarily unavailable; the retries are used up.", exception);
 
-    // Every added or changed row of a versioned entity gets a new version, which is the value the next change must name in If-Match. The old value stays as the original value of the
-    // concurrency token, so the UPDATE only matches a row nobody else changed in the meantime.
-    // The database rounds an amount that has more decimals than the column silently; the explicit rounding of the domain would then be undone without anyone choosing it. Refuse such an amount before the save.
+    // The database rounds an amount that has more decimals than the column silently, and overflows on one that is too large; the explicit rounding of the domain would be undone without anyone choosing it, or fail deep inside the
+    // provider. Refuse such an amount before the save, with a clear message, wherever the money sits (a property of the entity or of a complex property inside another).
     private void EnforceMoneyScale()
     {
         foreach (var entry in ChangeTracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified))
         {
-            foreach (var property in entry.Metadata.GetComplexProperties().Where(static p => p.ClrType == typeof(Eolent.Kernel.Monetary.Money)))
+            foreach (var property in entry.Metadata.GetComplexProperties())
             {
-                var money = (Eolent.Kernel.Monetary.Money)entry.ComplexProperty(property).CurrentValue!;
-                // Only the code of the currency is stored, so a currency that the code alone cannot carry (custom decimals) is refused here with a clear message, not deep inside the save.
-                _ = money.Currency.CodeForTransport();
-                if (money.Amount != decimal.Round(money.Amount, MoneyMapping.Scale))
-                {
-                    throw new InvalidOperationException($"{entry.Metadata.DisplayName()}.{property.Name} is {money}, which has more than {MoneyMapping.Scale} decimals; the database would round it silently. Round money in the domain before saving.");
-                }
+                CheckMoney(entry.Metadata.DisplayName(), property, entry.ComplexProperty(property));
             }
         }
     }
 
+    private static void CheckMoney(string owner, Microsoft.EntityFrameworkCore.Metadata.IComplexProperty property, Microsoft.EntityFrameworkCore.ChangeTracking.ComplexPropertyEntry entry)
+    {
+        var name = owner + "." + property.Name;
+        if (property.ClrType == typeof(Eolent.Kernel.Monetary.Money))
+        {
+            var money = (Eolent.Kernel.Monetary.Money)entry.CurrentValue!;
+            // Only the code of the currency is stored, so a currency that the code alone cannot carry (custom decimals) is refused here with a clear message, not deep inside the save.
+            _ = money.Currency.CodeForTransport();
+            if (money.Amount != decimal.Round(money.Amount, MoneyMapping.Scale))
+            {
+                throw new InvalidOperationException($"{name} is {money}, which has more than {MoneyMapping.Scale} decimals; the database would round it silently. Round money in the domain before saving.");
+            }
+
+            if (decimal.Abs(money.Amount) >= MoneyMapping.MaxAbsoluteAmount)
+            {
+                throw new InvalidOperationException($"{name} is {money}, which is too large for the column (less than {MoneyMapping.MaxAbsoluteAmount} in absolute value).");
+            }
+
+            return;
+        }
+
+        foreach (var nested in property.ComplexType.GetComplexProperties())
+        {
+            CheckMoney(name, nested, entry.ComplexProperty(nested));
+        }
+    }
+
+    // Every added or changed row of a versioned entity gets a new version, which is the value the next change must name in If-Match. The old value stays as the original value of the
+    // concurrency token, so the UPDATE only matches a row nobody else changed in the meantime.
     private void StampVersions()
     {
         ChangeTracker.DetectChanges();

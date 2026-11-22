@@ -16,6 +16,9 @@ public static class MoneyMapping
     /// <summary>The scale of a stored amount.</summary>
     public const int Scale = 4;
 
+    /// <summary>The bound of a stored amount: its absolute value is below 10^15 (the 15 digits before the decimal point that <c>numeric(19,4)</c> holds).</summary>
+    public const decimal MaxAbsoluteAmount = 1_000_000_000_000_000m;
+
     private static readonly ValueConverter<Currency, string> CurrencyConverter = new(static c => c.CodeForTransport(), static s => Currency.Of(s));
 
     /// <summary>
@@ -26,7 +29,8 @@ public static class MoneyMapping
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(property);
-        var name = prefix ?? ((MemberExpression)property.Body).Member.Name;
+        var name = prefix ?? (property.Body as MemberExpression)?.Member.Name
+            ?? throw new ArgumentException("The property must be a member of the entity (e => e.Price), or give the prefix of the columns.", nameof(property));
         entity.ComplexProperty(property, money =>
         {
             money.IsRequired();
