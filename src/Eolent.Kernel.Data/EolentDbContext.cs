@@ -144,8 +144,15 @@ public abstract class EolentDbContext : DbContext
             return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
         }
 
+        // Series created in this unit of work take their numbers from the tracked row, which an attempt advances: remember where each started so that a repeated attempt starts there too.
+        var created = ChangeTracker.Entries<SequenceRow>().Where(static e => e.State == EntityState.Added).Select(static e => (e.Entity, e.Entity.Current)).ToList();
         return await Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
+            foreach (var (row, start) in created)
+            {
+                row.Current = start;
+            }
+
             var transaction = await Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             await using (transaction.ConfigureAwait(false))
             {

@@ -80,6 +80,28 @@ public abstract class SequenceContract
     }
 
     [Fact]
+    public async Task A_series_created_in_the_same_save_hands_out_its_first_number_to_the_entity_saved_with_it()
+    {
+        var database = Guid.NewGuid().ToString();
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            await new EfSequenceAdmin<BillingContext>(db).EnsureAsync("fresh", 500, CancellationToken.None);
+            var first = new Ticket();
+            first.Request("fresh");
+            var second = new Ticket();
+            second.Request("fresh");
+            db.Tickets.AddRange(first, second);
+            await db.SaveChangesAsync();
+
+            Assert.Equal([500L, 501L], new[] { first.Counter!.Value, second.Counter!.Value }.Order());
+        }
+
+        // The stored counter is where the save left it, so the next save continues.
+        Assert.Equal(502, await SaveTicketAsync(database, TenantA, "fresh"));
+    }
+
+    [Fact]
     public async Task A_series_that_does_not_exist_is_a_clear_error_and_nothing_is_saved()
     {
         var database = Guid.NewGuid().ToString();

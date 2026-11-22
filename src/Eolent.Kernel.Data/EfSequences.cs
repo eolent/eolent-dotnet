@@ -61,6 +61,14 @@ internal static class SequenceCounter
     /// </summary>
     public static async Task<long> NextAsync(EolentDbContext context, Guid tenantId, string key, CancellationToken cancellationToken)
     {
+        // A series created in this very unit of work is not in the database yet: its counter lives in the tracked row that is inserted with the save, so the next number is taken from it.
+        var created = context.ChangeTracker.Entries<SequenceRow>().FirstOrDefault(e => e.State == EntityState.Added && e.Entity.Key == key);
+        if (created is not null)
+        {
+            created.Entity.Current++;
+            return created.Entity.Current;
+        }
+
         var provider = context.Database.ProviderName ?? string.Empty;
         List<long> values;
         if (provider.Contains("Npgsql", StringComparison.Ordinal))
@@ -71,9 +79,9 @@ internal static class SequenceCounter
         {
             values = await context.Database.SqlQuery<long>($"UPDATE eolent_sequences SET [Current] = [Current] + 1 OUTPUT inserted.[Current] AS [Value] WHERE [TenantId] = {tenantId} AND [Key] = {key}").ToListAsync(cancellationToken).ConfigureAwait(false);
         }
-        else
+        else if (provider.Contains("InMemory", StringComparison.Ordinal))
         {
-            // Providers without transactions or raw SQL (the in-memory provider of the tests): a tracked change that is saved with the entity, atomic with it. No lock, so only for tests.
+            // The in-memory provider of the tests has no transactions or raw SQL: a tracked change that is saved with the entity, atomic with it. No lock, so only for tests.
             var row = await context.Set<SequenceRow>().SingleOrDefaultAsync(r => r.Key == key, cancellationToken).ConfigureAwait(false);
             if (row is null)
             {
@@ -82,6 +90,10 @@ internal static class SequenceCounter
 
             row.Current++;
             return row.Current;
+        }
+        else
+        {
+            throw new NotSupportedException($"Gap-free sequences need a counter statement for the provider '{provider}'; PostgreSQL and SQL Server are supported.");
         }
 
         return values.Count == 1 ? values[0] : throw Missing(key);
