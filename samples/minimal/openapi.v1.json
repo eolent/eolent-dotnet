@@ -532,6 +532,9 @@
                           "name": {
                             "type": "string"
                           },
+                          "version": {
+                            "type": "string"
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -544,6 +547,7 @@
                         "required": [
                           "id",
                           "name",
+                          "version",
                           "createdAt",
                           "updatedAt"
                         ]
@@ -649,6 +653,9 @@
                     "name": {
                       "type": "string"
                     },
+                    "version": {
+                      "type": "string"
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -661,9 +668,18 @@
                   "required": [
                     "id",
                     "name",
+                    "version",
                     "createdAt",
                     "updatedAt"
                   ]
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The strong entity tag of the resource: its version in double quotes.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -740,6 +756,9 @@
                     "name": {
                       "type": "string"
                     },
+                    "version": {
+                      "type": "string"
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -752,9 +771,18 @@
                   "required": [
                     "id",
                     "name",
+                    "version",
                     "createdAt",
                     "updatedAt"
                   ]
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The strong entity tag of the resource: its version in double quotes.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -822,6 +850,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The version of the resource this change is based on, as a strong entity tag: the ETag of the resource.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -864,6 +901,9 @@
                     "name": {
                       "type": "string"
                     },
+                    "version": {
+                      "type": "string"
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -876,9 +916,18 @@
                   "required": [
                     "id",
                     "name",
+                    "version",
                     "createdAt",
                     "updatedAt"
                   ]
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The strong entity tag of the resource: its version in double quotes.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -915,6 +964,26 @@
           },
           "404": {
             "description": "The resource does not exist or is not visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match does not match the current version of the resource.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is required and missing.",
             "content": {
               "application/problem+json": {
                 "schema": {

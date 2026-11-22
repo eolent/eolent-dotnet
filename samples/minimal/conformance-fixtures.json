@@ -21,7 +21,7 @@
   },
   "deployment": {
     "fixedTenant": false,
-    "capabilities": ["localization", "audit"],
+    "capabilities": ["localization", "audit", "concurrency"],
     "culture": "cs"
   }
 }

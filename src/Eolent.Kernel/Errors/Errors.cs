@@ -100,6 +100,12 @@ public class EolentException : Exception
     /// <summary><c>401 Eolent.Unauthenticated</c>.</summary>
     public static EolentException Unauthenticated() => new("Eolent.Unauthenticated", 401);
 
+    /// <summary><c>428 Eolent.PreconditionRequired</c>: the operation needs an <c>If-Match</c> header and the request has none.</summary>
+    public static EolentException PreconditionRequired() => new("Eolent.PreconditionRequired", 428);
+
+    /// <summary><c>412 Eolent.PreconditionFailed</c>: <c>If-Match</c> does not match the current version of the resource, or the resource changed while the request was being handled.</summary>
+    public static EolentException PreconditionFailed() => new("Eolent.PreconditionFailed", 412);
+
     /// <summary>A module error with its named message arguments.</summary>
     public static EolentException Of(string code, int status, params (string Name, object? Value)[] arguments)
         => new(code, status, ToDictionary(arguments));

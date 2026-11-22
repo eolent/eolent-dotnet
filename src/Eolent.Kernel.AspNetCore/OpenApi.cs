@@ -164,6 +164,12 @@ public static class OpenApiDocument
             AddListParameters(parameters, description, list);
         }
 
+        if (metadata.GetMetadata<EolentIfMatchAttribute>() is not null)
+        {
+            // spec/api-conventions.md section 7: the header is declared as required so that generated clients send it.
+            parameters.Add(new JsonObject { ["name"] = "If-Match", ["in"] = "header", ["required"] = true, ["description"] = "The version of the resource this change is based on, as a strong entity tag: the ETag of the resource.", ["schema"] = new JsonObject { ["type"] = "string" } });
+        }
+
         if (parameters.Count > 0)
         {
             description["parameters"] = parameters;
@@ -237,6 +243,23 @@ public static class OpenApiDocument
         if (list || operation.Endpoint.RoutePattern.Parameters.Count > 0 || operation.Tenancy == Tenancy.TenantScoped)
         {
             responses["400"] = ProblemResponse("The request is malformed or fails validation, or a tenant is required.");
+        }
+
+        if (metadata.GetMetadata<EolentETagAttribute>() is not null)
+        {
+            foreach (var (status, response) in responses.ToList())
+            {
+                if (status.StartsWith('2') && response is JsonObject success)
+                {
+                    success["headers"] = new JsonObject { ["ETag"] = new JsonObject { ["description"] = "The strong entity tag of the resource: its version in double quotes.", ["schema"] = new JsonObject { ["type"] = "string" } } };
+                }
+            }
+        }
+
+        if (metadata.GetMetadata<EolentIfMatchAttribute>() is not null)
+        {
+            responses["412"] = ProblemResponse("If-Match does not match the current version of the resource.");
+            responses["428"] = ProblemResponse("If-Match is required and missing.");
         }
 
         if (secured)

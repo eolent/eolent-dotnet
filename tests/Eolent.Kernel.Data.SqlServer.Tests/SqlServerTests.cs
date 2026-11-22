@@ -12,6 +12,14 @@ public sealed class SqlServerTenantIsolationTests(SqlServerFixture fixture) : Te
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The optimistic concurrency contract on a real SQL Server: the version in the WHERE clause of the UPDATE.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerVersioningTests(SqlServerFixture fixture) : VersioningContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
 /// <summary>The unit of work and the outbox on a real SQL Server, including a rollback that only a database transaction gives.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

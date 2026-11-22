@@ -69,6 +69,7 @@ public abstract class EolentDbContext : DbContext
         // A finalizing convention runs once the whole model is built, so an entity that the application context adds after calling
         // base.OnModelCreating is isolated too.
         configurationBuilder.Conventions.Add(_ => new TenantModelConvention(this, _catalog));
+        configurationBuilder.Conventions.Add(static _ => new VersionModelConvention());
     }
 
     /// <inheritdoc />
@@ -76,6 +77,7 @@ public abstract class EolentDbContext : DbContext
     {
         EnforceAppendOnly();
         EnforceTenancy();
+        StampVersions();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
@@ -84,7 +86,19 @@ public abstract class EolentDbContext : DbContext
     {
         EnforceAppendOnly();
         EnforceTenancy();
+        StampVersions();
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    // Every added or changed row of a versioned entity gets a new version, which is the value the next change must name in If-Match. The old value stays as the original value of the
+    // concurrency token, so the UPDATE only matches a row nobody else changed in the meantime.
+    private void StampVersions()
+    {
+        ChangeTracker.DetectChanges();
+        foreach (var entry in ChangeTracker.Entries<Eolent.Kernel.Domain.IVersioned>().Where(static e => e.State is EntityState.Added or EntityState.Modified))
+        {
+            entry.Entity.Version = Guid.NewGuid().ToString("N", System.Globalization.CultureInfo.InvariantCulture);
+        }
     }
 
     private void EnforceAppendOnly()
@@ -131,6 +145,22 @@ public abstract class EolentDbContext : DbContext
             {
                 throw new InvalidOperationException($"{entry.Metadata.DisplayName()} belongs to tenant {original}, not to the current tenant {tenant}.");
             }
+        }
+    }
+}
+
+internal sealed class VersionModelConvention : IModelFinalizingConvention
+{
+    public void ProcessModelFinalizing(IConventionModelBuilder modelBuilder, IConventionContext<IConventionModelBuilder> conventionContext)
+    {
+        foreach (var entityType in modelBuilder.Metadata.GetEntityTypes().Where(static e => e.BaseType is null && typeof(Eolent.Kernel.Domain.IVersioned).IsAssignableFrom(e.ClrType)).ToList())
+        {
+            var version = entityType.FindProperty(nameof(Eolent.Kernel.Domain.IVersioned.Version))
+                ?? entityType.Builder.Property(typeof(string), nameof(Eolent.Kernel.Domain.IVersioned.Version))?.Metadata
+                ?? throw new InvalidOperationException($"{entityType.DisplayName()} implements IVersioned but has no Version property.");
+            version.Builder.IsRequired(true);
+            version.Builder.HasMaxLength(64);
+            version.Builder.IsConcurrencyToken(true);
         }
     }
 }
