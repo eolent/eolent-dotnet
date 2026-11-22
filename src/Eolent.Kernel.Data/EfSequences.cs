@@ -42,14 +42,7 @@ public sealed class EfSequenceAdmin<TContext> : ISequenceAdmin
         return row?.Current;
     }
 
-    internal static void ValidateKey(string key)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(key);
-        if (key.Length > SequenceLimits.MaxKeyLength)
-        {
-            throw new ArgumentException($"A sequence key is at most {SequenceLimits.MaxKeyLength} characters.", nameof(key));
-        }
-    }
+    internal static void ValidateKey(string key) => SequenceLimits.ValidateKey(key);
 }
 
 /// <summary>Takes the next counter of a series with one atomic statement per provider.</summary>

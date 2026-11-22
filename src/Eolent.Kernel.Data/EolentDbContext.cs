@@ -137,6 +137,13 @@ public abstract class EolentDbContext : DbContext
     private async Task<int> SaveNumberedAsync(List<(IRequiresNumber Entity, string Key)> requests, bool acceptAllChangesOnSuccess, CancellationToken cancellationToken)
     {
         var tenant = _tenant.RequireTenantId();
+        if (Database.CurrentTransaction is not null)
+        {
+            // The caller has a transaction of its own (and, with a retrying strategy, runs inside an execution strategy it owns): the counters are taken and the entities saved in it, and the caller commits or rolls back.
+            await AssignNumbersAsync(requests, tenant, cancellationToken).ConfigureAwait(false);
+            return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+        }
+
         if (Database.ProviderName?.Contains("InMemory", StringComparison.Ordinal) == true)
         {
             // No transactions here (tests only): the counter is a tracked change saved with the entity.
@@ -157,8 +164,14 @@ public abstract class EolentDbContext : DbContext
             await using (transaction.ConfigureAwait(false))
             {
                 await AssignNumbersAsync(requests, tenant, cancellationToken).ConfigureAwait(false);
-                var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+                // The changes are accepted only after the commit succeeded: if the commit fails and the strategy repeats the attempt, the tracker still holds what has to be written again.
+                var saved = await base.SaveChangesAsync(false, cancellationToken).ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                if (acceptAllChangesOnSuccess)
+                {
+                    ChangeTracker.AcceptAllChanges();
+                }
+
                 return saved;
             }
         }).ConfigureAwait(false);
@@ -166,8 +179,10 @@ public abstract class EolentDbContext : DbContext
 
     private async Task AssignNumbersAsync(List<(IRequiresNumber Entity, string Key)> requests, Guid tenant, CancellationToken cancellationToken)
     {
-        foreach (var (entity, key) in requests)
+        // Every saver locks the series in the same order (by key), so two saves that number from the same pair of series cannot deadlock; the entities keep their own order for the save itself.
+        foreach (var (entity, key) in requests.OrderBy(static r => r.Key, StringComparer.Ordinal))
         {
+            SequenceLimits.ValidateKey(key);
             entity.AssignNumber(await SequenceCounter.NextAsync(this, tenant, key, cancellationToken).ConfigureAwait(false));
         }
     }

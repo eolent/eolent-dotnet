@@ -131,6 +131,101 @@ public abstract class SequenceContract
         Assert.Throws<NotSupportedException>(() => db.SaveChanges());
     }
 
+    [Theory]
+    [InlineData("Invoices")]
+    [InlineData("invoices ")]
+    [InlineData("invoices 2026")]
+    [InlineData("faktury-č")]
+    [InlineData("")]
+    public async Task A_key_that_is_not_lower_case_letters_digits_and_the_few_separators_is_refused_the_same_on_every_database(string key)
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        await using var db = Context(database);
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => new EfSequenceAdmin<BillingContext>(db).EnsureAsync(key, 1, CancellationToken.None));
+        var ticket = new Ticket();
+        ticket.Request(key.Length == 0 ? " " : key);
+        db.Tickets.Add(ticket);
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => db.SaveChangesAsync());
+    }
+
+    /// <summary>Run by the providers that have transactions: a caller that has a transaction of its own (inside the execution strategy) gets the numbers in it, and a rollback of the caller gives them back.</summary>
+    protected async Task ASaveInsideTheTransactionOfTheCallerUsesItAsync()
+    {
+        var database = Guid.NewGuid().ToString();
+        await EnsureAsync(database, TenantA, "mine", first: 1);
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+            {
+                var transaction = await db.Database.BeginTransactionAsync();
+                await using (transaction)
+                {
+                    var ticket = new Ticket();
+                    ticket.Request("mine");
+                    db.Tickets.Add(ticket);
+                    await db.SaveChangesAsync();
+                    Assert.Equal(1, ticket.Counter);
+                    await transaction.RollbackAsync();
+                }
+            });
+        }
+
+        // The caller rolled back: the number is free again.
+        Assert.Equal(1, await SaveTicketAsync(database, TenantA, "mine"));
+    }
+
+    // Fails the first commit the way a dropped connection does (a timeout is transient for both providers).
+    private sealed class FailFirstCommit : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor
+    {
+        public int Failures { get; private set; }
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult> TransactionCommittingAsync(System.Data.Common.DbTransaction transaction, Microsoft.EntityFrameworkCore.Diagnostics.TransactionEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (Failures++ == 0)
+            {
+                throw new TimeoutException("the connection dropped during the commit");
+            }
+
+            return base.TransactionCommittingAsync(transaction, eventData, result, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Run by the providers that have transactions: the first commit fails transiently, the strategy repeats the attempt, and the entity is stored with the first number (the failed attempt took no number and left no tracked state behind that hides the entity from the retry).
+    /// </summary>
+    protected async Task ACommitThatFailsOnceIsRetriedAndTheEntityIsStoredAsync()
+    {
+        var database = Guid.NewGuid().ToString();
+        await EnsureAsync(database, TenantA, "retried", first: 1);
+        var failing = new FailFirstCommit();
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            var builder = new DbContextOptionsBuilder<BillingContext>();
+            UseProvider(builder, database);
+            builder.AddInterceptors(failing);
+            await using var db = new BillingContext(builder.Options, new AmbientTenantContext());
+            var ticket = new Ticket();
+            ticket.Request("retried");
+            db.Tickets.Add(ticket);
+            Assert.Equal(1, await db.SaveChangesAsync());
+            Assert.Equal(1, ticket.Counter);
+            Assert.Equal(EntityState.Unchanged, db.Entry(ticket).State);
+        }
+
+        Assert.Equal(2, failing.Failures);
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var check = Context(database);
+            Assert.Equal([1L], await check.Tickets.Select(t => t.Counter!.Value).ToListAsync());
+            Assert.Equal(1, await new EfSequenceAdmin<BillingContext>(check).LastAsync("retried", CancellationToken.None));
+        }
+    }
+
     /// <summary>Run by the providers that have transactions (the in-memory provider has none).</summary>
     protected async Task ConcurrentSaversGetDistinctNumbersWithoutGapsAsync()
     {

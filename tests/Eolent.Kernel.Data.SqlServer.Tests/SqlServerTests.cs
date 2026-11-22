@@ -47,6 +47,12 @@ public sealed class SqlServerSequenceTests(SqlServerFixture fixture) : SequenceC
 
     [Fact]
     public Task A_failed_save_loses_no_number() => AFailedSaveLosesNoNumberAsync();
+
+    [Fact]
+    public Task A_save_inside_the_transaction_of_the_caller_uses_it() => ASaveInsideTheTransactionOfTheCallerUsesItAsync();
+
+    [Fact]
+    public Task A_commit_that_fails_once_is_retried_and_the_entity_is_stored() => ACommitThatFailsOnceIsRetriedAndTheEntityIsStoredAsync();
 }
 
 /// <summary>The idempotency store on a real SQL Server: the claim in the transaction of the work, and the unique index that decides a race.</summary>

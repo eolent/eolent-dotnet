@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -34,4 +36,19 @@ public static class SequenceLimits
 {
     /// <summary>The longest key.</summary>
     public const int MaxKeyLength = 200;
+
+    /// <summary>
+    /// A key is lower-case letters, digits and the characters <c>. : _ / -</c> only (a module puts ids as lower-case <c>Guid</c> text and the year in it). Keys are compared exactly the same way on every database: PostgreSQL compares text case-sensitively and SQL Server
+    /// case-insensitively and ignoring trailing spaces by default, so a key that could differ only by case or by trailing spaces would be one series on one database and two on the other.
+    /// </summary>
+    public static bool IsValidKey(string? key) => key is { Length: > 0 and <= MaxKeyLength } && key.All(static c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '.' or ':' or '_' or '/' or '-');
+
+    /// <summary>Throws when the key is not valid (see <see cref="IsValidKey"/>).</summary>
+    public static void ValidateKey(string? key)
+    {
+        if (!IsValidKey(key))
+        {
+            throw new ArgumentException($"'{key}' is not a sequence key: 1 to {MaxKeyLength} characters, lower-case letters, digits and . : _ / - only.", nameof(key));
+        }
+    }
 }
