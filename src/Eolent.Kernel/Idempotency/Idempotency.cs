@@ -29,8 +29,15 @@ public interface IIdempotencyStore
     /// <summary>Claims the key for the request with <paramref name="requestHash"/>. The claim is saved by the next commit of the unit of work, with the changes of the request; nothing is saved if the request does not commit.</summary>
     void Claim(string subject, string key, string requestHash);
 
-    /// <summary>Stores the response of the request that claimed the key, so repeated requests get it. Does nothing if the key was not claimed (the request did not commit).</summary>
-    Task CompleteAsync(string subject, string key, IdempotencyResponse response, CancellationToken cancellationToken);
+    /// <summary>
+    /// Stores the response of the request that claimed the key, so repeated requests get it. Returns false, and stores nothing, when the key was not claimed: the handler did not save its work with the unit of work, so the key is not protected.
+    /// </summary>
+    Task<bool> CompleteAsync(string subject, string key, IdempotencyResponse response, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Releases a key whose claim was committed but whose request did not end in a success, so that a repeated request runs again (errors are not stored). The work that was committed is not undone. Does nothing for a key this request did not commit.
+    /// </summary>
+    Task ReleaseAsync(string subject, string key, CancellationToken cancellationToken);
 }
 
 /// <summary>Thrown by the unit of work when the commit of a request that claimed a key lost the race against another request with the same key: the work was not done, and the filter answers from the winner.</summary>

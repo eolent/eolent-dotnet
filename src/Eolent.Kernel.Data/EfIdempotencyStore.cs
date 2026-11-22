@@ -19,6 +19,7 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
     private readonly TContext _context;
     private readonly TimeProvider _time;
     private readonly List<IdempotencyRow> _claims = [];
+    private readonly HashSet<(string Subject, string Key)> _committed = [];
 
     /// <summary>Creates the store.</summary>
     public EfIdempotencyStore(TContext context, TimeProvider time)
@@ -62,13 +63,18 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
     }
 
     /// <inheritdoc />
-    public async Task CompleteAsync(string subject, string key, IdempotencyResponse response, CancellationToken cancellationToken)
+    public async Task<bool> CompleteAsync(string subject, string key, IdempotencyResponse response, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(response);
+        if (!_committed.Contains((subject, key)))
+        {
+            return false;
+        }
+
         var row = await _context.Set<IdempotencyRow>().SingleOrDefaultAsync(r => r.Subject == subject && r.Key == key, cancellationToken).ConfigureAwait(false);
         if (row is null)
         {
-            return;
+            return false;
         }
 
         if (response.Body.Length > IdempotencyLimits.MaxStoredBodyBytes)
@@ -88,6 +94,32 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
         }
 
         await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public async Task ReleaseAsync(string subject, string key, CancellationToken cancellationToken)
+    {
+        if (!_committed.Remove((subject, key)))
+        {
+            return;
+        }
+
+        var row = await _context.Set<IdempotencyRow>().SingleOrDefaultAsync(r => r.Subject == subject && r.Key == key && !r.Completed, cancellationToken).ConfigureAwait(false);
+        if (row is not null)
+        {
+            _context.Remove(row);
+            await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Records that the claims were saved with the work: only a request that committed its claim may complete or release the key.</summary>
+    internal void MarkCommitted(IReadOnlyList<IdempotencyRow> claims)
+    {
+        foreach (var claim in claims)
+        {
+            _committed.Add((claim.Subject, claim.Key));
+        }
     }
 
     /// <summary>

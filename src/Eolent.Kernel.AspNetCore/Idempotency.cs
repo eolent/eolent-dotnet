@@ -27,6 +27,7 @@ public static class EolentIdempotency
     private const string KeyHeader = "Idempotency-Key";
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
+    private static readonly Action<ILogger, string, Exception?> LogNotClaimed = LoggerMessage.Define<string>(LogLevel.Warning, new EventId(2, "IdempotencyNotClaimed"), "The idempotent operation {Path} succeeded without saving its work through the unit of work, so its Idempotency-Key does not protect it.");
     private static readonly Action<ILogger, Exception?> LogNotStored = LoggerMessage.Define(LogLevel.Error, new EventId(1, "IdempotencyResponseNotStored"), "The response of an idempotent request could not be stored.");
 
     /// <summary>
@@ -80,6 +81,12 @@ public static class EolentIdempotency
                 existing = await store.FindAsync(subject, key!, cancellation).ConfigureAwait(false)
                     ?? throw Unavailable(http);
                 return await ReplayAsync(http, store, subject, key!, hash, existing, cancellation).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // The request failed. If its claim was committed (the work was saved and something failed after it), the key is released so that a repeated request runs again: errors are not stored.
+                await store.ReleaseAsync(subject, key!, CancellationToken.None).ConfigureAwait(false);
+                throw;
             }
 
             return await WriteAndStoreAsync(http, store, subject, key!, result, cancellation).ConfigureAwait(false);
@@ -141,11 +148,21 @@ public static class EolentIdempotency
 
         var bytes = buffer.ToArray();
         await original.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-        if (response.StatusCode is >= 200 and < 300)
+        if (response.StatusCode is < 200 or >= 300)
+        {
+            // An error is not stored: a claim that the work committed is released, and a repeated request runs again.
+            await store.ReleaseAsync(subject, key, CancellationToken.None).ConfigureAwait(false);
+        }
+        else
         {
             try
             {
-                await store.CompleteAsync(subject, key, new IdempotencyResponse(response.StatusCode, response.ContentType, response.Headers.Location.ToString() is { Length: > 0 } location ? location : null, response.Headers.ETag.ToString() is { Length: > 0 } etag ? etag : null, bytes), cancellationToken).ConfigureAwait(false);
+                var stored = await store.CompleteAsync(subject, key, new IdempotencyResponse(response.StatusCode, response.ContentType, response.Headers.Location.ToString() is { Length: > 0 } location ? location : null, response.Headers.ETag.ToString() is { Length: > 0 } etag ? etag : null, bytes), cancellationToken).ConfigureAwait(false);
+                if (!stored && http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Eolent.Idempotency") is { } warning)
+                {
+                    // The handler answered with a success but saved nothing through the unit of work, so its key is not protected: a repeated request would run again.
+                    LogNotClaimed(warning, http.Request.Path.ToString(), null);
+                }
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

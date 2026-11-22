@@ -21,6 +21,9 @@ public sealed class SqlServerIdempotencyTests(SqlServerFixture fixture) : Idempo
 
     [Fact]
     public Task Of_two_requests_that_claim_the_same_key_only_one_commits() => OnlyOneOfTwoClaimsCommitsAsync();
+
+    [Fact]
+    public Task An_expired_key_that_two_requests_replace_at_once_is_decided_like_any_race() => AnExpiredKeyThatTwoRequestsReplaceAtOnceIsDecidedLikeAnyRaceAsync();
 }
 
 /// <summary>The optimistic concurrency contract on a real SQL Server: the version in the WHERE clause of the UPDATE.</summary>

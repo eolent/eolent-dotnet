@@ -265,6 +265,7 @@ public static class OpenApiDocument
         if (metadata.GetMetadata<EolentIdempotentAttribute>() is not null)
         {
             responses["422"] = ProblemResponse("The Idempotency-Key was used with a different request.");
+            responses["503"] = ProblemResponse("A request with the same Idempotency-Key is still being processed, or the service is unavailable; retry after the number of seconds in the Retry-After header.");
         }
 
         if (metadata.GetMetadata<EolentIfMatchAttribute>() is not null)

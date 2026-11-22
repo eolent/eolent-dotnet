@@ -44,11 +44,22 @@ public sealed class IdempotencyPipelineTests
 
         public void Claim(string subject, string key, string requestHash) => _claims[(subject, key)] = requestHash;
 
-        public Task CompleteAsync(string subject, string key, IdempotencyResponse response, CancellationToken cancellationToken)
+        public Task<bool> CompleteAsync(string subject, string key, IdempotencyResponse response, CancellationToken cancellationToken)
         {
             if (_records.TryGetValue((subject, key), out var record))
             {
                 _records[(subject, key)] = record with { Response = response };
+                return Task.FromResult(true);
+            }
+
+            return Task.FromResult(false);
+        }
+
+        public Task ReleaseAsync(string subject, string key, CancellationToken cancellationToken)
+        {
+            if (_records.TryGetValue((subject, key), out var record) && record.Response is null)
+            {
+                _records.TryRemove((subject, key), out _);
             }
 
             return Task.CompletedTask;
@@ -222,6 +233,47 @@ public sealed class IdempotencyPipelineTests
         Assert.Equal(HttpStatusCode.BadRequest, (await fixture.PostAsync("{}")).StatusCode);
         Assert.Equal(2, fixture.Runs);
         Assert.Null(await fixture.Store.FindAsync("user-1", "k-1", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_claim_that_was_committed_by_a_request_that_answered_with_an_error_is_released()
+    {
+        await using var fixture = await Fixture.StartAsync();
+        fixture.Handler = context =>
+        {
+            fixture.Store.Commit("user-1", "k-1");
+            return Task.FromResult(Results.Conflict());
+        };
+
+        Assert.Equal(HttpStatusCode.Conflict, (await fixture.PostAsync("{}")).StatusCode);
+        Assert.Null(await fixture.Store.FindAsync("user-1", "k-1", CancellationToken.None));
+        Assert.Equal(HttpStatusCode.Conflict, (await fixture.PostAsync("{}")).StatusCode);
+        Assert.Equal(2, fixture.Runs);
+    }
+
+    [Fact]
+    public async Task A_claim_that_was_committed_by_a_request_that_then_failed_is_released()
+    {
+        await using var fixture = await Fixture.StartAsync();
+        fixture.Handler = _ =>
+        {
+            fixture.Store.Commit("user-1", "k-1");
+            throw EolentException.Of("Shop.Orders.Failed", 409);
+        };
+
+        Assert.Equal(HttpStatusCode.Conflict, (await fixture.PostAsync("{}")).StatusCode);
+        Assert.Null(await fixture.Store.FindAsync("user-1", "k-1", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_success_that_saved_nothing_through_the_unit_of_work_is_still_answered_but_not_protected()
+    {
+        await using var fixture = await Fixture.StartAsync();
+        fixture.Handler = _ => Task.FromResult(Results.Ok(new { id = 1 }));
+
+        Assert.Equal(HttpStatusCode.OK, (await fixture.PostAsync("{}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await fixture.PostAsync("{}")).StatusCode);
+        Assert.Equal(2, fixture.Runs);
     }
 
     [Fact]

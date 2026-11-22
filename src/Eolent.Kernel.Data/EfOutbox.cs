@@ -88,21 +88,23 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         try
         {
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            _idempotency?.MarkCommitted(claims);
         }
-        catch (DbUpdateException exception) when (_idempotency is not null && claims.Count > 0 && exception is not DbUpdateConcurrencyException)
+        catch (DbUpdateConcurrencyException exception) when (exception.Entries.Any(static e => e.Entity is Eolent.Kernel.Domain.IVersioned))
         {
-            // A failed save with a claim in it: if another request with the same key committed first, this request's work was not saved and the caller answers from the winner.
+            // Somebody changed or deleted a versioned row after this request read it: the version the caller named is stale (spec/api-conventions.md section 7).
+            throw EolentException.PreconditionFailed();
+        }
+        catch (DbUpdateException exception) when (_idempotency is not null && claims.Count > 0)
+        {
+            // A failed save with a claim in it: a unique violation of the key, or the delete of an expired row of the key that another request already replaced (a concurrency exception, zero rows affected).
+            // If another request with the same key committed first, this request's work was not saved and the caller answers from the winner.
             if (await AnyClaimLostAsync(claims, cancellationToken).ConfigureAwait(false))
             {
                 throw new IdempotencyConflictException("Another request claimed the same idempotency key first.", exception);
             }
 
             throw;
-        }
-        catch (DbUpdateConcurrencyException exception) when (exception.Entries.Any(static e => e.Entity is Eolent.Kernel.Domain.IVersioned))
-        {
-            // Somebody changed or deleted a versioned row after this request read it: the version the caller named is stale (spec/api-conventions.md section 7).
-            throw EolentException.PreconditionFailed();
         }
     }
 

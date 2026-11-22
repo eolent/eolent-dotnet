@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Billing.Domain;
@@ -163,6 +164,54 @@ public abstract class IdempotencyContract
         await CommitAsync(host, TenantA, "user-1", "done", "hash-new", "A-4", complete: true);
         Assert.Equal("hash-new", (await FindAsync(host, TenantA, "user-1", "claimed"))!.RequestHash);
         Assert.Equal("hash-new", (await FindAsync(host, TenantA, "user-1", "done"))!.RequestHash);
+    }
+
+    [Fact]
+    public async Task A_key_committed_by_a_request_that_failed_is_released_and_a_key_that_was_never_committed_is_left_alone()
+    {
+        using var host = new Host(this, Guid.NewGuid().ToString());
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var scope = host.Provider.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<IIdempotencyStore>();
+            store.Claim("user-1", "key-failed", "hash");
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+            Assert.NotNull(await store.FindAsync("user-1", "key-failed", CancellationToken.None));
+            await store.ReleaseAsync("user-1", "key-failed", CancellationToken.None);
+
+            // Completing a key this request did not commit stores nothing and says so.
+            Assert.False(await store.CompleteAsync("user-1", "key-never", Created, CancellationToken.None));
+        }
+
+        Assert.Null(await FindAsync(host, TenantA, "user-1", "key-failed"));
+    }
+
+    /// <summary>
+    /// Run by the providers that enforce unique indexes and concurrency tokens (the in-memory provider does not): two requests both found the same expired row and both mean to replace it. The one that saves second
+    /// deletes a row that is already gone (zero rows affected, a concurrency exception), and must still be told it lost the race instead of failing.
+    /// </summary>
+    protected async Task AnExpiredKeyThatTwoRequestsReplaceAtOnceIsDecidedLikeAnyRaceAsync()
+    {
+        using var host = new Host(this, Guid.NewGuid().ToString());
+        await CommitAsync(host, TenantA, "user-1", "key-old", "hash-old", "A-1");
+        host.Clock.Advance(IdempotencyLimits.ClaimLifetime + TimeSpan.FromSeconds(1));
+
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        await using var first = host.Provider.CreateAsyncScope();
+        await using var second = host.Provider.CreateAsyncScope();
+        // The second request has already read the expired row and marked it for deletion, as its commit would.
+        var secondDb = second.ServiceProvider.GetRequiredService<BillingContext>();
+        secondDb.RemoveRange(await secondDb.Idempotency.Where(r => r.Key == "key-old").ToListAsync());
+        foreach (var (scope, number) in new[] { (first, "first"), (second, "second") })
+        {
+            scope.ServiceProvider.GetRequiredService<IIdempotencyStore>().Claim("user-1", "key-old", "hash-new");
+            scope.ServiceProvider.GetRequiredService<BillingContext>().Invoices.Add(new Invoice { Number = number });
+        }
+
+        await first.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+        await Assert.ThrowsAsync<IdempotencyConflictException>(() => second.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
+
+        Assert.Equal(2, await InvoiceCountAsync(host, TenantA));
     }
 
     /// <summary>Run by the providers that enforce unique indexes (the in-memory provider does not).</summary>
