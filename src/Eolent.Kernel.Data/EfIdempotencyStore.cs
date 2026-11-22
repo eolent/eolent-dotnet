@@ -140,10 +140,11 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
         return claims;
     }
 
-    /// <summary>Whether a row for the key exists now (after a commit failed): another request won the race for it.</summary>
+    /// <summary>Whether a live row for the key exists now (after a commit failed): another request won the race for it. An expired row is not a winner: the failed save may have rolled back its removal.</summary>
     internal async Task<bool> ExistsAsync(IdempotencyRow claim, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(claim);
-        return await _context.Set<IdempotencyRow>().AsNoTracking().AnyAsync(r => r.Subject == claim.Subject && r.Key == claim.Key && r.Id != claim.Id, cancellationToken).ConfigureAwait(false);
+        var now = _time.GetUtcNow();
+        return await _context.Set<IdempotencyRow>().AsNoTracking().AnyAsync(r => r.Subject == claim.Subject && r.Key == claim.Key && r.Id != claim.Id && r.ExpiresAt > now, cancellationToken).ConfigureAwait(false);
     }
 }

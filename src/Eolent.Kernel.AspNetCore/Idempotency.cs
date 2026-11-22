@@ -113,7 +113,8 @@ public static class EolentIdempotency
         return true;
     }
 
-    private static async Task<string> HashAsync(HttpRequest request, CancellationToken cancellationToken)
+    /// <summary>The hash that identifies a request: method, path, query and body (not the headers, so the same body sent in another encoding counts as the same request). Public to the tests only.</summary>
+    internal static async Task<string> HashAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         request.EnableBuffering();
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Security.Claims;
@@ -280,7 +281,7 @@ public sealed class IdempotencyPipelineTests
     public async Task A_request_that_is_still_running_is_waited_for_and_then_answered_from()
     {
         await using var fixture = await Fixture.StartAsync();
-        var hashOfBody = await HashOfAsync(fixture, "{}");
+        var hashOfBody = await HashOfAsync("{}");
         fixture.Store.Seed("user-1", "k-1", new IdempotencyRecord(hashOfBody, null));
         var done = new IdempotencyResponse(201, "application/json", "/api/v1/things/9", null, "{\"id\":9}"u8.ToArray());
 
@@ -303,7 +304,7 @@ public sealed class IdempotencyPipelineTests
         fixture.Handler = async context =>
         {
             // Between this request's lookup and its commit another request with the same key committed and finished.
-            fixture.Store.Seed("user-1", "k-1", new IdempotencyRecord(await HashOfAsync(fixture, "{}"), winner));
+            fixture.Store.Seed("user-1", "k-1", new IdempotencyRecord(await HashOfAsync("{}"), winner));
             throw new IdempotencyConflictException();
         };
 
@@ -322,19 +323,13 @@ public sealed class IdempotencyPipelineTests
         Assert.Equal(0, fixture.Runs);
     }
 
-    // The hash the filter computes for a request, obtained by letting a first request claim it.
-    private static async Task<string> HashOfAsync(Fixture fixture, string body)
+    // The hash the filter computes for a request with this body, from the filter's own function.
+    private static async Task<string> HashOfAsync(string body)
     {
-        var probe = await Fixture.StartAsync();
-        try
-        {
-            await probe.PostAsync(body, key: "probe");
-            return (await probe.Store.FindAsync("user-1", "probe", CancellationToken.None))!.RequestHash;
-        }
-        finally
-        {
-            await probe.DisposeAsync();
-            _ = fixture;
-        }
+        var context = new DefaultHttpContext();
+        context.Request.Method = "POST";
+        context.Request.Path = "/api/v1/things";
+        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
+        return await EolentIdempotency.HashAsync(context.Request, CancellationToken.None);
     }
 }
