@@ -114,6 +114,28 @@ public class EolentException : Exception
         => new(code, status, ToDictionary(arguments));
 }
 
+/// <summary><c>503 Eolent.Unavailable</c>: a dependency (the database) failed in a way that may pass, and the retries of the data layer are used up. The cause is kept for the log; the client is asked to try again.</summary>
+public sealed class EolentUnavailableException : EolentException
+{
+    /// <summary>Creates the exception.</summary>
+    public EolentUnavailableException(string message, Exception innerException)
+        : base("Eolent.Unavailable", 503, message, innerException)
+    {
+    }
+
+    /// <summary>Creates the exception.</summary>
+    public EolentUnavailableException()
+        : base("Eolent.Unavailable", 503, "A dependency is temporarily unavailable.")
+    {
+    }
+
+    /// <summary>Creates the exception.</summary>
+    public EolentUnavailableException(string message)
+        : base("Eolent.Unavailable", 503, message)
+    {
+    }
+}
+
 /// <summary>One violation of a validation error (spec/error-format.md section 4).</summary>
 /// <param name="Code">The violated rule: <c>Eolent.Validation.Required</c> or a module code.</param>
 /// <param name="BodyPath">A JSON Pointer (RFC 6901) to the offending value in the request body, or null; sent as <c>pointer</c>.</param>

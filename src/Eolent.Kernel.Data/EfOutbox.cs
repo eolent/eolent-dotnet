@@ -11,6 +11,7 @@ using Eolent.Kernel.Events;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Data;
@@ -89,6 +90,11 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         {
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             _idempotency?.MarkCommitted(claims);
+        }
+        catch (RetryLimitExceededException exception)
+        {
+            // The database kept failing in ways that may pass and the retries are used up: nothing was saved (or the outcome is unknown), and the client is asked to try again.
+            throw new EolentUnavailableException("The database is temporarily unavailable; the retries are used up.", exception);
         }
         catch (DbUpdateConcurrencyException exception) when (exception.Entries.Any(static e => e.Entity is Eolent.Kernel.Domain.IVersioned))
         {
