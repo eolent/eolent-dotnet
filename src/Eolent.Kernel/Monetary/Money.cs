@@ -262,7 +262,7 @@ public readonly record struct Money : IComparable<Money>
     internal static int Scale(decimal value) => (decimal.GetBits(value)[3] >> 16) & 0xFF;
 
     private static Currency Same(Money left, Money right)
-        => left.Currency.Code == right.Currency.Code ? left.Currency : throw new CurrencyMismatchException(left.Currency, right.Currency);
+        => left.Currency.Equals(right.Currency) ? left.Currency : throw new CurrencyMismatchException(left.Currency, right.Currency);
 
     private static MidpointRounding Midpoint(RoundingMode mode) => mode switch
     {

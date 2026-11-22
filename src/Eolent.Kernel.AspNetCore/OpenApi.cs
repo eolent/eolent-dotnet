@@ -42,7 +42,8 @@ public static class OpenApiDocument
         TransformSchemaNode = static (context, schema) =>
         {
             // Money and currencies have converters of their own, so the exporter cannot see their shape: describe it as the converters write it.
-            if (context.TypeInfo.Type == typeof(Eolent.Kernel.Monetary.Money))
+            var type = Nullable.GetUnderlyingType(context.TypeInfo.Type) ?? context.TypeInfo.Type;
+            if (type == typeof(Eolent.Kernel.Monetary.Money))
             {
                 return new JsonObject
                 {
@@ -58,7 +59,7 @@ public static class OpenApiDocument
                 };
             }
 
-            return context.TypeInfo.Type == typeof(Eolent.Kernel.Monetary.Currency) ? new JsonObject { ["type"] = "string", ["pattern"] = "^[A-Z]{3}$", ["description"] = "An ISO 4217 currency code." } : schema;
+            return type == typeof(Eolent.Kernel.Monetary.Currency) ? new JsonObject { ["type"] = "string", ["pattern"] = "^[A-Z]{3}$", ["description"] = "An ISO 4217 currency code." } : schema;
         },
     };
 

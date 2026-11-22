@@ -21,6 +21,11 @@ public sealed class MoneySchemaTests
         Assert.Equal("^[A-Z]{3}$", total["properties"]!["currency"]!["pattern"]!.GetValue<string>());
         Assert.Equal(["amount", "currency"], total["required"]!.AsArray().Select(static n => n!.GetValue<string>()));
 
+        // A nullable money is described like money (and is optional in the schema's required list).
+        var paid = (JsonObject)properties["paid"]!;
+        Assert.Equal("object", paid["type"]!.GetValue<string>());
+        Assert.Equal("string", paid["properties"]!["amount"]!["type"]!.GetValue<string>());
+
         var currency = (JsonObject)properties["currency"]!;
         Assert.Equal("string", currency["type"]!.GetValue<string>());
         Assert.Equal("^[A-Z]{3}$", currency["pattern"]!.GetValue<string>());

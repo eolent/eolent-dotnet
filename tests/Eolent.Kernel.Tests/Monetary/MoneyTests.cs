@@ -46,6 +46,15 @@ public sealed class MoneyTests
     }
 
     [Fact]
+    public void A_currency_with_custom_decimals_is_not_the_same_currency_as_the_standard_one_for_arithmetic_either()
+    {
+        var custom = Currency.Of("CZK", 3);
+        Assert.Throws<CurrencyMismatchException>(() => new Money(1m, Czk) + new Money(1m, custom));
+        Assert.Throws<CurrencyMismatchException>(() => new Money(1m, Czk) < new Money(1m, custom));
+        Assert.NotEqual(new Money(1m, Czk), new Money(1m, custom));
+    }
+
+    [Fact]
     public void Currencies_are_never_mixed()
     {
         var error = Assert.Throws<CurrencyMismatchException>(() => new Money(1m, Czk) + new Money(1m, Eur));
@@ -166,6 +175,8 @@ public sealed class MoneyTests
 
     [Theory]
     [InlineData("{\"amount\":\"1\"}")]
+    [InlineData("{\"amount\":1e40,\"currency\":\"CZK\"}")]
+    [InlineData("{\"amount\":\"79228162514264337593543950336\",\"currency\":\"CZK\"}")]
     [InlineData("{\"currency\":\"CZK\"}")]
     [InlineData("{\"amount\":\"abc\",\"currency\":\"CZK\"}")]
     [InlineData("{\"amount\":\"1,5\",\"currency\":\"CZK\"}")]

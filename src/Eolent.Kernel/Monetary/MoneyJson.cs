@@ -31,8 +31,9 @@ public sealed class MoneyJsonConverter : JsonConverter<Money>
                     amount = reader.TokenType switch
                     {
                         JsonTokenType.String when decimal.TryParse(reader.GetString(), NumberStyles.Number & ~NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var parsed) => parsed,
-                        JsonTokenType.Number => reader.GetDecimal(),
-                        _ => throw new JsonException("The amount of money is a decimal number, as a string or a number."),
+                        // A number that decimal cannot hold (1e40) is a bad body, a 400, not a failure of the server.
+                        JsonTokenType.Number when reader.TryGetDecimal(out var number) => number,
+                        _ => throw new JsonException("The amount of money is a decimal number that fits, as a string or a number."),
                     };
                     break;
                 case "currency":
