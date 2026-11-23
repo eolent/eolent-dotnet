@@ -1,0 +1,11 @@
+# ReviewBot configuration, read from this repository's default branch (never from a pull request's own branch).
+#
+# standardsRepos: the repositories whose rules ReviewBot holds pull requests here to. The standards live in the hub,
+# eolent/eolent, in standards/rules.yaml, generated from the ADRs. The repository must also be on the allowlist of the
+# project this repository belongs to in ReviewBot, or the request is ignored.
+#
+# ref is a tag of the hub. To adopt newer rules, change it to the next tag (standards-v2, ...) in a pull request.
+standardsRepos:
+  - repo: https://github.com/eolent/eolent
+    path: standards/rules.yaml
+    ref: standards-v1
