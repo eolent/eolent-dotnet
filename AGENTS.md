@@ -228,7 +228,7 @@ src/Eolent.Identity/Eolent.Identity.Api/
 
 ## Standards
 
-ReviewBot holds pull requests in this repository to the rules in the hub's [`standards/rules.yaml`](https://github.com/eolent/eolent/blob/main/standards/rules.yaml), which are generated from the ADRs (see "Standards rules" in the hub's AGENTS.md). `.reviewbot.yaml` names the hub and the tag it pins. A finding cites a rule id such as `ADR-0009-R1`; it is advice, not a gate, and the ADR is the authority. To adopt newer rules, change the `ref` in `.reviewbot.yaml` to the next tag. ReviewBot reads `.reviewbot.yaml` from the default branch, so a change to it applies from the next pull request after it merges.
+ReviewBot holds pull requests in this repository to the rules the hub generates from its ADRs. A finding cites a rule id; it is advice, not a gate, and the ADR it comes from is the authority. How this is configured, and how to adopt newer rules, is in the comments of [`.reviewbot.yaml`](.reviewbot.yaml).
 
 ## Checks before proposing a change
 
