@@ -41,7 +41,7 @@ for path in packages:
             problems.append(f"{name}: the licence is not the expression Apache-2.0")
         repository = meta.find("n:repository", ns)
         if repository is None or not repository.get("url") or not re.fullmatch(r"[0-9a-f]{40}", repository.get("commit") or ""):
-            problems.append(f"{name}: the repository url and commit are missing (is this a CI build?)" if os.environ.get("CI") else "")
+            problems.append(f"{name}: the repository url and commit are missing or malformed (PublishRepositoryUrl and Source Link set them from git, so pack from a clone)")
         if not text("id").startswith("Eolent."):
             problems.append(f"{name}: the id does not start with Eolent. (the reserved prefix)")
         if expected_version and text("version") != expected_version:

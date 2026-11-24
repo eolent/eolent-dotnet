@@ -35,6 +35,11 @@ When both hold, the job asks nuget.org for a short-lived API key with **trusted 
 
 A published version cannot be changed or reused. A mistake is fixed with a new version, and the bad one is unlisted.
 
+## Notes on the tools
+
+- The tests of the release job use the same filter as the CI workflow (`Category!=Database`): every database test carries the trait `[Trait("Category", "Database")]`, and the data jobs of `ci.yml` run them.
+- The SBOM tool is pinned (CycloneDX 6.3.2). `dotnet dotnet-CycloneDX --help` of that version: `-t` excludes test projects, `-dpr` disables the package restore (the restore of the job has run), `-fn` names the file.
+
 ## Not done yet
 
 - Signing the packages with a certificate of our own (nuget.org signs every package it accepts as the repository; the attestation proves the build origin).

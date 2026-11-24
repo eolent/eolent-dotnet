@@ -23,8 +23,6 @@ jobs:
       contents: read
       id-token: write
       attestations: write
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
