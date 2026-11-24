@@ -6,8 +6,17 @@
     <EolentLayerRulesFolder Condition="'$(EolentLayerRulesFolder)' == ''">$(MSBuildThisFileDirectory)layer-rules/</EolentLayerRulesFolder>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(EolentLayer)' != ''">
+    <EolentLayerRulesFile>$([MSBuild]::EnsureTrailingSlash('$(EolentLayerRulesFolder)'))$(EolentLayer)/BannedSymbols.txt</EolentLayerRulesFile>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(EolentLayer)' != ''">
-    <AdditionalFiles Include="$(EolentLayerRulesFolder)$(EolentLayer)/BannedSymbols.txt" />
+    <AdditionalFiles Include="$(EolentLayerRulesFile)" />
   </ItemGroup>
+
+  <!-- The compiler ignores an additional file that does not exist, so a layer name that is not one (EolentLayer set by hand) or a wrong rules folder would switch the rules off without a word. -->
+  <Target Name="EolentCheckLayerRules" BeforeTargets="CoreCompile" Condition="'$(EolentLayer)' != ''">
+    <Error Condition="!Exists('$(EolentLayerRulesFile)')" Text="EolentLayer '$(EolentLayer)' has no BannedSymbols.txt in '$(EolentLayerRulesFolder)'. Set EolentLayer to a layer name (Domain, Contracts, Application, Infrastructure, Api)." />
+  </Target>
 
 </Project>

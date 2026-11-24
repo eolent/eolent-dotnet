@@ -16,6 +16,20 @@ public sealed class RuleTests
 
     private static readonly string RulesFolder = Path.Combine(ProjectGraph.FindRoot("Eolent.sln"), "build", "layer-rules");
 
+    [Fact]
+    public void A_missing_source_folder_fails_loudly_instead_of_passing_on_an_empty_graph()
+    {
+        var empty = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            Assert.Throws<DirectoryNotFoundException>(() => ProjectGraph.Load(empty));
+        }
+        finally
+        {
+            Directory.Delete(empty, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("Eolent.Kernel", "kernel", "", "")]
     [InlineData("Eolent.Kernel.Data", "kernel", "", "")]

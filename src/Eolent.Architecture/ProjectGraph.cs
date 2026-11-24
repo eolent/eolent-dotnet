@@ -65,7 +65,15 @@ public sealed class ProjectGraph
     {
         ArgumentException.ThrowIfNullOrEmpty(root);
         var settings = options ?? ArchitectureOptions.Eolent;
-        return new ProjectGraph(Read(Path.Combine(root, settings.SourceFolder)), Read(Path.Combine(root, settings.TestFolder)));
+
+        // A misspelled source folder or a wrong root must fail loudly: every rule passes on an empty graph. The test folder may legitimately be missing.
+        var sourceFolder = Path.Combine(root, settings.SourceFolder);
+        if (!System.IO.Directory.Exists(sourceFolder))
+        {
+            throw new DirectoryNotFoundException($"The source folder {sourceFolder} does not exist; the rules would pass on an empty graph.");
+        }
+
+        return new ProjectGraph(Read(sourceFolder), Read(Path.Combine(root, settings.TestFolder)));
     }
 
     private static string[] ReadResolved(string lockFile)
