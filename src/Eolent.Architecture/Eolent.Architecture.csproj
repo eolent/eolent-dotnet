@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Architecture</RootNamespace>
+    <Description>The architecture rules of Eolent modules (ADR 0004 and 0009) for your own solution: the banned namespaces of every layer, enforced at compile time for projects named Prefix.Module.Layer, and a library that checks the project graph and the compiled types from a test.</Description>
+    <PackageTags>$(PackageTags);architecture;analyzers</PackageTags>
+    <EolentPackageReadme>$(MSBuildProjectDirectory)/README.md</EolentPackageReadme>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NetArchTest.Rules" />
+    <!-- The compile-time rules are this analyzer's banned-API check, so it travels with the package (PrivateAssets none puts it in the dependencies). -->
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="none" />
+  </ItemGroup>
+
+  <!-- The MSBuild files that a project gets from the package: they give every project named <Prefix>.<Module>.<Layer> the banned namespaces of its layer. -->
+  <ItemGroup>
+    <None Include="build\Eolent.Architecture.props" Pack="true" PackagePath="build\" />
+    <None Include="build\Eolent.Architecture.targets" Pack="true" PackagePath="build\" />
+    <None Include="..\..\build\layer-rules\**\BannedSymbols.txt" Pack="true" PackagePath="build\layer-rules\" />
+  </ItemGroup>
+
+</Project>

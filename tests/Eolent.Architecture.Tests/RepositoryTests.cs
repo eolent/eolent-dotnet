@@ -8,14 +8,16 @@ namespace Eolent.Architecture.Tests;
 /// <summary>The rules applied to this repository. They pass today and fail the pull request that breaks them.</summary>
 public sealed class RepositoryTests
 {
-    private static readonly string Root = ProjectGraph.RepositoryRoot();
+    private static readonly ArchitectureChecks Rules = new(ArchitectureOptions.Eolent);
+
+    private static readonly string Root = ProjectGraph.FindRoot("Eolent.sln");
     private static readonly string RulesFolder = Path.Combine(Root, "build", "layer-rules");
-    private static readonly ProjectGraph Graph = ProjectGraph.Load(Root);
+    private static readonly ProjectGraph Graph = ProjectGraph.Load(Root, ArchitectureOptions.Eolent);
 
     [Fact]
     public void The_project_graph_is_not_empty_so_no_rule_passes_vacuously()
     {
-        Assert.Contains(Graph.Sources, p => p.Name == ArchitectureRules.Kernel);
+        Assert.Contains(Graph.Sources, p => p.Name == "Eolent.Kernel");
         Assert.Contains(Graph.Tests, p => p.Name == "Eolent.Architecture.Tests");
     }
 
@@ -34,37 +36,37 @@ public sealed class RepositoryTests
     [Fact]
     public void Projects_follow_the_naming_and_folder_layout()
     {
-        Assert.Empty(ArchitectureRules.Layout(Graph));
+        Assert.Empty(Rules.Layout(Graph));
     }
 
     [Fact]
     public void Project_references_point_inward_and_between_modules_only_through_Contracts()
     {
-        Assert.Empty(ArchitectureRules.References(Graph));
+        Assert.Empty(Rules.References(Graph));
     }
 
     [Fact]
     public void Layer_projects_reference_no_package_or_framework_their_layer_bans()
     {
-        Assert.Empty(ArchitectureRules.Packages(Graph, RulesFolder));
+        Assert.Empty(Rules.Packages(Graph, RulesFolder));
     }
 
     [Fact]
     public void The_optional_SQL_Server_package_and_its_licence_exceptions_stay_inside_it()
     {
-        Assert.Empty(ArchitectureRules.OptionalPackageScope(Graph));
+        Assert.Empty(RepositoryRules.OptionalPackageScope(Graph));
     }
 
     [Fact]
     public void No_published_project_references_the_test_token_issuer()
     {
-        Assert.Empty(ArchitectureRules.TestingProjectScope(Graph));
+        Assert.Empty(RepositoryRules.TestingProjectScope(Graph));
     }
 
     [Fact]
     public void A_module_declares_in_its_manifest_every_module_it_uses()
     {
-        Assert.Empty(ArchitectureRules.DeclaredDependencies(Graph));
+        Assert.Empty(Rules.DeclaredDependencies(Graph));
     }
 
     // Passes while the repository has no module; the rule itself is proved on fixture types in RuleTests. The first module's
@@ -76,7 +78,7 @@ public sealed class RepositoryTests
         foreach (var file in Directory.GetFiles(AppContext.BaseDirectory, "Eolent.*.dll"))
         {
             var name = Path.GetFileNameWithoutExtension(file);
-            var (kind, _, layer) = ArchitectureRules.Classify(name);
+            var (kind, _, layer) = Rules.Classify(name);
             if (kind != "layer")
             {
                 continue;
@@ -93,7 +95,7 @@ public sealed class RepositoryTests
     [Fact]
     public void Every_layer_has_a_rules_file()
     {
-        foreach (var layer in ArchitectureRules.Layers)
+        foreach (var layer in Rules.Layers)
         {
             Assert.NotEmpty(LayerRules.Load(RulesFolder, layer));
         }

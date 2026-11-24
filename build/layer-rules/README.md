@@ -8,6 +8,8 @@ The same files are enforced three ways, so there is one list to maintain:
 2. **Project files**: the architecture tests fail when a layer project references a package or framework whose id starts with a banned namespace.
 3. **Compiled types**: the architecture tests (NetArchTest) fail when a type in a layer assembly depends on a banned namespace, which also catches a reference that came in through a project reference.
 
+These files are also packed into the `Eolent.Architecture` package, so applications that install it are held to the same rules.
+
 A rule changes by a pull request that edits the file and says why. A module that needs an exception needs an ADR first.
 
 A line other than `N:` (a single type, method, field, property or event: `T:`, `M:`, `F:`, `P:`, `E:`) is enforced by the compiler's analyzer only; the architecture tests read the `N:` lines.

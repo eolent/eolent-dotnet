@@ -2,12 +2,12 @@ using System.Collections.Generic;
 using System.Reflection;
 using NetArchTest.Rules;
 
-namespace Eolent.Architecture.Tests;
+namespace Eolent.Architecture;
 
 /// <summary>Checks the compiled types of a layer assembly against the layer's banned namespaces.</summary>
-internal static class TypeRules
+public static class TypeRules
 {
-    /// <returns>The full names of the types that depend on a banned namespace.</returns>
+    /// <summary>The full names of the types that depend on a banned namespace.</summary>
     public static IReadOnlyList<string> Violations(Assembly assembly, IReadOnlyList<string> bannedNamespaces, string? inNamespace = null)
     {
         var types = Types.InAssembly(assembly);

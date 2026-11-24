@@ -7,12 +7,51 @@ namespace Eolent.Architecture.Tests;
 /// <summary>The rules against synthetic projects: each rule must catch the violation it exists for.</summary>
 public sealed class RuleTests
 {
+    private static readonly ArchitectureChecks Rules = new(ArchitectureOptions.Eolent);
+
     private static ProjectInfo Project(string name, string[]? projects = null, string[]? packages = null, string[]? frameworks = null, string? folder = null, string? directory = null, string[]? resolved = null)
         => new(name, folder ?? name, directory ?? Path.GetTempPath(), projects ?? [], packages ?? [], frameworks ?? [], resolved);
 
     private static ProjectGraph Graph(params ProjectInfo[] sources) => new(sources, []);
 
-    private static readonly string RulesFolder = Path.Combine(ProjectGraph.RepositoryRoot(), "build", "layer-rules");
+    private static readonly string RulesFolder = Path.Combine(ProjectGraph.FindRoot("Eolent.sln"), "build", "layer-rules");
+
+    [Fact]
+    public void Options_with_a_layer_that_has_no_allowed_references_are_refused_with_a_clear_message()
+    {
+        var options = ArchitectureOptions.Eolent with { Layers = ["Domain", "Presentation"] };
+        var error = Assert.Throws<System.ArgumentException>(() => new ArchitectureChecks(options));
+        Assert.Contains("Presentation", error.Message, System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Application_options_do_not_apply_the_kernel_rules_of_the_Eolent_repository()
+    {
+        var rules = new ArchitectureChecks(new ArchitectureOptions { Prefix = "Acme" });
+        Assert.Equal(("umbrella", "Kernel", string.Empty), rules.Classify("Acme.Kernel"));
+        Assert.Equal(("umbrella", "Kernel.Data", string.Empty), rules.Classify("Eolent.Kernel.Data"));
+    }
+
+    [Fact]
+    public void A_rooted_source_folder_is_refused_instead_of_replacing_the_root()
+    {
+        var options = ArchitectureOptions.Eolent with { SourceFolder = Path.GetTempPath() };
+        Assert.Throws<System.ArgumentException>(() => ProjectGraph.Load(Path.Combine(Path.GetTempPath(), "x"), options));
+    }
+
+    [Fact]
+    public void A_missing_source_folder_fails_loudly_instead_of_passing_on_an_empty_graph()
+    {
+        var empty = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            Assert.Throws<DirectoryNotFoundException>(() => ProjectGraph.Load(empty, ArchitectureOptions.Eolent));
+        }
+        finally
+        {
+            Directory.Delete(empty, recursive: true);
+        }
+    }
 
     [Theory]
     [InlineData("Eolent.Kernel", "kernel", "", "")]
@@ -24,7 +63,7 @@ public sealed class RuleTests
     [InlineData("Eolent.Billing.Invoices", "umbrella", "Billing.Invoices", "")]
     public void Names_are_classified(string name, string kind, string module, string layer)
     {
-        Assert.Equal((kind, module, layer), ArchitectureRules.Classify(name));
+        Assert.Equal((kind, module, layer), Rules.Classify(name));
     }
 
     [Fact]
@@ -43,7 +82,7 @@ public sealed class RuleTests
             Project("Eolent.Billing.Api", projects: ["Eolent.Kernel.Validation"]),
             Project("Eolent.Billing.Domain", projects: ["Eolent.Kernel.AspNetCore"]));
 
-        var problems = ArchitectureRules.References(graph);
+        var problems = Rules.References(graph);
 
         Assert.Equal(4, problems.Count);
         Assert.Contains("Eolent.Billing.Domain references Eolent.Kernel.AspNetCore: only Infrastructure and Api may use the ASP.NET Core integration", problems);
@@ -62,7 +101,7 @@ public sealed class RuleTests
             Project("Eolent.Kernel.Data.PostgreSql", packages: ["Npgsql.EntityFrameworkCore.PostgreSQL"]),
             Project("Eolent.Kernel.Data.Indirect", packages: ["Some.Package"], resolved: ["Some.Package", "Microsoft.Identity.Client.NativeInterop"]));
 
-        var problems = ArchitectureRules.OptionalPackageScope(graph);
+        var problems = RepositoryRules.OptionalPackageScope(graph);
 
         Assert.Equal(3, problems.Count);
         Assert.Contains(problems, p => p.StartsWith("Eolent.Kernel.Data.Indirect references the package Microsoft.Identity.Client.NativeInterop", System.StringComparison.Ordinal));
@@ -78,7 +117,7 @@ public sealed class RuleTests
             Project("Eolent.Billing.Api", projects: ["Eolent.Kernel.Testing"]),
             Project("Eolent.Kernel.AspNetCore", projects: ["Eolent.Kernel"]));
 
-        var problems = ArchitectureRules.TestingProjectScope(graph);
+        var problems = RepositoryRules.TestingProjectScope(graph);
 
         Assert.StartsWith("Eolent.Billing.Api references Eolent.Kernel.Testing", Assert.Single(problems), System.StringComparison.Ordinal);
     }
@@ -94,7 +133,7 @@ public sealed class RuleTests
                 Project("Eolent.Kernel.Data.Tests", resolved: ["Microsoft.Data.SqlClient.SNI.runtime"]),
             ]);
 
-        var problems = ArchitectureRules.OptionalPackageScope(graph);
+        var problems = RepositoryRules.OptionalPackageScope(graph);
 
         Assert.StartsWith("Eolent.Kernel.Data.Tests references the package Microsoft.Data.SqlClient.SNI.runtime", Assert.Single(problems), System.StringComparison.Ordinal);
     }
@@ -112,7 +151,7 @@ public sealed class RuleTests
             File.WriteAllText(Path.Combine(project, "obj", "Eolent.Thing.csproj"), "<Project />");
             Directory.CreateDirectory(Path.Combine(root, "bin", "checkout", "tests"));
 
-            var graph = ProjectGraph.Load(Path.Combine(root, "bin", "checkout"));
+            var graph = ProjectGraph.Load(Path.Combine(root, "bin", "checkout"), ArchitectureOptions.Eolent);
 
             Assert.Equal(["Eolent.Thing"], graph.Sources.Select(p => p.Name));
         }
@@ -135,7 +174,7 @@ public sealed class RuleTests
             Project("Eolent.Identity.Api", projects: ["Eolent.Identity.Application", "Eolent.Identity.Infrastructure", "Eolent.Billing.Contracts"]),
             Project("Eolent.Billing.Contracts"));
 
-        Assert.Empty(ArchitectureRules.References(graph));
+        Assert.Empty(Rules.References(graph));
     }
 
     [Theory]
@@ -150,7 +189,7 @@ public sealed class RuleTests
     {
         var graph = Graph(Project(from, projects: [to]), Project(to));
 
-        Assert.Single(ArchitectureRules.References(graph));
+        Assert.Single(Rules.References(graph));
     }
 
     [Theory]
@@ -161,7 +200,7 @@ public sealed class RuleTests
     {
         var graph = Graph(Project(from, projects: [to]), Project(to));
 
-        Assert.Contains("through its Contracts project only", Assert.Single(ArchitectureRules.References(graph)), System.StringComparison.Ordinal);
+        Assert.Contains("through its Contracts project only", Assert.Single(Rules.References(graph)), System.StringComparison.Ordinal);
     }
 
     [Fact]
@@ -173,7 +212,7 @@ public sealed class RuleTests
             Project("Eolent.Billing.Application", projects: ["Eolent.Billing"]),
             Project("Eolent.Billing"));
 
-        var problems = ArchitectureRules.References(graph);
+        var problems = Rules.References(graph);
 
         Assert.Equal(2, problems.Count);
         Assert.Contains(problems, p => p.Contains("the kernel references no module", System.StringComparison.Ordinal));
@@ -185,7 +224,7 @@ public sealed class RuleTests
     {
         var graph = Graph(Project("Eolent.Identity", projects: ["Eolent.Billing.Contracts"]), Project("Eolent.Billing.Contracts"));
 
-        Assert.Single(ArchitectureRules.References(graph));
+        Assert.Single(Rules.References(graph));
     }
 
     [Fact]
@@ -195,7 +234,7 @@ public sealed class RuleTests
             [Project("Other.Thing"), Project("Eolent.Billing", folder: "Billing")],
             [Project("Eolent.Billing.Tests"), Project("Eolent.Ghost.Tests"), Project("Strange")]);
 
-        var problems = ArchitectureRules.Layout(graph);
+        var problems = Rules.Layout(graph);
 
         Assert.Equal(4, problems.Count);
     }
@@ -212,7 +251,7 @@ public sealed class RuleTests
     {
         var graph = Graph(Project(project, packages: package is null ? [] : [package], frameworks: framework is null ? [] : [framework]));
 
-        Assert.Single(ArchitectureRules.Packages(graph, RulesFolder));
+        Assert.Single(Rules.Packages(graph, RulesFolder));
     }
 
     [Theory]
@@ -224,7 +263,7 @@ public sealed class RuleTests
     {
         var graph = Graph(Project(project, packages: [package]));
 
-        Assert.Empty(ArchitectureRules.Packages(graph, RulesFolder));
+        Assert.Empty(Rules.Packages(graph, RulesFolder));
     }
 
     [Fact]
@@ -239,7 +278,7 @@ public sealed class RuleTests
                 Project("Eolent.Tenants.Contracts"),
                 Project("Eolent.Billing.Contracts"));
 
-            var problems = ArchitectureRules.DeclaredDependencies(graph);
+            var problems = Rules.DeclaredDependencies(graph);
 
             Assert.Contains("Eolent.UserAdmin.Api: the module uses Billing but its module.json does not declare it as a dependency", problems);
             Assert.DoesNotContain(problems, p => p.Contains("uses Tenants", System.StringComparison.Ordinal));
@@ -261,7 +300,7 @@ public sealed class RuleTests
                 Project("Eolent.Billing.Application", projects: ["Eolent.Tenants.Contracts"], directory: directory),
                 Project("Eolent.Tenants.Contracts"));
 
-            Assert.Contains(ArchitectureRules.DeclaredDependencies(graph), p => p.Contains("uses Tenants but its module.json does not declare", System.StringComparison.Ordinal));
+            Assert.Contains(Rules.DeclaredDependencies(graph), p => p.Contains("uses Tenants but its module.json does not declare", System.StringComparison.Ordinal));
         }
         finally
         {
@@ -274,7 +313,7 @@ public sealed class RuleTests
     {
         var graph = Graph(Project("Eolent.Billing.Api", directory: Directory.CreateTempSubdirectory().FullName));
 
-        Assert.Contains("no module.json", Assert.Single(ArchitectureRules.DeclaredDependencies(graph)), System.StringComparison.Ordinal);
+        Assert.Contains("no module.json", Assert.Single(Rules.DeclaredDependencies(graph)), System.StringComparison.Ordinal);
     }
 
     [Fact]

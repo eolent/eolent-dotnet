@@ -67,6 +67,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "templates", "templates", "{
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Eolent.Templates", "templates\Eolent.Templates.csproj", "{F09D2A9D-78BD-4033-B471-F356289E1E7F}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Eolent.Architecture", "src\Eolent.Architecture\Eolent.Architecture.csproj", "{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -413,6 +415,18 @@ Global
 		{F09D2A9D-78BD-4033-B471-F356289E1E7F}.Release|x64.Build.0 = Release|Any CPU
 		{F09D2A9D-78BD-4033-B471-F356289E1E7F}.Release|x86.ActiveCfg = Release|Any CPU
 		{F09D2A9D-78BD-4033-B471-F356289E1E7F}.Release|x86.Build.0 = Release|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Debug|x64.Build.0 = Debug|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Debug|x86.Build.0 = Debug|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Release|x64.ActiveCfg = Release|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Release|x64.Build.0 = Release|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Release|x86.ActiveCfg = Release|Any CPU
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -446,5 +460,6 @@ Global
 		{0105EAA5-AFD5-47AF-A7CF-752D853C2618} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{7C094EC5-1C47-45A4-8175-CF2952A2CE36} = {5D20AA90-6969-D8BD-9DCD-8634F4692FDA}
 		{F09D2A9D-78BD-4033-B471-F356289E1E7F} = {808186BE-9BD0-DD1D-D574-36EEAD1E7F8F}
+		{D39D4DCE-BA88-4A8D-97E2-C1111A46FAE2} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

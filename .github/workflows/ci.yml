@@ -80,6 +80,19 @@ jobs:
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
 
+  # The Eolent.Architecture package seen from outside (plan item P0): installed into a made-up application with its own prefix, a banned namespace fails the build and the rules library finds a bad reference.
+  architecture-package:
+    name: architecture package (used from outside)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore -c Release
+      - run: build/check-architecture-package.sh
+
   licences:
     name: licences
     runs-on: ubuntu-latest

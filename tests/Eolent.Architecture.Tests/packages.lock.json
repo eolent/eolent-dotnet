@@ -394,6 +394,13 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "eolent.architecture": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.CodeAnalysis.BannedApiAnalyzers": "[5.6.0, )",
+          "NetArchTest.Rules": "[1.3.2, )"
+        }
+      },
       "eolent.audit": {
         "type": "Project",
         "dependencies": {
@@ -542,6 +549,12 @@
         "dependencies": {
           "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.19.2"
         }
+      },
+      "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
+        "type": "CentralTransitive",
+        "requested": "[5.6.0, )",
+        "resolved": "5.6.0",
+        "contentHash": "Kcobt3pnOdO0A+6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
       },
       "Microsoft.EntityFrameworkCore": {
         "type": "CentralTransitive",

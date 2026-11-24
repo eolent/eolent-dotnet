@@ -1,0 +1,50 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+namespace Eolent.Architecture.Tests;
+
+/// <summary>The rules that hold only for the Eolent repository itself, on top of the ones the Eolent.Architecture package gives every solution.</summary>
+internal static class RepositoryRules
+{
+    /// <summary>
+    /// The test token issuer (<c>Eolent.Kernel.Testing</c>) accepts tokens that it signs with a key it generates and switches off HTTPS metadata: it exists for tests, samples and conformance runs and must never
+    /// reach a production package. No source project (the kernel, a module layer or a module package) may reference it; the tests and the samples may.
+    /// </summary>
+    public static IReadOnlyList<string> TestingProjectScope(ProjectGraph graph)
+    {
+        const string Testing = "Eolent.Kernel.Testing";
+        return [.. graph.Sources
+            .Where(p => p.Name != Testing && p.ProjectReferences.Contains(Testing))
+            .Select(p => $"{p.Name} references {Testing}: the test token issuer is for tests, samples and conformance runs, never for a package that is published")];
+    }
+
+    /// <summary>
+    /// The packages of the optional SQL Server package (ADR 0005, rule 2: two Microsoft-licensed binaries are accepted there and nowhere
+    /// else) must not reach any other source project: no other project references the SQL Server project, and none references the SQL Server
+    /// driver packages itself.
+    /// </summary>
+    public static IReadOnlyList<string> OptionalPackageScope(ProjectGraph graph)
+    {
+        const string SqlServerProject = "Eolent.Kernel.Data.SqlServer";
+        string[] sqlServerPackages = ["Microsoft.EntityFrameworkCore.SqlServer", "Microsoft.Data.SqlClient", "Microsoft.Data.SqlClient.SNI.runtime", "Microsoft.Identity.Client.NativeInterop"];
+        var problems = new List<string>();
+        // The licence exception covers the whole solution, so test projects are held to it too, except the ones that must reach the driver:
+        // the SQL Server tests, and the architecture tests, which reference every source project.
+        string[] allowedTestProjects = ["Eolent.Kernel.Data.SqlServer.Tests", "Eolent.Architecture.Tests"];
+        foreach (var project in graph.Sources.Where(static p => p.Name != SqlServerProject).Concat(graph.Tests.Where(p => !allowedTestProjects.Contains(p.Name))))
+        {
+            if (project.ProjectReferences.Contains(SqlServerProject))
+            {
+                problems.Add($"{project.Name} references {SqlServerProject}: the SQL Server package is optional, and only an application opts into it (ADR 0005, rule 2)");
+            }
+
+            // The lock file lists the packages a project resolves to, transitive ones too, so a driver package that arrives through another package is found as well.
+            foreach (var package in project.PackageReferences.Concat(project.Resolved).Intersect(sqlServerPackages, StringComparer.Ordinal))
+            {
+                problems.Add($"{project.Name} references the package {package}, which is accepted only inside {SqlServerProject} (ADR 0005, rule 2)");
+            }
+        }
+
+        return problems;
+    }
+}
