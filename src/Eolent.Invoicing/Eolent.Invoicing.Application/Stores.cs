@@ -46,6 +46,15 @@ public interface IInvoiceStore
     /// <summary>How many invoices match.</summary>
     Task<int> CountAsync(InvoiceFilter filter, CancellationToken cancellationToken);
 
+    /// <summary>The id of the invoice loaded from the old system with this legacy identifier, or null.</summary>
+    Task<Guid?> FindByLegacyIdAsync(string legacyId, CancellationToken cancellationToken);
+
+    /// <summary>Whether the seller has an invoice with this document number (PRD N3).</summary>
+    Task<bool> DocumentNumberExistsAsync(Guid sellerId, string documentNumber, CancellationToken cancellationToken);
+
+    /// <summary>The invoices loaded from the old system, by id, after the invoice <paramref name="after"/>, with their lines and VAT rows, not tracked.</summary>
+    Task<IReadOnlyList<Invoice>> ListLegacyAsync(int limit, Guid? after, CancellationToken cancellationToken);
+
     /// <summary>Starts tracking a new invoice.</summary>
     void Add(Invoice invoice);
 

@@ -29,8 +29,11 @@ public sealed class InvoicingModule : EolentModule
         services.TryAddScoped<TaxRateService>();
         services.TryAddScoped<ICatalogStore, EfCatalogStore>();
         services.TryAddScoped<CatalogService>();
+        services.TryAddScoped<IInvoicingMigrationGuard, CallerMigrationGuard>();
+        services.TryAddScoped<MigrationService>();
 
         // Other modules use this one only through its Contracts project (ADR 0009).
         services.TryAddScoped<IInvoiceLookup>(static provider => provider.GetRequiredService<InvoiceService>());
+        services.TryAddScoped<IInvoicingMigration>(static provider => provider.GetRequiredService<MigrationService>());
     }
 }

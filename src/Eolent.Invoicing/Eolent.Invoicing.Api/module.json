@@ -56,6 +56,17 @@
       "name": "Invoicing.Catalog.Manage",
       "displayName": "Change tax rates",
       "parent": "Invoicing.Catalog"
+    },
+    {
+      "name": "Invoicing.Migration",
+      "displayName": "Migration",
+      "scope": "host"
+    },
+    {
+      "name": "Invoicing.Migration.Resolve",
+      "displayName": "Load invoices of the old system and look them up (migration only)",
+      "parent": "Invoicing.Migration",
+      "scope": "host"
     }
   ],
   "entities": [

@@ -19,7 +19,7 @@ namespace Eolent.Invoicing.Tests;
 /// <summary>The use cases of invoices, sellers and tax rates, with the stores and the sequence replaced by lists in memory. Each test names the PRD requirement it proves.</summary>
 public sealed class ServiceTests
 {
-    private sealed class Invoices : IInvoiceStore
+    internal sealed class Invoices : IInvoiceStore
     {
         public List<Invoice> Rows { get; } = [];
 
@@ -37,6 +37,13 @@ public sealed class ServiceTests
         public Task<InvoicePage> ListAsync(int limit, InvoicePosition? after, InvoiceFilter filter, CancellationToken cancellationToken) => Task.FromResult(new InvoicePage([.. Rows.Take(limit)], Rows.Count > limit));
 
         public Task<int> CountAsync(InvoiceFilter filter, CancellationToken cancellationToken) => Task.FromResult(Rows.Count);
+
+        public Task<Guid?> FindByLegacyIdAsync(string legacyId, CancellationToken cancellationToken) => Task.FromResult(Rows.FirstOrDefault(r => r.LegacyId == legacyId)?.Id);
+
+        public Task<bool> DocumentNumberExistsAsync(Guid sellerId, string documentNumber, CancellationToken cancellationToken) => Task.FromResult(Rows.Any(r => r.SellerId == sellerId && r.DocumentNumber == documentNumber));
+
+        public Task<IReadOnlyList<Invoice>> ListLegacyAsync(int limit, Guid? after, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<Invoice>>([.. Rows.Where(r => r.LegacyNumber).OrderBy(static r => r.Id).Take(limit)]);
 
         public void Add(Invoice invoice) => Rows.Add(invoice);
 
@@ -59,7 +66,7 @@ public sealed class ServiceTests
         public void Remove(Invoice invoice) => Rows.Remove(invoice);
     }
 
-    private sealed class Sellers : ISellerStore
+    internal sealed class Sellers : ISellerStore
     {
         public List<Seller> Rows { get; } = [];
 
@@ -84,7 +91,7 @@ public sealed class ServiceTests
         }
     }
 
-    private sealed class Rates : ITaxRateStore
+    internal sealed class Rates : ITaxRateStore
     {
         public List<TaxRate> Rows { get; } = [];
 
@@ -99,7 +106,7 @@ public sealed class ServiceTests
         public void Add(TaxRate taxRate) => Rows.Add(taxRate);
     }
 
-    private sealed class Companies : ICompanyLookup
+    internal sealed class Companies : ICompanyLookup
     {
         public Dictionary<Guid, CompanyInfo> Rows { get; } = [];
 
@@ -110,7 +117,7 @@ public sealed class ServiceTests
         public Task<IReadOnlyList<CompanyInfo>> SearchAsync(string text, int limit, bool includeDeactivated, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<CompanyInfo>>([]);
     }
 
-    private sealed class Sequences : ISequenceAdmin
+    internal sealed class Sequences : ISequenceAdmin
     {
         public Dictionary<string, (long First, long Next)> Rows { get; } = [];
 
@@ -131,7 +138,7 @@ public sealed class ServiceTests
     }
 
     // Plays the part of the data layer: a commit gives a number to the invoice that asks for one.
-    private sealed class Unit(Invoices invoices, Sequences sequences) : IUnitOfWork
+    internal sealed class Unit(Invoices invoices, Sequences sequences) : IUnitOfWork
     {
         public int Commits { get; private set; }
 
@@ -147,17 +154,17 @@ public sealed class ServiceTests
         }
     }
 
-    private sealed class Ids : IIdGenerator
+    internal sealed class Ids : IIdGenerator
     {
         public Guid NewId() => Guid.CreateVersion7();
     }
 
-    private sealed class Clock : TimeProvider
+    internal sealed class Clock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => new(2026, 11, 24, 10, 0, 0, TimeSpan.Zero);
     }
 
-    private sealed class Events : IOutbox
+    internal sealed class Events : IOutbox
     {
         public List<(string Type, object Data)> Published { get; } = [];
 
@@ -177,7 +184,7 @@ public sealed class ServiceTests
         public void Clear() => Published.Clear();
     }
 
-    private sealed class Fixture
+    internal sealed class Fixture
     {
         public Fixture()
         {

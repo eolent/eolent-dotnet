@@ -353,6 +353,26 @@ public sealed class EfInvoiceStore : IInvoiceStore
     }
 
     /// <inheritdoc />
+    public async Task<Guid?> FindByLegacyIdAsync(string legacyId, CancellationToken cancellationToken)
+        => await _context.Set<Invoice>().AsNoTracking().Where(i => i.LegacyId == legacyId).Select(static i => (Guid?)i.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public Task<bool> DocumentNumberExistsAsync(Guid sellerId, string documentNumber, CancellationToken cancellationToken)
+        => _context.Set<Invoice>().AnyAsync(i => i.SellerId == sellerId && i.DocumentNumber == documentNumber, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Invoice>> ListLegacyAsync(int limit, Guid? after, CancellationToken cancellationToken)
+    {
+        var query = Full.AsNoTracking().Where(i => i.LegacyNumber);
+        if (after is { } last)
+        {
+            query = query.Where(i => i.Id.CompareTo(last) > 0);
+        }
+
+        return await query.OrderBy(static i => i.Id).Take(limit).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public void Add(Invoice invoice)
     {
         ArgumentNullException.ThrowIfNull(invoice);

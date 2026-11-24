@@ -24,7 +24,8 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
     {
         var database = "t" + name.Replace("-", string.Empty, StringComparison.Ordinal);
         _created.GetOrAdd(database, Create);
-        return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = database }.ConnectionString;
+        // Every test has a database of its own and so a pool of its own: a small pool that gives idle connections back quickly keeps the many databases of one run under the server's limit of connections.
+        return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = database, MaxPoolSize = 10, ConnectionIdleLifetime = 2, ConnectionPruningInterval = 1 }.ConnectionString;
     }
 
     private bool Create(string database)
