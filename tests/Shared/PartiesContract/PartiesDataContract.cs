@@ -153,7 +153,6 @@ public abstract class PartiesDataContract
         Assert.True(page.HasMore);
     }
 
-<<<<<<< HEAD
     private static Person NewPerson(string first, string last, string? email = null)
     {
         var now = DateTimeOffset.UtcNow;
@@ -253,7 +252,8 @@ public abstract class PartiesDataContract
             Assert.Equal(2, (await store.SearchAsync("NOWAK jan", 10, false, CancellationToken.None)).Count);
             Assert.Empty(await store.SearchAsync("svoboda", 10, false, CancellationToken.None));
         }
-=======
+    }
+
     [Fact]
     [Trait("requirement", "C1")]
     public async Task The_company_list_pages_follow_each_other_without_a_gap_or_a_repeat_in_the_order_of_the_database()
@@ -293,6 +293,5 @@ public abstract class PartiesDataContract
         }
 
         Assert.Equal(expected, seen);
->>>>>>> m1a-parties-companies
     }
 }
