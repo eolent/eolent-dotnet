@@ -17,6 +17,22 @@ public sealed class RuleTests
     private static readonly string RulesFolder = Path.Combine(ProjectGraph.FindRoot("Eolent.sln"), "build", "layer-rules");
 
     [Fact]
+    public void Options_with_a_layer_that_has_no_allowed_references_are_refused_with_a_clear_message()
+    {
+        var options = ArchitectureOptions.Eolent with { Layers = ["Domain", "Presentation"] };
+        var error = Assert.Throws<System.ArgumentException>(() => new ArchitectureChecks(options));
+        Assert.Contains("Presentation", error.Message, System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Application_options_do_not_apply_the_kernel_rules_of_the_Eolent_repository()
+    {
+        var rules = new ArchitectureChecks(new ArchitectureOptions { Prefix = "Acme" });
+        Assert.Equal(("umbrella", "Kernel", string.Empty), rules.Classify("Acme.Kernel"));
+        Assert.Equal(("umbrella", "Kernel.Data", string.Empty), rules.Classify("Eolent.Kernel.Data"));
+    }
+
+    [Fact]
     public void A_missing_source_folder_fails_loudly_instead_of_passing_on_an_empty_graph()
     {
         var empty = Directory.CreateTempSubdirectory().FullName;

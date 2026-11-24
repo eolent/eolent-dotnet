@@ -75,6 +75,13 @@ echo 'namespace Acme.Billing.Application; public sealed class Handler { }' > src
 
 echo "1. A clean solution builds."
 dotnet build src/Acme.Billing.Application -c Release 2>&1 | grep -E "error|Build succeeded" | sort -u
+# The layer's output is production code: the library and its dependencies must not be copied into it (the README's ExcludeAssets).
+for dll in Eolent.Architecture.dll NetArchTest.Rules.dll Mono.Cecil.dll; do
+  if [[ -e "src/Acme.Billing.Domain/bin/Release/net10.0/$dll" ]]; then
+    echo "$dll was copied into the output of a layer project."
+    exit 1
+  fi
+done
 
 echo "2. A Domain type that uses a banned namespace fails the build."
 # The analyzer reports a banned namespace where code names it in an expression (see build/layer-rules/README.md): the compiled-type check of the rules library is the second line. The finding is a
@@ -97,7 +104,7 @@ echo "   failed as it should."
 
 echo "3. The rules library finds a layer reference that is not allowed."
 # Domain referencing Application points outward: the graph rules must say so. The checker is a small program that uses the package as an application's architecture test would.
-sed -i.bak 's#PrivateAssets="all" />#PrivateAssets="all" /><ProjectReference Include="..\\Acme.Billing.Application\\Acme.Billing.Application.csproj" />#' src/Acme.Billing.Domain/Acme.Billing.Domain.csproj
+sed -i.bak 's#</ItemGroup>#<ProjectReference Include="..\\Acme.Billing.Application\\Acme.Billing.Application.csproj" /></ItemGroup>#' src/Acme.Billing.Domain/Acme.Billing.Domain.csproj
 rm -f src/Acme.Billing.Domain/*.bak
 mkdir check
 cat > check/check.csproj <<PROJ

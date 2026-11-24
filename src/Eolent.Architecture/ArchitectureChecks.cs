@@ -19,6 +19,12 @@ public sealed class ArchitectureChecks
     public ArchitectureChecks(ArchitectureOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        var missing = options.Layers.Where(layer => !options.AllowedWithinModule.ContainsKey(layer)).ToList();
+        if (missing.Count > 0)
+        {
+            throw new ArgumentException("Every layer needs an entry in AllowedWithinModule; missing: " + string.Join(", ", missing), nameof(options));
+        }
+
         _options = options;
     }
 
@@ -172,7 +178,7 @@ public sealed class ArchitectureChecks
                 var hit = banned.FirstOrDefault(ns => reference == ns || reference.StartsWith(ns + ".", StringComparison.Ordinal));
                 if (hit is not null)
                 {
-                    problems.Add($"{project.Name} references {reference}: the {layer} layer bans {hit} ({layer}/BannedSymbols.txt)");
+                    problems.Add($"{project.Name} references {reference}: the {layer} layer bans {hit} ({Path.Combine(layerRulesFolder, layer, "BannedSymbols.txt")})");
                 }
             }
         }
