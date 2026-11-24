@@ -33,6 +33,30 @@ public sealed class RuleTests
     }
 
     [Fact]
+    public void A_test_project_of_the_whole_solution_is_allowed_only_when_the_options_name_it()
+    {
+        var graph = new ProjectGraph([Project("Acme.Billing")], [Project("Acme.Architecture.Tests"), Project("Acme.Billing.Tests")]);
+
+        var strict = new ArchitectureChecks(new ArchitectureOptions { Prefix = "Acme" });
+        Assert.Contains(strict.Layout(graph), static p => p.StartsWith("Acme.Architecture.Tests: no source project", System.StringComparison.Ordinal));
+
+        var lenient = new ArchitectureChecks(new ArchitectureOptions { Prefix = "Acme", SolutionTestProjects = ["Acme.Architecture.Tests"] });
+        Assert.Empty(lenient.Layout(graph));
+    }
+
+    [Fact]
+    public void A_host_may_reference_module_packages_but_a_module_may_not()
+    {
+        var graph = new ProjectGraph([Project("Acme.Host", projects: ["Acme.Billing"]), Project("Acme.Billing"), Project("Acme.Crm", projects: ["Acme.Billing"])], []);
+
+        var withoutHost = new ArchitectureChecks(new ArchitectureOptions { Prefix = "Acme" });
+        Assert.Equal(2, withoutHost.References(graph).Count);
+
+        var withHost = new ArchitectureChecks(new ArchitectureOptions { Prefix = "Acme", HostProjects = ["Acme.Host"] });
+        Assert.Equal(["Acme.Crm references Acme.Billing: a module package references only the layers of its own module"], withHost.References(graph));
+    }
+
+    [Fact]
     public void A_rooted_source_folder_is_refused_instead_of_replacing_the_root()
     {
         var options = ArchitectureOptions.Eolent with { SourceFolder = Path.GetTempPath() };

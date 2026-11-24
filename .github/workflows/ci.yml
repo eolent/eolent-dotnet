@@ -93,6 +93,20 @@ jobs:
       - run: dotnet build --no-restore -c Release
       - run: build/check-architecture-package.sh
 
+  # The templates for an application of your own (plan item P0): packed packages in a local feed, an application generated with eolent-saas, a module added with eolent-module --external true,
+  # restored from the feed, built with warnings as errors and tested (its own tests and its architecture tests); the host checks its manifest operations.
+  templates-external:
+    name: templates for an application (local feed)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore -c Release
+      - run: build/check-templates-external.sh
+
   licences:
     name: licences
     runs-on: ubuntu-latest

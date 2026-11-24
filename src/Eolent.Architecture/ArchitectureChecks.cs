@@ -36,8 +36,8 @@ public sealed class ArchitectureChecks
     private bool IsKernel(string name) => _options.KernelProject is not null && (name == Kernel || name.StartsWith(Kernel + ".", StringComparison.Ordinal));
 
     /// <summary>
-    /// What kind of project a name denotes: <c>kernel</c> (the kernel and its integration projects, which are not modules), <c>layer</c> (a layer of a module, with the module and the layer),
-    /// <c>umbrella</c> (a module's package) or <c>unknown</c>.
+    /// What kind of project a name denotes: <c>kernel</c> (the kernel and its integration projects, which are not modules), <c>host</c> (a project named in <see cref="ArchitectureOptions.HostProjects"/>),
+    /// <c>layer</c> (a layer of a module, with the module and the layer), <c>umbrella</c> (a module's package) or <c>unknown</c>.
     /// </summary>
     public (string Kind, string Module, string Layer) Classify(string name)
     {
@@ -45,6 +45,11 @@ public sealed class ArchitectureChecks
         if (IsKernel(name))
         {
             return ("kernel", string.Empty, string.Empty);
+        }
+
+        if (_options.HostProjects.Contains(name))
+        {
+            return ("host", string.Empty, string.Empty);
         }
 
         var parts = name.Split('.');
@@ -81,7 +86,7 @@ public sealed class ArchitectureChecks
             {
                 problems.Add($"{test.Name}: a test project is named {prefix}X.Tests");
             }
-            else if (graph.Sources.All(source => source.Name + ".Tests" != test.Name))
+            else if (!_options.SolutionTestProjects.Contains(test.Name) && graph.Sources.All(source => source.Name + ".Tests" != test.Name))
             {
                 problems.Add($"{test.Name}: no source project {test.Name[..^".Tests".Length]}");
             }
@@ -99,6 +104,11 @@ public sealed class ArchitectureChecks
         foreach (var project in graph.Sources)
         {
             var (kind, module, layer) = Classify(project.Name);
+            if (kind == "host")
+            {
+                continue;
+            }
+
             foreach (var reference in project.ProjectReferences.Where(names.Contains))
             {
                 var (targetKind, targetModule, targetLayer) = Classify(reference);

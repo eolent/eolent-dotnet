@@ -1,0 +1,30 @@
+<Project>
+
+  <!-- Central package management: every version is set here and nowhere else. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+    <!-- All Eolent packages are released together with one version. -->
+    <EolentVersion>EOLENT_VERSION</EolentVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="Eolent.Architecture" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Audit" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Kernel" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Kernel.AspNetCore" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Kernel.Data" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Kernel.Data.PostgreSql" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Kernel.Validation" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Localization" Version="$(EolentVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+</Project>

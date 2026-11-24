@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>AppPrefix.ModuleName</RootNamespace>
+    <Description>The Eolent ModuleName module: install this package and add ModuleNameModule.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AppPrefix.ModuleName.Api\AppPrefix.ModuleName.Api.csproj" />
+    <ProjectReference Include="..\AppPrefix.ModuleName.Application\AppPrefix.ModuleName.Application.csproj" />
+    <ProjectReference Include="..\AppPrefix.ModuleName.Contracts\AppPrefix.ModuleName.Contracts.csproj" />
+    <ProjectReference Include="..\AppPrefix.ModuleName.Domain\AppPrefix.ModuleName.Domain.csproj" />
+    <ProjectReference Include="..\AppPrefix.ModuleName.Infrastructure\AppPrefix.ModuleName.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

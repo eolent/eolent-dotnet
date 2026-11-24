@@ -1,0 +1,8 @@
+# AppPrefix
+
+> An application on Eolent, the open-source modular framework for multi-tenant business applications.
+
+## Docs
+
+- [AGENTS.md](AGENTS.md): layout, how to add a module, the architecture rules, what to replace before production
+- [Eolent](https://github.com/eolent/eolent): specification, architecture decisions, product requirements and data designs

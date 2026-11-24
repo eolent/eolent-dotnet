@@ -1,23 +1,49 @@
 {
   "$schema": "http://json.schemastore.org/template",
   "author": "Eolentis Labs",
-  "classifications": ["Eolent", "Module", "Web"],
+  "classifications": [
+    "Eolent",
+    "Module",
+    "Web"
+  ],
   "identity": "Eolent.Templates.Module",
   "name": "Eolent module",
   "shortName": "eolent-module",
-  "description": "A module of the Eolent repository: the five layer projects, the umbrella package, a manifest, one tenant-scoped entity with its operations, and a test project.",
-  "tags": { "language": "C#", "type": "project" },
+  "description": "A module: the five layer projects, the umbrella package, a manifest, one tenant-scoped entity with its operations, a lookup for other modules, and a test project. By default for the Eolent repository (projects of the repository); with --external true for an application of your own (Eolent packages, your own prefix).",
+  "tags": {
+    "language": "C#",
+    "type": "project"
+  },
   "sourceName": "ModuleName",
-  "sources": [ { "source": "./content/", "target": "./" } ],
+  "sources": [
+    {
+      "source": "./content/",
+      "target": "./"
+    }
+  ],
   "preferNameDirectory": false,
   "primaryOutputs": [
-    { "path": "src/Eolent.ModuleName/Eolent.ModuleName/Eolent.ModuleName.csproj" },
-    { "path": "src/Eolent.ModuleName/Eolent.ModuleName.Domain/Eolent.ModuleName.Domain.csproj" },
-    { "path": "src/Eolent.ModuleName/Eolent.ModuleName.Contracts/Eolent.ModuleName.Contracts.csproj" },
-    { "path": "src/Eolent.ModuleName/Eolent.ModuleName.Application/Eolent.ModuleName.Application.csproj" },
-    { "path": "src/Eolent.ModuleName/Eolent.ModuleName.Infrastructure/Eolent.ModuleName.Infrastructure.csproj" },
-    { "path": "src/Eolent.ModuleName/Eolent.ModuleName.Api/Eolent.ModuleName.Api.csproj" },
-    { "path": "tests/Eolent.ModuleName.Tests/Eolent.ModuleName.Tests.csproj" }
+    {
+      "path": "src/AppPrefix.ModuleName/AppPrefix.ModuleName/AppPrefix.ModuleName.csproj"
+    },
+    {
+      "path": "src/AppPrefix.ModuleName/AppPrefix.ModuleName.Domain/AppPrefix.ModuleName.Domain.csproj"
+    },
+    {
+      "path": "src/AppPrefix.ModuleName/AppPrefix.ModuleName.Contracts/AppPrefix.ModuleName.Contracts.csproj"
+    },
+    {
+      "path": "src/AppPrefix.ModuleName/AppPrefix.ModuleName.Application/AppPrefix.ModuleName.Application.csproj"
+    },
+    {
+      "path": "src/AppPrefix.ModuleName/AppPrefix.ModuleName.Infrastructure/AppPrefix.ModuleName.Infrastructure.csproj"
+    },
+    {
+      "path": "src/AppPrefix.ModuleName/AppPrefix.ModuleName.Api/AppPrefix.ModuleName.Api.csproj"
+    },
+    {
+      "path": "tests/AppPrefix.ModuleName.Tests/AppPrefix.ModuleName.Tests.csproj"
+    }
   ],
   "symbols": {
     "entity": {
@@ -39,20 +65,43 @@
     "entityLower": {
       "type": "generated",
       "generator": "casing",
-      "parameters": { "source": "entity", "toLower": true },
+      "parameters": {
+        "source": "entity",
+        "toLower": true
+      },
       "replaces": "entityname"
     },
     "pluralLower": {
       "type": "generated",
       "generator": "casing",
-      "parameters": { "source": "plural", "toLower": true },
+      "parameters": {
+        "source": "plural",
+        "toLower": true
+      },
       "replaces": "entityplural"
     },
     "moduleLower": {
       "type": "generated",
       "generator": "casing",
-      "parameters": { "source": "name", "toLower": true },
+      "parameters": {
+        "source": "name",
+        "toLower": true
+      },
       "replaces": "modulekey"
+    },
+    "prefix": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "The first part of the project names: Eolent for a module of the Eolent repository, your own (for example Acme) in an application.",
+      "defaultValue": "Eolent",
+      "replaces": "AppPrefix",
+      "fileRename": "AppPrefix"
+    },
+    "external": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "true for a module in an application of your own (packages from nuget.org instead of the projects of the Eolent repository; the versions come from the Directory.Packages.props of the solution, which the eolent-saas template creates).",
+      "defaultValue": "false"
     }
   },
   "postActions": [
@@ -61,7 +110,11 @@
       "description": "Add the new projects to Eolent.sln.",
       "actionId": "D396686C-DE0E-4DE6-906D-291CD29FC5DE",
       "continueOnError": true,
-      "manualInstructions": [ { "text": "Run: dotnet sln Eolent.sln add <each new project>" } ]
+      "manualInstructions": [
+        {
+          "text": "Run: dotnet sln add <each new project>"
+        }
+      ]
     }
   ]
 }
