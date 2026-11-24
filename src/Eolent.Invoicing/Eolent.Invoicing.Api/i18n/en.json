@@ -15,6 +15,7 @@
   "Invoicing.Seller.CompanyNotFound.Detail": "The company does not exist in Parties.",
   "Invoicing.Seller.CompanyNotActive.Detail": "The company is deactivated in Parties.",
   "Invoicing.Seller.AlreadyRegistered.Detail": "This company is already registered as a seller: {existingId}.",
+  "Invoicing.Series.FormatUsed.Detail": "This seller has already used this number format; a new series needs a new format (for example with another prefix), because the numbers of a format belong to one series.",
   "Invoicing.Seller.BankAccountInUse.Detail": "An invoice uses this bank account, so it cannot be removed.",
   "Invoicing.TaxRate.NameExists.Detail": "A tax rate with this name already exists: {existingId}.",
   "Invoicing.Line.PriceRequired.Detail": "No price list price applies, so give a unit price or a total.",

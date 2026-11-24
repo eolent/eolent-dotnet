@@ -391,9 +391,11 @@ public sealed class ServiceTests
         Assert.Equal(series.Id, f.Seller.ActiveInvoiceSeries!.Id);
         Assert.Equal("INV100", (await f.ConfirmedAsync()).DocumentNumber);
 
-        // A replacement with the same format starts its own counter and does not meet the numbers of the series it replaces.
-        await f.SellerService.AddSeriesAsync(f.Seller, new CreateSeries("INV{counter:000}", 100), CancellationToken.None);
-        Assert.Equal("INV100", (await f.ConfirmedAsync()).DocumentNumber);
+        // The numbers of a format belong to one series for ever: the same format again is refused, even for a retired series.
+        var again = await RefusedAsync(() => f.SellerService.AddSeriesAsync(f.Seller, new CreateSeries("INV{counter:000}", 500), CancellationToken.None));
+        Assert.Equal("Invoicing.Series.FormatUsed", Assert.Single(again.Items).Code);
+        await f.SellerService.AddSeriesAsync(f.Seller, new CreateSeries("B{counter:000}", 7), CancellationToken.None);
+        Assert.Equal("B007", (await f.ConfirmedAsync()).DocumentNumber);
         await RefusedAsync(() => f.SellerService.AddSeriesAsync(f.Seller, new CreateSeries("no counter", 1), CancellationToken.None));
         await RefusedAsync(() => f.SellerService.AddSeriesAsync(f.Seller, new CreateSeries("{counter:00}", 0), CancellationToken.None));
     }

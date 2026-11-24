@@ -201,6 +201,13 @@ public sealed class SellerService
         ArgumentNullException.ThrowIfNull(seller);
         ArgumentNullException.ThrowIfNull(request);
         new CreateSeriesValidator().Validate(request).ThrowIfInvalid();
+
+        // The numbers of a format belong to one series for ever: a second series of the same seller with the same format would start its own counter and reissue numbers, which the unique number forbids (PRD N3).
+        if (seller.Series.Any(s => s.DocumentType == DocumentTypes.Invoice && s.Format == request.Format))
+        {
+            throw new EolentValidationException([new ValidationItem("Invoicing.Series.FormatUsed", "format")]);
+        }
+
         if (seller.ActiveInvoiceSeries is { } current)
         {
             current.Retire();
