@@ -272,6 +272,7 @@ public sealed class ErasureTests
 
     [Fact]
     [Trait("requirement", "G1")]
+    [Trait("requirement", "G2")]
     public async Task A_legacy_identifier_is_attached_resolved_and_unique_per_type()
     {
         var f = new Fixture();

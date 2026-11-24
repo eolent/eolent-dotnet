@@ -4,11 +4,13 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Parties.Application;
+using Eolent.Parties.Contracts;
 using Eolent.Parties.Domain;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -16,7 +18,10 @@ using Microsoft.AspNetCore.Routing;
 
 namespace Eolent.Parties.Api;
 
-/// <summary>A person as the API shows it. The legacy identifier is never shown (PRD G1). <c>linkedCompanyId</c> is the company of kind <c>naturalPerson</c> that is the same human (C4); it is filled on a single person, not in a list.</summary>
+/// <summary>
+/// A person as the API shows it. The legacy identifier is never shown (PRD G1). <c>linkedCompanyId</c> is the company of kind <c>naturalPerson</c> that is the same human (C4). <c>companyIds</c> are the companies
+/// the person is a member of today (P2). Both are filled on a single person and in a search, not in a plain list.
+/// </summary>
 public sealed record PersonResponse(
     Guid Id,
     string FirstName,
@@ -29,6 +34,7 @@ public sealed record PersonResponse(
     string Status,
     bool IsErased,
     Guid? LinkedCompanyId,
+    IReadOnlyList<Guid> CompanyIds,
     string Version,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt);
@@ -51,7 +57,7 @@ internal static class PeopleEndpoints
 
     public static void Map(IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/api/v1/people", (Func<HttpContext, PersonService, ListCursorCodec, Task<IResult>>)ListAsync)
+        endpoints.MapGet("/api/v1/people", (Func<HttpContext, PersonService, IMembershipLookup, ListCursorCodec, Task<IResult>>)ListAsync)
             .RequirePermission("Parties.People.Read")
             .EolentOperation(PartiesEndpoints.Module, "partiesPeopleList", Tenancy.TenantScoped, "Person", "The people of the current tenant: the active ones, or with filter[status]=active,deactivated; q searches by name and e-mail.")
             .EolentList(Spec)
@@ -63,7 +69,7 @@ internal static class PeopleEndpoints
             .Accepts<CreatePerson>("application/json")
             .EmitsETag()
             .Produces<PersonResponse>(StatusCodes.Status201Created);
-        endpoints.MapGet("/api/v1/people/{personId}", (Func<string, HttpContext, PersonService, Task<IResult>>)GetAsync)
+        endpoints.MapGet("/api/v1/people/{personId}", (Func<string, HttpContext, PersonService, IMembershipLookup, Task<IResult>>)GetAsync)
             .RequirePermission("Parties.People.Read")
             .EolentOperation(PartiesEndpoints.Module, "partiesPeopleGet", Tenancy.TenantScoped, "Person", "One person of the current tenant.")
             .EmitsETag()
@@ -99,7 +105,10 @@ internal static class PeopleEndpoints
     /// <summary>The body of a person change, for the OpenAPI description: every property is optional and <c>null</c> clears it (not the names).</summary>
     public sealed record PersonPatchBody(string? FirstName, string? LastName, string? Title, string? Email, string? Phone, string? Language, string? Note, bool? ConfirmDistinct);
 
-    private static PersonResponse Show(Person p, Guid? linkedCompanyId = null) => new(p.Id, p.FirstName, p.LastName, p.Title, p.Email, p.Phone, p.Language, p.Note, p.Status, p.IsErased, linkedCompanyId, p.Version, p.CreatedAt, p.UpdatedAt);
+    private static PersonResponse Show(Person p, Guid? linkedCompanyId = null, IReadOnlyList<Guid>? companyIds = null) => new(p.Id, p.FirstName, p.LastName, p.Title, p.Email, p.Phone, p.Language, p.Note, p.Status, p.IsErased, linkedCompanyId, companyIds ?? [], p.Version, p.CreatedAt, p.UpdatedAt);
+
+    private static async Task<IReadOnlyList<Guid>> CompaniesOfAsync(IMembershipLookup memberships, Guid personId, CancellationToken cancellationToken)
+        => [.. (await memberships.GetForPersonAsync(personId, null, cancellationToken).ConfigureAwait(false)).Select(static m => m.CompanyId).Distinct()];
 
     private static async Task<IResult> CreateAsync(HttpContext context, PersonService service)
     {
@@ -110,11 +119,11 @@ internal static class PeopleEndpoints
         return Results.Created($"/api/v1/people/{person.Id}", Show(person));
     }
 
-    private static async Task<IResult> GetAsync(string personId, HttpContext context, PersonService service)
+    private static async Task<IResult> GetAsync(string personId, HttpContext context, PersonService service, IMembershipLookup memberships)
     {
         var person = await service.GetRequiredAsync(ParseId(personId), context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(person);
-        return Results.Ok(Show(person, await service.FindLinkedCompanyAsync(person.Id, context.RequestAborted).ConfigureAwait(false)));
+        return Results.Ok(Show(person, await service.FindLinkedCompanyAsync(person.Id, context.RequestAborted).ConfigureAwait(false), await CompaniesOfAsync(memberships, person.Id, context.RequestAborted).ConfigureAwait(false)));
     }
 
     private static async Task<IResult> UpdateAsync(string personId, HttpContext context, PersonService service)
@@ -155,7 +164,7 @@ internal static class PeopleEndpoints
         return Results.Ok(Show(person));
     }
 
-    private static async Task<IResult> ListAsync(HttpContext context, PersonService service, ListCursorCodec codec)
+    private static async Task<IResult> ListAsync(HttpContext context, PersonService service, IMembershipLookup memberships, ListCursorCodec codec)
     {
         var request = ListQueryParser.Parse(context.Request, Spec);
         var sort = request.Sort[0];
@@ -174,7 +183,13 @@ internal static class PeopleEndpoints
         if (request.Search is { } text)
         {
             var found = await service.SearchPeopleAsync(text, request.Limit, includeDeactivated, context.RequestAborted).ConfigureAwait(false);
-            return Results.Json(new PersonListResponse([.. found.Select(static p => Show(p))], null));
+            var shown = new List<PersonResponse>();
+            foreach (var person in found)
+            {
+                shown.Add(Show(person, null, await CompaniesOfAsync(memberships, person.Id, context.RequestAborted).ConfigureAwait(false)));
+            }
+
+            return Results.Json(new PersonListResponse(shown, null));
         }
 
         PersonPosition? after = null;

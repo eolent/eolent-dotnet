@@ -313,6 +313,8 @@ public sealed class CompanyServiceTests
 
     [Fact]
     [Trait("requirement", "K1")]
+    [Trait("requirement", "K2")]
+    [Trait("requirement", "K4")]
     public async Task The_lookup_finds_by_id_by_many_ids_and_by_text_with_the_state_and_the_addresses_and_never_the_legacy_id()
     {
         var (service, store, _, _) = Create();

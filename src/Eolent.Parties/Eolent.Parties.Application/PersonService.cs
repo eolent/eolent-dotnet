@@ -13,11 +13,12 @@ using Eolent.Parties.Domain;
 
 namespace Eolent.Parties.Application;
 
-/// <summary>What the events of a person carry: identifiers and names, no contact details (PRD section 7).</summary>
+/// <summary>
+/// What the events of a person carry: the identifier only. The names of a person are sensitive (the manifest says so), so the platform refuses events that carry them; a consumer that needs the name asks the
+/// lookup (PRD section 7 asked for "names and identifiers"; for people the names are left out).
+/// </summary>
 /// <param name="PersonId">The person.</param>
-/// <param name="FirstName">The first name.</param>
-/// <param name="LastName">The last name.</param>
-public sealed record PersonEventData(Guid PersonId, string FirstName, string LastName);
+public sealed record PersonEventData(Guid PersonId);
 
 /// <summary>The use cases of people (P1 to P3, D1). A person is not entered twice: the e-mail is unique and a namesake is refused unless a user with the permission confirms a different human.</summary>
 public sealed class PersonService : IPersonLookup
@@ -227,5 +228,5 @@ public sealed class PersonService : IPersonLookup
         }
     }
 
-    private void Publish(string type, Person person) => _outbox.Publish(type, new PersonEventData(person.Id, person.FirstName, person.LastName), person.Id.ToString());
+    private void Publish(string type, Person person) => _outbox.Publish(type, new PersonEventData(person.Id), person.Id.ToString());
 }

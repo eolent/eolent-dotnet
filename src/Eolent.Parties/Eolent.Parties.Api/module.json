@@ -539,5 +539,12 @@
       "entity": "Person",
       "description": "A person was erased."
     }
-  ]
+  ],
+  "localization": {
+    "defaultCulture": "en",
+    "resources": [
+      "i18n/en.json",
+      "i18n/cs.json"
+    ]
+  }
 }
