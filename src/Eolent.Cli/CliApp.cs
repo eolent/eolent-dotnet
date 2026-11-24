@@ -1,0 +1,323 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace Eolent.Cli;
+
+/// <summary>
+/// The commands of <c>eolent</c>. Exit codes: 0 done, 1 a step failed, 2 the command line is wrong. With <c>--json</c> the only output on stdout is one <see cref="Report"/>; with <c>--dry-run</c> nothing is changed
+/// and the report lists what would be done.
+/// </summary>
+public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    private const string Usage = """
+        eolent new <Name> [--eolentVersion <version>]
+            Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates).
+        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>]
+            Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints).
+        eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
+        eolent migrations apply [--host <Host.csproj>]
+            Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
+        Every command takes --json (one JSON report on stdout) and --dry-run (change nothing, list the steps).
+        """;
+
+    [GeneratedRegex("^[A-Z][A-Za-z0-9]*$")]
+    private static partial Regex PascalName();
+
+    /// <summary>Runs a command line in a folder and returns the exit code.</summary>
+    public async Task<int> RunAsync(IReadOnlyList<string> words, string workingDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(words);
+        var args = new Args(words);
+        var json = args.Flag("json");
+        var dryRun = args.Flag("dry-run");
+        var positional = args.Positional;
+        if (positional.Count == 0 || positional[0] is "help" || args.Flag("help"))
+        {
+            var missing = positional.Count == 0 && !args.Flag("help");
+            if (json)
+            {
+                Write(new Report("help", !missing, false, [], missing ? "no command given" : null), true);
+            }
+            else
+            {
+                output.WriteLine(Usage);
+            }
+
+            return missing ? 2 : 0;
+        }
+
+        var session = new Session(runner, workingDirectory, dryRun);
+        var key = string.Join(' ', positional.Take(positional[0] == "new" ? 1 : 2));
+        string? usage = key switch
+        {
+            "new" => await NewAsync(session, args).ConfigureAwait(false),
+            "module add" => await ModuleAddAsync(session, args).ConfigureAwait(false),
+            "migrations add" => await MigrationsAddAsync(session, args).ConfigureAwait(false),
+            "migrations apply" => await MigrationsApplyAsync(session, args).ConfigureAwait(false),
+            _ => "unknown command \"" + string.Join(' ', positional) + "\"",
+        };
+        if (usage is not null)
+        {
+            var bad = new Report(key, false, dryRun, [], usage + "\n" + Usage);
+            Write(bad, json);
+            return 2;
+        }
+
+        var report = session.ToReport(key);
+        Write(report, json);
+        return report.Ok ? 0 : 1;
+    }
+
+    private void Write(Report report, bool json)
+    {
+        if (json)
+        {
+            output.WriteLine(JsonSerializer.Serialize(report, Json));
+            return;
+        }
+
+        foreach (var step in report.Steps)
+        {
+            output.WriteLine($"[{step.Status}] {step.Action}: {step.Target}" + (step.Detail is null ? string.Empty : "\n    " + step.Detail.ReplaceLineEndings("\n    ")));
+        }
+
+        if (report.Error is not null)
+        {
+            output.WriteLine("Error: " + report.Error);
+        }
+        else if (report.DryRun)
+        {
+            output.WriteLine("Dry run: nothing was changed.");
+        }
+    }
+
+    private static string? Check(Args args, IReadOnlyCollection<string> known, int positionalCount)
+    {
+        var unknown = args.Unknown([.. known, "json", "dry-run", "help"]);
+        if (unknown.Count > 0)
+        {
+            return "unknown option --" + unknown[0];
+        }
+
+        return args.Positional.Count != positionalCount ? "wrong number of words" : null;
+    }
+
+    private static async Task<string?> NewAsync(Session session, Args args)
+    {
+        var problem = Check(args, ["eolentVersion"], 2);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        var name = args.Positional[1];
+        if (!PascalName().IsMatch(name))
+        {
+            return "the application name starts with a capital letter and has letters and digits only";
+        }
+
+        var folder = Path.Combine(session.WorkingDirectory, name);
+        if (Directory.Exists(folder))
+        {
+            if (File.Exists(Path.Combine(folder, name + ".slnx")))
+            {
+                session.Skip("check", folder, "the application already exists");
+            }
+            else
+            {
+                session.Fail($"{folder} exists and is not an Eolent application; choose another name.");
+            }
+
+            return null;
+        }
+
+        var arguments = new List<string> { "new", "eolent-saas", "-n", name };
+        if (args.Get("eolentVersion") is { } version)
+        {
+            arguments.AddRange(["--eolentVersion", version]);
+        }
+
+        await session.RunAsync(session.WorkingDirectory, "dotnet", [.. arguments]).ConfigureAwait(false);
+        if (session.Failed)
+        {
+            session.Hint("If the template is missing: dotnet new install Eolent.Templates");
+        }
+
+        return null;
+    }
+
+    private static async Task<string?> ModuleAddAsync(Session session, Args args)
+    {
+        var problem = Check(args, ["entity", "plural", "prefix", "external", "host"], 3);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        var module = args.Positional[2];
+        var entity = args.Get("entity");
+        if (!PascalName().IsMatch(module) || entity is null || !PascalName().IsMatch(entity))
+        {
+            return "give a module name and --entity, both starting with a capital letter (letters and digits only)";
+        }
+
+        var plural = args.Get("plural") ?? entity + "s";
+        if (!PascalName().IsMatch(plural))
+        {
+            return "--plural starts with a capital letter (letters and digits only)";
+        }
+
+        var root = HostWiring.FindRoot(session.WorkingDirectory);
+        if (root is null)
+        {
+            return "no solution file found here or above; run the command inside an application (eolent new)";
+        }
+
+        string? hostProblem = null;
+        var host = args.Get("host") is { } given ? Path.GetFullPath(given, session.WorkingDirectory) : HostWiring.FindHostProject(root, out hostProblem);
+        if (host is null && hostProblem is not null)
+        {
+            return hostProblem;
+        }
+
+        if (host is not null && !File.Exists(host))
+        {
+            return "the host project " + host + " does not exist; name it with --host or run the command in the application.";
+        }
+
+        var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
+        var external = args.Get("external") is { } e ? args.Flag("external") : !inRepository;
+        var prefix = args.Get("prefix") ?? (host is not null ? Path.GetFileNameWithoutExtension(host).Replace(".Host", string.Empty, StringComparison.Ordinal) : inRepository ? "Eolent" : null);
+        if (prefix is null)
+        {
+            return "give --prefix (no host project to take it from)";
+        }
+
+        var projectFolder = Path.Combine(root, "src", prefix + "." + module);
+        if (Directory.Exists(projectFolder))
+        {
+            session.Skip("check", projectFolder, "the module already exists");
+        }
+        else
+        {
+            await session.RunAsync(root, "dotnet", "new", "eolent-module", "-n", module, "--entity", entity, "--plural", plural, "--prefix", prefix, "--external", external ? "true" : "false").ConfigureAwait(false);
+        }
+
+        if (session.Failed)
+        {
+            session.Hint("If the template is missing: dotnet new install Eolent.Templates");
+            return null;
+        }
+
+        if (host is null)
+        {
+            session.Skip("edit", "host project", "no *.Host project under src: the module is created but not wired; add the reference, the registration and the endpoint mapping by hand");
+            return null;
+        }
+
+        var hostFolder = Path.GetDirectoryName(host)!;
+        var program = Path.Combine(hostFolder, "Program.cs");
+        var include = Path.GetRelativePath(hostFolder, Path.Combine(projectFolder, prefix + "." + module, prefix + "." + module + ".csproj")).Replace('/', '\\');
+        if (session.Edit(host, "reference " + prefix + "." + module, text => HostWiring.AddProjectReference(text, include)) && File.Exists(program))
+        {
+            session.Edit(program, "register and map " + module, text => HostWiring.AddEndpointMapping(HostWiring.AddModuleRegistration(HostWiring.AddUsing(text, prefix + "." + module + ".Api"), module), module));
+        }
+        else if (!File.Exists(program))
+        {
+            session.Fail($"{program} does not exist; wire the module by hand.");
+        }
+
+        return null;
+    }
+
+    private static async Task<string?> MigrationsAddAsync(Session session, Args args)
+    {
+        var problem = Check(args, ["provider", "host"], 3);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        var provider = (args.Get("provider") ?? "postgresql").ToUpperInvariant();
+        var folder = provider switch
+        {
+            "POSTGRESQL" => "PostgreSql",
+            "SQLSERVER" => "SqlServer",
+            _ => null,
+        };
+        if (folder is null || !PascalName().IsMatch(args.Positional[2]))
+        {
+            return "give a migration name (letters and digits) and --provider postgresql or sqlserver";
+        }
+
+        var host = FindHost(session, args);
+        if (host is not null && Directory.Exists(Path.Combine(Path.GetDirectoryName(host)!, "Migrations")) && Directory.EnumerateFiles(Path.Combine(Path.GetDirectoryName(host)!, "Migrations"), "*_" + args.Positional[2] + ".cs", SearchOption.AllDirectories).Any())
+        {
+            session.Skip("check", "migration " + args.Positional[2], "the migration already exists");
+        }
+        else if (host is not null)
+        {
+            await session.RunAsync(Path.GetDirectoryName(host)!, "dotnet", "ef", "migrations", "add", args.Positional[2], "--project", host, "--startup-project", host, "--output-dir", "Migrations/" + folder).ConfigureAwait(false);
+            HintEf(session);
+        }
+
+        return null;
+    }
+
+    private static async Task<string?> MigrationsApplyAsync(Session session, Args args)
+    {
+        var problem = Check(args, ["host"], 2);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        var host = FindHost(session, args);
+        if (host is not null)
+        {
+            await session.RunAsync(Path.GetDirectoryName(host)!, "dotnet", "ef", "database", "update", "--project", host, "--startup-project", host).ConfigureAwait(false);
+            HintEf(session);
+        }
+
+        return null;
+    }
+
+    private static string? FindHost(Session session, Args args)
+    {
+        if (args.Get("host") is { } given)
+        {
+            var path = Path.GetFullPath(given, session.WorkingDirectory);
+            if (!File.Exists(path))
+            {
+                session.Fail("the host project " + path + " does not exist.");
+                return null;
+            }
+
+            return path;
+        }
+
+        var root = HostWiring.FindRoot(session.WorkingDirectory);
+        var host = root is null ? null : HostWiring.FindHostProject(root, out _);
+        if (host is null)
+        {
+            session.Fail("no host project found (src/*.Host); name it with --host.");
+        }
+
+        return host;
+    }
+
+    private static void HintEf(Session session)
+    {
+        if (session.Failed)
+        {
+            session.Hint("If dotnet-ef is missing: dotnet tool install --global dotnet-ef");
+        }
+    }
+}
