@@ -226,6 +226,10 @@ src/Eolent.Identity/Eolent.Identity.Api/
 6. Never commit secrets, credentials, tokens or personal data.
 7. Keep pull requests small and tied to one plan item.
 
+## Standards
+
+ReviewBot holds pull requests in this repository to the rules the hub generates from its ADRs. A finding cites a rule id; it is advice, not a gate, and the ADR it comes from is the authority. How this is configured, and how to adopt newer rules, is in the comments of [`.reviewbot.yaml`](.reviewbot.yaml).
+
 ## Checks before proposing a change
 
 ```bash
