@@ -118,7 +118,7 @@ internal static class PeopleEndpoints
         var patch = MergePatch.Read(body, PersonDraft.PatchNames, PersonDraft.PatchBooleans);
         await service.UpdateAsync(person, patch, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(person);
-        return Results.Ok(Show(person));
+        return Results.Ok(Show(person, await service.FindLinkedCompanyAsync(person.Id, context.RequestAborted).ConfigureAwait(false)));
     }
 
     private static async Task<IResult> DeactivateAsync(string personId, HttpContext context, PersonService service)
@@ -127,7 +127,7 @@ internal static class PeopleEndpoints
         context.Request.CheckIfMatch(person);
         await service.DeactivateAsync(person, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(person);
-        return Results.Ok(Show(person));
+        return Results.Ok(Show(person, await service.FindLinkedCompanyAsync(person.Id, context.RequestAborted).ConfigureAwait(false)));
     }
 
     private static async Task<IResult> ReactivateAsync(string personId, HttpContext context, PersonService service)
@@ -136,7 +136,7 @@ internal static class PeopleEndpoints
         context.Request.CheckIfMatch(person);
         await service.ReactivateAsync(person, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(person);
-        return Results.Ok(Show(person));
+        return Results.Ok(Show(person, await service.FindLinkedCompanyAsync(person.Id, context.RequestAborted).ConfigureAwait(false)));
     }
 
     private static async Task<IResult> ListAsync(HttpContext context, PersonService service, ListCursorCodec codec)
