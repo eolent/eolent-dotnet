@@ -28,7 +28,7 @@ public sealed class Args
             {
                 _options[name[..eq]] = name[(eq + 1)..];
             }
-            else if (i + 1 < words.Count && !words[i + 1].StartsWith("--", StringComparison.Ordinal))
+            else if (i + 1 < words.Count && !words[i + 1].StartsWith("--", StringComparison.Ordinal) && name is not ("json" or "dry-run" or "help"))
             {
                 _options[name] = words[++i];
             }

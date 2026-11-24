@@ -55,6 +55,16 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void A_flag_before_a_word_does_not_swallow_it()
+    {
+        var args = new Args(["--json", "module", "add", "Billing", "--dry-run", "--entity", "Invoice"]);
+        Assert.Equal(["module", "add", "Billing"], args.Positional);
+        Assert.True(args.Flag("json"));
+        Assert.True(args.Flag("dry-run"));
+        Assert.Equal("Invoice", args.Get("entity"));
+    }
+
+    [Fact]
     public void Wiring_edits_the_template_host_and_is_idempotent()
     {
         var code = TemplateHost("Program.cs");
