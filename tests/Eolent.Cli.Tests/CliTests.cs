@@ -175,6 +175,24 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task A_host_that_does_not_exist_is_refused_before_anything_runs()
+    {
+        MakeApplication();
+        Assert.Equal(2, await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--host", "nowhere/Nope.Host.csproj"));
+        Assert.Empty(_runner.Commands);
+        Assert.Equal(1, await RunAsync("migrations", "apply", "--host", "nowhere/Nope.Host.csproj"));
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task Help_with_json_is_a_json_report()
+    {
+        Assert.Equal(2, await RunAsync("--json"));
+        using var report = JsonDocument.Parse(_output.ToString());
+        Assert.False(report.RootElement.GetProperty("ok").GetBoolean());
+    }
+
+    [Fact]
     public async Task New_runs_the_template_and_an_existing_application_is_skipped()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--eolentVersion", "0.1.0-alpha.1"));

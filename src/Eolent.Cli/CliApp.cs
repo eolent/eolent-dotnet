@@ -40,8 +40,17 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         var positional = args.Positional;
         if (positional.Count == 0 || positional[0] is "help" || args.Flag("help"))
         {
-            output.WriteLine(Usage);
-            return positional.Count == 0 && !args.Flag("help") ? 2 : 0;
+            var missing = positional.Count == 0 && !args.Flag("help");
+            if (json)
+            {
+                Write(new Report("help", !missing, false, [], missing ? "no command given" : null), true);
+            }
+            else
+            {
+                output.WriteLine(Usage);
+            }
+
+            return missing ? 2 : 0;
         }
 
         var session = new Session(runner, workingDirectory, dryRun);
@@ -178,6 +187,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return hostProblem;
         }
 
+        if (host is not null && !File.Exists(host))
+        {
+            return "the host project " + host + " does not exist; name it with --host or run the command in the application.";
+        }
+
         var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
         var external = args.Get("external") is { } e ? args.Flag("external") : !inRepository;
         var prefix = args.Get("prefix") ?? (host is not null ? Path.GetFileNameWithoutExtension(host).Replace(".Host", string.Empty, StringComparison.Ordinal) : inRepository ? "Eolent" : null);
@@ -275,7 +289,14 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
     {
         if (args.Get("host") is { } given)
         {
-            return Path.GetFullPath(given, session.WorkingDirectory);
+            var path = Path.GetFullPath(given, session.WorkingDirectory);
+            if (!File.Exists(path))
+            {
+                session.Fail("the host project " + path + " does not exist.");
+                return null;
+            }
+
+            return path;
         }
 
         var root = HostWiring.FindRoot(session.WorkingDirectory);
