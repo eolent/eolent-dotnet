@@ -128,6 +128,7 @@ public sealed class HttpTests : IDisposable
 
     [Fact]
     [Trait("requirement", "P2")]
+    [Trait("requirement", "D2")]
     public async Task A_found_person_shows_the_companies_they_are_in_today_and_D2_deactivating_the_company_keeps_the_membership()
     {
         var client = _host.Client(PartiesHost.Admin);
