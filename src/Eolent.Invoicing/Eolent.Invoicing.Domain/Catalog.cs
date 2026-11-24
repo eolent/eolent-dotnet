@@ -253,7 +253,7 @@ public static class PriceResolver
 {
     /// <summary>
     /// The price that applies to a product for a customer group on a day in a currency, or null. Only prices of active price lists of the group that are valid on the day count, and a price with a currency counts
-    /// only for that currency. A price whose currency equals the invoice's wins over a price for any currency; then the list with the latest valid-from (an open start is the oldest); then the price created last, by id.
+    /// only for that currency. A price whose currency equals the invoice's wins over a price for any currency; then the list with the latest valid-from (an open start is the oldest); then the price created last (by creation time, then by id).
     /// </summary>
     public static ResolvedPrice? Resolve(IEnumerable<(ProductPrice Price, PriceList List)> candidates, Guid groupId, DateOnly day, string currency)
     {
@@ -263,6 +263,7 @@ public static class PriceResolver
             .Where(c => c.List.IsActive && c.List.CustomerGroupId == groupId && c.List.IsValidOn(day) && (c.Price.Currency is null || c.Price.Currency == currency))
             .OrderByDescending(static c => c.Price.Currency is null ? 0 : 1)
             .ThenByDescending(static c => c.List.ValidFrom ?? DateOnly.MinValue)
+            .ThenByDescending(static c => c.Price.CreatedAt)
             .ThenByDescending(static c => c.Price.Id)
             .FirstOrDefault();
         return best.Price is null ? null : new ResolvedPrice(best.Price.Id, best.List.Id, best.Price.UnitPrice);

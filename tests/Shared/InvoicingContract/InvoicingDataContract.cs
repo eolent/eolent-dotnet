@@ -267,4 +267,81 @@ public abstract class InvoicingDataContract
             await context.SaveChangesAsync();
         }
     }
+
+    [Fact]
+    [Trait("requirement", "P3")]
+    public async Task A_price_is_unique_per_list_product_and_currency_and_never_negative_and_a_sku_is_unique()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        Guid list, product;
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var catalog = scope.ServiceProvider.GetRequiredService<CatalogService>();
+            var unit = await catalog.CreateUnitAsync("pcs", CancellationToken.None);
+            var group = await catalog.CreateGroupAsync("Wholesale", CancellationToken.None);
+            product = (await catalog.CreateProductAsync("Widget", "W-1", unit.Id, CancellationToken.None)).Id;
+            list = (await catalog.CreatePriceListAsync("2026", group.Id, new DateOnly(2026, 1, 1), null, CancellationToken.None)).Id;
+            await catalog.CreatePriceAsync(list, product, null, 10m, CancellationToken.None);
+            await catalog.CreatePriceAsync(list, product, "EUR", 0.4m, CancellationToken.None);
+            await catalog.CreatePriceAsync(list, product, "USD", 0.5m, CancellationToken.None);
+            Assert.Equal(3, (await catalog.ListPricesAsync(list, CancellationToken.None)).Count);
+        }
+
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<Context>();
+            var duplicate = new ProductPrice { Id = Guid.CreateVersion7(), PriceListId = list, ProductId = product, UnitPrice = 11m, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
+            duplicate.SetCurrency(null);
+            context.Add(duplicate);
+            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+        }
+
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<Context>();
+            var negative = new ProductPrice { Id = Guid.CreateVersion7(), PriceListId = list, ProductId = product, UnitPrice = -1m, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
+            negative.SetCurrency("GBP");
+            context.Add(negative);
+            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+        }
+
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<Context>();
+            var twin = await context.Set<Product>().SingleAsync(p => p.Id == product);
+            context.Add(new Product { Id = Guid.CreateVersion7(), Name = "Other", Sku = twin.Sku, UnitId = twin.UnitId, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+        }
+
+        // A product without a SKU may repeat: several nulls are allowed.
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var catalog = scope.ServiceProvider.GetRequiredService<CatalogService>();
+            var unit = (await catalog.ListUnitsAsync(false, CancellationToken.None))[0];
+            await catalog.CreateProductAsync("A", null, unit.Id, CancellationToken.None);
+            await catalog.CreateProductAsync("B", null, unit.Id, CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "P1")]
+    public async Task The_price_list_query_translates_and_the_product_search_finds_by_name_and_sku()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        await using var scope = host.CreateAsyncScope();
+        var catalog = scope.ServiceProvider.GetRequiredService<CatalogService>();
+        var unit = await catalog.CreateUnitAsync("pcs", CancellationToken.None);
+        var group = await catalog.CreateGroupAsync("Wholesale", CancellationToken.None);
+        var widget = await catalog.CreateProductAsync("Widget", "W-1", unit.Id, CancellationToken.None);
+        await catalog.CreateProductAsync("Gadget", "G-9", unit.Id, CancellationToken.None);
+        var list = await catalog.CreatePriceListAsync("2026", group.Id, new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 31), CancellationToken.None);
+        await catalog.CreatePriceAsync(list.Id, widget.Id, "CZK", 10m, CancellationToken.None);
+        await catalog.SetSettingsAsync(CustomerCompany, group.Id, "x@example.test", CancellationToken.None);
+        Assert.Equal(["Widget"], (await catalog.ListProductsAsync(false, "WIDG", 10, CancellationToken.None)).Select(static p => p.Name));
+        Assert.Equal(["Gadget"], (await catalog.ListProductsAsync(false, "g-9", 10, CancellationToken.None)).Select(static p => p.Name));
+        Assert.Equal(10m, (await catalog.ResolveAsync(CustomerCompany, widget.Id, new DateOnly(2026, 6, 1), "CZK", CancellationToken.None))!.UnitPrice);
+        Assert.Null(await catalog.ResolveAsync(CustomerCompany, widget.Id, new DateOnly(2026, 6, 1), "EUR", CancellationToken.None));
+    }
 }

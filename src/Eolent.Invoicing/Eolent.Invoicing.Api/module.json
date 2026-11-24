@@ -142,6 +142,78 @@
   ],
   "operations": [
     {
+      "operationId": "invoicingCustomerGroupsList",
+      "method": "GET",
+      "path": "/api/v1/customer-groups",
+      "description": "The customer-groups by name; includeDeactivated=true adds the deactivated ones.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "CustomerGroup"
+    },
+    {
+      "operationId": "invoicingCustomerGroupsCreate",
+      "method": "POST",
+      "path": "/api/v1/customer-groups",
+      "description": "Create it: a name, unique within the tenant.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "CustomerGroup"
+    },
+    {
+      "operationId": "invoicingCustomerGroupsGet",
+      "method": "GET",
+      "path": "/api/v1/customer-groups/{customerGroupId}",
+      "description": "One record.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "CustomerGroup"
+    },
+    {
+      "operationId": "invoicingCustomerGroupsUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/customer-groups/{customerGroupId}",
+      "description": "Rename it (JSON Merge Patch).",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "CustomerGroup"
+    },
+    {
+      "operationId": "invoicingCustomerGroupsDeactivate",
+      "method": "POST",
+      "path": "/api/v1/customer-groups/{customerGroupId}/deactivate",
+      "description": "Deactivate it; refused while it is in use.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "CustomerGroup"
+    },
+    {
+      "operationId": "invoicingCustomerGroupsReactivate",
+      "method": "POST",
+      "path": "/api/v1/customer-groups/{customerGroupId}/reactivate",
+      "description": "Reactivate it.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "CustomerGroup"
+    },
+    {
+      "operationId": "invoicingCustomerSettingsGet",
+      "method": "GET",
+      "path": "/api/v1/customers/{customerCompanyId}/invoicing-settings",
+      "description": "The invoicing settings of a customer: the group and the invoicing e-mail.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "CustomerSettings"
+    },
+    {
+      "operationId": "invoicingCustomerSettingsPut",
+      "method": "PUT",
+      "path": "/api/v1/customers/{customerCompanyId}/invoicing-settings",
+      "description": "Set the group and the invoicing e-mail of a customer; a customer without settings gets them. A change of existing settings needs If-Match.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "CustomerSettings"
+    },
+    {
       "operationId": "invoicingInvoicesList",
       "method": "GET",
       "path": "/api/v1/invoices",
@@ -239,6 +311,168 @@
       "permission": "Invoicing.Invoices.Read",
       "tenancy": "tenantScoped",
       "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoicePrice",
+      "method": "GET",
+      "path": "/api/v1/invoices/{invoiceId}/price",
+      "description": "Which price would apply to a product (query parameter productId) on this invoice: found, the unit price and the list it comes from. Found false means type the price.",
+      "permission": "Invoicing.Invoices.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingPriceListsList",
+      "method": "GET",
+      "path": "/api/v1/price-lists",
+      "description": "The price lists by name; includeDeactivated=true adds the deactivated ones.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingPriceListsCreate",
+      "method": "POST",
+      "path": "/api/v1/price-lists",
+      "description": "Create a price list of a customer group, valid for a period (an open end is open).",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingPriceListsDelete",
+      "method": "DELETE",
+      "path": "/api/v1/price-lists/{priceListId}",
+      "description": "Delete a price list that has no prices.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingPriceListsGet",
+      "method": "GET",
+      "path": "/api/v1/price-lists/{priceListId}",
+      "description": "One price list.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingPriceListsUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/price-lists/{priceListId}",
+      "description": "Change a price list (JSON Merge Patch).",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingPriceListsDeactivate",
+      "method": "POST",
+      "path": "/api/v1/price-lists/{priceListId}/deactivate",
+      "description": "Deactivate a price list: its prices no longer apply.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingProductPricesList",
+      "method": "GET",
+      "path": "/api/v1/price-lists/{priceListId}/prices",
+      "description": "The prices of a price list.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingProductPricesCreate",
+      "method": "POST",
+      "path": "/api/v1/price-lists/{priceListId}/prices",
+      "description": "Add the price of one unit of a product to the list, in a currency or in any (an empty currency).",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingPriceListsReactivate",
+      "method": "POST",
+      "path": "/api/v1/price-lists/{priceListId}/reactivate",
+      "description": "Reactivate a price list.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingProductPricesDelete",
+      "method": "DELETE",
+      "path": "/api/v1/prices/{priceId}",
+      "description": "Delete a price.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingProductPricesUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/prices/{priceId}",
+      "description": "Change a price: the amount and the currency (JSON Merge Patch).",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingProductsList",
+      "method": "GET",
+      "path": "/api/v1/products",
+      "description": "The products by name; q is part of the name or the SKU; includeDeactivated=true adds the deactivated ones. At most 200.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Product"
+    },
+    {
+      "operationId": "invoicingProductsCreate",
+      "method": "POST",
+      "path": "/api/v1/products",
+      "description": "Create a product: a name, an optional SKU, an active unit.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Product"
+    },
+    {
+      "operationId": "invoicingProductsGet",
+      "method": "GET",
+      "path": "/api/v1/products/{productId}",
+      "description": "One product.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Product"
+    },
+    {
+      "operationId": "invoicingProductsUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/products/{productId}",
+      "description": "Change a product (JSON Merge Patch).",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Product"
+    },
+    {
+      "operationId": "invoicingProductsDeactivate",
+      "method": "POST",
+      "path": "/api/v1/products/{productId}/deactivate",
+      "description": "Deactivate a product: no new line uses it.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Product"
+    },
+    {
+      "operationId": "invoicingProductsReactivate",
+      "method": "POST",
+      "path": "/api/v1/products/{productId}/reactivate",
+      "description": "Reactivate a product.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Product"
     },
     {
       "operationId": "invoicingSellersList",
@@ -374,6 +608,60 @@
       "permission": "Invoicing.Catalog.Manage",
       "tenancy": "tenantScoped",
       "entity": "TaxRate"
+    },
+    {
+      "operationId": "invoicingUnitsList",
+      "method": "GET",
+      "path": "/api/v1/units",
+      "description": "The units by name; includeDeactivated=true adds the deactivated ones.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Unit"
+    },
+    {
+      "operationId": "invoicingUnitsCreate",
+      "method": "POST",
+      "path": "/api/v1/units",
+      "description": "Create it: a name, unique within the tenant.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Unit"
+    },
+    {
+      "operationId": "invoicingUnitsGet",
+      "method": "GET",
+      "path": "/api/v1/units/{unitId}",
+      "description": "One record.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Unit"
+    },
+    {
+      "operationId": "invoicingUnitsUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/units/{unitId}",
+      "description": "Rename it (JSON Merge Patch).",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Unit"
+    },
+    {
+      "operationId": "invoicingUnitsDeactivate",
+      "method": "POST",
+      "path": "/api/v1/units/{unitId}/deactivate",
+      "description": "Deactivate it; refused while it is in use.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Unit"
+    },
+    {
+      "operationId": "invoicingUnitsReactivate",
+      "method": "POST",
+      "path": "/api/v1/units/{unitId}/reactivate",
+      "description": "Reactivate it.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Unit"
     }
   ],
   "events": [

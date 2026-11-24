@@ -182,7 +182,8 @@ public sealed class ServiceTests
         public Fixture()
         {
             Unit = new Unit(Invoices, Sequences);
-            Invoicing = new InvoiceService(Invoices, SellerStore, RateStore, Companies, Sequences, Unit, new Ids(), new Clock(), Events);
+            Catalog = new CatalogService(CatalogStore, Unit, new Ids(), new Clock());
+            Invoicing = new InvoiceService(Invoices, SellerStore, RateStore, Companies, Sequences, Unit, new Ids(), new Clock(), Events, Catalog);
             SellerService = new SellerService(SellerStore, Companies, Unit, new Ids(), new Clock());
             RateService = new TaxRateService(RateStore, Unit, new Ids(), new Clock());
             Seller = new Seller { Id = Guid.CreateVersion7(), CompanyId = SellerCompany, DefaultCurrency = "CZK", AccountingCurrency = "CZK", DefaultPaymentTermDays = 14, DefaultPrintLanguage = "cs" };
@@ -212,6 +213,10 @@ public sealed class ServiceTests
         public Events Events { get; } = new();
 
         public Unit Unit { get; }
+
+        internal MemoryCatalog CatalogStore { get; } = new();
+
+        public CatalogService Catalog { get; }
 
         public InvoiceService Invoicing { get; }
 

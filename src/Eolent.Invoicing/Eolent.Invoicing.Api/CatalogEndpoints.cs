@@ -10,6 +10,7 @@ using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 
 namespace Eolent.Invoicing.Api;
@@ -48,8 +49,8 @@ internal static class CatalogEndpoints
 
     public static void Map(IEndpointRouteBuilder endpoints)
     {
-        MapNamed(endpoints, "units", "Unit", "invoicingUnits", ListUnitsAsync, CreateUnitAsync, GetUnitAsync, UpdateUnitAsync, SetUnitActiveAsync);
-        MapNamed(endpoints, "customer-groups", "CustomerGroup", "invoicingCustomerGroups", ListGroupsAsync, CreateGroupAsync, GetGroupAsync, UpdateGroupAsync, SetGroupActiveAsync);
+        MapNamed(endpoints, "units", "Unit", "invoicingUnits", ListUnitsAsync, CreateUnitAsync, GetUnitAsync, UpdateUnitAsync, DeactivateUnitAsync, ReactivateUnitAsync);
+        MapNamed(endpoints, "customer-groups", "CustomerGroup", "invoicingCustomerGroups", ListGroupsAsync, CreateGroupAsync, GetGroupAsync, UpdateGroupAsync, DeactivateGroupAsync, ReactivateGroupAsync);
 
         endpoints.MapGet("/api/v1/products", (Func<HttpContext, CatalogService, Task<IResult>>)ListProductsAsync)
             .RequirePermission("Invoicing.Catalog.Read")
@@ -138,7 +139,7 @@ internal static class CatalogEndpoints
     private static void MapNamed(
         IEndpointRouteBuilder endpoints, string path, string entity, string prefix,
         Func<HttpContext, CatalogService, Task<IResult>> list, Func<HttpContext, CatalogService, Task<IResult>> create, Func<string, HttpContext, CatalogService, Task<IResult>> get,
-        Func<string, HttpContext, CatalogService, Task<IResult>> update, Func<string, bool, HttpContext, CatalogService, Task<IResult>> setActive)
+        Func<string, HttpContext, CatalogService, Task<IResult>> update, Func<string, HttpContext, CatalogService, Task<IResult>> deactivate, Func<string, HttpContext, CatalogService, Task<IResult>> reactivate)
     {
         var id = "{" + char.ToLowerInvariant(entity[0]) + entity[1..] + "Id}";
         endpoints.MapGet($"/api/v1/{path}", list).RequirePermission("Invoicing.Catalog.Read")
@@ -153,10 +154,10 @@ internal static class CatalogEndpoints
         endpoints.MapPatch($"/api/v1/{path}/{id}", update).RequirePermission("Invoicing.Catalog.Manage")
             .EolentOperation(InvoicingEndpoints.Module, prefix + "Update", Tenancy.TenantScoped, entity, "Rename it (JSON Merge Patch).")
             .Accepts<NameBody>("application/merge-patch+json", "application/json").RequiresIfMatch().EmitsETag().Produces<NamedResponse>(StatusCodes.Status200OK);
-        endpoints.MapPost($"/api/v1/{path}/{id}/deactivate", (Func<string, HttpContext, CatalogService, Task<IResult>>)((key, context, service) => setActive(key, false, context, service))).RequirePermission("Invoicing.Catalog.Manage")
+        endpoints.MapPost($"/api/v1/{path}/{id}/deactivate", deactivate).RequirePermission("Invoicing.Catalog.Manage")
             .EolentOperation(InvoicingEndpoints.Module, prefix + "Deactivate", Tenancy.TenantScoped, entity, "Deactivate it; refused while it is in use.")
             .RequiresIfMatch().EmitsETag().Produces<NamedResponse>(StatusCodes.Status200OK);
-        endpoints.MapPost($"/api/v1/{path}/{id}/reactivate", (Func<string, HttpContext, CatalogService, Task<IResult>>)((key, context, service) => setActive(key, true, context, service))).RequirePermission("Invoicing.Catalog.Manage")
+        endpoints.MapPost($"/api/v1/{path}/{id}/reactivate", reactivate).RequirePermission("Invoicing.Catalog.Manage")
             .EolentOperation(InvoicingEndpoints.Module, prefix + "Reactivate", Tenancy.TenantScoped, entity, "Reactivate it.")
             .RequiresIfMatch().EmitsETag().Produces<NamedResponse>(StatusCodes.Status200OK);
     }
@@ -214,14 +215,14 @@ internal static class CatalogEndpoints
         return Results.Created($"/api/v1/units/{unit.Id}", Show(unit));
     }
 
-    private static async Task<IResult> GetUnitAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> GetUnitAsync([FromRoute(Name = "unitId")] string key, HttpContext context, CatalogService service)
     {
         var unit = await service.GetUnitAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(unit);
         return Results.Ok(Show(unit));
     }
 
-    private static async Task<IResult> UpdateUnitAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> UpdateUnitAsync([FromRoute(Name = "unitId")] string key, HttpContext context, CatalogService service)
     {
         var unit = await service.GetUnitAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(unit);
@@ -230,7 +231,11 @@ internal static class CatalogEndpoints
         return Results.Ok(Show(unit));
     }
 
-    private static async Task<IResult> SetUnitActiveAsync(string key, bool active, HttpContext context, CatalogService service)
+    private static async Task<IResult> DeactivateUnitAsync([FromRoute(Name = "unitId")] string key, HttpContext context, CatalogService service) => await SetUnitAsync(key, false, context, service).ConfigureAwait(false);
+
+    private static async Task<IResult> ReactivateUnitAsync([FromRoute(Name = "unitId")] string key, HttpContext context, CatalogService service) => await SetUnitAsync(key, true, context, service).ConfigureAwait(false);
+
+    private static async Task<IResult> SetUnitAsync(string key, bool active, HttpContext context, CatalogService service)
     {
         var unit = await service.GetUnitAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(unit);
@@ -248,14 +253,14 @@ internal static class CatalogEndpoints
         return Results.Created($"/api/v1/customer-groups/{group.Id}", Show(group));
     }
 
-    private static async Task<IResult> GetGroupAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> GetGroupAsync([FromRoute(Name = "customerGroupId")] string key, HttpContext context, CatalogService service)
     {
         var group = await service.GetGroupAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(group);
         return Results.Ok(Show(group));
     }
 
-    private static async Task<IResult> UpdateGroupAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> UpdateGroupAsync([FromRoute(Name = "customerGroupId")] string key, HttpContext context, CatalogService service)
     {
         var group = await service.GetGroupAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(group);
@@ -264,7 +269,11 @@ internal static class CatalogEndpoints
         return Results.Ok(Show(group));
     }
 
-    private static async Task<IResult> SetGroupActiveAsync(string key, bool active, HttpContext context, CatalogService service)
+    private static async Task<IResult> DeactivateGroupAsync([FromRoute(Name = "customerGroupId")] string key, HttpContext context, CatalogService service) => await SetGroupAsync(key, false, context, service).ConfigureAwait(false);
+
+    private static async Task<IResult> ReactivateGroupAsync([FromRoute(Name = "customerGroupId")] string key, HttpContext context, CatalogService service) => await SetGroupAsync(key, true, context, service).ConfigureAwait(false);
+
+    private static async Task<IResult> SetGroupAsync(string key, bool active, HttpContext context, CatalogService service)
     {
         var group = await service.GetGroupAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(group);
@@ -284,14 +293,14 @@ internal static class CatalogEndpoints
         return Results.Created($"/api/v1/products/{product.Id}", Show(product));
     }
 
-    private static async Task<IResult> GetProductAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> GetProductAsync([FromRoute(Name = "productId")] string key, HttpContext context, CatalogService service)
     {
         var product = await service.GetProductAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(product);
         return Results.Ok(Show(product));
     }
 
-    private static async Task<IResult> UpdateProductAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> UpdateProductAsync([FromRoute(Name = "productId")] string key, HttpContext context, CatalogService service)
     {
         var product = await service.GetProductAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(product);
@@ -300,9 +309,9 @@ internal static class CatalogEndpoints
         return Results.Ok(Show(product));
     }
 
-    private static async Task<IResult> DeactivateProductAsync(string key, HttpContext context, CatalogService service) => await SetProductAsync(key, false, context, service).ConfigureAwait(false);
+    private static async Task<IResult> DeactivateProductAsync([FromRoute(Name = "productId")] string key, HttpContext context, CatalogService service) => await SetProductAsync(key, false, context, service).ConfigureAwait(false);
 
-    private static async Task<IResult> ReactivateProductAsync(string key, HttpContext context, CatalogService service) => await SetProductAsync(key, true, context, service).ConfigureAwait(false);
+    private static async Task<IResult> ReactivateProductAsync([FromRoute(Name = "productId")] string key, HttpContext context, CatalogService service) => await SetProductAsync(key, true, context, service).ConfigureAwait(false);
 
     private static async Task<IResult> SetProductAsync(string key, bool active, HttpContext context, CatalogService service)
     {
@@ -324,14 +333,14 @@ internal static class CatalogEndpoints
         return Results.Created($"/api/v1/price-lists/{list.Id}", Show(list));
     }
 
-    private static async Task<IResult> GetPriceListAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> GetPriceListAsync([FromRoute(Name = "priceListId")] string key, HttpContext context, CatalogService service)
     {
         var list = await service.GetPriceListAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(list);
         return Results.Ok(Show(list));
     }
 
-    private static async Task<IResult> UpdatePriceListAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> UpdatePriceListAsync([FromRoute(Name = "priceListId")] string key, HttpContext context, CatalogService service)
     {
         var list = await service.GetPriceListAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(list);
@@ -340,9 +349,9 @@ internal static class CatalogEndpoints
         return Results.Ok(Show(list));
     }
 
-    private static async Task<IResult> DeactivatePriceListAsync(string key, HttpContext context, CatalogService service) => await SetPriceListAsync(key, false, context, service).ConfigureAwait(false);
+    private static async Task<IResult> DeactivatePriceListAsync([FromRoute(Name = "priceListId")] string key, HttpContext context, CatalogService service) => await SetPriceListAsync(key, false, context, service).ConfigureAwait(false);
 
-    private static async Task<IResult> ReactivatePriceListAsync(string key, HttpContext context, CatalogService service) => await SetPriceListAsync(key, true, context, service).ConfigureAwait(false);
+    private static async Task<IResult> ReactivatePriceListAsync([FromRoute(Name = "priceListId")] string key, HttpContext context, CatalogService service) => await SetPriceListAsync(key, true, context, service).ConfigureAwait(false);
 
     private static async Task<IResult> SetPriceListAsync(string key, bool active, HttpContext context, CatalogService service)
     {
@@ -353,7 +362,7 @@ internal static class CatalogEndpoints
         return Results.Ok(Show(list));
     }
 
-    private static async Task<IResult> DeletePriceListAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> DeletePriceListAsync([FromRoute(Name = "priceListId")] string key, HttpContext context, CatalogService service)
     {
         var list = await service.GetPriceListAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(list);
@@ -361,14 +370,14 @@ internal static class CatalogEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> ListPricesAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> ListPricesAsync([FromRoute(Name = "priceListId")] string key, HttpContext context, CatalogService service)
     {
         var id = ParseId(key);
         _ = await service.GetPriceListAsync(id, context.RequestAborted).ConfigureAwait(false);
         return Results.Json(new MasterListResponse<PriceResponse>([.. (await service.ListPricesAsync(id, context.RequestAborted).ConfigureAwait(false)).Select(static p => Show(p))]));
     }
 
-    private static async Task<IResult> CreatePriceAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> CreatePriceAsync([FromRoute(Name = "priceListId")] string key, HttpContext context, CatalogService service)
     {
         var body = await ReadAsync<CreatePriceBody>(context).ConfigureAwait(false);
         var price = await service.CreatePriceAsync(ParseId(key), body.ProductId, body.Currency, body.UnitPrice, context.RequestAborted).ConfigureAwait(false);
@@ -376,7 +385,7 @@ internal static class CatalogEndpoints
         return Results.Created($"/api/v1/prices/{price.Id}", Show(price));
     }
 
-    private static async Task<IResult> UpdatePriceAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> UpdatePriceAsync([FromRoute(Name = "priceId")] string key, HttpContext context, CatalogService service)
     {
         var price = await service.GetPriceAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(price);
@@ -385,7 +394,7 @@ internal static class CatalogEndpoints
         return Results.Ok(Show(price));
     }
 
-    private static async Task<IResult> DeletePriceAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> DeletePriceAsync([FromRoute(Name = "priceId")] string key, HttpContext context, CatalogService service)
     {
         var price = await service.GetPriceAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(price);
@@ -393,14 +402,14 @@ internal static class CatalogEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> GetSettingsAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> GetSettingsAsync([FromRoute(Name = "customerCompanyId")] string key, HttpContext context, CatalogService service)
     {
         var settings = await service.GetSettingsAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false) ?? throw EolentException.NotFound();
         context.Response.SetETag(settings);
         return Results.Ok(new CustomerSettingsResponse(settings.CustomerCompanyId, settings.CustomerGroupId, settings.InvoicingEmail, settings.Version, settings.UpdatedAt));
     }
 
-    private static async Task<IResult> PutSettingsAsync(string key, HttpContext context, CatalogService service)
+    private static async Task<IResult> PutSettingsAsync([FromRoute(Name = "customerCompanyId")] string key, HttpContext context, CatalogService service)
     {
         var id = ParseId(key);
         if (await service.GetSettingsAsync(id, context.RequestAborted).ConfigureAwait(false) is { } existing)
@@ -414,7 +423,7 @@ internal static class CatalogEndpoints
         return Results.Ok(new CustomerSettingsResponse(settings.CustomerCompanyId, settings.CustomerGroupId, settings.InvoicingEmail, settings.Version, settings.UpdatedAt));
     }
 
-    private static async Task<IResult> PriceQueryAsync(string key, HttpContext context, InvoiceService invoices, CatalogService service)
+    private static async Task<IResult> PriceQueryAsync([FromRoute(Name = "invoiceId")] string key, HttpContext context, InvoiceService invoices, CatalogService service)
     {
         var invoice = await invoices.GetRequiredAsync(ParseId(key), context.RequestAborted).ConfigureAwait(false);
         if (!Guid.TryParse(context.Request.Query["productId"], out var productId))
