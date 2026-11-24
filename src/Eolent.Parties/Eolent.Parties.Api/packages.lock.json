@@ -1,0 +1,123 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
+        "type": "Direct",
+        "requested": "[5.6.0, )",
+        "resolved": "5.6.0",
+        "contentHash": "Kcobt3pnOdO0A+6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
+      },
+      "LateApexEarlySpeed.Nullability.Generic": {
+        "type": "Transitive",
+        "resolved": "1.0.4",
+        "contentHash": "JJJBW/Q4VreMt8NmOR6nXmhuidJgdivQmW3i1JrcK0Er5L34W0aJs47sV9Nn1Q5fEA3I0e4AB5RNzzqIh50CKQ=="
+      },
+      "Microsoft.EntityFrameworkCore.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.0.15",
+        "contentHash": "aLHlTnngp1CcWF5gWbqNwcfROjINCaQVKoySCFpl8O/EQaCdvtW+miv9KoSpKDtWIN+W7lZ8yr4KnbK3hp9oYQ=="
+      },
+      "Microsoft.EntityFrameworkCore.Analyzers": {
+        "type": "Transitive",
+        "resolved": "10.0.15",
+        "contentHash": "13C007jEmO1JVsoJ+Vvn0AzOaR5bpGsDsaOB9nQt6denQR8hmv1eWmQ0qGarvz+1Zu5b511uF74A90BQigdYHA=="
+      },
+      "eolent.kernel": {
+        "type": "Project",
+        "dependencies": {
+          "LateApexEarlySpeed.Json.Schema": "[5.0.0, )",
+          "MessageFormat": "[8.0.0, )"
+        }
+      },
+      "eolent.kernel.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.kernel.data": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
+        }
+      },
+      "eolent.kernel.validation": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "FluentValidation": "[12.2.0, )"
+        }
+      },
+      "eolent.parties.application": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel.Validation": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Contracts": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Domain": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.parties.contracts": {
+        "type": "Project"
+      },
+      "eolent.parties.domain": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.parties.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel.Data": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Application": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Contracts": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Domain": "[0.1.0-alpha.0, )"
+        }
+      },
+      "FluentValidation": {
+        "type": "CentralTransitive",
+        "requested": "[12.2.0, )",
+        "resolved": "12.2.0",
+        "contentHash": "DR3lFbdnKucaaj1/8zMNOACMz/64igzox1yVZSFVsLxYB5mxAB+wFP1WZ8fjwrZnbU1KA1DoMzHKYKxUfuZ4wQ=="
+      },
+      "LateApexEarlySpeed.Json.Schema": {
+        "type": "CentralTransitive",
+        "requested": "[5.0.0, )",
+        "resolved": "5.0.0",
+        "contentHash": "2nGTQPRj91gLzJ156/H7BEAdW+YCsPdxhMSyKX3dgMnBUG7w+yLksX6yjEjODBdtKtlXun1gijboC8oiS2VbZA==",
+        "dependencies": {
+          "LateApexEarlySpeed.Nullability.Generic": "1.0.4"
+        }
+      },
+      "MessageFormat": {
+        "type": "CentralTransitive",
+        "requested": "[8.0.0, )",
+        "resolved": "8.0.0",
+        "contentHash": "+nmYgGQVhGXmvQd+AMYILZGTxOP4J9tOR3KbjoxMDDICRrSzHYB9v1aRRVnXkD1ZeBapscFWIf5B/ck3p9R1mg=="
+      },
+      "Microsoft.EntityFrameworkCore": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "cp0ocqFrk6SXPy5xAI4gf2RlTk7jO4LcybDGWKp5F5zjPKyn2fEulElXIrCWreQFe8/4u01xoVhscrabhOOnhw==",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Abstractions": "10.0.15",
+          "Microsoft.EntityFrameworkCore.Analyzers": "10.0.15"
+        }
+      },
+      "Microsoft.EntityFrameworkCore.Relational": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "8rEj7IN4+cW1fXkENqCsHeqDrty3izIvWIw6YlXA3sYLPpie1S1MMAWrF3/QjPSI9AWL3sXT6tQqBeNeX6QWEw==",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "10.0.15"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,161 @@
+{
+  "manifestVersion": "0.2",
+  "name": "parties",
+  "version": "0.1.0-alpha.0",
+  "displayName": "Parties",
+  "description": "Companies, people and who works where: the shared 'who is the customer, the supplier or the contact' concept that other modules point at by id (PRD docs/prd/parties.md in the hub).",
+  "permissions": [
+    {
+      "name": "Parties.Companies",
+      "displayName": "Companies"
+    },
+    {
+      "name": "Parties.Companies.Read",
+      "displayName": "Read companies",
+      "parent": "Parties.Companies"
+    },
+    {
+      "name": "Parties.Companies.Create",
+      "displayName": "Create companies",
+      "parent": "Parties.Companies"
+    },
+    {
+      "name": "Parties.Companies.Update",
+      "displayName": "Change companies and their addresses",
+      "parent": "Parties.Companies"
+    },
+    {
+      "name": "Parties.Companies.Deactivate",
+      "displayName": "Deactivate and reactivate companies",
+      "parent": "Parties.Companies"
+    }
+  ],
+  "entities": [
+    {
+      "name": "Company",
+      "description": "A legal entity: an organisation or a real person acting as one.",
+      "tenancy": "tenantScoped",
+      "auditing": true,
+      "sensitiveProperties": [
+        "email",
+        "phone",
+        "note"
+      ]
+    },
+    {
+      "name": "CompanyAddress",
+      "description": "An address of a company.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    }
+  ],
+  "operations": [
+    {
+      "operationId": "partiesCompaniesList",
+      "method": "GET",
+      "path": "/api/v1/companies",
+      "description": "The companies of the current tenant: the active ones, or with filter[status]=deactivated or filter[status]=active,deactivated; q searches by name, registration number, tax number and e-mail.",
+      "permission": "Parties.Companies.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Company"
+    },
+    {
+      "operationId": "partiesCompaniesCreate",
+      "method": "POST",
+      "path": "/api/v1/companies",
+      "description": "Create a company.",
+      "permission": "Parties.Companies.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Company"
+    },
+    {
+      "operationId": "partiesCompaniesGet",
+      "method": "GET",
+      "path": "/api/v1/companies/{companyId}",
+      "description": "One company of the current tenant, with its addresses.",
+      "permission": "Parties.Companies.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Company"
+    },
+    {
+      "operationId": "partiesCompaniesUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/companies/{companyId}",
+      "description": "Change a company (JSON Merge Patch).",
+      "permission": "Parties.Companies.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Company"
+    },
+    {
+      "operationId": "partiesCompanyAddressesCreate",
+      "method": "POST",
+      "path": "/api/v1/companies/{companyId}/addresses",
+      "description": "Add an address to a company; the first address is primary. Answers with the company.",
+      "permission": "Parties.Companies.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Company"
+    },
+    {
+      "operationId": "partiesCompanyAddressesDelete",
+      "method": "DELETE",
+      "path": "/api/v1/companies/{companyId}/addresses/{addressId}",
+      "description": "Remove an address; when it was the primary one the oldest remaining address becomes primary. Answers with the company.",
+      "permission": "Parties.Companies.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Company"
+    },
+    {
+      "operationId": "partiesCompanyAddressesUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/companies/{companyId}/addresses/{addressId}",
+      "description": "Change an address (JSON Merge Patch); isPrimary true makes it the primary address. Answers with the company.",
+      "permission": "Parties.Companies.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Company"
+    },
+    {
+      "operationId": "partiesCompaniesDeactivate",
+      "method": "POST",
+      "path": "/api/v1/companies/{companyId}/deactivate",
+      "description": "Deactivate a company: it stays readable and resolvable by id but cannot be chosen for a new reference.",
+      "permission": "Parties.Companies.Deactivate",
+      "tenancy": "tenantScoped",
+      "entity": "Company"
+    },
+    {
+      "operationId": "partiesCompaniesReactivate",
+      "method": "POST",
+      "path": "/api/v1/companies/{companyId}/reactivate",
+      "description": "Reactivate a deactivated company.",
+      "permission": "Parties.Companies.Deactivate",
+      "tenancy": "tenantScoped",
+      "entity": "Company"
+    }
+  ],
+  "events": [
+    {
+      "name": "parties.company.created",
+      "direction": "publishes",
+      "entity": "Company",
+      "description": "A company was created."
+    },
+    {
+      "name": "parties.company.updated",
+      "direction": "publishes",
+      "entity": "Company",
+      "description": "A company or one of its addresses was changed."
+    },
+    {
+      "name": "parties.company.deactivated",
+      "direction": "publishes",
+      "entity": "Company",
+      "description": "A company was deactivated."
+    },
+    {
+      "name": "parties.company.reactivated",
+      "direction": "publishes",
+      "entity": "Company",
+      "description": "A company was reactivated."
+    }
+  ]
+}

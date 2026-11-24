@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Parties.Infrastructure</RootNamespace>
+    <Description>The Parties module's store over EF Core: its tables.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <ProjectReference Include="..\Eolent.Parties.Application\Eolent.Parties.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Parties.Contracts\Eolent.Parties.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Parties.Domain\Eolent.Parties.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

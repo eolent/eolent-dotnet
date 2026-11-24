@@ -1,0 +1,13 @@
+# Eolent.Parties
+
+> The Parties module of Eolent. Companies, people and who works where: the shared "who is the customer, the supplier or the contact" concept that other modules point at by id.
+
+## Contract
+
+- [Manifest](Eolent.Parties.Api/module.json): permissions, entities, events and operations
+- [Lookups for other modules](Eolent.Parties.Contracts/CompanyLookup.cs): get, get many, search
+
+## Docs
+
+- [Module guide](AGENTS.md): layout, how to add an entity, an operation, an event, and the rules that are easy to break
+- PRD and ERD: add the links to the hub's `docs/prd/` and `docs/erd/` files here

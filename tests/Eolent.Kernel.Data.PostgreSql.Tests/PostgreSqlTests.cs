@@ -114,3 +114,11 @@ public sealed class PostgreSqlAuditStoreTests(PostgreSqlFixture fixture) : Eolen
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
+
+/// <summary>What the database enforces for the Parties module on a real PostgreSQL: unique numbers, the one primary address, search.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlPartiesTests(PostgreSqlFixture fixture) : Eolent.Parties.DataContract.PartiesDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
