@@ -122,3 +122,11 @@ public sealed class SqlServerPartiesTests(SqlServerFixture fixture) : Eolent.Par
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
+
+/// <summary>What the database does for the Invoicing module on a real SQL Server: gap-free numbers from the platform's sequence, unique numbers, the shape of a confirmed invoice.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerInvoicingTests(SqlServerFixture fixture) : Eolent.Invoicing.DataContract.InvoicingDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}

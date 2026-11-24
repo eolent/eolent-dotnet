@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Invoicing.Domain</RootNamespace>
+    <Description>The entities of the Invoicing module.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+  </ItemGroup>
+
+</Project>

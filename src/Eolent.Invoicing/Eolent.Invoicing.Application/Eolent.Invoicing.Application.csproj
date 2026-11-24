@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Invoicing.Application</RootNamespace>
+    <Description>Use cases of the Invoicing module.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <ProjectReference Include="..\Eolent.Invoicing.Contracts\Eolent.Invoicing.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Invoicing.Domain\Eolent.Invoicing.Domain.csproj" />
+    <ProjectReference Include="..\..\Eolent.Parties\Eolent.Parties.Contracts\Eolent.Parties.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

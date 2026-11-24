@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Invoicing.Api</RootNamespace>
+    <Description>The Invoicing module: its manifest, its registration and its operations.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="module.json" />
+    <EmbeddedResource Include="i18n\*.json" LogicalName="i18n/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Invoicing.Application\Eolent.Invoicing.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Invoicing.Contracts\Eolent.Invoicing.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Invoicing.Infrastructure\Eolent.Invoicing.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
