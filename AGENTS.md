@@ -47,6 +47,10 @@ src/Eolent.Identity/Eolent.Identity.Api/
 - A module needs an exception only through an ADR in the hub, then a change to the rule file.
 
 
+## Packages and releases (P0)
+
+Every source project is a package and `build/check-packages.py` checks them in CI (prefix `Eolent.`, licence, readme, icon, repository commit, symbols). Releases are described in `docs/releasing.md`: `release.yml` packs and attests on a tag and publishes only with the variable `PUBLISH_ENABLED` and the approval of the `release` environment. A new package needs no setting beyond its project file; a test project sets `IsPackable` false (done for every folder under `tests/`).
+
 ## Module template (C3)
 
 `templates/` holds the `dotnet new` templates, packed as `Eolent.Templates` (not published yet). To start a module in this repository, run from the repository root:

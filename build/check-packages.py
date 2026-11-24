@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Checks the packages in a folder before they are published (plan item P0): every .nupkg has the metadata nuget.org and the ID prefix reservation expect, and a symbol package.
+
+Usage: check-packages.py <folder> [expected-version]
+Exit code 1 when a package is missing something; the problems are printed one per line.
+"""
+import glob
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+
+folder = sys.argv[1] if len(sys.argv) > 1 else "artifacts"
+expected_version = sys.argv[2] if len(sys.argv) > 2 else None
+problems = []
+packages = sorted(glob.glob(os.path.join(folder, "*.nupkg")))
+if not packages:
+    problems.append(f"no .nupkg in {folder}")
+
+for path in packages:
+    name = os.path.basename(path)
+    with zipfile.ZipFile(path) as z:
+        nuspec_name = next((n for n in z.namelist() if n.endswith(".nuspec")), None)
+        if nuspec_name is None:
+            problems.append(f"{name}: no nuspec")
+            continue
+        root = ET.fromstring(z.read(nuspec_name))
+        ns = {"n": root.tag.split("}")[0].strip("{")}
+        meta = root.find("n:metadata", ns)
+
+        def text(tag):
+            e = meta.find(f"n:{tag}", ns)
+            return e.text.strip() if e is not None and e.text else ""
+
+        for tag in ("id", "version", "authors", "description", "tags", "projectUrl", "readme", "icon"):
+            if not text(tag):
+                problems.append(f"{name}: {tag} is empty")
+        license_element = meta.find("n:license", ns)
+        if license_element is None or license_element.get("type") != "expression" or license_element.text != "Apache-2.0":
+            problems.append(f"{name}: the licence is not the expression Apache-2.0")
+        repository = meta.find("n:repository", ns)
+        if repository is None or not repository.get("url") or not re.fullmatch(r"[0-9a-f]{40}", repository.get("commit") or ""):
+            problems.append(f"{name}: the repository url and commit are missing or malformed (PublishRepositoryUrl and Source Link set them from git, so pack from a clone)")
+        if not text("id").startswith("Eolent."):
+            problems.append(f"{name}: the id does not start with Eolent. (the reserved prefix)")
+        if expected_version and text("version") != expected_version:
+            problems.append(f"{name}: version {text('version')} is not {expected_version}")
+        for tag in ("readme", "icon"):
+            target = text(tag)
+            if target and target not in z.namelist():
+                problems.append(f"{name}: {tag} {target} is not in the package")
+        icon = text("icon")
+        if icon and icon in z.namelist():
+            data = z.read(icon)
+            if len(data) < 100 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                problems.append(f"{name}: the icon {icon} is not a valid PNG")
+    symbols = path[: -len(".nupkg")] + ".snupkg"
+    # A package that has no assembly (the template pack) has no symbols.
+    if not os.path.exists(symbols) and not name.startswith("Eolent.Templates."):
+        problems.append(f"{name}: no symbol package {os.path.basename(symbols)}")
+
+problems = [p for p in problems if p]
+for p in problems:
+    print(p)
+print(f"{len(packages)} packages checked, {len(problems)} problems")
+sys.exit(1 if problems else 0)

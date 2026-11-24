@@ -25,6 +25,8 @@ jobs:
         run: |
           dotnet pack --no-build -c Release -o artifacts
           ls artifacts/*.nupkg
+      - name: Check the packages (metadata, readme, icon, licence, symbols, prefix)
+        run: python3 build/check-packages.py artifacts
 
   data:
     name: data (${{ matrix.database }})

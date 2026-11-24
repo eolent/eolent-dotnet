@@ -25,7 +25,22 @@
     <RepositoryUrl>https://github.com/eolent/eolent-dotnet</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <PackageProjectUrl>https://github.com/eolent/eolent</PackageProjectUrl>
+    <PackageTags>eolent;modular;multi-tenant;saas</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <EolentPackageReadme Condition="'$(EolentPackageReadme)' == ''">$(MSBuildThisFileDirectory)README.md</EolentPackageReadme>
+    <PackageIcon>package-icon.png</PackageIcon>
+    <!-- Symbols travel as .snupkg and the sources that are not tracked by git are embedded, so a debugger steps into the package with Source Link (built into the SDK). -->
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
   </PropertyGroup>
+
+  <!-- The readme and the icon of every package (nuget.org shows them; the ID prefix reservation asks for them). The icon is a placeholder until the project has its logo. -->
+  <ItemGroup Condition="'$(IsPackable)' != 'false'">
+    <None Include="$(EolentPackageReadme)" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)build/package-icon.png" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
 
   <!-- Source projects are packages by default; test projects set IsPackable to false. -->
   <PropertyGroup Condition="$(MSBuildProjectDirectory.StartsWith('$(MSBuildThisFileDirectory)tests$([System.IO.Path]::DirectorySeparatorChar)'))">

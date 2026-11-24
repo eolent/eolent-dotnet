@@ -5,9 +5,10 @@
     <PackageType>Template</PackageType>
     <Description>The dotnet new templates of Eolent. Install with: dotnet new install Eolent.Templates. Today: eolent-module, a module for the Eolent repository.</Description>
     <PackageTags>eolent;template;dotnet-new</PackageTags>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <EolentPackageReadme>$(MSBuildProjectDirectory)/README.md</EolentPackageReadme>
     <TargetFramework>net10.0</TargetFramework>
     <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
     <IncludeContentInPack>true</IncludeContentInPack>
     <ContentTargetFolders>content</ContentTargetFolders>
     <NoWarn>$(NoWarn);NU5128</NoWarn>
@@ -19,7 +20,6 @@
 
   <ItemGroup>
     <Content Include="eolent-module\**\*" Exclude="eolent-module\**\bin\**;eolent-module\**\obj\**" PackagePath="content\eolent-module\%(RecursiveDir)%(Filename)%(Extension)" />
-    <None Include="README.md" Pack="true" PackagePath="\" />
     <Compile Remove="**\*" />
   </ItemGroup>
 
