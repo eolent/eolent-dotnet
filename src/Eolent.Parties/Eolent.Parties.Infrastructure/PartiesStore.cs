@@ -180,7 +180,7 @@ public sealed class EfCompanyStore : ICompanyStore
     public async Task<CompanyPage> ListAsync(int limit, CompanyPosition? after, bool includeDeactivated, CancellationToken cancellationToken)
     {
         // Keyset paging: stable under inserts, no offset to skip. The id breaks ties between items of the same instant.
-        IQueryable<Company> items = _context.Set<Company>().AsNoTracking();
+        IQueryable<Company> items = Companies.AsNoTracking();
         if (!includeDeactivated)
         {
             items = items.Where(static c => c.Status == PartyStatuses.Active);

@@ -42,7 +42,7 @@ public abstract class PartiesDataContract
 
     private static CompanyAddress NewAddress(Company company, bool primary)
     {
-        var address = new CompanyAddress { Id = Guid.CreateVersion7(), CompanyId = company.Id, Type = AddressTypes.Postal, Line1 = "Main street 1", City = "Brno", Country = "CZ" };
+        var address = new CompanyAddress { Id = Guid.CreateVersion7(), CompanyId = company.Id, Type = AddressTypes.Postal, Line1 = "Main street 1", City = "Brno", Country = "CZ", CreatedAt = DateTimeOffset.UtcNow };
         address.SetPrimary(primary);
         return address;
     }

@@ -440,6 +440,9 @@
           "Eolent.Kernel.Data": "[0.1.0-alpha.0, )"
         }
       },
+      "eolent.cli": {
+        "type": "Project"
+      },
       "eolent.kernel": {
         "type": "Project",
         "dependencies": {
