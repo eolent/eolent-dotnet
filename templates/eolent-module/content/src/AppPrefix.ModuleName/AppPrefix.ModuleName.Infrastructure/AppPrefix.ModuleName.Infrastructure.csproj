@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>AppPrefix.ModuleName.Infrastructure</RootNamespace>
+    <Description>The ModuleName module's store over EF Core: its tables.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+<!--#if (external) -->
+    <PackageReference Include="Eolent.Kernel.Data" />
+    <PackageReference Include="Eolent.Architecture" PrivateAssets="all" ExcludeAssets="compile;runtime" />
+<!--#else -->
+    <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+<!--#endif -->
+    <ProjectReference Include="..\AppPrefix.ModuleName.Application\AppPrefix.ModuleName.Application.csproj" />
+    <ProjectReference Include="..\AppPrefix.ModuleName.Contracts\AppPrefix.ModuleName.Contracts.csproj" />
+    <ProjectReference Include="..\AppPrefix.ModuleName.Domain\AppPrefix.ModuleName.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

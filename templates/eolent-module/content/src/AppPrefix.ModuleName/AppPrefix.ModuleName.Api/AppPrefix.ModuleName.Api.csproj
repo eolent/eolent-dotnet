@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>AppPrefix.ModuleName.Api</RootNamespace>
+    <Description>The ModuleName module: its manifest, its registration and its operations.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+<!--#if (external) -->
+    <PackageReference Include="Eolent.Kernel.AspNetCore" />
+    <PackageReference Include="Eolent.Kernel" />
+    <PackageReference Include="Eolent.Architecture" PrivateAssets="all" ExcludeAssets="compile;runtime" />
+<!--#else -->
+    <ProjectReference Include="..\..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+<!--#endif -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="module.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AppPrefix.ModuleName.Application\AppPrefix.ModuleName.Application.csproj" />
+    <ProjectReference Include="..\AppPrefix.ModuleName.Contracts\AppPrefix.ModuleName.Contracts.csproj" />
+    <ProjectReference Include="..\AppPrefix.ModuleName.Infrastructure\AppPrefix.ModuleName.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

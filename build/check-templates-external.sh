@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Proves the templates for an application of your own (plan item P0): the packages are packed into a local feed, an application is generated with eolent-saas, a module is added with
+# eolent-module --external true, and the whole solution restores from the feed, builds with warnings as errors, passes its tests (the module's and the architecture tests) and its host
+# starts far enough to check the manifest operations against the endpoints.
+# Usage: build/check-templates-external.sh   (run from the repository root, after a restore and a build)
+set -euo pipefail
+
+root="$(pwd)"
+work="$(mktemp -d)"
+uninstall() { dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
+trap 'rm -rf "$work"; uninstall' EXIT
+uninstall
+feed="$work/feed"
+mkdir -p "$feed"
+# A cache of its own: the packages of this run have the same version as an earlier run, and the global cache would hand out the old ones.
+export NUGET_PACKAGES="$work/packages"
+
+version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
+default=$(sed -n 's/.*"defaultValue": "\([^"]*\)".*/\1/p' templates/eolent-saas/.template.config/template.json | head -n 1)
+[[ "$version" == "$default" ]] || { echo "The Eolent version in the eolent-saas template ($default) is not the version of the repository ($version): update it."; exit 1; }
+
+dotnet pack Eolent.sln -c Release -o "$feed" --no-build >/dev/null
+dotnet new install "$root/templates/eolent-saas" "$root/templates/eolent-module" >/dev/null
+
+cd "$work"
+echo "1. Generate an application and a module."
+dotnet new eolent-saas -n Acme >/dev/null
+cd Acme
+dotnet new eolent-module -n Billing --entity Invoice --plural Invoices --prefix Acme --external true >/dev/null
+for project in Acme.Billing Acme.Billing.Domain Acme.Billing.Contracts Acme.Billing.Application Acme.Billing.Infrastructure Acme.Billing.Api Acme.Billing.Tests; do
+  grep -q "$project.csproj" Acme.slnx || { echo "$project is not in Acme.slnx"; exit 1; }
+done
+
+echo "2. Wire the module into the host."
+python3 - <<'PYEOF'
+import re
+p = "src/Acme.Host/Acme.Host.csproj"
+s = open(p).read()
+s = s.replace("  <ItemGroup>\n    <EmbeddedResource", '  <ItemGroup>\n    <ProjectReference Include="..\\Acme.Billing\\Acme.Billing\\Acme.Billing.csproj" />\n  </ItemGroup>\n\n  <ItemGroup>\n    <EmbeddedResource', 1)
+open(p, "w").write(s)
+p = "src/Acme.Host/Program.cs"
+s = open(p).read()
+s = s.replace("    // Your modules go here, one line each: modules.AddModule(new BillingModule());", "    modules.AddModule(new BillingModule());")
+s = s.replace("using Acme.Host;", "using Acme.Billing.Api;\nusing Acme.Host;")
+s = s.replace("// Your modules' operations go here, one line each: app.MapEolentBilling();", "app.MapEolentBilling();")
+open(p, "w").write(s)
+PYEOF
+grep -qE '^[[:space:]]*modules\.AddModule\(new BillingModule\(\)\);' src/Acme.Host/Program.cs || { echo "The host was not wired."; exit 1; }
+grep -qE '^[[:space:]]*app\.MapEolentBilling\(\);' src/Acme.Host/Program.cs || { echo "The endpoints were not mapped."; exit 1; }
+grep -q 'ProjectReference Include="..\\Acme.Billing' src/Acme.Host/Acme.Host.csproj || { echo "The host project does not reference the module."; exit 1; }
+
+cat > nuget.config <<NUGET
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="$feed" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+NUGET
+
+echo "3. Restore from the feed, build with warnings as errors, test."
+dotnet restore Acme.slnx >/dev/null
+dotnet build Acme.slnx --no-restore -c Release 2>&1 | grep -E "error|warn|Build succeeded" | sort -u | head -20
+tests=$(dotnet test Acme.slnx --no-build -c Release 2>&1) || { echo "$tests"; exit 1; }
+echo "$tests" | grep -E "Passed!|Failed"
+echo "$tests" | grep -qE "Passed!.* Passed: +13,.*Acme.Billing.Tests" || { echo "Expected 13 module tests."; exit 1; }
+echo "$tests" | grep -qE "Passed!.* Passed: +6,.*Acme.Architecture.Tests" || { echo "Expected 6 architecture tests."; exit 1; }
+
+echo "4. The module's lock files exist (a developer commits them)."
+test -f src/Acme.Billing/Acme.Billing.Domain/packages.lock.json || { echo "no lock file"; exit 1; }
+
+echo "5. The host checks the manifest operations against the endpoints."
+dotnet run --project src/Acme.Host -c Release --no-build -- --manifests=check 2>&1 | tail -3
+
+echo "The templates work for an application of your own."

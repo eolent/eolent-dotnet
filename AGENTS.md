@@ -55,9 +55,11 @@ src/Eolent.Identity/Eolent.Identity.Api/
 
 Every source project is a package and `build/check-packages.py` checks them in CI (prefix `Eolent.`, licence, readme, icon, repository commit, symbols). Releases are described in `docs/releasing.md`: `release.yml` packs and attests on a tag and publishes only with the variable `PUBLISH_ENABLED` and the approval of the `release` environment. A new package needs no setting beyond its project file; a test project sets `IsPackable` false (done for every folder under `tests/`).
 
-## Module template (C3)
+## Templates (C3)
 
-`templates/` holds the `dotnet new` templates, packed as `Eolent.Templates` (not published yet). To start a module in this repository, run from the repository root:
+`templates/` holds the `dotnet new` templates, packed as `Eolent.Templates` (not published yet). See `templates/README.md` for the options. Two templates:
+
+- **`eolent-module`**, in a clone of this repository (the default mode):
 
 ```bash
 dotnet new install ./templates/eolent-module
@@ -65,7 +67,10 @@ dotnet new eolent-module -n Parties --entity Company --plural Companies
 dotnet restore
 ```
 
-It creates `src/Eolent.Parties/` (the five layers, the umbrella package, a manifest, an `AGENTS.md` and an `llms.txt` for the module), `tests/Eolent.Parties.Tests/`, and adds the projects to `Eolent.sln`. Commit the new `packages.lock.json` files that the restore creates. Then follow the module's own `AGENTS.md`. The module name is one PascalCase word; the entity and its plural are PascalCase. CI generates a module from the template and builds and tests it (the `template` job), so the template follows the kernel: a kernel change that breaks it fails the pull request, and the fix belongs in the template files in the same pull request.
+It creates `src/Eolent.Parties/` (the five layers, the umbrella package, a manifest, an `AGENTS.md` and an `llms.txt` for the module), `tests/Eolent.Parties.Tests/`, and adds the projects to `Eolent.sln`. Commit the new `packages.lock.json` files that the restore creates. Then follow the module's own `AGENTS.md`. The module name is one PascalCase word; the entity and its plural are PascalCase. With `--prefix Acme --external true` the same template makes a module for an application of your own.
+- **`eolent-saas`**: a solution of your own on the Eolent packages (host, central package management at the Eolent version, architecture tests, `AGENTS.md`).
+
+CI generates a module in this repository from the template and builds and tests it (job `template`), and generates an application and a module from the packed packages in a local feed (job `templates-external`, `build/check-templates-external.sh`), so the templates follow the kernel: a kernel change that breaks them fails the pull request, and the fix belongs in the template files in the same pull request. The Eolent version that `eolent-saas` defaults to must equal the version of this repository; the check fails when it does not, so change both when you release.
 
 ## The kernel and modules (D2)
 

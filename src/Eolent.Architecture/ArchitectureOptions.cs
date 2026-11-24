@@ -24,6 +24,18 @@ public sealed record ArchitectureOptions
     /// <summary>The folder with the test projects, below the root of the solution.</summary>
     public string TestFolder { get; init; } = "tests";
 
+    /// <summary>
+    /// The names of test projects that test the whole solution and so have no source project of the same name (a project of architecture tests, for example <c>Acme.Architecture.Tests</c>).
+    /// Every other test project must be <c>&lt;source project&gt;.Tests</c>.
+    /// </summary>
+    public IReadOnlyList<string> SolutionTestProjects { get; init; } = [];
+
+    /// <summary>
+    /// The names of the host projects: the applications that compose modules (<c>Acme.Host</c>). A host may reference the package of every module and the layers it needs to wire them;
+    /// the rules of a module's own projects do not apply to it.
+    /// </summary>
+    public IReadOnlyList<string> HostProjects { get; init; } = [];
+
     /// <summary>The layers of a module, from the inside out (ADR 0004).</summary>
     public IReadOnlyList<string> Layers { get; init; } = ["Domain", "Contracts", "Application", "Infrastructure", "Api"];
 

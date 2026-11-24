@@ -1,0 +1,95 @@
+using System;
+using System.Linq;
+using AppPrefix.Host;
+using Eolent.Audit.Api;
+using Eolent.Kernel.AspNetCore;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Data;
+using Eolent.Kernel.Data.PostgreSql;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Settings;
+using Eolent.Kernel.Tenants;
+using Eolent.Localization.Api;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+// A starting host: tenancy, permissions, audit with its read API, localization and the OpenAPI description, with an empty list of your own modules.
+// Authentication validates the tokens of your identity provider (Authentication:Authority and :Audience in the configuration). The tenants and the administrators come from the configuration
+// until the tenants and identity modules are available; the stores for settings and features are in memory.
+var builder = WebApplication.CreateBuilder(args);
+var connection = builder.Configuration["APP_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=app_dev";
+
+builder.Services.AddEolent(modules =>
+{
+    modules.AddModule(new TenantsStandInModule());
+    modules.AddModule(new AuditModule());
+    modules.AddModule(new LocalizationModule());
+
+    // Your modules go here, one line each: modules.AddModule(new BillingModule());
+});
+builder.Services.AddEolentTenancy();
+builder.Services.AddSingleton<ITenantDirectory, ConfiguredTenantDirectory>();
+builder.Services.AddEolentAuthorization();
+builder.Services.AddEolentPermissionTenantSwitch();
+builder.Services.AddSingleton<IGrantStore>(ConfiguredGrants.Build(builder.Configuration));
+builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
+builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
+builder.Services.AddEolentSettings();
+builder.Services.AddEolentListQueries();
+builder.Services.AddEolentData<HostContext>((_, options) => options.UseEolentPostgreSql(connection));
+builder.Services.AddEolentAudit();
+builder.Services.AddEolentOutbox();
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+{
+    // The claims keep the names of the token (sub, tenant_id, ...): the kernel reads them as they are.
+    options.MapInboundClaims = false;
+    options.Authority = builder.Configuration["Authentication:Authority"];
+    options.Audience = builder.Configuration["Authentication:Audience"];
+});
+
+var app = builder.Build();
+
+app.UseEolentProblemDetails();
+app.UseRouting();
+app.UseAuthentication();
+app.UseEolentAuthenticationCheck();
+app.UseEolentTenancy();
+app.UseEolentAuthorization();
+app.MapEolentAccess("tenants");
+app.MapEolentLocalization();
+app.MapEolentAudit();
+
+// Your modules' operations go here, one line each: app.MapEolentBilling();
+app.MapEolentOpenApi(options => options.Title = "AppPrefix");
+
+// `dotnet run -- --manifests=check` fails when a module's manifest does not list exactly the operations its endpoints declare (it does not need a database).
+if (args.FirstOrDefault(static a => a.StartsWith("--manifests=", StringComparison.Ordinal)) is "--manifests=check")
+{
+    var problems = ManifestOperations.Check(OpenApiDocument.Operations(((IEndpointRouteBuilder)app).DataSources), app.Services.GetRequiredService<IModuleCatalog>());
+    foreach (var problem in problems)
+    {
+        Console.Error.WriteLine(problem);
+    }
+
+    Console.WriteLine(problems.Count == 0 ? "The manifest operations match the code." : $"{problems.Count} problem(s).");
+    return problems.Count == 0 ? 0 : 1;
+}
+
+// A host that cannot validate tokens would answer every request with 401: say so at startup.
+if (!Uri.TryCreate(builder.Configuration["Authentication:Authority"], UriKind.Absolute, out _) || string.IsNullOrWhiteSpace(builder.Configuration["Authentication:Audience"]))
+{
+    throw new InvalidOperationException("Set Authentication:Authority (an absolute URL) and Authentication:Audience (appsettings.json or the environment) to the issuer and the audience of your identity provider.");
+}
+
+// In development the host creates its tables from the model; elsewhere an application owns its migrations (docs/data-layer.md of eolent-dotnet).
+if (app.Environment.IsDevelopment())
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<HostContext>().Database.EnsureCreatedAsync();
+}
+
+await app.RunAsync();
+return 0;
