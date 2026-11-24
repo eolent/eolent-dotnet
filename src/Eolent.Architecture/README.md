@@ -7,10 +7,10 @@ The architecture rules of [Eolent](https://github.com/eolent/eolent) modules, fo
 Install the package in every project of your modules:
 
 ```xml
-<PackageReference Include="Eolent.Architecture" Version="0.1.0" PrivateAssets="all" />
+<PackageReference Include="Eolent.Architecture" Version="0.1.0-alpha.0" PrivateAssets="all" />
 ```
 
-A project named `<Prefix>.<Module>.<Layer>` (for example `Acme.Billing.Domain`) gets the banned namespaces of its layer, which the banned-API analyzer reports as `RS0030` when code names one in an expression. The rule files ship with the package; set `EolentLayerRulesFolder` to use your own. Set `EolentLayer` in a project whose name does not end in a layer. Treat warnings as errors (`TreatWarningsAsErrors`) so a finding fails the build. The analyzer sees a namespace where code writes it out; the check below also catches the types that arrive indirectly.
+A project named `<Prefix>.<Module>.<Layer>` with at least three name parts (for example `Acme.Billing.Domain`; a project called `Acme.Api` is not a layer) gets the banned namespaces of its layer, which the banned-API analyzer reports as `RS0030` when code names one in an expression. The rule files ship with the package; set `EolentLayerRulesFolder` to use your own. Set `EolentLayer` in a project whose name does not end in a layer. Treat warnings as errors (`TreatWarningsAsErrors`) so a finding fails the build. The analyzer sees a namespace where code writes it out; the check below also catches the types that arrive indirectly.
 
 ## 2. In a test
 

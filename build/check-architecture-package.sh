@@ -29,6 +29,10 @@ if missing:
     sys.exit(1)
 PYEOF
 
+# The install line of the README, so that the documented install path is the one that is tested.
+reference=$(grep -m1 '<PackageReference Include="Eolent.Architecture"' "$root/src/Eolent.Architecture/README.md" | sed -E "s/Version=\"[^\"]*\"/Version=\"$version\"/")
+[[ -n "$reference" ]] || { echo "The README of the package has no install line."; exit 1; }
+
 cd "$work"
 cat > nuget.config <<NUGET
 <?xml version="1.0" encoding="utf-8"?>
@@ -46,7 +50,8 @@ cp ../nuget.config .
 cat > src/Acme.Billing.Domain/Acme.Billing.Domain.csproj <<PROJ
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
-  <ItemGroup><PackageReference Include="Eolent.Architecture" Version="$version" /></ItemGroup>
+  <!-- The reference exactly as the package README tells applications to write it (its version replaced by the one just packed): the rules must reach the project that way. -->
+  <ItemGroup>$reference</ItemGroup>
 </Project>
 PROJ
 cat > src/Acme.Billing.Domain/Invoice.cs <<'CS'
@@ -92,7 +97,7 @@ echo "   failed as it should."
 
 echo "3. The rules library finds a layer reference that is not allowed."
 # Domain referencing Application points outward: the graph rules must say so. The checker is a small program that uses the package as an application's architecture test would.
-sed -i.bak 's#<PackageReference Include="Eolent.Architecture" Version="'"$version"'" />#<PackageReference Include="Eolent.Architecture" Version="'"$version"'" /><ProjectReference Include="..\\Acme.Billing.Application\\Acme.Billing.Application.csproj" />#' src/Acme.Billing.Domain/Acme.Billing.Domain.csproj
+sed -i.bak 's#PrivateAssets="all" />#PrivateAssets="all" /><ProjectReference Include="..\\Acme.Billing.Application\\Acme.Billing.Application.csproj" />#' src/Acme.Billing.Domain/Acme.Billing.Domain.csproj
 rm -f src/Acme.Billing.Domain/*.bak
 mkdir check
 cat > check/check.csproj <<PROJ

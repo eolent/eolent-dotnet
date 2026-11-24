@@ -1,12 +1,13 @@
 <Project>
 
-  <!-- The layer of a project follows its name (ADR 0004): <Prefix>.<Module>.<Layer>. Set EolentLayer yourself in a project whose name does not follow it. -->
+  <!-- The layer of a project follows its name (ADR 0004): <Prefix>.<Module>.<Layer>, at least three parts (a project called Acme.Api is not a layer). Set EolentLayer yourself in a project whose name does not follow it. -->
   <PropertyGroup>
-    <EolentLayer Condition="'$(EolentLayer)' == '' and $(MSBuildProjectName.EndsWith('.Domain'))">Domain</EolentLayer>
-    <EolentLayer Condition="'$(EolentLayer)' == '' and $(MSBuildProjectName.EndsWith('.Contracts'))">Contracts</EolentLayer>
-    <EolentLayer Condition="'$(EolentLayer)' == '' and $(MSBuildProjectName.EndsWith('.Application'))">Application</EolentLayer>
-    <EolentLayer Condition="'$(EolentLayer)' == '' and $(MSBuildProjectName.EndsWith('.Infrastructure'))">Infrastructure</EolentLayer>
-    <EolentLayer Condition="'$(EolentLayer)' == '' and $(MSBuildProjectName.EndsWith('.Api'))">Api</EolentLayer>
+    <EolentNameHasLayerParts Condition="$(MSBuildProjectName.Split('.').Length) >= 3">true</EolentNameHasLayerParts>
+    <EolentLayer Condition="'$(EolentLayer)' == '' and '$(EolentNameHasLayerParts)' == 'true' and $(MSBuildProjectName.EndsWith('.Domain'))">Domain</EolentLayer>
+    <EolentLayer Condition="'$(EolentLayer)' == '' and '$(EolentNameHasLayerParts)' == 'true' and $(MSBuildProjectName.EndsWith('.Contracts'))">Contracts</EolentLayer>
+    <EolentLayer Condition="'$(EolentLayer)' == '' and '$(EolentNameHasLayerParts)' == 'true' and $(MSBuildProjectName.EndsWith('.Application'))">Application</EolentLayer>
+    <EolentLayer Condition="'$(EolentLayer)' == '' and '$(EolentNameHasLayerParts)' == 'true' and $(MSBuildProjectName.EndsWith('.Infrastructure'))">Infrastructure</EolentLayer>
+    <EolentLayer Condition="'$(EolentLayer)' == '' and '$(EolentNameHasLayerParts)' == 'true' and $(MSBuildProjectName.EndsWith('.Api'))">Api</EolentLayer>
   </PropertyGroup>
 
 </Project>
