@@ -1,0 +1,13 @@
+# Eolent.Invoicing
+
+> The Invoicing module of Eolent. Sales invoices with sellers, number series, tax rates, VAT per rate and a frozen record of the parties.
+
+## Contract
+
+- [Manifest](Eolent.Invoicing.Api/module.json): permissions, entities, events and operations
+- [Lookups for other modules](Eolent.Invoicing.Contracts/InvoiceLookup.cs): get, get many, search
+
+## Docs
+
+- [Module guide](AGENTS.md): layout, how to add an entity, an operation, an event, and the rules that are easy to break
+- PRD and ERD: add the links to the hub's `docs/prd/` and `docs/erd/` files here

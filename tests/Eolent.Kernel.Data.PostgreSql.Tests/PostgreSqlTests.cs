@@ -122,3 +122,11 @@ public sealed class PostgreSqlPartiesTests(PostgreSqlFixture fixture) : Eolent.P
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
+
+/// <summary>What the database does for the Invoicing module on a real PostgreSQL: gap-free numbers from the platform's sequence, unique numbers, the shape of a confirmed invoice.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlInvoicingTests(PostgreSqlFixture fixture) : Eolent.Invoicing.DataContract.InvoicingDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}

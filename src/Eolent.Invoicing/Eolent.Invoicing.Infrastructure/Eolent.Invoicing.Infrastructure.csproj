@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Invoicing.Infrastructure</RootNamespace>
+    <Description>The Invoicing module's store over EF Core: its tables.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <ProjectReference Include="..\Eolent.Invoicing.Application\Eolent.Invoicing.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Invoicing.Contracts\Eolent.Invoicing.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Invoicing.Domain\Eolent.Invoicing.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

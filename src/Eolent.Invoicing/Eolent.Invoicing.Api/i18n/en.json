@@ -1,0 +1,19 @@
+{
+  "Invoicing.Invoice.NotDraft.Detail": "The invoice is confirmed and final: it cannot be changed, and lines cannot be added or removed.",
+  "Invoicing.Invoice.NoLines.Detail": "An invoice without lines cannot be confirmed.",
+  "Invoicing.Invoice.SellerNotFound.Detail": "The seller does not exist.",
+  "Invoicing.Invoice.SellerNotActive.Detail": "The seller is deactivated and cannot issue new invoices.",
+  "Invoicing.Invoice.SellerHasNoSeries.Detail": "The seller has no active number series, so it cannot issue invoices yet.",
+  "Invoicing.Invoice.CustomerNotFound.Detail": "The customer does not exist in Parties.",
+  "Invoicing.Invoice.CustomerNotActive.Detail": "The customer is deactivated in Parties and cannot be chosen.",
+  "Invoicing.Invoice.ConversionRateRequired.Detail": "The currency is not the accounting currency of the seller: give a conversion rate greater than zero with up to six decimals.",
+  "Invoicing.Invoice.BankAccountNotOfSeller.Detail": "The bank account does not belong to the seller of the invoice.",
+  "Invoicing.Line.TaxRateNotFound.Detail": "The tax rate does not exist.",
+  "Invoicing.Line.TaxRateNotActive.Detail": "The tax rate is deactivated and cannot be used for a new line.",
+  "Invoicing.Line.TaxRateNotValid.Detail": "The tax rate is not valid on the tax point date of the invoice.",
+  "Invoicing.Seller.CompanyNotFound.Detail": "The company does not exist in Parties.",
+  "Invoicing.Seller.CompanyNotActive.Detail": "The company is deactivated in Parties.",
+  "Invoicing.Seller.AlreadyRegistered.Detail": "This company is already registered as a seller: {existingId}.",
+  "Invoicing.Seller.BankAccountInUse.Detail": "An invoice uses this bank account, so it cannot be removed.",
+  "Invoicing.TaxRate.NameExists.Detail": "A tax rate with this name already exists: {existingId}."
+}

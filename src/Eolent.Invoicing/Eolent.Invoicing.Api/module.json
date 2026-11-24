@@ -1,0 +1,377 @@
+{
+  "manifestVersion": "0.2",
+  "name": "invoicing",
+  "version": "0.1.0-alpha.0",
+  "displayName": "Invoicing",
+  "description": "Sales invoices: sellers with number series, tax rates, draft and confirmed invoices with VAT per rate and a frozen record of the parties (PRD docs/prd/invoicing.md in the hub).",
+  "permissions": [
+    {
+      "name": "Invoicing.Invoices",
+      "displayName": "Invoices"
+    },
+    {
+      "name": "Invoicing.Invoices.Read",
+      "displayName": "Read invoices",
+      "parent": "Invoicing.Invoices"
+    },
+    {
+      "name": "Invoicing.Invoices.Create",
+      "displayName": "Create drafts and duplicates",
+      "parent": "Invoicing.Invoices"
+    },
+    {
+      "name": "Invoicing.Invoices.Update",
+      "displayName": "Change drafts and their lines",
+      "parent": "Invoicing.Invoices"
+    },
+    {
+      "name": "Invoicing.Invoices.Delete",
+      "displayName": "Delete drafts",
+      "parent": "Invoicing.Invoices"
+    },
+    {
+      "name": "Invoicing.Invoices.Confirm",
+      "displayName": "Confirm invoices (takes a number, final)",
+      "parent": "Invoicing.Invoices"
+    },
+    {
+      "name": "Invoicing.Sellers",
+      "displayName": "Sellers"
+    },
+    {
+      "name": "Invoicing.Sellers.Manage",
+      "displayName": "Register and change sellers, bank accounts and series",
+      "parent": "Invoicing.Sellers"
+    },
+    {
+      "name": "Invoicing.Catalog",
+      "displayName": "Catalog"
+    },
+    {
+      "name": "Invoicing.Catalog.Read",
+      "displayName": "Read sellers and tax rates",
+      "parent": "Invoicing.Catalog"
+    },
+    {
+      "name": "Invoicing.Catalog.Manage",
+      "displayName": "Change tax rates",
+      "parent": "Invoicing.Catalog"
+    }
+  ],
+  "entities": [
+    {
+      "name": "Invoice",
+      "description": "A sales invoice: a draft, or confirmed and final.",
+      "tenancy": "tenantScoped",
+      "auditing": true,
+      "sensitiveProperties": [
+        "snapshot"
+      ]
+    },
+    {
+      "name": "InvoiceLine",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "InvoiceVatRow",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "Seller",
+      "description": "A selling organisation: a Parties company with the invoicing settings.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "SellerBankAccount",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "NumberSeries",
+      "description": "The rule a seller's document numbers come from.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "TaxRate",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    }
+  ],
+  "operations": [
+    {
+      "operationId": "invoicingInvoicesList",
+      "method": "GET",
+      "path": "/api/v1/invoices",
+      "description": "The invoices of the current tenant, newest first, without lines; filter[sellerId], filter[customerCompanyId], filter[status] (draft or confirmed), filter[issuedFrom] and filter[issuedTo] (yyyy-MM-dd); q finds a document number.",
+      "permission": "Invoicing.Invoices.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoicesCreate",
+      "method": "POST",
+      "path": "/api/v1/invoices",
+      "description": "Create a draft invoice. The totals and the document number are not the client's.",
+      "permission": "Invoicing.Invoices.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoicesDelete",
+      "method": "DELETE",
+      "path": "/api/v1/invoices/{invoiceId}",
+      "description": "Delete a draft with its lines. A confirmed invoice is never deleted.",
+      "permission": "Invoicing.Invoices.Delete",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoicesGet",
+      "method": "GET",
+      "path": "/api/v1/invoices/{invoiceId}",
+      "description": "One invoice with its lines and, once confirmed, its VAT rows.",
+      "permission": "Invoicing.Invoices.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoicesUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/invoices/{invoiceId}",
+      "description": "Change a draft (JSON Merge Patch). A confirmed invoice is final: 409.",
+      "permission": "Invoicing.Invoices.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoicesConfirm",
+      "method": "POST",
+      "path": "/api/v1/invoices/{invoiceId}/confirm",
+      "description": "Confirm a draft: compute the totals and the VAT rows, take the document number, freeze the parties as they are now. Final.",
+      "permission": "Invoicing.Invoices.Confirm",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoicesDuplicate",
+      "method": "POST",
+      "path": "/api/v1/invoices/{invoiceId}/duplicate",
+      "description": "Copy an invoice into a new draft: the header with today's dates and the lines, no number.",
+      "permission": "Invoicing.Invoices.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoiceLinesCreate",
+      "method": "POST",
+      "path": "/api/v1/invoices/{invoiceId}/lines",
+      "description": "Add a line to a draft: a unit price (the total is quantity times it) or a typed total. Answers with the invoice.",
+      "permission": "Invoicing.Invoices.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoiceLinesDelete",
+      "method": "DELETE",
+      "path": "/api/v1/invoices/{invoiceId}/lines/{lineId}",
+      "description": "Remove a line of a draft. Answers with the invoice.",
+      "permission": "Invoicing.Invoices.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoiceLinesUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/invoices/{invoiceId}/lines/{lineId}",
+      "description": "Change a line of a draft (JSON Merge Patch). Answers with the invoice.",
+      "permission": "Invoicing.Invoices.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoicesPreview",
+      "method": "GET",
+      "path": "/api/v1/invoices/{invoiceId}/preview",
+      "description": "The totals and VAT rows of the invoice as its lines are now, saved nowhere, with no number taken.",
+      "permission": "Invoicing.Invoices.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingSellersList",
+      "method": "GET",
+      "path": "/api/v1/sellers",
+      "description": "The sellers of the tenant with their bank accounts and series; includeDeactivated=true adds the deactivated ones.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Seller"
+    },
+    {
+      "operationId": "invoicingSellersCreate",
+      "method": "POST",
+      "path": "/api/v1/sellers",
+      "description": "Register a Parties company as a seller.",
+      "permission": "Invoicing.Sellers.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Seller"
+    },
+    {
+      "operationId": "invoicingSellersGet",
+      "method": "GET",
+      "path": "/api/v1/sellers/{sellerId}",
+      "description": "One seller with its bank accounts and series.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Seller"
+    },
+    {
+      "operationId": "invoicingSellersUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/sellers/{sellerId}",
+      "description": "Change the defaults of a seller (JSON Merge Patch).",
+      "permission": "Invoicing.Sellers.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Seller"
+    },
+    {
+      "operationId": "invoicingSellerBankAccountsCreate",
+      "method": "POST",
+      "path": "/api/v1/sellers/{sellerId}/bank-accounts",
+      "description": "Add a bank account to a seller; the first is the default. Answers with the seller.",
+      "permission": "Invoicing.Sellers.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Seller"
+    },
+    {
+      "operationId": "invoicingSellerBankAccountsMakeDefault",
+      "method": "POST",
+      "path": "/api/v1/sellers/{sellerId}/bank-accounts/{accountId}/make-default",
+      "description": "Make a bank account the default one. Answers with the seller.",
+      "permission": "Invoicing.Sellers.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Seller"
+    },
+    {
+      "operationId": "invoicingSellersDeactivate",
+      "method": "POST",
+      "path": "/api/v1/sellers/{sellerId}/deactivate",
+      "description": "Deactivate a seller: no new invoice, the old ones stay.",
+      "permission": "Invoicing.Sellers.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Seller"
+    },
+    {
+      "operationId": "invoicingSellersReactivate",
+      "method": "POST",
+      "path": "/api/v1/sellers/{sellerId}/reactivate",
+      "description": "Reactivate a seller.",
+      "permission": "Invoicing.Sellers.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Seller"
+    },
+    {
+      "operationId": "invoicingSellerSeriesCreate",
+      "method": "POST",
+      "path": "/api/v1/sellers/{sellerId}/series",
+      "description": "Start a number series for a seller's invoices and retire the active one. Answers with the seller.",
+      "permission": "Invoicing.Sellers.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "Seller"
+    },
+    {
+      "operationId": "invoicingTaxRatesList",
+      "method": "GET",
+      "path": "/api/v1/tax-rates",
+      "description": "The tax rates by percent; includeDeactivated=true adds the deactivated ones.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "TaxRate"
+    },
+    {
+      "operationId": "invoicingTaxRatesCreate",
+      "method": "POST",
+      "path": "/api/v1/tax-rates",
+      "description": "Create a tax rate.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "TaxRate"
+    },
+    {
+      "operationId": "invoicingTaxRatesGet",
+      "method": "GET",
+      "path": "/api/v1/tax-rates/{taxRateId}",
+      "description": "One tax rate.",
+      "permission": "Invoicing.Catalog.Read",
+      "tenancy": "tenantScoped",
+      "entity": "TaxRate"
+    },
+    {
+      "operationId": "invoicingTaxRatesUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/tax-rates/{taxRateId}",
+      "description": "Change a tax rate (JSON Merge Patch). Lines keep the percent they were written with.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "TaxRate"
+    },
+    {
+      "operationId": "invoicingTaxRatesDeactivate",
+      "method": "POST",
+      "path": "/api/v1/tax-rates/{taxRateId}/deactivate",
+      "description": "Deactivate a tax rate: no new line uses it.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "TaxRate"
+    },
+    {
+      "operationId": "invoicingTaxRatesReactivate",
+      "method": "POST",
+      "path": "/api/v1/tax-rates/{taxRateId}/reactivate",
+      "description": "Reactivate a tax rate.",
+      "permission": "Invoicing.Catalog.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "TaxRate"
+    }
+  ],
+  "events": [
+    {
+      "name": "invoicing.invoice.created",
+      "direction": "publishes",
+      "entity": "Invoice",
+      "description": "A draft was created or duplicated."
+    },
+    {
+      "name": "invoicing.invoice.updated",
+      "direction": "publishes",
+      "entity": "Invoice",
+      "description": "A draft or one of its lines was changed."
+    },
+    {
+      "name": "invoicing.invoice.confirmed",
+      "direction": "publishes",
+      "entity": "Invoice",
+      "description": "An invoice was confirmed and got its document number."
+    },
+    {
+      "name": "invoicing.invoice.deleted",
+      "direction": "publishes",
+      "entity": "Invoice",
+      "description": "A draft was deleted."
+    }
+  ],
+  "dependencies": [
+    {
+      "name": "parties"
+    }
+  ],
+  "localization": {
+    "defaultCulture": "en",
+    "resources": [
+      "i18n/en.json"
+    ]
+  }
+}
