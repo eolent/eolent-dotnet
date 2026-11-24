@@ -375,7 +375,7 @@ public sealed class InvoiceService : IInvoiceLookup
 
         // The sequence of the series (one per year when the format has {yyyy}) is created when it is first needed, in this unit of work; the data layer takes the number inside the save.
         var year = invoice.IssueDate.Year;
-        var key = NumberFormat.SequenceKey(seller.Id, series.Format, year);
+        var key = NumberFormat.SequenceKey(seller.Id, series.Id, series.Format, year);
         await _sequences.EnsureAsync(key, series.FirstCounter, cancellationToken).ConfigureAwait(false);
         invoice.RequestNumber(key, series.Format, year);
         invoice.Status = InvoiceStatuses.Confirmed;

@@ -107,11 +107,11 @@ public static partial class NumberFormat
     }
 
     /// <summary>
-    /// The key of the sequence that holds the counter of a seller's invoice series (PRD N2): a series that restarts every year has one sequence per year, other series have one (year 0).
-    /// A key is lower-case letters, digits and a few characters, so the id is written in lower case.
+    /// The key of the sequence that holds the counter of an invoice series (PRD N2): one sequence per series, and per year when the format has <c>{yyyy}</c> (year 0000 otherwise). The series id is in the key, so a
+    /// series that replaces another with the same format starts its own counter and never meets the numbers of the retired one. A key is lower-case letters, digits and a few characters; a <see cref="Guid"/> is written in lower case.
     /// </summary>
-    public static string SequenceKey(Guid sellerId, string format, int year)
-        => "invoicing.invoice:" + sellerId.ToString("D") + ":" + (RestartsEveryYear(format) ? year.ToString("D4", CultureInfo.InvariantCulture) : "0000");
+    public static string SequenceKey(Guid sellerId, Guid seriesId, string format, int year)
+        => "invoicing.invoice:" + sellerId.ToString("D") + ":" + seriesId.ToString("D") + ":" + (RestartsEveryYear(format) ? year.ToString("D4", CultureInfo.InvariantCulture) : "0000");
 }
 
 /// <summary>One row of the VAT summary an invoice has after confirmation.</summary>

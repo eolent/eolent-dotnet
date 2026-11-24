@@ -381,6 +381,10 @@ public sealed class ServiceTests
         Assert.Equal(SeriesStatuses.Retired, f.Seller.Series.First().Status);
         Assert.Equal(series.Id, f.Seller.ActiveInvoiceSeries!.Id);
         Assert.Equal("INV100", (await f.ConfirmedAsync()).DocumentNumber);
+
+        // A replacement with the same format starts its own counter and does not meet the numbers of the series it replaces.
+        await f.SellerService.AddSeriesAsync(f.Seller, new CreateSeries("INV{counter:000}", 100), CancellationToken.None);
+        Assert.Equal("INV100", (await f.ConfirmedAsync()).DocumentNumber);
         await RefusedAsync(() => f.SellerService.AddSeriesAsync(f.Seller, new CreateSeries("no counter", 1), CancellationToken.None));
         await RefusedAsync(() => f.SellerService.AddSeriesAsync(f.Seller, new CreateSeries("{counter:00}", 0), CancellationToken.None));
     }

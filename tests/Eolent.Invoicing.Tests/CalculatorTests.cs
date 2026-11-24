@@ -134,12 +134,15 @@ public sealed class CalculatorTests
 
     [Fact]
     [Trait("requirement", "N1")]
-    public void A_series_with_a_year_has_one_counter_per_year_and_one_without_has_one_in_all()
+    public void A_series_with_a_year_has_one_counter_per_year_and_one_without_has_one_in_all_and_each_series_has_its_own()
     {
         var seller = Guid.Parse("11111111-2222-4333-8444-555555555555");
-        Assert.Equal("invoicing.invoice:11111111-2222-4333-8444-555555555555:2026", NumberFormat.SequenceKey(seller, "{yyyy}{counter:0000}", 2026));
-        Assert.NotEqual(NumberFormat.SequenceKey(seller, "{yyyy}{counter:0000}", 2026), NumberFormat.SequenceKey(seller, "{yyyy}{counter:0000}", 2027));
-        Assert.Equal(NumberFormat.SequenceKey(seller, "{counter:0000}", 2026), NumberFormat.SequenceKey(seller, "{counter:0000}", 2027));
-        Assert.True(Eolent.Kernel.Numbering.SequenceLimits.IsValidKey(NumberFormat.SequenceKey(seller, "{yyyy}{counter:0000}", 2026)));
+        var series = Guid.Parse("66666666-7777-4888-8999-aaaaaaaaaaaa");
+        var other = Guid.Parse("bbbbbbbb-cccc-4ddd-8eee-ffffffffffff");
+        Assert.Equal("invoicing.invoice:11111111-2222-4333-8444-555555555555:66666666-7777-4888-8999-aaaaaaaaaaaa:2026", NumberFormat.SequenceKey(seller, series, "{yyyy}{counter:0000}", 2026));
+        Assert.NotEqual(NumberFormat.SequenceKey(seller, series, "{yyyy}{counter:0000}", 2026), NumberFormat.SequenceKey(seller, series, "{yyyy}{counter:0000}", 2027));
+        Assert.Equal(NumberFormat.SequenceKey(seller, series, "{counter:0000}", 2026), NumberFormat.SequenceKey(seller, series, "{counter:0000}", 2027));
+        Assert.NotEqual(NumberFormat.SequenceKey(seller, series, "{counter:0000}", 2026), NumberFormat.SequenceKey(seller, other, "{counter:0000}", 2026));
+        Assert.True(Eolent.Kernel.Numbering.SequenceLimits.IsValidKey(NumberFormat.SequenceKey(seller, series, "{yyyy}{counter:0000}", 2026)));
     }
 }
