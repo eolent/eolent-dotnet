@@ -258,6 +258,11 @@ public sealed class CompanyService : ICompanyLookup
             throw new EolentValidationException([new ValidationItem("Parties.Company.PersonNotFound", "personId")]);
         }
 
+        if (!person.IsActive)
+        {
+            throw new EolentValidationException([new ValidationItem("Parties.Company.PersonNotActive", "personId")]);
+        }
+
         if (await _store.FindByPersonAsync(personId, company.Id, cancellationToken).ConfigureAwait(false) is { } other)
         {
             throw new EolentValidationException([new ValidationItem("Parties.Company.PersonAlreadyLinked", "personId", null, new Dictionary<string, object?> { ["existingId"] = other })]);
