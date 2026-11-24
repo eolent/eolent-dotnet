@@ -1,18 +1,17 @@
 <Project>
 
-  <!-- Layer rules (ADR 0004, plan item D3). A project named Eolent.<Module>.<Layer> gets the banned namespaces of its
-       layer from build/layer-rules/<Layer>/BannedSymbols.txt. The architecture tests read the same files. -->
+  <!-- Layer rules (ADR 0004, plan item D3). A project named Eolent.<Module>.<Layer> gets the banned namespaces of its layer from build/layer-rules/<Layer>/BannedSymbols.txt.
+       The logic is the MSBuild files of the Eolent.Architecture package, imported from their source here, so the repository and the applications that install the package are held to the same rules.
+       The architecture tests read the same rule files. -->
   <PropertyGroup>
-    <EolentLayer Condition="$(MSBuildProjectName.EndsWith('.Domain'))">Domain</EolentLayer>
-    <EolentLayer Condition="$(MSBuildProjectName.EndsWith('.Contracts'))">Contracts</EolentLayer>
-    <EolentLayer Condition="$(MSBuildProjectName.EndsWith('.Application'))">Application</EolentLayer>
-    <EolentLayer Condition="$(MSBuildProjectName.EndsWith('.Infrastructure'))">Infrastructure</EolentLayer>
-    <EolentLayer Condition="$(MSBuildProjectName.EndsWith('.Api'))">Api</EolentLayer>
+    <EolentLayerRulesFolder>$(MSBuildThisFileDirectory)build/layer-rules/</EolentLayerRulesFolder>
   </PropertyGroup>
+
+  <Import Project="$(MSBuildThisFileDirectory)src/Eolent.Architecture/build/Eolent.Architecture.props" />
+  <Import Project="$(MSBuildThisFileDirectory)src/Eolent.Architecture/build/Eolent.Architecture.targets" />
 
   <ItemGroup Condition="'$(EolentLayer)' != ''">
     <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
-    <AdditionalFiles Include="$(MSBuildThisFileDirectory)build/layer-rules/$(EolentLayer)/BannedSymbols.txt" />
   </ItemGroup>
 
 </Project>

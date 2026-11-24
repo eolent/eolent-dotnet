@@ -1,0 +1,13 @@
+<Project>
+
+  <!-- Hands the banned namespaces of the project's layer to the banned-API analyzer: the build and the IDE reject code that names one. The rule files are the ones that ship with the package,
+       or the folder in EolentLayerRulesFolder when a repository keeps its own (the Eolent repository does). -->
+  <PropertyGroup>
+    <EolentLayerRulesFolder Condition="'$(EolentLayerRulesFolder)' == ''">$(MSBuildThisFileDirectory)layer-rules/</EolentLayerRulesFolder>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(EolentLayer)' != ''">
+    <AdditionalFiles Include="$(EolentLayerRulesFolder)$(EolentLayer)/BannedSymbols.txt" />
+  </ItemGroup>
+
+</Project>

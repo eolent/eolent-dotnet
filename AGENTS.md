@@ -47,6 +47,10 @@ src/Eolent.Identity/Eolent.Identity.Api/
 - A module needs an exception only through an ADR in the hub, then a change to the rule file.
 
 
+## The architecture rules as a package (P0)
+
+`src/Eolent.Architecture` is the package `Eolent.Architecture`: the MSBuild files that give a project named `<Prefix>.<Module>.<Layer>` the banned namespaces of its layer (this repository imports the same files from `Directory.Build.targets`, with the rule files in `build/layer-rules`), and a library (`ArchitectureChecks`, `ProjectGraph`, `LayerRules`, `TypeRules`) that checks the project graph and the compiled types. `tests/Eolent.Architecture.Tests` applies it to this repository (`ArchitectureOptions.Eolent`) and adds the rules that hold only here (`RepositoryRules`). `build/check-architecture-package.sh` (CI job `architecture-package`) installs the packed package into a made-up solution with another prefix and checks that a banned namespace fails the build and that the library finds a bad reference. A new layer rule goes into `build/layer-rules` and reaches both this repository and the package.
+
 ## Packages and releases (P0)
 
 Every source project is a package and `build/check-packages.py` checks them in CI (prefix `Eolent.`, licence, readme, icon, repository commit, symbols). Releases are described in `docs/releasing.md`: `release.yml` packs and attests on a tag and publishes only with the variable `PUBLISH_ENABLED` and the approval of the `release` environment. A new package needs no setting beyond its project file; a test project sets `IsPackable` false (done for every folder under `tests/`).
