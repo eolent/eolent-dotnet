@@ -104,6 +104,7 @@ public sealed class EfCompanyStore : ICompanyStore
         ArgumentNullException.ThrowIfNull(text);
         var number = PartyText.Number(text);
         var email = PartyText.Email(text);
+        var lower = text.ToLowerInvariant();
         var query = Companies.AsNoTracking().Where(static c => c.ErasedAt == null);
         if (!includeDeactivated)
         {
@@ -112,7 +113,9 @@ public sealed class EfCompanyStore : ICompanyStore
 
         if (text.Length > 0)
         {
-            query = query.Where(c => c.Name.Contains(text) || (number != null && (c.RegistrationNumber == number || c.TaxNumber == number)) || (email != null && c.Email != null && c.Email.Contains(email)));
+#pragma warning disable CA1304, CA1311, CA1862 // ToLower() is what EF translates to the database's lower(); the comparison overloads do not translate. Lower-casing both sides gives the same answer on every database.
+            query = query.Where(c => c.Name.ToLower().Contains(lower) || (number != null && (c.RegistrationNumber == number || c.TaxNumber == number)) || (email != null && c.Email != null && c.Email.Contains(email)));
+#pragma warning restore CA1304, CA1311, CA1862
         }
 
         return await query.OrderBy(static c => c.Name).ThenBy(static c => c.Id).Take(limit).ToListAsync(cancellationToken).ConfigureAwait(false);

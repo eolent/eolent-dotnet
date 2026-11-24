@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Tenants;
+using Eolent.Parties.Application;
 using Eolent.Parties.Domain;
 using Eolent.Parties.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -143,11 +144,53 @@ public abstract class PartiesDataContract
         await using var read = Context(database);
         var store = new EfCompanyStore(read);
         Assert.Equal(["Acme Corp"], (await store.SearchAsync("Acme", 10, false, CancellationToken.None)).Select(static c => c.Name));
+        Assert.Equal(["Acme Corp"], (await store.SearchAsync("ACME CO", 10, false, CancellationToken.None)).Select(static c => c.Name));
         Assert.Equal(["Acme Closed", "Acme Corp"], (await store.SearchAsync("Acme", 10, true, CancellationToken.None)).Select(static c => c.Name));
         Assert.Equal(["Acme Corp"], (await store.SearchAsync("11 111 111", 10, false, CancellationToken.None)).Select(static c => c.Name));
         Assert.Equal(["Acme Corp"], (await store.SearchAsync("INFO@ACME.EXAMPLE", 10, false, CancellationToken.None)).Select(static c => c.Name));
         Assert.Equal(["Acme Corp", "Beta Ltd"], (await store.SearchAsync(string.Empty, 10, false, CancellationToken.None)).Select(static c => c.Name));
         var page = await store.ListAsync(1, null, false, CancellationToken.None);
         Assert.True(page.HasMore);
+    }
+
+    [Fact]
+    [Trait("requirement", "C1")]
+    public async Task The_company_list_pages_follow_each_other_without_a_gap_or_a_repeat_in_the_order_of_the_database()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var instant = DateTimeOffset.UtcNow;
+        await using (var db = Context(database))
+        {
+            // Several companies share one creation instant, so the id has to break the ties.
+            for (var i = 0; i < 9; i++)
+            {
+                var company = NewCompany("Company " + i);
+                company.CreatedAt = instant.AddMinutes(i / 3);
+                company.Id = Guid.NewGuid();
+                db.Add(company);
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        await using var read = Context(database);
+        var expected = await read.Set<Company>().AsNoTracking().OrderByDescending(static c => c.CreatedAt).ThenByDescending(static c => c.Id).Select(static c => c.Id).ToListAsync();
+        var store = new EfCompanyStore(read);
+        var seen = new List<Guid>();
+        CompanyPosition? after = null;
+        for (var page = 0; page < 10; page++)
+        {
+            var result = await store.ListAsync(2, after, false, CancellationToken.None);
+            seen.AddRange(result.Items.Select(static c => c.Id));
+            if (!result.HasMore)
+            {
+                break;
+            }
+
+            after = new CompanyPosition(result.Items[^1].CreatedAt, result.Items[^1].Id);
+        }
+
+        Assert.Equal(expected, seen);
     }
 }
