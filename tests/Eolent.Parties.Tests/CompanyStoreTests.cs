@@ -47,7 +47,7 @@ public sealed class CompanyStoreTests
 
         using var scope = AmbientTenantContext.Use(TenantA);
         await using var context = Create(database);
-        var found = Assert.Single(await new EfCompanyStore(context).SearchAsync(string.Empty, 10, false, CancellationToken.None));
+        var found = Assert.Single((await new EfCompanyStore(context).ListAsync(10, null, false, CancellationToken.None)).Items);
         Assert.Equal("Alpha", found.Name);
         Assert.Equal(TenantA, found.TenantId);
         Assert.False(string.IsNullOrEmpty(found.Version));

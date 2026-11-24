@@ -48,6 +48,6 @@ public sealed class ManifestOperationsTests
 
         var problems = ManifestOperations.Check(operations, app.Services.GetRequiredService<IModuleCatalog>());
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
-        Assert.Equal(["partiesCompaniesCreate", "partiesCompaniesDeactivate", "partiesCompaniesGet", "partiesCompaniesList", "partiesCompaniesReactivate", "partiesCompaniesUpdate", "partiesCompanyAddressesCreate", "partiesCompanyAddressesDelete", "partiesCompanyAddressesUpdate"], operations.Select(static o => o.OperationId).Order(StringComparer.Ordinal));
+        Assert.Equal(["partiesCompaniesCreate", "partiesCompaniesDeactivate", "partiesCompaniesGet", "partiesCompaniesList", "partiesCompaniesReactivate", "partiesCompaniesUpdate", "partiesCompanyAddressesCreate", "partiesCompanyAddressesDelete", "partiesCompanyAddressesUpdate", "partiesPeopleCreate", "partiesPeopleDeactivate", "partiesPeopleGet", "partiesPeopleList", "partiesPeopleReactivate", "partiesPeopleUpdate"], operations.Select(static o => o.OperationId).Order(StringComparer.Ordinal));
     }
 }
