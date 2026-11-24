@@ -79,9 +79,9 @@ if (args.FirstOrDefault(static a => a.StartsWith("--manifests=", StringCompariso
 }
 
 // A host that cannot validate tokens would answer every request with 401: say so at startup.
-if (string.IsNullOrEmpty(builder.Configuration["Authentication:Authority"]) || string.IsNullOrEmpty(builder.Configuration["Authentication:Audience"]))
+if (!Uri.TryCreate(builder.Configuration["Authentication:Authority"], UriKind.Absolute, out _) || string.IsNullOrWhiteSpace(builder.Configuration["Authentication:Audience"]))
 {
-    throw new InvalidOperationException("Set Authentication:Authority and Authentication:Audience (appsettings.json or the environment) to the issuer and the audience of your identity provider.");
+    throw new InvalidOperationException("Set Authentication:Authority (an absolute URL) and Authentication:Audience (appsettings.json or the environment) to the issuer and the audience of your identity provider.");
 }
 
 // In development the host creates its tables from the model; elsewhere an application owns its migrations (docs/data-layer.md of eolent-dotnet).
