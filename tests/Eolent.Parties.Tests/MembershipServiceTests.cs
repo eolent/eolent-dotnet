@@ -212,7 +212,8 @@ public sealed class MembershipServiceTests
         await RefusedAsync(() => f.Names2.CreateAsync(new CreateRelationshipName("Bad Code", new Dictionary<string, string> { ["en"] = "x" }), CancellationToken.None));
         await RefusedAsync(() => f.Names2.CreateAsync(new CreateRelationshipName("no-texts", new Dictionary<string, string>()), CancellationToken.None));
 
-        await f.Names2.RenameAsync(added, new Dictionary<string, string?> { ["en"] = "Board", ["cs"] = null, ["de"] = "Vorstand" }, CancellationToken.None);
+        await RefusedAsync(() => f.Names2.CreateAsync(new CreateRelationshipName("twice", new Dictionary<string, string> { ["en"] = "A", ["EN"] = "B" }), CancellationToken.None));
+        await f.Names2.RenameAsync(added, new Dictionary<string, string?> { ["EN"] = "Board", ["cs"] = null, ["De"] = "Vorstand" }, CancellationToken.None);
         Assert.Equal(["Vorstand", "Board"], added.Texts.OrderBy(static t => t.Language, StringComparer.Ordinal).Select(static t => t.Text));
         await RefusedAsync(() => f.Names2.RenameAsync(added, new Dictionary<string, string?> { ["en"] = null, ["de"] = null }, CancellationToken.None));
 

@@ -88,7 +88,7 @@ public sealed class RelationshipNameService
         _store.Add(name);
         foreach (var (language, text) in request.Texts!)
         {
-            Attach(name, language.Trim(), text.Trim());
+            Attach(name, Language(language), text.Trim());
         }
 
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -103,12 +103,14 @@ public sealed class RelationshipNameService
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(texts);
         var after = name.Texts.ToDictionary(static t => t.Language, static t => t, StringComparer.Ordinal);
-        foreach (var (language, text) in texts)
+        foreach (var (given, text) in texts)
         {
-            if (string.IsNullOrWhiteSpace(language) || language.Length > 10 || (text is not null && (string.IsNullOrWhiteSpace(text) || text.Length > 100)))
+            if (string.IsNullOrWhiteSpace(given) || given.Length > 10 || (text is not null && (string.IsNullOrWhiteSpace(text) || text.Length > 100)))
             {
                 throw new EolentValidationException([ValidationItem.Invalid("texts")]);
             }
+
+            var language = Language(given);
 
             if (text is null)
             {
@@ -164,6 +166,9 @@ public sealed class RelationshipNameService
         name.UpdatedAt = _time.GetUtcNow();
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    // A language tag is kept in lower case: a database that compares text without regard to case would see "en" and "EN" as one key, and the tag is the same language either way.
+    private static string Language(string tag) => tag.Trim().ToLowerInvariant();
 
     private RelationshipNameText Attach(RelationshipName name, string language, string text)
     {

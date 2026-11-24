@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.RegularExpressions;
 using Eolent.Parties.Domain;
 using FluentValidation;
@@ -98,6 +99,7 @@ public sealed partial class CreateRelationshipNameValidator : AbstractValidator<
         RuleFor(static r => r.Code).NotEmpty().MaximumLength(50).Matches(CodePattern()).WithMessage("code is lower case letters, digits and single dashes");
         RuleFor(static r => r.Texts).NotNull().Must(static t => t is { Count: > 0 }).WithMessage("give a display name in at least one language");
         RuleForEach(static r => r.Texts).Must(static t => !string.IsNullOrWhiteSpace(t.Key) && t.Key.Length <= 10 && !string.IsNullOrWhiteSpace(t.Value) && t.Value.Length <= 100).WithMessage("a display name has a language (up to 10 characters) and a text (up to 100)");
+        RuleFor(static r => r.Texts).Must(static t => t is null || t.Keys.Select(static k => k.Trim().ToLowerInvariant()).Distinct().Count() == t.Count).WithMessage("a language appears once, whatever its case");
     }
 
     [GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*$")]
