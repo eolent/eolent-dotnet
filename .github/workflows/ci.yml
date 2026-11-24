@@ -47,6 +47,25 @@ jobs:
       - name: Tests on a real ${{ matrix.database }} (Docker, Testcontainers)
         run: dotnet test ${{ matrix.project }} --no-build -c Release
 
+  # The module template (plan item C3): a module generated from it must build, pass its own tests and pass the architecture tests, so the template cannot drift from the kernel.
+  template:
+    name: template (generate and build a module)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet new install ./templates/eolent-module
+      - run: dotnet new eolent-module -n Probe --entity Thing --plural Things
+      # The generated projects have no lock files yet, so this restore is not locked (a developer commits the files it creates).
+      - run: dotnet restore
+      - run: dotnet build --no-restore -c Release
+      - name: Tests of the generated module and the architecture tests
+        run: |
+          dotnet test tests/Eolent.Probe.Tests --no-build -c Release
+          dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
+
   licences:
     name: licences
     runs-on: ubuntu-latest

@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Eolentis Labs",
+  "classifications": ["Eolent", "Module", "Web"],
+  "identity": "Eolent.Templates.Module",
+  "name": "Eolent module",
+  "shortName": "eolent-module",
+  "description": "A module of the Eolent repository: the five layer projects, the umbrella package, a manifest, one tenant-scoped entity with its operations, and a test project.",
+  "tags": { "language": "C#", "type": "project" },
+  "sourceName": "ModuleName",
+  "sources": [ { "source": "./content/", "target": "./" } ],
+  "preferNameDirectory": false,
+  "primaryOutputs": [
+    { "path": "src/Eolent.ModuleName/Eolent.ModuleName/Eolent.ModuleName.csproj" },
+    { "path": "src/Eolent.ModuleName/Eolent.ModuleName.Domain/Eolent.ModuleName.Domain.csproj" },
+    { "path": "src/Eolent.ModuleName/Eolent.ModuleName.Contracts/Eolent.ModuleName.Contracts.csproj" },
+    { "path": "src/Eolent.ModuleName/Eolent.ModuleName.Application/Eolent.ModuleName.Application.csproj" },
+    { "path": "src/Eolent.ModuleName/Eolent.ModuleName.Infrastructure/Eolent.ModuleName.Infrastructure.csproj" },
+    { "path": "src/Eolent.ModuleName/Eolent.ModuleName.Api/Eolent.ModuleName.Api.csproj" },
+    { "path": "tests/Eolent.ModuleName.Tests/Eolent.ModuleName.Tests.csproj" }
+  ],
+  "symbols": {
+    "entity": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "The first entity of the module, PascalCase and singular (for example Company).",
+      "isRequired": true,
+      "replaces": "EntityName",
+      "fileRename": "EntityName"
+    },
+    "plural": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "The plural of the entity, PascalCase (for example Companies). It is part of permission names, operation ids and the route.",
+      "isRequired": true,
+      "replaces": "EntityPlural",
+      "fileRename": "EntityPlural"
+    },
+    "entityLower": {
+      "type": "generated",
+      "generator": "casing",
+      "parameters": { "source": "entity", "toLower": true },
+      "replaces": "entityname"
+    },
+    "pluralLower": {
+      "type": "generated",
+      "generator": "casing",
+      "parameters": { "source": "plural", "toLower": true },
+      "replaces": "entityplural"
+    },
+    "moduleLower": {
+      "type": "generated",
+      "generator": "casing",
+      "parameters": { "source": "name", "toLower": true },
+      "replaces": "modulekey"
+    }
+  },
+  "postActions": [
+    {
+      "id": "add-to-solution",
+      "description": "Add the new projects to Eolent.sln.",
+      "actionId": "D396686C-DE0E-4DE6-906D-291CD29FC5DE",
+      "continueOnError": true,
+      "manualInstructions": [ { "text": "Run: dotnet sln Eolent.sln add <each new project>" } ]
+    }
+  ]
+}

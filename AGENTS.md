@@ -19,6 +19,7 @@ license-ignored-packages.json  packages the scan does not judge: the two Microso
 build/layer-rules/          banned namespaces per module layer (compiler analyzer and architecture tests)
 Directory.Build.targets     wires the layer rules into every src project named Eolent.<Module>.<Layer>
 .config/dotnet-tools.json   pinned tools (the licence scanner)
+templates/                  dotnet new templates (Eolent.Templates), see Module template (C3)
 src/                        packages (Eolent.Kernel, Eolent.Kernel.AspNetCore, Eolent.Kernel.Data, modules); one folder per project, folder name = project name = package id
 tests/                      test projects; Eolent.X.Tests tests Eolent.X
 ```
@@ -45,6 +46,18 @@ src/Eolent.Identity/Eolent.Identity.Api/
 - A new layer project gets the banned-API analyzer package from `Directory.Build.targets`, so run a plain `dotnet restore` once and commit the new `packages.lock.json` files; CI restores with `--locked-mode` and fails on a missing or outdated lock file.
 - A module needs an exception only through an ADR in the hub, then a change to the rule file.
 
+
+## Module template (C3)
+
+`templates/` holds the `dotnet new` templates, packed as `Eolent.Templates` (not published yet). To start a module in this repository, run from the repository root:
+
+```bash
+dotnet new install ./templates/eolent-module
+dotnet new eolent-module -n Parties --entity Company --plural Companies
+dotnet restore
+```
+
+It creates `src/Eolent.Parties/` (the five layers, the umbrella package, a manifest, an `AGENTS.md` and an `llms.txt` for the module), `tests/Eolent.Parties.Tests/`, and adds the projects to `Eolent.sln`. Commit the new `packages.lock.json` files that the restore creates. Then follow the module's own `AGENTS.md`. The module name is one PascalCase word; the entity and its plural are PascalCase. CI generates a module from the template and builds and tests it (the `template` job), so the template follows the kernel: a kernel change that breaks it fails the pull request, and the fix belongs in the template files in the same pull request.
 
 ## The kernel and modules (D2)
 
