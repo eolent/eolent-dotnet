@@ -132,6 +132,14 @@ public sealed class PartiesModel : IModuleModel
             membership.HasIndex(static m => new { m.TenantId, m.CreatedAt });
         });
 
+        modelBuilder.Entity<LegacyTombstone>(tombstone =>
+        {
+            tombstone.ToTable("parties_legacy_tombstone");
+            tombstone.HasKey(static t => new { t.TenantId, t.EntityType, t.KeyHash });
+            tombstone.Property(static t => t.EntityType).HasMaxLength(20);
+            tombstone.Property(static t => t.KeyHash).HasMaxLength(100);
+        });
+
         modelBuilder.Entity<CompanyAddress>(address =>
         {
             address.ToTable("parties_company_address");
@@ -525,5 +533,98 @@ public sealed class EfRelationshipNameStore : IRelationshipNameStore
     {
         ArgumentNullException.ThrowIfNull(text);
         _context.Set<RelationshipNameText>().Remove(text);
+    }
+}
+
+/// <summary>The tombstones of erased legacy keys and the deletion of distinct pairs.</summary>
+public sealed class EfErasureStore : IErasureStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfErasureStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    /// <inheritdoc />
+    public async Task AddTombstoneAsync(string entityType, string keyHash, DateTimeOffset erasedAt, CancellationToken cancellationToken)
+    {
+        if (!await HasTombstoneAsync(entityType, keyHash, cancellationToken).ConfigureAwait(false))
+        {
+            _context.Set<LegacyTombstone>().Add(new LegacyTombstone { EntityType = entityType, KeyHash = keyHash, ErasedAt = erasedAt });
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> HasTombstoneAsync(string entityType, string keyHash, CancellationToken cancellationToken)
+        => await _context.Set<LegacyTombstone>().AsNoTracking().AnyAsync(t => t.EntityType == entityType && t.KeyHash == keyHash, cancellationToken).ConfigureAwait(false)
+            || _context.Set<LegacyTombstone>().Local.Any(t => t.EntityType == entityType && t.KeyHash == keyHash);
+
+    /// <inheritdoc />
+    public async Task RemovePairsOfAsync(Guid personId, CancellationToken cancellationToken)
+    {
+        var pairs = await _context.Set<PersonDistinctPair>().Where(p => p.PersonAId == personId || p.PersonBId == personId).ToListAsync(cancellationToken).ConfigureAwait(false);
+        _context.Set<PersonDistinctPair>().RemoveRange(pairs);
+    }
+}
+
+/// <summary>Finds and sets the legacy identifiers of the four entity types.</summary>
+public sealed class EfLegacyStore : ILegacyStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfLegacyStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindAsync(string entityType, string legacyId, CancellationToken cancellationToken) => entityType switch
+    {
+        LegacyEntityTypes.Company => await _context.Set<Company>().AsNoTracking().Where(e => e.LegacyId == legacyId).Select(static e => (Guid?)e.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+        LegacyEntityTypes.Person => await _context.Set<Person>().AsNoTracking().Where(e => e.LegacyId == legacyId).Select(static e => (Guid?)e.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+        LegacyEntityTypes.Membership => await _context.Set<Membership>().AsNoTracking().Where(e => e.LegacyId == legacyId).Select(static e => (Guid?)e.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+        LegacyEntityTypes.RelationshipName => await _context.Set<RelationshipName>().AsNoTracking().Where(e => e.LegacyId == legacyId).Select(static e => (Guid?)e.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+        _ => null,
+    };
+
+    /// <inheritdoc />
+    public async Task<string?> GetAsync(string entityType, Guid id, CancellationToken cancellationToken)
+    {
+        var found = entityType switch
+        {
+            LegacyEntityTypes.Company => await _context.Set<Company>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+            LegacyEntityTypes.Person => await _context.Set<Person>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+            LegacyEntityTypes.Membership => await _context.Set<Membership>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+            LegacyEntityTypes.RelationshipName => await _context.Set<RelationshipName>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+            _ => null,
+        };
+        return found is null ? ILegacyStore.RecordMissing : found.LegacyId;
+    }
+
+    /// <inheritdoc />
+    public async Task SetAsync(string entityType, Guid id, string legacyId, CancellationToken cancellationToken)
+    {
+        switch (entityType)
+        {
+            case LegacyEntityTypes.Company:
+                (await _context.Set<Company>().SingleAsync(e => e.Id == id, cancellationToken).ConfigureAwait(false)).LegacyId = legacyId;
+                break;
+            case LegacyEntityTypes.Person:
+                (await _context.Set<Person>().SingleAsync(e => e.Id == id, cancellationToken).ConfigureAwait(false)).LegacyId = legacyId;
+                break;
+            case LegacyEntityTypes.Membership:
+                (await _context.Set<Membership>().SingleAsync(e => e.Id == id, cancellationToken).ConfigureAwait(false)).LegacyId = legacyId;
+                break;
+            case LegacyEntityTypes.RelationshipName:
+                (await _context.Set<RelationshipName>().SingleAsync(e => e.Id == id, cancellationToken).ConfigureAwait(false)).LegacyId = legacyId;
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(entityType));
+        }
     }
 }

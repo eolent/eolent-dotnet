@@ -103,6 +103,13 @@ public static class PartiesEndpoints
             .RequiresIfMatch()
             .EmitsETag()
             .Produces<CompanyResponse>(StatusCodes.Status200OK);
+        endpoints.MapPost("/api/v1/companies/{companyId}/erase", (Func<string, HttpContext, CompanyService, ErasureService, Task<IResult>>)EraseCompanyAsync)
+            .RequirePermission("Parties.Erase")
+            .EolentOperation(Module, "partiesCompaniesErase", Tenancy.TenantScoped, "Company", "Erase a company for a data-protection request: its personal facts become placeholders, its addresses and legacy identifier are removed, the id stays. A company of kind naturalPerson is erased together with its person. Cannot be undone.")
+            .Idempotent()
+            .RequiresIfMatch()
+            .EmitsETag()
+            .Produces<CompanyResponse>(StatusCodes.Status200OK);
         endpoints.MapPost("/api/v1/companies/{companyId}/addresses", (Func<string, HttpContext, CompanyService, Task<IResult>>)CreateAddressAsync)
             .RequirePermission("Parties.Companies.Update")
             .EolentOperation(Module, "partiesCompanyAddressesCreate", Tenancy.TenantScoped, "Company", "Add an address to a company; the first address is primary. Answers with the company.")
@@ -187,6 +194,15 @@ public static class PartiesEndpoints
         var company = await service.GetRequiredAsync(ParseId(companyId), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(company);
         await service.ReactivateAsync(company, context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(company);
+        return Results.Ok(Show(company));
+    }
+
+    private static async Task<IResult> EraseCompanyAsync(string companyId, HttpContext context, CompanyService service, ErasureService erasure)
+    {
+        var company = await service.GetRequiredAsync(ParseId(companyId), context.RequestAborted).ConfigureAwait(false);
+        context.Request.CheckIfMatch(company);
+        await erasure.EraseCompanyAsync(company, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(company);
         return Results.Ok(Show(company));
     }

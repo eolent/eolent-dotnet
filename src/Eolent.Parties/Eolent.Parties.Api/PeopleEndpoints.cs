@@ -81,6 +81,13 @@ internal static class PeopleEndpoints
             .RequiresIfMatch()
             .EmitsETag()
             .Produces<PersonResponse>(StatusCodes.Status200OK);
+        endpoints.MapPost("/api/v1/people/{personId}/erase", (Func<string, HttpContext, PersonService, ErasureService, Task<IResult>>)EraseAsync)
+            .RequirePermission("Parties.Erase")
+            .EolentOperation(PartiesEndpoints.Module, "partiesPeopleErase", Tenancy.TenantScoped, "Person", "Erase a person for a data-protection request: their personal facts become placeholders and their legacy identifier is removed, the id and the memberships stay. The company of kind naturalPerson that is the same human is erased too. Cannot be undone.")
+            .Idempotent()
+            .RequiresIfMatch()
+            .EmitsETag()
+            .Produces<PersonResponse>(StatusCodes.Status200OK);
         endpoints.MapPost("/api/v1/people/{personId}/reactivate", (Func<string, HttpContext, PersonService, Task<IResult>>)ReactivateAsync)
             .RequirePermission("Parties.People.Deactivate")
             .EolentOperation(PartiesEndpoints.Module, "partiesPeopleReactivate", Tenancy.TenantScoped, "Person", "Reactivate a deactivated person.")
@@ -126,6 +133,15 @@ internal static class PeopleEndpoints
         var person = await service.GetRequiredAsync(ParseId(personId), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(person);
         await service.DeactivateAsync(person, context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(person);
+        return Results.Ok(Show(person));
+    }
+
+    private static async Task<IResult> EraseAsync(string personId, HttpContext context, PersonService service, ErasureService erasure)
+    {
+        var person = await service.GetRequiredAsync(ParseId(personId), context.RequestAborted).ConfigureAwait(false);
+        context.Request.CheckIfMatch(person);
+        await erasure.ErasePersonAsync(person, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(person);
         return Results.Ok(Show(person));
     }
