@@ -90,7 +90,7 @@ public sealed class CompanyStoreTests
         {
             await using var context = Create(database);
             var company = new Company { Id = Guid.CreateVersion7(), Name = "Alpha", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
-            var address = new CompanyAddress { Id = Guid.CreateVersion7(), CompanyId = company.Id, Type = AddressTypes.Postal, Line1 = "x", City = "y", Country = "CZ" };
+            var address = new CompanyAddress { Id = Guid.CreateVersion7(), CompanyId = company.Id, Type = AddressTypes.Postal, Line1 = "x", City = "y", Country = "CZ", CreatedAt = DateTimeOffset.UtcNow };
             address.SetPrimary(true);
             company.Addresses.Add(address);
             new EfCompanyStore(context).Add(company);

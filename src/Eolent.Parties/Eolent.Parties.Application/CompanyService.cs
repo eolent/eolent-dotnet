@@ -137,7 +137,7 @@ public sealed class CompanyService : ICompanyLookup
         ArgumentNullException.ThrowIfNull(request);
         var draft = AddressDraft.From(request);
         new AddressDraftValidator().Validate(draft).ThrowIfInvalid();
-        var address = new CompanyAddress { Id = _ids.NewId(), CompanyId = company.Id };
+        var address = new CompanyAddress { Id = _ids.NewId(), CompanyId = company.Id, CreatedAt = _time.GetUtcNow() };
         draft.ApplyTo(address);
         var primary = company.Addresses.Count == 0 || request.IsPrimary;
         await ClearPrimaryAsync(company, primary, cancellationToken).ConfigureAwait(false);
@@ -184,7 +184,7 @@ public sealed class CompanyService : ICompanyLookup
         {
             // The removal is saved first: the promoted address takes the flag only when the old row is gone.
             await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
-            company.Addresses.OrderBy(static a => a.Id).First().SetPrimary(true);
+            company.Addresses.OrderBy(static a => a.CreatedAt).ThenBy(static a => a.Id).First().SetPrimary(true);
         }
 
         await TouchAsync(company, cancellationToken).ConfigureAwait(false);
@@ -231,7 +231,7 @@ public sealed class CompanyService : ICompanyLookup
     public static CompanyInfo Info(Company company)
     {
         ArgumentNullException.ThrowIfNull(company);
-        var addresses = company.Addresses.OrderBy(static a => a.Id).Select(static a => new AddressInfo(a.Id, a.Type, a.Line1, a.Line2, a.City, a.PostalCode, a.Region, a.Country, a.IsPrimary)).ToList();
+        var addresses = company.Addresses.OrderBy(static a => a.CreatedAt).ThenBy(static a => a.Id).Select(static a => new AddressInfo(a.Id, a.Type, a.Line1, a.Line2, a.City, a.PostalCode, a.Region, a.Country, a.IsPrimary)).ToList();
         return new CompanyInfo(
             company.Id, company.Name, company.Kind, company.RegistrationNumber, company.TaxNumber, company.Country, company.Email, company.Language, company.Status, company.IsErased,
             addresses.FirstOrDefault(static a => a.IsPrimary), [.. addresses.Where(static a => !a.IsPrimary)]);
