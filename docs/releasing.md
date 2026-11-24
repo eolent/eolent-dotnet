@@ -33,6 +33,8 @@ When both hold, the job asks nuget.org for a short-lived API key with **trusted 
 3. Read the `pack` job: the checked packages, the SBOM and the attestation are its artifacts. To rehearse, run the workflow by hand from the Actions tab (`publish` off): the artifacts are produced and nothing is pushed.
 4. With `PUBLISH_ENABLED` on, approve the `release` environment. The packages appear on nuget.org after its validation.
 
+The publish job also refuses to run unless the CI workflow has succeeded on the tagged commit (the release itself does not re-run the database tests). The attestation runs in its own job, so the build and the tests have no permission to write attestations.
+
 Only a version tag publishes: a manual run publishes only when it was started from a tag and with `publish` on, never from a branch.
 
 A published version cannot be changed or reused. A mistake is fixed with a new version, and the bad one is unlisted.

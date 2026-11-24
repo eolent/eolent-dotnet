@@ -7,7 +7,27 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      publish:
+      # The attestation has its own job so that the build, the restore and the tests run without the permission to write attestations.
+  attest:
+    name: attest the origin of the packages
+    needs: pack
+    # Attestations need a public repository or a plan that has them; until then the job is skipped, not failed.
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+      - name: Attest the origin of the packages (GitHub artifact attestation, signed without a key of ours)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artifacts/*.nupkg
+
+  publish:
         description: "Also publish to nuget.org (still needs PUBLISH_ENABLED and the approval of the release environment)"
         type: boolean
         default: false
@@ -21,8 +41,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -52,12 +70,6 @@ jobs:
         run: python3 build/check-packages.py artifacts "${{ steps.version.outputs.version }}"
       - name: Software bill of materials (CycloneDX)
         run: dotnet dotnet-CycloneDX Eolent.sln -o sbom -fn eolent-dotnet.bom.json -t -dpr
-      - name: Attest the origin of the packages (GitHub artifact attestation, signed without a key of ours)
-        # Attestations need a public repository or a plan that has them; until then the step is skipped, not failed.
-        if: github.event.repository.private == false
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: artifacts/*.nupkg
       - uses: actions/upload-artifact@v4
         with:
           name: packages
@@ -69,15 +81,27 @@ jobs:
 
   publish:
     name: publish to nuget.org
-    needs: pack
+    needs: [pack, attest]
     # Only a version tag publishes, never a branch: the variable (set only after the trademark gate of the release checklist) must be on, a pushed tag publishes, and a manual run publishes only from a tag and with the input.
-    if: vars.PUBLISH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish)
+    # A skipped attest job (private repository) does not stop the publication; a failed one does.
+    if: ${{ !cancelled() && !failure() && vars.PUBLISH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish) }}
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: read
       id-token: write
+      actions: read
     steps:
+      # The tag must point at a commit whose CI run succeeded: the release does not re-run the database tests.
+      - name: CI is green on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          conclusion=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status completed --json conclusion --jq '[.[].conclusion] | if length == 0 then "none" elif all(. == "success") then "success" else "failed" end')
+          if [[ "$conclusion" != "success" ]]; then
+            echo "The CI workflow has not succeeded on $GITHUB_SHA ($conclusion). Fix it, then tag a green commit."
+            exit 1
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: packages
