@@ -42,7 +42,7 @@ public abstract class PartiesDataContract
 
     private static CompanyAddress NewAddress(Company company, bool primary)
     {
-        var address = new CompanyAddress { Id = Guid.CreateVersion7(), CompanyId = company.Id, Type = AddressTypes.Postal, Line1 = "Main street 1", City = "Brno", Country = "CZ" };
+        var address = new CompanyAddress { Id = Guid.CreateVersion7(), CompanyId = company.Id, Type = AddressTypes.Postal, Line1 = "Main street 1", City = "Brno", Country = "CZ", CreatedAt = DateTimeOffset.UtcNow };
         address.SetPrimary(primary);
         return address;
     }
@@ -148,7 +148,8 @@ public abstract class PartiesDataContract
         Assert.Equal(["Acme Closed", "Acme Corp"], (await store.SearchAsync("Acme", 10, true, CancellationToken.None)).Select(static c => c.Name));
         Assert.Equal(["Acme Corp"], (await store.SearchAsync("11 111 111", 10, false, CancellationToken.None)).Select(static c => c.Name));
         Assert.Equal(["Acme Corp"], (await store.SearchAsync("INFO@ACME.EXAMPLE", 10, false, CancellationToken.None)).Select(static c => c.Name));
-        Assert.Equal(["Acme Corp", "Beta Ltd"], (await store.SearchAsync(string.Empty, 10, false, CancellationToken.None)).Select(static c => c.Name));
+        Assert.Empty(await store.SearchAsync("  ", 10, false, CancellationToken.None));
+        Assert.Equal(["Acme Corp", "Beta Ltd"], (await store.ListAsync(10, null, false, CancellationToken.None)).Items.Select(static c => c.Name).Order(StringComparer.Ordinal));
         var page = await store.ListAsync(1, null, false, CancellationToken.None);
         Assert.True(page.HasMore);
     }

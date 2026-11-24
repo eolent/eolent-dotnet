@@ -47,7 +47,7 @@ public sealed class CompanyStoreTests
 
         using var scope = AmbientTenantContext.Use(TenantA);
         await using var context = Create(database);
-        var found = Assert.Single(await new EfCompanyStore(context).SearchAsync(string.Empty, 10, false, CancellationToken.None));
+        var found = Assert.Single((await new EfCompanyStore(context).ListAsync(10, null, false, CancellationToken.None)).Items);
         Assert.Equal("Alpha", found.Name);
         Assert.Equal(TenantA, found.TenantId);
         Assert.False(string.IsNullOrEmpty(found.Version));
@@ -90,7 +90,7 @@ public sealed class CompanyStoreTests
         {
             await using var context = Create(database);
             var company = new Company { Id = Guid.CreateVersion7(), Name = "Alpha", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
-            var address = new CompanyAddress { Id = Guid.CreateVersion7(), CompanyId = company.Id, Type = AddressTypes.Postal, Line1 = "x", City = "y", Country = "CZ" };
+            var address = new CompanyAddress { Id = Guid.CreateVersion7(), CompanyId = company.Id, Type = AddressTypes.Postal, Line1 = "x", City = "y", Country = "CZ", CreatedAt = DateTimeOffset.UtcNow };
             address.SetPrimary(true);
             company.Addresses.Add(address);
             new EfCompanyStore(context).Add(company);
@@ -111,5 +111,26 @@ public sealed class CompanyStoreTests
             await using var context = Create(database);
             Assert.Null(await new EfCompanyStore(context).GetAsync(id, CancellationToken.None));
         }
+    }
+
+    [Fact]
+    [Trait("requirement", "C2")]
+    public async Task A_list_item_carries_its_addresses()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var scope = AmbientTenantContext.Use(TenantA);
+        await using (var context = Create(database))
+        {
+            var company = new Company { Id = Guid.CreateVersion7(), Name = "Alpha", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
+            var address = new CompanyAddress { Id = Guid.CreateVersion7(), CompanyId = company.Id, Type = AddressTypes.Postal, Line1 = "x", City = "y", Country = "CZ", CreatedAt = DateTimeOffset.UtcNow };
+            address.SetPrimary(true);
+            company.Addresses.Add(address);
+            new EfCompanyStore(context).Add(company);
+            await context.SaveChangesAsync();
+        }
+
+        await using var read = Create(database);
+        var page = await new EfCompanyStore(read).ListAsync(10, null, false, CancellationToken.None);
+        Assert.Single(Assert.Single(page.Items).Addresses);
     }
 }

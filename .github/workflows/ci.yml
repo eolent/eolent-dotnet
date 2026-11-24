@@ -214,5 +214,5 @@ jobs:
         with:
           node-version: 22
       - name: Parties (D4: documents in other modules keep their own snapshots; the module reaches into none, so there is nothing of its own to test)
-        run: node hub/scripts/requirements-check.mjs hub/docs/prd/parties.md tests --module parties --fail-on-missing --allow-missing D4
+        run: node hub/scripts/requirements-check.mjs hub/docs/prd/parties.md tests/Eolent.Parties.Tests tests/Shared/PartiesContract --module parties --fail-on-missing --allow-missing D4
 

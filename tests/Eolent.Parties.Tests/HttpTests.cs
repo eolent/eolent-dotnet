@@ -135,7 +135,8 @@ public sealed class HttpTests : IDisposable
         var (companyId, companyTag) = await CreateCompanyAsync(client);
         var person = await OkAsync(await client.SendAsync(Request(HttpMethod.Post, "/api/v1/people", new { firstName = "Jan", lastName = "Nowak" }, idempotencyKey: "p1")));
         var personId = (await PartiesHost.ReadAsync(person)).GetProperty("id").GetString();
-        var names = await PartiesHost.ReadAsync(await client.GetAsync("/api/v1/relationship-names"));
+        var seeded = await client.SendAsync(Request(HttpMethod.Post, "/api/v1/relationship-names/starting-set"));
+        var names = await PartiesHost.ReadAsync(seeded);
         Assert.Equal(5, names.GetProperty("items").GetArrayLength());
         var director = names.GetProperty("items").EnumerateArray().Single(n => n.GetProperty("code").GetString() == "director").GetProperty("id").GetString();
         var membership = await client.SendAsync(Request(HttpMethod.Post, "/api/v1/memberships", new { companyId, personId, relationshipNameId = director, validFrom = "2020-01-01" }, idempotencyKey: "m1"));
@@ -209,7 +210,7 @@ public sealed class HttpTests : IDisposable
     {
         var client = _host.Client(PartiesHost.Admin);
         var (companyId, _) = await CreateCompanyAsync(client);
-        var names = await PartiesHost.ReadAsync(await client.GetAsync("/api/v1/relationship-names"));
+        var names = await PartiesHost.ReadAsync(await client.SendAsync(Request(HttpMethod.Post, "/api/v1/relationship-names/starting-set")));
         var role = names.GetProperty("items")[0].GetProperty("id").GetString();
         async Task<(string Id, string Tag)> LinkAsync(string first, string last, string? boss, string key)
         {

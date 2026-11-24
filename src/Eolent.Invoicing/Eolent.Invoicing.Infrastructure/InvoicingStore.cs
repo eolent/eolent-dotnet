@@ -1,0 +1,400 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Invoicing.Application;
+using Eolent.Invoicing.Domain;
+using Eolent.Kernel.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eolent.Invoicing.Infrastructure;
+
+/// <summary>The tables of the module (ERD section 3). The application's migrations create them from the combined model (modules ship no migrations).</summary>
+public sealed class InvoicingModel : IModuleModel
+{
+    /// <inheritdoc />
+    public void Configure(ModelBuilder modelBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+
+        modelBuilder.Entity<Seller>(seller =>
+        {
+            seller.ToTable("invoicing_seller");
+            seller.HasKey(static s => s.Id);
+            seller.Property(static s => s.Id).ValueGeneratedNever();
+            seller.Property(static s => s.DefaultCurrency).HasMaxLength(3).IsRequired();
+            seller.Property(static s => s.AccountingCurrency).HasMaxLength(3).IsRequired();
+            seller.Property(static s => s.DefaultPrintLanguage).HasMaxLength(10);
+            seller.Property(static s => s.Status).HasMaxLength(20).IsRequired();
+            seller.Property(static s => s.LegacyId).HasMaxLength(100);
+            seller.Ignore(static s => s.IsActive);
+            seller.Ignore(static s => s.ActiveInvoiceSeries);
+            seller.HasAlternateKey(static s => new { s.TenantId, s.Id });
+            seller.HasIndex(static s => new { s.TenantId, s.CompanyId }).IsUnique();
+            seller.HasIndex(static s => new { s.TenantId, s.LegacyId }).IsUnique();
+            seller.HasMany(static s => s.BankAccounts).WithOne().HasForeignKey(static a => new { a.TenantId, a.SellerId }).HasPrincipalKey(static s => new { s.TenantId, s.Id }).OnDelete(DeleteBehavior.NoAction);
+            seller.HasMany(static s => s.Series).WithOne().HasForeignKey(static a => new { a.TenantId, a.SellerId }).HasPrincipalKey(static s => new { s.TenantId, s.Id }).OnDelete(DeleteBehavior.NoAction);
+        });
+
+        modelBuilder.Entity<SellerBankAccount>(account =>
+        {
+            account.ToTable("invoicing_seller_bank_account");
+            account.HasKey(static a => a.Id);
+            account.Property(static a => a.Id).ValueGeneratedNever();
+            account.Property(static a => a.Name).HasMaxLength(100).IsRequired();
+            account.Property(static a => a.Iban).HasMaxLength(34);
+            account.Property(static a => a.Swift).HasMaxLength(11);
+            account.Property(static a => a.AccountNumber).HasMaxLength(50);
+            account.HasAlternateKey(static a => new { a.TenantId, a.SellerId, a.Id });
+            account.HasIndex(static a => new { a.TenantId, a.SellerId, a.DefaultMarker }).IsUnique();
+            account.ToTable(static t => t.HasCheckConstraint("ck_invoicing_bank_account_number", "\"Iban\" IS NOT NULL OR \"AccountNumber\" IS NOT NULL"));
+        });
+
+        modelBuilder.Entity<NumberSeries>(series =>
+        {
+            series.ToTable("invoicing_number_series");
+            series.HasKey(static s => s.Id);
+            series.Property(static s => s.Id).ValueGeneratedNever();
+            series.Property(static s => s.DocumentType).HasMaxLength(20).IsRequired();
+            series.Property(static s => s.Format).HasMaxLength(NumberFormat.MaxLength).IsRequired();
+            series.Property(static s => s.Status).HasMaxLength(20).IsRequired();
+            series.Ignore(static s => s.IsActive);
+            series.HasIndex(static s => new { s.TenantId, s.SellerId, s.DocumentType, s.ActiveMarker }).IsUnique();
+            series.ToTable(static t => t.HasCheckConstraint("ck_invoicing_series_first_counter", "\"FirstCounter\" >= 1"));
+        });
+
+        modelBuilder.Entity<TaxRate>(rate =>
+        {
+            rate.ToTable("invoicing_tax_rate");
+            rate.HasKey(static r => r.Id);
+            rate.Property(static r => r.Id).ValueGeneratedNever();
+            rate.Property(static r => r.Name).HasMaxLength(100).IsRequired();
+            rate.Property(static r => r.RatePercent).HasPrecision(5, 2);
+            rate.Property(static r => r.Status).HasMaxLength(20).IsRequired();
+            rate.Property(static r => r.LegacyId).HasMaxLength(100);
+            rate.Ignore(static r => r.IsActive);
+            rate.HasAlternateKey(static r => new { r.TenantId, r.Id });
+            rate.HasIndex(static r => new { r.TenantId, r.Name }).IsUnique();
+            rate.HasIndex(static r => new { r.TenantId, r.LegacyId }).IsUnique();
+            rate.ToTable(static t => t.HasCheckConstraint("ck_invoicing_tax_rate_range", "\"RatePercent\" >= 0 AND \"RatePercent\" <= 100"));
+        });
+
+        modelBuilder.Entity<Invoice>(invoice =>
+        {
+            invoice.ToTable("invoicing_invoice");
+            invoice.HasKey(static i => i.Id);
+            invoice.Property(static i => i.Id).ValueGeneratedNever();
+            invoice.Property(static i => i.DocumentType).HasMaxLength(20).IsRequired();
+            invoice.Property(static i => i.Currency).HasMaxLength(3).IsRequired();
+            invoice.Property(static i => i.PrintLanguage).HasMaxLength(10);
+            invoice.Property(static i => i.Note).HasMaxLength(2000);
+            invoice.Property(static i => i.ConversionRate).HasPrecision(18, 6);
+            invoice.Property(static i => i.Status).HasMaxLength(20).IsRequired();
+            invoice.Property(static i => i.DocumentNumber).HasMaxLength(255);
+            invoice.Property(static i => i.TotalLines).HasPrecision(14, 2);
+            invoice.Property(static i => i.GrandTotal).HasPrecision(14, 2);
+            invoice.Property(static i => i.TotalLinesAccounting).HasPrecision(14, 2);
+            invoice.Property(static i => i.GrandTotalAccounting).HasPrecision(14, 2);
+            invoice.Property(static i => i.SnapshotSource).HasMaxLength(20);
+            invoice.Property(static i => i.LegacyId).HasMaxLength(100);
+            invoice.Ignore(static i => i.IsDraft);
+            invoice.Ignore(static i => i.NumberSequenceKey);
+            invoice.HasAlternateKey(static i => new { i.TenantId, i.Id });
+            invoice.HasOne<Seller>().WithMany().HasForeignKey(static i => new { i.TenantId, i.SellerId }).HasPrincipalKey(static s => new { s.TenantId, s.Id }).OnDelete(DeleteBehavior.NoAction);
+
+            // The bank account must belong to the seller of the invoice: the key of the account includes the seller. A null account skips the check.
+            invoice.HasOne<SellerBankAccount>().WithMany().HasForeignKey(static i => new { i.TenantId, i.SellerId, i.BankAccountId }).HasPrincipalKey(static a => new { a.TenantId, a.SellerId, a.Id }).OnDelete(DeleteBehavior.NoAction);
+            invoice.HasMany(static i => i.Lines).WithOne().HasForeignKey(static l => new { l.TenantId, l.InvoiceId }).HasPrincipalKey(static i => new { i.TenantId, i.Id }).OnDelete(DeleteBehavior.Cascade);
+            invoice.HasMany(static i => i.VatRows).WithOne().HasForeignKey(static r => new { r.TenantId, r.InvoiceId }).HasPrincipalKey(static i => new { i.TenantId, i.Id }).OnDelete(DeleteBehavior.Cascade);
+            invoice.HasIndex(static i => new { i.TenantId, i.SellerId, i.DocumentNumber }).IsUnique();
+            invoice.HasIndex(static i => new { i.TenantId, i.SellerId, i.IssueDate });
+            invoice.HasIndex(static i => new { i.TenantId, i.CustomerCompanyId });
+            invoice.HasIndex(static i => new { i.TenantId, i.TaxPointDate });
+            invoice.HasIndex(static i => new { i.TenantId, i.CreatedAt });
+            invoice.HasIndex(static i => new { i.TenantId, i.LegacyId }).IsUnique();
+            invoice.ToTable(static t =>
+            {
+                t.HasCheckConstraint("ck_invoicing_invoice_rate", "\"ConversionRate\" > 0");
+                t.HasCheckConstraint(
+                    "ck_invoicing_invoice_status",
+                    "(\"Status\" = 'draft' AND \"DocumentNumber\" IS NULL AND \"ConfirmedAt\" IS NULL AND \"GrandTotal\" IS NULL AND \"Snapshot\" IS NULL) OR "
+                    + "(\"Status\" = 'confirmed' AND \"DocumentNumber\" IS NOT NULL AND \"ConfirmedAt\" IS NOT NULL AND \"TotalLines\" IS NOT NULL AND \"GrandTotal\" IS NOT NULL AND \"TotalLinesAccounting\" IS NOT NULL AND \"GrandTotalAccounting\" IS NOT NULL AND \"Snapshot\" IS NOT NULL)");
+            });
+        });
+
+        modelBuilder.Entity<InvoiceLine>(line =>
+        {
+            line.ToTable("invoicing_invoice_line");
+            line.HasKey(static l => l.Id);
+            line.Property(static l => l.Id).ValueGeneratedNever();
+            line.Property(static l => l.Narration).HasMaxLength(1000).IsRequired();
+            line.Property(static l => l.Quantity).HasPrecision(14, 4);
+            line.Property(static l => l.UnitPrice).HasPrecision(14, 2);
+            line.Property(static l => l.TaxRatePercent).HasPrecision(5, 2);
+            line.Property(static l => l.LineTotal).HasPrecision(14, 2);
+            line.HasOne<TaxRate>().WithMany().HasForeignKey(static l => new { l.TenantId, l.TaxRateId }).HasPrincipalKey(static r => new { r.TenantId, r.Id }).OnDelete(DeleteBehavior.NoAction);
+            line.HasIndex(static l => new { l.TenantId, l.InvoiceId, l.Position }).IsUnique();
+        });
+
+        modelBuilder.Entity<InvoiceVatRow>(row =>
+        {
+            row.ToTable("invoicing_invoice_vat_row");
+            row.HasKey(static r => r.Id);
+            row.Property(static r => r.Id).ValueGeneratedNever();
+            row.Property(static r => r.RatePercent).HasPrecision(5, 2);
+            row.Property(static r => r.Base).HasPrecision(14, 2);
+            row.Property(static r => r.Vat).HasPrecision(14, 2);
+            row.Property(static r => r.Total).HasPrecision(14, 2);
+            row.Property(static r => r.BaseAccounting).HasPrecision(14, 2);
+            row.Property(static r => r.VatAccounting).HasPrecision(14, 2);
+            row.Property(static r => r.TotalAccounting).HasPrecision(14, 2);
+            row.HasIndex(static r => new { r.TenantId, r.InvoiceId, r.RatePercent }).IsUnique();
+        });
+    }
+}
+
+/// <summary>Reads and adds invoices through the application's context: the tenant filter of the data layer decides what exists.</summary>
+public sealed class EfInvoiceStore : IInvoiceStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfInvoiceStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    private IQueryable<Invoice> Full => _context.Set<Invoice>().Include(static i => i.Lines).Include(static i => i.VatRows);
+
+    /// <inheritdoc />
+    public Task<Invoice?> GetAsync(Guid id, CancellationToken cancellationToken) => Full.SingleOrDefaultAsync(i => i.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Invoice>> GetConfirmedAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.ToList();
+        return await _context.Set<Invoice>().Include(static i => i.VatRows).AsNoTracking().Where(i => i.Status == InvoiceStatuses.Confirmed && wanted.Contains(i.Id)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Invoice>> SearchConfirmedAsync(string documentNumber, int limit, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(documentNumber);
+        return await _context.Set<Invoice>().Include(static i => i.VatRows).AsNoTracking()
+            .Where(i => i.Status == InvoiceStatuses.Confirmed && i.DocumentNumber!.Contains(documentNumber))
+            .OrderBy(static i => i.DocumentNumber).ThenBy(static i => i.Id).Take(limit).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Invoice>> ListConfirmedByTaxPointAsync(DateOnly firstDay, DateOnly lastDay, int limit, Guid? after, CancellationToken cancellationToken)
+    {
+        var query = _context.Set<Invoice>().Include(static i => i.VatRows).AsNoTracking().Where(i => i.Status == InvoiceStatuses.Confirmed && i.TaxPointDate >= firstDay && i.TaxPointDate <= lastDay);
+        if (after is { } last)
+        {
+            var anchor = await _context.Set<Invoice>().AsNoTracking().Where(i => i.Id == last).Select(static i => new { i.TaxPointDate, i.Id }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+            if (anchor is not null)
+            {
+                var (day, id) = (anchor.TaxPointDate, anchor.Id);
+                query = query.Where(i => i.TaxPointDate > day || (i.TaxPointDate == day && i.Id.CompareTo(id) > 0));
+            }
+        }
+
+        return await query.OrderBy(static i => i.TaxPointDate).ThenBy(static i => i.Id).Take(limit).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private IQueryable<Invoice> Filtered(InvoiceFilter filter)
+    {
+        var query = _context.Set<Invoice>().AsNoTracking();
+        if (filter.SellerId is { } seller)
+        {
+            query = query.Where(i => i.SellerId == seller);
+        }
+
+        if (filter.CustomerCompanyId is { } customer)
+        {
+            query = query.Where(i => i.CustomerCompanyId == customer);
+        }
+
+        if (filter.Status is { } status)
+        {
+            query = query.Where(i => i.Status == status);
+        }
+
+        if (filter.IssuedFrom is { } from)
+        {
+            query = query.Where(i => i.IssueDate >= from);
+        }
+
+        if (filter.IssuedTo is { } to)
+        {
+            query = query.Where(i => i.IssueDate <= to);
+        }
+
+        if (filter.DocumentNumber is { } number)
+        {
+            query = query.Where(i => i.DocumentNumber != null && i.DocumentNumber.Contains(number));
+        }
+
+        return query;
+    }
+
+    /// <inheritdoc />
+    public async Task<InvoicePage> ListAsync(int limit, InvoicePosition? after, InvoiceFilter filter, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        var items = Filtered(filter);
+        if (after is not null)
+        {
+            var (at, id) = (after.CreatedAt, after.Id);
+            items = items.Where(i => i.CreatedAt < at || (i.CreatedAt == at && i.Id.CompareTo(id) < 0));
+        }
+
+        var rows = await items.OrderByDescending(static i => i.CreatedAt).ThenByDescending(static i => i.Id).Take(limit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return new InvoicePage(rows.Take(limit).ToList(), rows.Count > limit);
+    }
+
+    /// <inheritdoc />
+    public Task<int> CountAsync(InvoiceFilter filter, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        return Filtered(filter).CountAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public void Add(Invoice invoice)
+    {
+        ArgumentNullException.ThrowIfNull(invoice);
+        _context.Set<Invoice>().Add(invoice);
+    }
+
+    /// <inheritdoc />
+    public void AddLine(InvoiceLine line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        _context.Set<InvoiceLine>().Add(line);
+    }
+
+    /// <inheritdoc />
+    public void RemoveLine(InvoiceLine line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        _context.Set<InvoiceLine>().Remove(line);
+    }
+
+    /// <inheritdoc />
+    public void AddVatRow(InvoiceVatRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        _context.Set<InvoiceVatRow>().Add(row);
+    }
+
+    /// <inheritdoc />
+    public void RemoveVatRow(InvoiceVatRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        _context.Set<InvoiceVatRow>().Remove(row);
+    }
+
+    /// <inheritdoc />
+    public void Remove(Invoice invoice)
+    {
+        ArgumentNullException.ThrowIfNull(invoice);
+        _context.Set<Invoice>().Remove(invoice);
+    }
+}
+
+/// <summary>Reads and adds sellers through the application's context.</summary>
+public sealed class EfSellerStore : ISellerStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfSellerStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    private IQueryable<Seller> Full => _context.Set<Seller>().Include(static s => s.BankAccounts).Include(static s => s.Series);
+
+    /// <inheritdoc />
+    public Task<Seller?> GetAsync(Guid id, CancellationToken cancellationToken) => Full.SingleOrDefaultAsync(s => s.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindByCompanyAsync(Guid companyId, CancellationToken cancellationToken)
+        => await _context.Set<Seller>().AsNoTracking().Where(s => s.CompanyId == companyId).Select(static s => (Guid?)s.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Seller>> ListAsync(bool includeDeactivated, CancellationToken cancellationToken)
+        => await Full.AsNoTracking().Where(s => includeDeactivated || s.Status == MasterStatuses.Active).OrderBy(static s => s.CreatedAt).ThenBy(static s => s.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public void Add(Seller seller)
+    {
+        ArgumentNullException.ThrowIfNull(seller);
+        _context.Set<Seller>().Add(seller);
+    }
+
+    /// <inheritdoc />
+    public void AddBankAccount(SellerBankAccount account)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        _context.Set<SellerBankAccount>().Add(account);
+    }
+
+    /// <inheritdoc />
+    public void RemoveBankAccount(SellerBankAccount account)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        _context.Set<SellerBankAccount>().Remove(account);
+    }
+
+    /// <inheritdoc />
+    public void AddSeries(NumberSeries series)
+    {
+        ArgumentNullException.ThrowIfNull(series);
+        _context.Set<NumberSeries>().Add(series);
+    }
+}
+
+/// <summary>Reads and adds tax rates through the application's context.</summary>
+public sealed class EfTaxRateStore : ITaxRateStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfTaxRateStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    /// <inheritdoc />
+    public Task<TaxRate?> GetAsync(Guid id, CancellationToken cancellationToken) => _context.Set<TaxRate>().SingleOrDefaultAsync(r => r.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<TaxRate>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.ToList();
+        return await _context.Set<TaxRate>().AsNoTracking().Where(r => wanted.Contains(r.Id)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindByNameAsync(string name, CancellationToken cancellationToken)
+        => await _context.Set<TaxRate>().AsNoTracking().Where(r => r.Name == name).Select(static r => (Guid?)r.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<TaxRate>> ListAsync(bool includeDeactivated, CancellationToken cancellationToken)
+        => await _context.Set<TaxRate>().AsNoTracking().Where(r => includeDeactivated || r.Status == MasterStatuses.Active).OrderBy(static r => r.RatePercent).ThenBy(static r => r.Name).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public void Add(TaxRate taxRate)
+    {
+        ArgumentNullException.ThrowIfNull(taxRate);
+        _context.Set<TaxRate>().Add(taxRate);
+    }
+}

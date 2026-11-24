@@ -24,7 +24,7 @@ public interface IRequiresNumber
 /// <summary>Creates and inspects sequences. The sequences of a module are created when what owns them is created (an invoicing organisation gets its series), in the same unit of work.</summary>
 public interface ISequenceAdmin
 {
-    /// <summary>Creates the sequence for the current tenant if it does not exist; the first counter it hands out is <paramref name="first"/>. The row is saved by the next commit of the unit of work. Does nothing, and does not change the counter, when the sequence exists.</summary>
+    /// <summary>Creates the sequence for the current tenant if it does not exist; the first counter it hands out is <paramref name="first"/>. On PostgreSQL and SQL Server the row is inserted at once, and only when it is not there, so two requests that create the same sequence at the same moment both succeed; elsewhere the row is saved by the next commit. Does nothing, and does not change the counter, when the sequence exists.</summary>
     Task EnsureAsync(string key, long first, CancellationToken cancellationToken);
 
     /// <summary>The counter that was handed out last, or null if the sequence does not exist or nothing was handed out yet. Informational: another request may take the next one at any moment.</summary>

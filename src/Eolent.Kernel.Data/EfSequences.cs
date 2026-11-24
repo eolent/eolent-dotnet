@@ -28,9 +28,28 @@ public sealed class EfSequenceAdmin<TContext> : ISequenceAdmin
         ValidateKey(key);
         var exists = await _context.Set<SequenceRow>().AnyAsync(r => r.Key == key, cancellationToken).ConfigureAwait(false)
             || _context.ChangeTracker.Entries<SequenceRow>().Any(e => e.State == EntityState.Added && e.Entity.Key == key);
-        if (!exists)
+        if (exists)
         {
-            _context.Add(new SequenceRow { Id = Guid.CreateVersion7(), Key = key, Current = first - 1 });
+            return;
+        }
+
+        // Two requests can find the series missing at the same moment (the first confirmation of a year): a tracked insert would fail for the second with a duplicate key. On the databases that have raw SQL
+        // here, the row is inserted at once and only when it is not there, so both requests go on and the one that lost the race simply finds the row. The counter is untouched by the insert.
+        var tenant = _context.CurrentTenantId;
+        var provider = _context.Database.ProviderName ?? string.Empty;
+        var id = Guid.CreateVersion7();
+        var current = first - 1;
+        if (provider.Contains("Npgsql", StringComparison.Ordinal))
+        {
+            await _context.Database.ExecuteSqlAsync($"INSERT INTO eolent_sequences (\"Id\", \"TenantId\", \"Key\", \"Current\") VALUES ({id}, {tenant}, {key}, {current}) ON CONFLICT (\"TenantId\", \"Key\") DO NOTHING", cancellationToken).ConfigureAwait(false);
+        }
+        else if (provider.Contains("SqlServer", StringComparison.Ordinal))
+        {
+            await _context.Database.ExecuteSqlAsync($"IF NOT EXISTS (SELECT 1 FROM eolent_sequences WITH (UPDLOCK, HOLDLOCK) WHERE [TenantId] = {tenant} AND [Key] = {key}) INSERT INTO eolent_sequences ([Id], [TenantId], [Key], [Current]) VALUES ({id}, {tenant}, {key}, {current})", cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            _context.Add(new SequenceRow { Id = id, Key = key, Current = current });
         }
     }
 

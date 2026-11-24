@@ -191,10 +191,11 @@ public sealed class MembershipServiceTests
     public async Task A_tenant_starts_with_owner_director_employee_contact_and_accountant()
     {
         var f = new Fixture();
-        var names = await f.Names2.ListAsync(false, CancellationToken.None);
+        Assert.Empty(await f.Names2.ListAsync(false, CancellationToken.None));
+        Assert.Empty(f.Names.Rows);
+        var names = await f.Names2.SeedAsync(CancellationToken.None);
         Assert.Equal(["accountant", "contact", "director", "employee", "owner"], names.Select(static n => n.Code));
-        Assert.Equal(5, f.Names.Rows.Count);
-        await f.Names2.ListAsync(false, CancellationToken.None);
+        await f.Names2.SeedAsync(CancellationToken.None);
         Assert.Equal(5, f.Names.Rows.Count);
     }
 
@@ -203,6 +204,7 @@ public sealed class MembershipServiceTests
     public async Task A_relationship_name_is_added_renamed_and_deactivated_and_a_code_is_unique()
     {
         var f = new Fixture();
+        await f.Names2.SeedAsync(CancellationToken.None);
         var added = await f.Names2.CreateAsync(new CreateRelationshipName("board-member", new Dictionary<string, string> { ["en"] = "Board member", ["cs"] = "Člen představenstva" }), CancellationToken.None);
         Assert.Equal(2, added.Texts.Count);
         var refused = await RefusedAsync(() => f.Names2.CreateAsync(new CreateRelationshipName("board-member", new Dictionary<string, string> { ["en"] = "Again" }), CancellationToken.None));
@@ -210,7 +212,8 @@ public sealed class MembershipServiceTests
         await RefusedAsync(() => f.Names2.CreateAsync(new CreateRelationshipName("Bad Code", new Dictionary<string, string> { ["en"] = "x" }), CancellationToken.None));
         await RefusedAsync(() => f.Names2.CreateAsync(new CreateRelationshipName("no-texts", new Dictionary<string, string>()), CancellationToken.None));
 
-        await f.Names2.RenameAsync(added, new Dictionary<string, string?> { ["en"] = "Board", ["cs"] = null, ["de"] = "Vorstand" }, CancellationToken.None);
+        await RefusedAsync(() => f.Names2.CreateAsync(new CreateRelationshipName("twice", new Dictionary<string, string> { ["en"] = "A", ["EN"] = "B" }), CancellationToken.None));
+        await f.Names2.RenameAsync(added, new Dictionary<string, string?> { ["EN"] = "Board", ["cs"] = null, ["De"] = "Vorstand" }, CancellationToken.None);
         Assert.Equal(["Vorstand", "Board"], added.Texts.OrderBy(static t => t.Language, StringComparer.Ordinal).Select(static t => t.Text));
         await RefusedAsync(() => f.Names2.RenameAsync(added, new Dictionary<string, string?> { ["en"] = null, ["de"] = null }, CancellationToken.None));
 

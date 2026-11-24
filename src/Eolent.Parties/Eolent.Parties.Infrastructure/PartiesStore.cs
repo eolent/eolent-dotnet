@@ -192,6 +192,11 @@ public sealed class EfCompanyStore : ICompanyStore
     public async Task<IReadOnlyList<Company>> SearchAsync(string text, int limit, bool includeDeactivated, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(text);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return [];
+        }
+
         var number = PartyText.Number(text);
         var email = PartyText.Email(text);
         var lower = text.ToLowerInvariant();
@@ -233,7 +238,7 @@ public sealed class EfCompanyStore : ICompanyStore
     public async Task<CompanyPage> ListAsync(int limit, CompanyPosition? after, bool includeDeactivated, CancellationToken cancellationToken)
     {
         // Keyset paging: stable under inserts, no offset to skip. The id breaks ties between items of the same instant.
-        IQueryable<Company> items = _context.Set<Company>().AsNoTracking();
+        IQueryable<Company> items = Companies.AsNoTracking();
         if (!includeDeactivated)
         {
             items = items.Where(static c => c.Status == PartyStatuses.Active);
@@ -312,6 +317,11 @@ public sealed class EfPersonStore : IPersonStore
 
         var email = PartyText.Email(text);
         var words = PartyText.Plain(text).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+        {
+            return [];
+        }
+
         foreach (var word in words)
         {
             var w = word;

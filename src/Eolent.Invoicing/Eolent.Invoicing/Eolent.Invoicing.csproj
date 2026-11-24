@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Invoicing</RootNamespace>
+    <Description>The Eolent Invoicing module: install this package and add InvoicingModule.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Invoicing.Api\Eolent.Invoicing.Api.csproj" />
+    <ProjectReference Include="..\Eolent.Invoicing.Application\Eolent.Invoicing.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Invoicing.Contracts\Eolent.Invoicing.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Invoicing.Domain\Eolent.Invoicing.Domain.csproj" />
+    <ProjectReference Include="..\Eolent.Invoicing.Infrastructure\Eolent.Invoicing.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
