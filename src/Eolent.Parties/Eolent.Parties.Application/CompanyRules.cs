@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -22,7 +23,7 @@ public sealed record CreateCompany(string? Name, string? Kind, string? Registrat
 public sealed class CompanyDraft
 {
     /// <summary>The names a company patch may carry.</summary>
-    public static IReadOnlyList<string> PatchNames { get; } = ["name", "kind", "registrationNumber", "taxNumber", "country", "email", "phone", "language", "note"];
+    public static IReadOnlyList<string> PatchNames { get; } = ["name", "kind", "registrationNumber", "taxNumber", "country", "email", "phone", "language", "note", "personId"];
 
     /// <summary>The name.</summary>
     public string? Name { get; set; }
@@ -51,6 +52,9 @@ public sealed class CompanyDraft
     /// <summary>The note as given.</summary>
     public string? Note { get; set; }
 
+    /// <summary>The person this company is the same human as (C4), as text: a UUID, or null for none.</summary>
+    public string? PersonId { get; set; }
+
     /// <summary>The draft of a creation request.</summary>
     public static CompanyDraft From(CreateCompany request)
     {
@@ -74,6 +78,7 @@ public sealed class CompanyDraft
             Phone = patch.Apply("phone", company.Phone),
             Language = patch.Apply("language", company.Language),
             Note = patch.Apply("note", company.Note),
+            PersonId = patch.Apply("personId", company.PersonId?.ToString()),
         };
     }
 
@@ -90,6 +95,7 @@ public sealed class CompanyDraft
         company.Phone = PartyText.Clean(Phone);
         company.Language = PartyText.Clean(Language);
         company.Note = PartyText.Clean(Note);
+        company.PersonId = Guid.TryParse(PersonId, out var person) ? person : null;
     }
 }
 
@@ -113,6 +119,9 @@ public sealed partial class CompanyDraftValidator : AbstractValidator<CompanyDra
         RuleFor(static c => c.Phone).MaximumLength(50);
         RuleFor(static c => c.Language).MaximumLength(10);
         RuleFor(static c => c.Note).MaximumLength(2000);
+        RuleFor(static c => c.PersonId).Must(static p => p is null || Guid.TryParse(p, out _)).WithMessage("personId is not an identifier");
+        RuleFor(static c => c).Must(static c => c.PersonId is null || c.Kind == CompanyKinds.NaturalPerson).WithName("personId")
+            .WithMessage("only a company of kind naturalPerson is linked to a person");
     }
 
     [GeneratedRegex("^[A-Za-z]{2}$")]

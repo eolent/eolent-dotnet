@@ -44,10 +44,92 @@ public sealed class PartiesModel : IModuleModel
             company.HasIndex(static c => new { c.TenantId, c.Country, c.RegistrationNumber }).IsUnique();
             company.HasIndex(static c => new { c.TenantId, c.Country, c.TaxNumber }).IsUnique();
             company.HasIndex(static c => new { c.TenantId, c.LegacyId }).IsUnique();
+
+            // A person is linked to at most one company record (C4).
+            company.HasIndex(static c => new { c.TenantId, c.PersonId }).IsUnique();
+            company.HasOne<Person>().WithMany().HasForeignKey(static c => new { c.TenantId, c.PersonId }).HasPrincipalKey(static p => new { p.TenantId, p.Id }).OnDelete(DeleteBehavior.NoAction);
             company.HasIndex(static c => new { c.TenantId, c.Name });
             company.HasIndex(static c => new { c.TenantId, c.Email });
             company.HasIndex(static c => new { c.TenantId, c.CreatedAt });
             company.HasMany(static c => c.Addresses).WithOne().HasForeignKey(static a => new { a.TenantId, a.CompanyId }).HasPrincipalKey(static c => new { c.TenantId, c.Id }).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Person>(person =>
+        {
+            person.ToTable("parties_person");
+            person.HasKey(static p => p.Id);
+            person.Property(static p => p.Id).ValueGeneratedNever();
+            person.Property(static p => p.FirstName).HasMaxLength(100).IsRequired();
+            person.Property(static p => p.LastName).HasMaxLength(100).IsRequired();
+            person.Property(static p => p.Title).HasMaxLength(50);
+            person.Property(static p => p.Email).HasMaxLength(320);
+            person.Property(static p => p.Phone).HasMaxLength(50);
+            person.Property(static p => p.Language).HasMaxLength(10);
+            person.Property(static p => p.Note).HasMaxLength(2000);
+            person.Property(static p => p.NameKey).HasMaxLength(200).IsRequired();
+            person.Property(static p => p.Status).HasMaxLength(20).IsRequired();
+            person.Property(static p => p.LegacyId).HasMaxLength(100);
+            person.Ignore(static p => p.IsErased);
+            person.Ignore(static p => p.IsActive);
+            person.HasAlternateKey(static p => new { p.TenantId, p.Id });
+            person.HasIndex(static p => new { p.TenantId, p.Email }).IsUnique();
+            person.HasIndex(static p => new { p.TenantId, p.LegacyId }).IsUnique();
+            person.HasIndex(static p => new { p.TenantId, p.NameKey });
+            person.HasIndex(static p => new { p.TenantId, p.LastName, p.FirstName });
+            person.HasIndex(static p => new { p.TenantId, p.CreatedAt });
+        });
+
+        modelBuilder.Entity<PersonDistinctPair>(pair =>
+        {
+            pair.ToTable("parties_person_distinct_pair");
+            pair.HasKey(static p => new { p.TenantId, p.PersonAId, p.PersonBId });
+            pair.HasOne<Person>().WithMany().HasForeignKey(static p => new { p.TenantId, p.PersonAId }).HasPrincipalKey(static p => new { p.TenantId, p.Id }).OnDelete(DeleteBehavior.Cascade);
+            pair.HasOne<Person>().WithMany().HasForeignKey(static p => new { p.TenantId, p.PersonBId }).HasPrincipalKey(static p => new { p.TenantId, p.Id }).OnDelete(DeleteBehavior.NoAction);
+        });
+
+        modelBuilder.Entity<RelationshipName>(name =>
+        {
+            name.ToTable("parties_relationship_name");
+            name.HasKey(static n => n.Id);
+            name.Property(static n => n.Id).ValueGeneratedNever();
+            name.Property(static n => n.Code).HasMaxLength(50).IsRequired();
+            name.Property(static n => n.LegacyId).HasMaxLength(100);
+            name.HasAlternateKey(static n => new { n.TenantId, n.Id });
+            name.HasIndex(static n => new { n.TenantId, n.Code }).IsUnique();
+            name.HasIndex(static n => new { n.TenantId, n.LegacyId }).IsUnique();
+            name.HasMany(static n => n.Texts).WithOne().HasForeignKey(static t => new { t.TenantId, t.RelationshipNameId }).HasPrincipalKey(static n => new { n.TenantId, n.Id }).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<RelationshipNameText>(text =>
+        {
+            text.ToTable("parties_relationship_name_text");
+            text.HasKey(static t => new { t.TenantId, t.RelationshipNameId, t.Language });
+            text.Property(static t => t.Language).HasMaxLength(10);
+            text.Property(static t => t.Text).HasMaxLength(100).IsRequired();
+        });
+
+        modelBuilder.Entity<Membership>(membership =>
+        {
+            membership.ToTable("parties_membership");
+            membership.HasKey(static m => m.Id);
+            membership.Property(static m => m.Id).ValueGeneratedNever();
+            membership.Property(static m => m.Position).HasMaxLength(100);
+            membership.Property(static m => m.LegacyId).HasMaxLength(100);
+
+            // The manager is a membership of the same company and the same tenant, enforced by the database: the key below and a composite foreign key onto it.
+            // The key is a simple match, so a null manager (a root of the tree) skips the check (ERD section 3).
+            membership.HasAlternateKey(static m => new { m.TenantId, m.CompanyId, m.Id });
+            membership.HasOne<Membership>().WithMany().HasForeignKey(static m => new { m.TenantId, m.CompanyId, m.ReportsToMembershipId }).HasPrincipalKey(static m => new { m.TenantId, m.CompanyId, m.Id }).OnDelete(DeleteBehavior.NoAction);
+            membership.HasOne<Company>().WithMany().HasForeignKey(static m => new { m.TenantId, m.CompanyId }).HasPrincipalKey(static c => new { c.TenantId, c.Id }).OnDelete(DeleteBehavior.NoAction);
+            membership.HasOne<Person>().WithMany().HasForeignKey(static m => new { m.TenantId, m.PersonId }).HasPrincipalKey(static p => new { p.TenantId, p.Id }).OnDelete(DeleteBehavior.NoAction);
+            membership.HasOne<RelationshipName>().WithMany().HasForeignKey(static m => new { m.TenantId, m.RelationshipNameId }).HasPrincipalKey(static n => new { n.TenantId, n.Id }).OnDelete(DeleteBehavior.NoAction);
+            membership.ToTable(static t => t.HasCheckConstraint("ck_parties_membership_period", "\"ValidTo\" IS NULL OR \"ValidTo\" >= \"ValidFrom\""));
+            membership.HasIndex(static m => new { m.TenantId, m.CompanyId });
+            membership.HasIndex(static m => new { m.TenantId, m.PersonId });
+            membership.HasIndex(static m => new { m.TenantId, m.ReportsToMembershipId });
+            membership.HasIndex(static m => new { m.TenantId, m.RelationshipNameId });
+            membership.HasIndex(static m => new { m.TenantId, m.LegacyId }).IsUnique();
+            membership.HasIndex(static m => new { m.TenantId, m.CreatedAt });
         });
 
         modelBuilder.Entity<CompanyAddress>(address =>
@@ -102,6 +184,11 @@ public sealed class EfCompanyStore : ICompanyStore
     public async Task<IReadOnlyList<Company>> SearchAsync(string text, int limit, bool includeDeactivated, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(text);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return [];
+        }
+
         var number = PartyText.Number(text);
         var email = PartyText.Email(text);
         var lower = text.ToLowerInvariant();
@@ -134,6 +221,10 @@ public sealed class EfCompanyStore : ICompanyStore
         var found = await _context.Set<Company>().AsNoTracking().Where(c => c.Country == country && c.TaxNumber == number && c.Id != except).Select(static c => (Guid?)c.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         return found;
     }
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindByPersonAsync(Guid personId, Guid? except, CancellationToken cancellationToken)
+        => await _context.Set<Company>().AsNoTracking().Where(c => c.PersonId == personId && c.Id != except).Select(static c => (Guid?)c.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
 
     /// <inheritdoc />
     public async Task<CompanyPage> ListAsync(int limit, CompanyPosition? after, bool includeDeactivated, CancellationToken cancellationToken)
@@ -180,5 +271,269 @@ public sealed class EfCompanyStore : ICompanyStore
     {
         ArgumentNullException.ThrowIfNull(address);
         _context.Set<CompanyAddress>().Remove(address);
+    }
+}
+
+/// <summary>Reads and adds people through the application's context.</summary>
+public sealed class EfPersonStore : IPersonStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfPersonStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    /// <inheritdoc />
+    public Task<Person?> GetAsync(Guid id, CancellationToken cancellationToken) => _context.Set<Person>().SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Person>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.ToList();
+        return await _context.Set<Person>().AsNoTracking().Where(p => wanted.Contains(p.Id)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Person>> SearchAsync(string text, int limit, bool includeDeactivated, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var query = _context.Set<Person>().AsNoTracking().Where(static p => p.ErasedAt == null);
+        if (!includeDeactivated)
+        {
+            query = query.Where(static p => p.Status == PartyStatuses.Active);
+        }
+
+        var email = PartyText.Email(text);
+        var words = PartyText.Plain(text).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+        {
+            return [];
+        }
+
+        foreach (var word in words)
+        {
+            var w = word;
+            query = query.Where(p => p.NameKey.Contains(w) || (p.Email != null && p.Email.Contains(email!)));
+        }
+
+        return await query.OrderBy(static p => p.LastName).ThenBy(static p => p.FirstName).ThenBy(static p => p.Id).Take(limit).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindByEmailAsync(string email, Guid? except, CancellationToken cancellationToken)
+        => await _context.Set<Person>().AsNoTracking().Where(p => p.Email == email && p.Id != except).Select(static p => (Guid?)p.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Person>> FindNamesakesAsync(string nameKey, Guid? except, CancellationToken cancellationToken)
+        => await _context.Set<Person>().AsNoTracking().Where(p => p.NameKey == nameKey && p.ErasedAt == null && p.Id != except).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>> GetDistinctIdsAsync(Guid personId, CancellationToken cancellationToken)
+        => await _context.Set<PersonDistinctPair>().AsNoTracking().Where(p => p.PersonAId == personId).Select(static p => p.PersonBId).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<PersonPage> ListAsync(int limit, PersonPosition? after, bool includeDeactivated, CancellationToken cancellationToken)
+    {
+        IQueryable<Person> items = _context.Set<Person>().AsNoTracking();
+        if (!includeDeactivated)
+        {
+            items = items.Where(static p => p.Status == PartyStatuses.Active);
+        }
+
+        if (after is not null)
+        {
+            var (at, id) = (after.CreatedAt, after.Id);
+            items = items.Where(p => p.CreatedAt < at || (p.CreatedAt == at && p.Id.CompareTo(id) < 0));
+        }
+
+        var rows = await items.OrderByDescending(static p => p.CreatedAt).ThenByDescending(static p => p.Id).Take(limit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return new PersonPage(rows.Take(limit).ToList(), rows.Count > limit);
+    }
+
+    /// <inheritdoc />
+    public Task<int> CountAsync(bool includeDeactivated, CancellationToken cancellationToken)
+        => includeDeactivated ? _context.Set<Person>().CountAsync(cancellationToken) : _context.Set<Person>().CountAsync(static p => p.Status == PartyStatuses.Active, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindLinkedCompanyAsync(Guid personId, CancellationToken cancellationToken)
+        => await _context.Set<Company>().AsNoTracking().Where(c => c.PersonId == personId).Select(static c => (Guid?)c.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public void Add(Person person)
+    {
+        ArgumentNullException.ThrowIfNull(person);
+        _context.Set<Person>().Add(person);
+    }
+
+    /// <inheritdoc />
+    public void AddPair(PersonDistinctPair pair)
+    {
+        ArgumentNullException.ThrowIfNull(pair);
+        _context.Set<PersonDistinctPair>().Add(pair);
+    }
+}
+
+/// <summary>Reads and adds memberships through the application's context.</summary>
+public sealed class EfMembershipStore : IMembershipStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfMembershipStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    private IQueryable<Membership> Memberships => _context.Set<Membership>();
+
+    /// <inheritdoc />
+    public Task<Membership?> GetAsync(Guid id, CancellationToken cancellationToken) => Memberships.SingleOrDefaultAsync(m => m.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Membership>> ListForCompanyAsync(Guid companyId, CancellationToken cancellationToken)
+        => await Memberships.AsNoTracking().Where(m => m.CompanyId == companyId).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Membership>> ListForPersonAsync(Guid personId, CancellationToken cancellationToken)
+        => await Memberships.AsNoTracking().Where(m => m.PersonId == personId).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<Membership?> FindOverlappingAsync(Guid companyId, Guid personId, Guid relationshipNameId, DateOnly firstDay, DateOnly? lastDay, Guid? except, CancellationToken cancellationToken)
+        => await Memberships.AsNoTracking()
+            .Where(m => m.CompanyId == companyId && m.PersonId == personId && m.RelationshipNameId == relationshipNameId && m.Id != except
+                && (lastDay == null || m.ValidFrom <= lastDay) && (m.ValidTo == null || m.ValidTo >= firstDay))
+            .OrderBy(static m => m.CreatedAt).ThenBy(static m => m.Id)
+            .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Membership>> FindNamesakeOverlapsAsync(Guid companyId, Guid relationshipNameId, string nameKey, Guid personId, DateOnly firstDay, DateOnly? lastDay, Guid? except, CancellationToken cancellationToken)
+        => await (from m in Memberships.AsNoTracking()
+                  join p in _context.Set<Person>().AsNoTracking() on m.PersonId equals p.Id
+                  where m.CompanyId == companyId && m.RelationshipNameId == relationshipNameId && m.Id != except
+                      && p.NameKey == nameKey && p.ErasedAt == null && p.Id != personId
+                      && (lastDay == null || m.ValidFrom <= lastDay) && (m.ValidTo == null || m.ValidTo >= firstDay)
+                  orderby m.CreatedAt, m.Id
+                  select m).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Membership>> GetSubordinatesAsync(Guid managerId, CancellationToken cancellationToken)
+        => await Memberships.AsNoTracking().Where(m => m.ReportsToMembershipId == managerId).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    private IQueryable<Membership> Filtered(MembershipFilter filter)
+    {
+        var query = Memberships.AsNoTracking();
+        if (filter.CompanyId is { } company)
+        {
+            query = query.Where(m => m.CompanyId == company);
+        }
+
+        if (filter.PersonId is { } person)
+        {
+            query = query.Where(m => m.PersonId == person);
+        }
+
+        if (filter.RelationshipNameId is { } name)
+        {
+            query = query.Where(m => m.RelationshipNameId == name);
+        }
+
+        if (filter.AsOf is { } day)
+        {
+            query = query.Where(m => m.ValidFrom <= day && (m.ValidTo == null || m.ValidTo >= day));
+        }
+
+        return query;
+    }
+
+    /// <inheritdoc />
+    public async Task<MembershipPage> ListAsync(int limit, MembershipPosition? after, MembershipFilter filter, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        var items = Filtered(filter);
+        if (after is not null)
+        {
+            var (at, id) = (after.CreatedAt, after.Id);
+            items = items.Where(m => m.CreatedAt < at || (m.CreatedAt == at && m.Id.CompareTo(id) < 0));
+        }
+
+        var rows = await items.OrderByDescending(static m => m.CreatedAt).ThenByDescending(static m => m.Id).Take(limit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return new MembershipPage(rows.Take(limit).ToList(), rows.Count > limit);
+    }
+
+    /// <inheritdoc />
+    public Task<int> CountAsync(MembershipFilter filter, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        return Filtered(filter).CountAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public void Add(Membership membership)
+    {
+        ArgumentNullException.ThrowIfNull(membership);
+        _context.Set<Membership>().Add(membership);
+    }
+}
+
+/// <summary>Reads and adds relationship names through the application's context.</summary>
+public sealed class EfRelationshipNameStore : IRelationshipNameStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfRelationshipNameStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    private IQueryable<RelationshipName> Names => _context.Set<RelationshipName>().Include(static n => n.Texts);
+
+    /// <inheritdoc />
+    public Task<RelationshipName?> GetAsync(Guid id, CancellationToken cancellationToken) => Names.SingleOrDefaultAsync(n => n.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<RelationshipName>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.ToList();
+        return await Names.AsNoTracking().Where(n => wanted.Contains(n.Id)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<RelationshipName>> ListAsync(bool includeDeactivated, CancellationToken cancellationToken)
+        => await Names.AsNoTracking().Where(n => includeDeactivated || n.IsActive).OrderBy(static n => n.Code).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindByCodeAsync(string code, CancellationToken cancellationToken)
+        => await _context.Set<RelationshipName>().AsNoTracking().Where(n => n.Code == code).Select(static n => (Guid?)n.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public Task<int> CountAsync(CancellationToken cancellationToken) => _context.Set<RelationshipName>().CountAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public void Add(RelationshipName name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        _context.Set<RelationshipName>().Add(name);
+    }
+
+    /// <inheritdoc />
+    public void AddText(RelationshipNameText text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        _context.Set<RelationshipNameText>().Add(text);
+    }
+
+    /// <inheritdoc />
+    public void RemoveText(RelationshipNameText text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        _context.Set<RelationshipNameText>().Remove(text);
     }
 }

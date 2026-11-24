@@ -78,8 +78,10 @@ public static class PartyText
         return string.Join(' ', words.Order(StringComparer.Ordinal));
     }
 
-    private static string Plain(string text)
+    /// <summary>The text in lower case with its accents removed: what a name search compares.</summary>
+    public static string Plain(string text)
     {
+        ArgumentNullException.ThrowIfNull(text);
         var decomposed = text.Normalize(NormalizationForm.FormD);
         var builder = new StringBuilder(decomposed.Length);
         foreach (var c in decomposed)
@@ -93,3 +95,18 @@ public static class PartyText
         return builder.ToString().Normalize(NormalizationForm.FormC);
     }
 }
+
+/// <summary>The relationship names every tenant starts with (PRD R2).</summary>
+public static class StartingRelationshipNames
+{
+    /// <summary>The codes and their English display names.</summary>
+    public static IReadOnlyList<(string Code, string English)> All { get; } =
+    [
+        ("owner", "Owner"),
+        ("director", "Director"),
+        ("employee", "Employee"),
+        ("contact", "Contact"),
+        ("accountant", "Accountant"),
+    ];
+}
+

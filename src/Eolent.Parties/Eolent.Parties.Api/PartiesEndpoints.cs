@@ -124,6 +124,8 @@ public static class PartiesEndpoints
             .RequiresIfMatch()
             .EmitsETag()
             .Produces<CompanyResponse>(StatusCodes.Status200OK);
+        PeopleEndpoints.Map(endpoints);
+        MembershipEndpoints.Map(endpoints);
         return endpoints;
     }
 

@@ -148,9 +148,111 @@ public abstract class PartiesDataContract
         Assert.Equal(["Acme Closed", "Acme Corp"], (await store.SearchAsync("Acme", 10, true, CancellationToken.None)).Select(static c => c.Name));
         Assert.Equal(["Acme Corp"], (await store.SearchAsync("11 111 111", 10, false, CancellationToken.None)).Select(static c => c.Name));
         Assert.Equal(["Acme Corp"], (await store.SearchAsync("INFO@ACME.EXAMPLE", 10, false, CancellationToken.None)).Select(static c => c.Name));
-        Assert.Equal(["Acme Corp", "Beta Ltd"], (await store.SearchAsync(string.Empty, 10, false, CancellationToken.None)).Select(static c => c.Name));
+        Assert.Empty(await store.SearchAsync("  ", 10, false, CancellationToken.None));
+        Assert.Equal(["Acme Corp", "Beta Ltd"], (await store.ListAsync(10, null, false, CancellationToken.None)).Items.Select(static c => c.Name).Order(StringComparer.Ordinal));
         var page = await store.ListAsync(1, null, false, CancellationToken.None);
         Assert.True(page.HasMore);
+    }
+
+    private static Person NewPerson(string first, string last, string? email = null)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new Person { Id = Guid.CreateVersion7(), FirstName = first, LastName = last, Email = email, NameKey = PartyText.NameKey(first, last), CreatedAt = now, UpdatedAt = now };
+    }
+
+    [Fact]
+    [Trait("requirement", "P3")]
+    public async Task A_person_e_mail_is_unique_per_tenant_and_a_missing_e_mail_never_collides()
+    {
+        var database = Guid.NewGuid().ToString();
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.AddRange(NewPerson("Jan", "Nowak", "jan@example.com"), NewPerson("Petr", "Svoboda"), NewPerson("Eva", "Svobodova"));
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            db.Add(NewPerson("Jan", "Nowak", "jan@example.com"));
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(NewPerson("Other", "Person", "jan@example.com"));
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "C4")]
+    public async Task A_person_is_linked_to_at_most_one_company_and_the_link_needs_a_real_person()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var person = NewPerson("Jan", "Nowak");
+        await using (var db = Context(database))
+        {
+            var one = NewCompany("Jan one");
+            one.Kind = CompanyKinds.NaturalPerson;
+            one.PersonId = person.Id;
+            db.AddRange(person, one);
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            var two = NewCompany("Jan two");
+            two.Kind = CompanyKinds.NaturalPerson;
+            two.PersonId = person.Id;
+            db.Add(two);
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            var three = NewCompany("Nobody");
+            three.PersonId = Guid.NewGuid();
+            db.Add(three);
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "P3")]
+    public async Task A_distinct_pair_is_stored_in_both_directions_once_and_the_namesake_query_finds_the_name()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var first = NewPerson("Jan", "Nowak");
+        var second = NewPerson("Nowák", "Ján");
+        await using (var db = Context(database))
+        {
+            var now = DateTimeOffset.UtcNow;
+            db.AddRange(first, second);
+            db.AddRange(
+                new PersonDistinctPair { PersonAId = first.Id, PersonBId = second.Id, ConfirmedBy = Guid.NewGuid(), ConfirmedAt = now },
+                new PersonDistinctPair { PersonAId = second.Id, PersonBId = first.Id, ConfirmedBy = Guid.NewGuid(), ConfirmedAt = now });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            db.Add(new PersonDistinctPair { PersonAId = first.Id, PersonBId = second.Id, ConfirmedBy = Guid.NewGuid(), ConfirmedAt = DateTimeOffset.UtcNow });
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            var store = new EfPersonStore(db);
+            Assert.Equal(2, (await store.FindNamesakesAsync(first.NameKey, null, CancellationToken.None)).Count);
+            Assert.Equal([second.Id], await store.GetDistinctIdsAsync(first.Id, CancellationToken.None));
+            Assert.Equal(2, (await store.SearchAsync("NOWAK jan", 10, false, CancellationToken.None)).Count);
+            Assert.Empty(await store.SearchAsync("svoboda", 10, false, CancellationToken.None));
+        }
     }
 
     [Fact]
@@ -192,5 +294,127 @@ public abstract class PartiesDataContract
         }
 
         Assert.Equal(expected, seen);
+    }
+
+    private static Membership NewMembership(Guid company, Guid person, Guid name, string from, string? to = null, Guid? manager = null)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new Membership
+        {
+            Id = Guid.CreateVersion7(),
+            CompanyId = company,
+            PersonId = person,
+            RelationshipNameId = name,
+            ValidFrom = DateOnly.Parse(from, System.Globalization.CultureInfo.InvariantCulture),
+            ValidTo = to is null ? null : DateOnly.Parse(to, System.Globalization.CultureInfo.InvariantCulture),
+            ReportsToMembershipId = manager,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+    }
+
+    [Fact]
+    [Trait("requirement", "R1")]
+    public async Task A_relationship_name_code_is_unique_per_tenant_and_a_text_per_language()
+    {
+        var database = Guid.NewGuid().ToString();
+        var now = DateTimeOffset.UtcNow;
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            var name = new RelationshipName { Id = Guid.CreateVersion7(), Code = "owner", CreatedAt = now, UpdatedAt = now };
+            name.Texts.Add(new RelationshipNameText { RelationshipNameId = name.Id, Language = "en", Text = "Owner" });
+            db.Add(name);
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            db.Add(new RelationshipName { Id = Guid.CreateVersion7(), Code = "owner", CreatedAt = now, UpdatedAt = now });
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(new RelationshipName { Id = Guid.CreateVersion7(), Code = "owner", CreatedAt = now, UpdatedAt = now });
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "M3")]
+    public async Task A_manager_must_be_a_membership_of_the_same_company_and_the_period_must_not_run_backwards()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var now = DateTimeOffset.UtcNow;
+        var acme = NewCompany("Acme");
+        var other = NewCompany("Other");
+        var jan = NewPerson("Jan", "Nowak");
+        var eva = NewPerson("Eva", "Svoboda");
+        var role = new RelationshipName { Id = Guid.CreateVersion7(), Code = "employee", CreatedAt = now, UpdatedAt = now };
+        var boss = NewMembership(acme.Id, jan.Id, role.Id, "2026-01-01");
+        var foreign = NewMembership(other.Id, jan.Id, role.Id, "2026-01-01");
+        await using (var db = Context(database))
+        {
+            db.AddRange(acme, other, jan, eva, role);
+            await db.SaveChangesAsync();
+            db.AddRange(boss, foreign);
+            await db.SaveChangesAsync();
+            db.Add(NewMembership(acme.Id, eva.Id, role.Id, "2026-02-01", manager: boss.Id));
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            db.Add(NewMembership(acme.Id, eva.Id, role.Id, "2027-02-01", manager: foreign.Id));
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            db.Add(NewMembership(acme.Id, eva.Id, role.Id, "2026-02-01", "2026-01-01"));
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "M2")]
+    public async Task The_overlap_and_current_queries_translate_and_agree_on_the_edges_of_a_period()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var now = DateTimeOffset.UtcNow;
+        var acme = NewCompany("Acme");
+        var jan = NewPerson("Jan", "Nowak");
+        var twin = NewPerson("Nowák", "Ján");
+        var role = new RelationshipName { Id = Guid.CreateVersion7(), Code = "director", CreatedAt = now, UpdatedAt = now };
+        var first = NewMembership(acme.Id, jan.Id, role.Id, "2026-01-01", "2026-06-30");
+        await using (var db = Context(database))
+        {
+            db.AddRange(acme, jan, twin, role);
+            await db.SaveChangesAsync();
+            db.Add(first);
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            var store = new EfMembershipStore(db);
+            var day = (string s) => DateOnly.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
+            Assert.NotNull(await store.FindOverlappingAsync(acme.Id, jan.Id, role.Id, day("2026-06-30"), null, null, CancellationToken.None));
+            Assert.Null(await store.FindOverlappingAsync(acme.Id, jan.Id, role.Id, day("2026-07-01"), null, null, CancellationToken.None));
+            Assert.Null(await store.FindOverlappingAsync(acme.Id, jan.Id, role.Id, day("2025-01-01"), day("2025-12-31"), null, CancellationToken.None));
+            Assert.NotNull(await store.FindOverlappingAsync(acme.Id, jan.Id, role.Id, day("2025-01-01"), day("2026-01-01"), null, CancellationToken.None));
+            Assert.Null(await store.FindOverlappingAsync(acme.Id, jan.Id, role.Id, day("2026-03-01"), day("2026-03-02"), first.Id, CancellationToken.None));
+            Assert.Single(await store.FindNamesakeOverlapsAsync(acme.Id, role.Id, jan.NameKey, twin.Id, day("2026-06-01"), null, null, CancellationToken.None));
+            Assert.Empty(await store.FindNamesakeOverlapsAsync(acme.Id, role.Id, jan.NameKey, twin.Id, day("2026-07-01"), null, null, CancellationToken.None));
+            Assert.Single((await store.ListAsync(10, null, new MembershipFilter(acme.Id, null, null, day("2026-06-30")), CancellationToken.None)).Items);
+            Assert.Empty((await store.ListAsync(10, null, new MembershipFilter(acme.Id, null, null, day("2026-07-01")), CancellationToken.None)).Items);
+            Assert.Single((await store.ListAsync(10, null, new MembershipFilter(null, jan.Id, role.Id, null), CancellationToken.None)).Items);
+            Assert.Equal(1, await store.CountAsync(new MembershipFilter(acme.Id, null, null, null), CancellationToken.None));
+        }
     }
 }

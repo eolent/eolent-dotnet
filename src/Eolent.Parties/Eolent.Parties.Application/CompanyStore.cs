@@ -37,6 +37,9 @@ public interface ICompanyStore
     /// <summary>The id of another company of the current tenant with this tax number in this country, or null (C3).</summary>
     Task<Guid?> FindByTaxNumberAsync(string country, string number, Guid? except, CancellationToken cancellationToken);
 
+    /// <summary>The id of another company of the current tenant linked to this person, or null (C4).</summary>
+    Task<Guid?> FindByPersonAsync(Guid personId, Guid? except, CancellationToken cancellationToken);
+
     /// <summary>A page of the current tenant's companies, newest first, after <paramref name="after"/> when given. Deactivated companies only with <paramref name="includeDeactivated"/>.</summary>
     Task<CompanyPage> ListAsync(int limit, CompanyPosition? after, bool includeDeactivated, CancellationToken cancellationToken);
 

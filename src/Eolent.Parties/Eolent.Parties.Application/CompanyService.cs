@@ -39,15 +39,18 @@ public sealed class CompanyService : ICompanyLookup
     private readonly IIdGenerator _ids;
     private readonly TimeProvider _time;
     private readonly IOutbox _outbox;
+    private readonly IPersonStore _people;
 
     /// <summary>Creates the service.</summary>
-    public CompanyService(ICompanyStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox)
+    public CompanyService(ICompanyStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPersonStore people)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(unit);
         ArgumentNullException.ThrowIfNull(ids);
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(outbox);
+        ArgumentNullException.ThrowIfNull(people);
+        _people = people;
         _store = store;
         _unit = unit;
         _ids = ids;
@@ -83,12 +86,21 @@ public sealed class CompanyService : ICompanyLookup
         patch.ThrowIfInvalid();
         var draft = CompanyDraft.From(company, patch);
         new CompanyDraftValidator().Validate(draft).ThrowIfInvalid();
-        var before = (company.RegistrationNumber, company.TaxNumber, company.Country);
-        draft.ApplyTo(company);
-        if (before != (company.RegistrationNumber, company.TaxNumber, company.Country))
+
+        // The checks run on a copy, so a refused change leaves the loaded company as it was.
+        var candidate = new Company { Id = company.Id };
+        draft.ApplyTo(candidate);
+        if (candidate.PersonId != company.PersonId && candidate.PersonId is { } linked)
         {
-            await RefuseDuplicatesAsync(company, cancellationToken).ConfigureAwait(false);
+            await CheckPersonLinkAsync(candidate, linked, cancellationToken).ConfigureAwait(false);
         }
+
+        if ((candidate.RegistrationNumber, candidate.TaxNumber, candidate.Country) != (company.RegistrationNumber, company.TaxNumber, company.Country))
+        {
+            await RefuseDuplicatesAsync(candidate, cancellationToken).ConfigureAwait(false);
+        }
+
+        draft.ApplyTo(company);
 
         company.UpdatedAt = _time.GetUtcNow();
         Publish(Updated, company);
@@ -235,6 +247,26 @@ public sealed class CompanyService : ICompanyLookup
         return new CompanyInfo(
             company.Id, company.Name, company.Kind, company.RegistrationNumber, company.TaxNumber, company.Country, company.Email, company.Language, company.Status, company.IsErased,
             addresses.FirstOrDefault(static a => a.IsPrimary), [.. addresses.Where(static a => !a.IsPrimary)]);
+    }
+
+    // C4: the person exists and is not erased, and no other company is linked to them.
+    private async Task CheckPersonLinkAsync(Company company, Guid personId, CancellationToken cancellationToken)
+    {
+        var person = await _people.GetAsync(personId, cancellationToken).ConfigureAwait(false);
+        if (person is null || person.IsErased)
+        {
+            throw new EolentValidationException([new ValidationItem("Parties.Company.PersonNotFound", "personId")]);
+        }
+
+        if (!person.IsActive)
+        {
+            throw new EolentValidationException([new ValidationItem("Parties.Company.PersonNotActive", "personId")]);
+        }
+
+        if (await _store.FindByPersonAsync(personId, company.Id, cancellationToken).ConfigureAwait(false) is { } other)
+        {
+            throw new EolentValidationException([new ValidationItem("Parties.Company.PersonAlreadyLinked", "personId", null, new Dictionary<string, object?> { ["existingId"] = other })]);
+        }
     }
 
     private async Task RefuseDuplicatesAsync(Company company, CancellationToken cancellationToken)
