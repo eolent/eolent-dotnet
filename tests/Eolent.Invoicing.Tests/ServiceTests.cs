@@ -325,6 +325,10 @@ public sealed class ServiceTests
         var line = await f.Invoicing.AddLineAsync(invoice, new CreateLine(f.Standard.Id, "Goods", 2m, 10m), CancellationToken.None);
         await f.Invoicing.UpdateLineAsync(invoice, line.Id, PatchOf("""{ "quantity": 3 }"""), CancellationToken.None);
         Assert.Equal(30m, line.LineTotal);
+        await RefusedAsync(() => f.Invoicing.UpdateLineAsync(invoice, line.Id, PatchOf("""{ "unitPrice": null }"""), CancellationToken.None));
+        Assert.Equal((10m, 30m), (line.UnitPrice, line.LineTotal));
+        await f.Invoicing.UpdateLineAsync(invoice, line.Id, PatchOf("""{ "unitPrice": null, "lineTotal": 42 }"""), CancellationToken.None);
+        Assert.Equal((42m, null), (line.LineTotal, line.UnitPrice));
         await f.Invoicing.UpdateLineAsync(invoice, line.Id, PatchOf("""{ "lineTotal": 99.5 }"""), CancellationToken.None);
         Assert.Equal((99.5m, null), (line.LineTotal, line.UnitPrice));
         await f.Invoicing.UpdateLineAsync(invoice, line.Id, PatchOf("""{ "taxRateId": "%s" }""".Replace("%s", f.Reduced.Id.ToString(), StringComparison.Ordinal)), CancellationToken.None);

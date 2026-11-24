@@ -274,6 +274,13 @@ public sealed class InvoiceService : IInvoiceLookup
             throw new EolentValidationException([ValidationItem.Invalid(typedTotal is null ? "unitPrice" : "lineTotal")]);
         }
 
+
+        // Clearing the price needs a total to take its place (checked before anything is changed, so a refusal leaves the line as it was).
+        if (patch.Has("unitPrice") && unitPrice is null && typedTotal is null && line.UnitPrice is not null)
+        {
+            throw new EolentValidationException([new ValidationItem("Invoicing.Line.TotalRequired", "lineTotal")]);
+        }
+
         var rate = rateId == line.TaxRateId && !patch.Has("taxRateId") ? null : await RequireRateAsync(rateId, invoice.TaxPointDate, cancellationToken).ConfigureAwait(false);
         line.Narration = narration.Trim();
         line.Quantity = quantity.Value;
@@ -284,11 +291,11 @@ public sealed class InvoiceService : IInvoiceLookup
             line.TaxRatePercent = rate.RatePercent;
         }
 
-        if (typedTotal is { } total && !patch.Has("unitPrice"))
+        // A typed total replaces the price when the patch gives no price or clears it: the line has no unit price any more.
+        if (typedTotal is not null && (!patch.Has("unitPrice") || unitPrice is null))
         {
-            // A typed total replaces the price: the line has no unit price any more.
             line.UnitPrice = null;
-            line.LineTotal = total;
+            line.LineTotal = typedTotal.Value;
         }
         else
         {

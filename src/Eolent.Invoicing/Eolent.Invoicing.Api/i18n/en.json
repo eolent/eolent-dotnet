@@ -8,6 +8,7 @@
   "Invoicing.Invoice.CustomerNotActive.Detail": "The customer is deactivated in Parties and cannot be chosen.",
   "Invoicing.Invoice.ConversionRateRequired.Detail": "The currency is not the accounting currency of the seller: give a conversion rate greater than zero with up to six decimals.",
   "Invoicing.Invoice.BankAccountNotOfSeller.Detail": "The bank account does not belong to the seller of the invoice.",
+  "Invoicing.Line.TotalRequired.Detail": "A line without a unit price needs a total: send lineTotal with the change that clears the price.",
   "Invoicing.Line.TaxRateNotFound.Detail": "The tax rate does not exist.",
   "Invoicing.Line.TaxRateNotActive.Detail": "The tax rate is deactivated and cannot be used for a new line.",
   "Invoicing.Line.TaxRateNotValid.Detail": "The tax rate is not valid on the tax point date of the invoice.",
