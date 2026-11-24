@@ -5,7 +5,7 @@
     <PackageType>Template</PackageType>
     <Description>The dotnet new templates of Eolent. Install with: dotnet new install Eolent.Templates. Today: eolent-module, a module for the Eolent repository.</Description>
     <PackageTags>eolent;template;dotnet-new</PackageTags>
-    <EolentPackageReadme>$(MSBuildProjectDirectory)\README.md</EolentPackageReadme>
+    <EolentPackageReadme>$(MSBuildProjectDirectory)/README.md</EolentPackageReadme>
     <TargetFramework>net10.0</TargetFramework>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <IncludeSymbols>false</IncludeSymbols>

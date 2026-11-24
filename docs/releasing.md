@@ -33,12 +33,19 @@ When both hold, the job asks nuget.org for a short-lived API key with **trusted 
 3. Read the `pack` job: the checked packages, the SBOM and the attestation are its artifacts. To rehearse, run the workflow by hand from the Actions tab (`publish` off): the artifacts are produced and nothing is pushed.
 4. With `PUBLISH_ENABLED` on, approve the `release` environment. The packages appear on nuget.org after its validation.
 
+Only a version tag publishes: a manual run publishes only when it was started from a tag and with `publish` on, never from a branch.
+
 A published version cannot be changed or reused. A mistake is fixed with a new version, and the bad one is unlisted.
 
 ## Notes on the tools
 
 - The tests of the release job use the same filter as the CI workflow (`Category!=Database`): every database test carries the trait `[Trait("Category", "Database")]`, and the data jobs of `ci.yml` run them.
 - The SBOM tool is pinned (CycloneDX 6.3.2). `dotnet dotnet-CycloneDX --help` of that version: `-t` excludes test projects, `-dpr` disables the package restore (the restore of the job has run), `-fn` names the file.
+
+## Known gaps
+
+- **While the repository is private there is no build-origin attestation** (the step is skipped, not failed). A release made from a private repository therefore has the SBOM and nuget.org's repository signature, but not the attestation. Make the repository public, or have a plan with attestations, before the first release that should carry one.
+- The two actions with write permissions in `release.yml` (`attest-build-provenance`, `NuGet/login`) are pinned to commit SHAs; the other actions use major tags. Pin them too when a Dependabot configuration updates the pins.
 
 ## Not done yet
 

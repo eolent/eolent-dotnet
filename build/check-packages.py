@@ -50,6 +50,11 @@ for path in packages:
             target = text(tag)
             if target and target not in z.namelist():
                 problems.append(f"{name}: {tag} {target} is not in the package")
+        icon = text("icon")
+        if icon and icon in z.namelist():
+            data = z.read(icon)
+            if len(data) < 100 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                problems.append(f"{name}: the icon {icon} is not a valid PNG")
     symbols = path[: -len(".nupkg")] + ".snupkg"
     # A package that has no assembly (the template pack) has no symbols.
     if not os.path.exists(symbols) and not name.startswith("Eolent.Templates."):

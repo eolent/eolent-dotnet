@@ -32,6 +32,10 @@ jobs:
         id: version
         run: |
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
+          if [[ -z "$version" ]]; then
+            echo "No <Version> element found in Directory.Build.props."
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           # A tag names the version the packages carry: they must agree, so a tag cannot publish another version than the one in the repository.
           if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$version" ]]; then
@@ -51,7 +55,7 @@ jobs:
       - name: Attest the origin of the packages (GitHub artifact attestation, signed without a key of ours)
         # Attestations need a public repository or a plan that has them; until then the step is skipped, not failed.
         if: github.event.repository.private == false
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: artifacts/*.nupkg
       - uses: actions/upload-artifact@v4
@@ -66,8 +70,8 @@ jobs:
   publish:
     name: publish to nuget.org
     needs: pack
-    # Both switches must be on: the repository variable (set only after the trademark gate of the release checklist) and, for a manual run, the input.
-    if: vars.PUBLISH_ENABLED == 'true' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish)
+    # Only a version tag publishes, never a branch: the variable (set only after the trademark gate of the release checklist) must be on, a pushed tag publishes, and a manual run publishes only from a tag and with the input.
+    if: vars.PUBLISH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -83,7 +87,7 @@ jobs:
       # Trusted publishing: nuget.org trusts this repository and workflow and hands out an API key that lives for minutes. There is no long-lived key in the repository.
       - name: Get a short-lived API key from nuget.org
         id: login
-        uses: NuGet/login@v1
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: ${{ vars.NUGET_USER }}
       - name: Push the packages and their symbols
