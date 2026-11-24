@@ -33,6 +33,13 @@ public sealed class RuleTests
     }
 
     [Fact]
+    public void A_rooted_source_folder_is_refused_instead_of_replacing_the_root()
+    {
+        var options = ArchitectureOptions.Eolent with { SourceFolder = Path.GetTempPath() };
+        Assert.Throws<System.ArgumentException>(() => ProjectGraph.Load(Path.Combine(Path.GetTempPath(), "x"), options));
+    }
+
+    [Fact]
     public void A_missing_source_folder_fails_loudly_instead_of_passing_on_an_empty_graph()
     {
         var empty = Directory.CreateTempSubdirectory().FullName;

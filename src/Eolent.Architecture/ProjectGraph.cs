@@ -67,6 +67,12 @@ public sealed class ProjectGraph
         ArgumentNullException.ThrowIfNull(options);
         var settings = options;
 
+        // Path.Combine lets a rooted folder replace the root silently: the folders are relative to the root of the solution.
+        if (Path.IsPathRooted(settings.SourceFolder) || Path.IsPathRooted(settings.TestFolder))
+        {
+            throw new ArgumentException("SourceFolder and TestFolder are relative to the root of the solution, not rooted paths.", nameof(options));
+        }
+
         // A misspelled source folder or a wrong root must fail loudly: every rule passes on an empty graph. The test folder may legitimately be missing.
         var sourceFolder = Path.Combine(root, settings.SourceFolder);
         if (!System.IO.Directory.Exists(sourceFolder))
