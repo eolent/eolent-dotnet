@@ -136,6 +136,7 @@ public static class ModuleNameEndpoints
             after = new EntityNamePosition(created, id);
         }
 
+        int? total = request.IncludeTotal ? await service.CountAsync(context.RequestAborted).ConfigureAwait(false) : null;
         var page = await service.ListAsync(request.Limit, after, context.RequestAborted).ConfigureAwait(false);
         string? next = null;
         if (page.HasMore)
@@ -144,7 +145,7 @@ public static class ModuleNameEndpoints
             next = codec.Encode(CursorPurpose, request, [last.CreatedAt.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), last.Id.ToString()]);
         }
 
-        return Results.Json(new EntityNameListResponse([.. page.Items.Select(Show)], next));
+        return Results.Json(new EntityNameListResponse([.. page.Items.Select(Show)], next, total));
     }
 
     // An id that is not a UUID names nothing, like an id of another tenant: the same 404.

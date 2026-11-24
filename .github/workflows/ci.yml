@@ -66,6 +66,12 @@ jobs:
           done
       # The generated projects have no lock files yet, so this restore is not locked (a developer commits the files it creates).
       - run: dotnet restore
+      - name: The restore created the lock files that a developer commits
+        run: |
+          for layer in Domain Contracts Application Infrastructure Api; do
+            test -f src/Eolent.Probe/Eolent.Probe.$layer/packages.lock.json || { echo "no lock file for $layer"; exit 1; }
+          done
+          test -f tests/Eolent.Probe.Tests/packages.lock.json
       - run: dotnet build --no-restore -c Release
       - name: Tests of the generated module and the architecture tests
         run: |

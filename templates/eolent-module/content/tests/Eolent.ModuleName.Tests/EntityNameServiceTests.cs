@@ -30,6 +30,8 @@ public sealed class EntityNameServiceTests
         public Task<EntityNamePage> ListAsync(int limit, EntityNamePosition? after, CancellationToken cancellationToken)
             => Task.FromResult(new EntityNamePage([.. Rows.OrderByDescending(static r => r.CreatedAt).Take(limit)], Rows.Count > limit));
 
+        public Task<int> CountAsync(CancellationToken cancellationToken) => Task.FromResult(Rows.Count);
+
         public void Add(EntityName entity) => Rows.Add(entity);
     }
 
@@ -120,6 +122,15 @@ public sealed class EntityNameServiceTests
         Assert.Null(await service.GetAsync(Guid.NewGuid(), CancellationToken.None));
         Assert.Equal(2, (await service.GetManyAsync([first.Id, second.Id, Guid.NewGuid()], CancellationToken.None)).Count);
         Assert.Equal("Beta", Assert.Single(await service.SearchAsync("et", 10, CancellationToken.None)).Name);
+    }
+
+    [Fact]
+    public async Task The_total_counts_every_entity_of_the_tenant()
+    {
+        var (service, _, _) = Create();
+        await service.CreateAsync(new CreateEntityName("A"), CancellationToken.None);
+        await service.CreateAsync(new CreateEntityName("B"), CancellationToken.None);
+        Assert.Equal(2, await service.CountAsync(CancellationToken.None));
     }
 
     [Fact]

@@ -82,6 +82,9 @@ public sealed class EfEntityNameStore : IEntityNameStore
     }
 
     /// <inheritdoc />
+    public Task<int> CountAsync(CancellationToken cancellationToken) => _context.Set<EntityName>().CountAsync(cancellationToken);
+
+    /// <inheritdoc />
     public void Add(EntityName entity)
     {
         ArgumentNullException.ThrowIfNull(entity);

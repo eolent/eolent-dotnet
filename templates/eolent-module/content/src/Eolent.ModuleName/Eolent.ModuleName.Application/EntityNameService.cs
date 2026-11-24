@@ -64,6 +64,9 @@ public sealed class EntityNameService : IEntityNameLookup
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>How many entities the current tenant has.</summary>
+    public Task<int> CountAsync(CancellationToken cancellationToken) => _store.CountAsync(cancellationToken);
+
     /// <summary>A page of the list.</summary>
     public Task<EntityNamePage> ListAsync(int limit, EntityNamePosition? after, CancellationToken cancellationToken)
         => _store.ListAsync(limit, after, cancellationToken);

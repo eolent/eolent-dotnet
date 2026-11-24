@@ -31,6 +31,9 @@ public interface IEntityNameStore
     /// <summary>A page of the current tenant's entities, newest first, after <paramref name="after"/> when given.</summary>
     Task<EntityNamePage> ListAsync(int limit, EntityNamePosition? after, CancellationToken cancellationToken);
 
+    /// <summary>How many entities the current tenant has: the total of a list that was asked for it.</summary>
+    Task<int> CountAsync(CancellationToken cancellationToken);
+
     /// <summary>Starts tracking a new entity; the unit of work saves it.</summary>
     void Add(EntityName entity);
 }
