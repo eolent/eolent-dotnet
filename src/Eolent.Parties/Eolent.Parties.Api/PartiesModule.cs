@@ -25,9 +25,15 @@ public sealed class PartiesModule : EolentModule
         services.TryAddScoped<IPersonStore, EfPersonStore>();
         services.TryAddScoped<IDistinctConfirmer, CallerDistinctConfirmer>();
         services.TryAddScoped<PersonService>();
+        services.TryAddScoped<IRelationshipNameStore, EfRelationshipNameStore>();
+        services.TryAddScoped<IMembershipStore, EfMembershipStore>();
+        services.TryAddScoped<RelationshipNameService>();
+        services.TryAddScoped<MembershipService>();
+        services.TryAddSingleton(TimeProvider.System);
 
         // Other modules use this one only through its Contracts project (ADR 0009).
         services.TryAddScoped<ICompanyLookup>(static provider => provider.GetRequiredService<CompanyService>());
         services.TryAddScoped<IPersonLookup>(static provider => provider.GetRequiredService<PersonService>());
+        services.TryAddScoped<IMembershipLookup>(static provider => provider.GetRequiredService<MembershipService>());
     }
 }

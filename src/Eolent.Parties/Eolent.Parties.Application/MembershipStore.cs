@@ -36,12 +36,12 @@ public interface IMembershipStore
     Task<IReadOnlyList<Membership>> ListForPersonAsync(Guid personId, CancellationToken cancellationToken);
 
     /// <summary>A membership of the same person, company and relationship name whose period shares a day with the given one (M2), or null.</summary>
-    Task<Membership?> FindOverlappingAsync(Guid companyId, Guid personId, Guid relationshipNameId, DateOnly from, DateOnly? to, Guid? except, CancellationToken cancellationToken);
+    Task<Membership?> FindOverlappingAsync(Guid companyId, Guid personId, Guid relationshipNameId, DateOnly firstDay, DateOnly? lastDay, Guid? except, CancellationToken cancellationToken);
 
     /// <summary>
     /// The memberships in the same company with the same relationship name whose period shares a day with the given one and whose person is another record with the same <paramref name="nameKey"/>, not erased (M2a).
     /// </summary>
-    Task<IReadOnlyList<Membership>> FindNamesakeOverlapsAsync(Guid companyId, Guid relationshipNameId, string nameKey, Guid personId, DateOnly from, DateOnly? to, Guid? except, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Membership>> FindNamesakeOverlapsAsync(Guid companyId, Guid relationshipNameId, string nameKey, Guid personId, DateOnly firstDay, DateOnly? lastDay, Guid? except, CancellationToken cancellationToken);
 
     /// <summary>The memberships that report to this one, any period.</summary>
     Task<IReadOnlyList<Membership>> GetSubordinatesAsync(Guid managerId, CancellationToken cancellationToken);

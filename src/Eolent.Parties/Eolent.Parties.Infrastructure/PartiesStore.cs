@@ -87,6 +87,51 @@ public sealed class PartiesModel : IModuleModel
             pair.HasOne<Person>().WithMany().HasForeignKey(static p => new { p.TenantId, p.PersonBId }).HasPrincipalKey(static p => new { p.TenantId, p.Id }).OnDelete(DeleteBehavior.NoAction);
         });
 
+        modelBuilder.Entity<RelationshipName>(name =>
+        {
+            name.ToTable("parties_relationship_name");
+            name.HasKey(static n => n.Id);
+            name.Property(static n => n.Id).ValueGeneratedNever();
+            name.Property(static n => n.Code).HasMaxLength(50).IsRequired();
+            name.Property(static n => n.LegacyId).HasMaxLength(100);
+            name.HasAlternateKey(static n => new { n.TenantId, n.Id });
+            name.HasIndex(static n => new { n.TenantId, n.Code }).IsUnique();
+            name.HasIndex(static n => new { n.TenantId, n.LegacyId }).IsUnique();
+            name.HasMany(static n => n.Texts).WithOne().HasForeignKey(static t => new { t.TenantId, t.RelationshipNameId }).HasPrincipalKey(static n => new { n.TenantId, n.Id }).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<RelationshipNameText>(text =>
+        {
+            text.ToTable("parties_relationship_name_text");
+            text.HasKey(static t => new { t.TenantId, t.RelationshipNameId, t.Language });
+            text.Property(static t => t.Language).HasMaxLength(10);
+            text.Property(static t => t.Text).HasMaxLength(100).IsRequired();
+        });
+
+        modelBuilder.Entity<Membership>(membership =>
+        {
+            membership.ToTable("parties_membership");
+            membership.HasKey(static m => m.Id);
+            membership.Property(static m => m.Id).ValueGeneratedNever();
+            membership.Property(static m => m.Position).HasMaxLength(100);
+            membership.Property(static m => m.LegacyId).HasMaxLength(100);
+
+            // The manager is a membership of the same company and the same tenant, enforced by the database: the key below and a composite foreign key onto it.
+            // The key is a simple match, so a null manager (a root of the tree) skips the check (ERD section 3).
+            membership.HasAlternateKey(static m => new { m.TenantId, m.CompanyId, m.Id });
+            membership.HasOne<Membership>().WithMany().HasForeignKey(static m => new { m.TenantId, m.CompanyId, m.ReportsToMembershipId }).HasPrincipalKey(static m => new { m.TenantId, m.CompanyId, m.Id }).OnDelete(DeleteBehavior.NoAction);
+            membership.HasOne<Company>().WithMany().HasForeignKey(static m => new { m.TenantId, m.CompanyId }).HasPrincipalKey(static c => new { c.TenantId, c.Id }).OnDelete(DeleteBehavior.NoAction);
+            membership.HasOne<Person>().WithMany().HasForeignKey(static m => new { m.TenantId, m.PersonId }).HasPrincipalKey(static p => new { p.TenantId, p.Id }).OnDelete(DeleteBehavior.NoAction);
+            membership.HasOne<RelationshipName>().WithMany().HasForeignKey(static m => new { m.TenantId, m.RelationshipNameId }).HasPrincipalKey(static n => new { n.TenantId, n.Id }).OnDelete(DeleteBehavior.NoAction);
+            membership.ToTable(static t => t.HasCheckConstraint("ck_parties_membership_period", "\"ValidTo\" IS NULL OR \"ValidTo\" >= \"ValidFrom\""));
+            membership.HasIndex(static m => new { m.TenantId, m.CompanyId });
+            membership.HasIndex(static m => new { m.TenantId, m.PersonId });
+            membership.HasIndex(static m => new { m.TenantId, m.ReportsToMembershipId });
+            membership.HasIndex(static m => new { m.TenantId, m.RelationshipNameId });
+            membership.HasIndex(static m => new { m.TenantId, m.LegacyId }).IsUnique();
+            membership.HasIndex(static m => new { m.TenantId, m.CreatedAt });
+        });
+
         modelBuilder.Entity<CompanyAddress>(address =>
         {
             address.ToTable("parties_company_address");
@@ -319,5 +364,166 @@ public sealed class EfPersonStore : IPersonStore
     {
         ArgumentNullException.ThrowIfNull(pair);
         _context.Set<PersonDistinctPair>().Add(pair);
+    }
+}
+
+/// <summary>Reads and adds memberships through the application's context.</summary>
+public sealed class EfMembershipStore : IMembershipStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfMembershipStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    private IQueryable<Membership> Memberships => _context.Set<Membership>();
+
+    /// <inheritdoc />
+    public Task<Membership?> GetAsync(Guid id, CancellationToken cancellationToken) => Memberships.SingleOrDefaultAsync(m => m.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Membership>> ListForCompanyAsync(Guid companyId, CancellationToken cancellationToken)
+        => await Memberships.AsNoTracking().Where(m => m.CompanyId == companyId).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Membership>> ListForPersonAsync(Guid personId, CancellationToken cancellationToken)
+        => await Memberships.AsNoTracking().Where(m => m.PersonId == personId).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<Membership?> FindOverlappingAsync(Guid companyId, Guid personId, Guid relationshipNameId, DateOnly firstDay, DateOnly? lastDay, Guid? except, CancellationToken cancellationToken)
+        => await Memberships.AsNoTracking()
+            .Where(m => m.CompanyId == companyId && m.PersonId == personId && m.RelationshipNameId == relationshipNameId && m.Id != except
+                && (lastDay == null || m.ValidFrom <= lastDay) && (m.ValidTo == null || m.ValidTo >= firstDay))
+            .OrderBy(static m => m.CreatedAt).ThenBy(static m => m.Id)
+            .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Membership>> FindNamesakeOverlapsAsync(Guid companyId, Guid relationshipNameId, string nameKey, Guid personId, DateOnly firstDay, DateOnly? lastDay, Guid? except, CancellationToken cancellationToken)
+        => await (from m in Memberships.AsNoTracking()
+                  join p in _context.Set<Person>().AsNoTracking() on m.PersonId equals p.Id
+                  where m.CompanyId == companyId && m.RelationshipNameId == relationshipNameId && m.Id != except
+                      && p.NameKey == nameKey && p.ErasedAt == null && p.Id != personId
+                      && (lastDay == null || m.ValidFrom <= lastDay) && (m.ValidTo == null || m.ValidTo >= firstDay)
+                  orderby m.CreatedAt, m.Id
+                  select m).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Membership>> GetSubordinatesAsync(Guid managerId, CancellationToken cancellationToken)
+        => await Memberships.AsNoTracking().Where(m => m.ReportsToMembershipId == managerId).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    private IQueryable<Membership> Filtered(MembershipFilter filter)
+    {
+        var query = Memberships.AsNoTracking();
+        if (filter.CompanyId is { } company)
+        {
+            query = query.Where(m => m.CompanyId == company);
+        }
+
+        if (filter.PersonId is { } person)
+        {
+            query = query.Where(m => m.PersonId == person);
+        }
+
+        if (filter.RelationshipNameId is { } name)
+        {
+            query = query.Where(m => m.RelationshipNameId == name);
+        }
+
+        if (filter.AsOf is { } day)
+        {
+            query = query.Where(m => m.ValidFrom <= day && (m.ValidTo == null || m.ValidTo >= day));
+        }
+
+        return query;
+    }
+
+    /// <inheritdoc />
+    public async Task<MembershipPage> ListAsync(int limit, MembershipPosition? after, MembershipFilter filter, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        var items = Filtered(filter);
+        if (after is not null)
+        {
+            var (at, id) = (after.CreatedAt, after.Id);
+            items = items.Where(m => m.CreatedAt < at || (m.CreatedAt == at && m.Id.CompareTo(id) < 0));
+        }
+
+        var rows = await items.OrderByDescending(static m => m.CreatedAt).ThenByDescending(static m => m.Id).Take(limit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return new MembershipPage(rows.Take(limit).ToList(), rows.Count > limit);
+    }
+
+    /// <inheritdoc />
+    public Task<int> CountAsync(MembershipFilter filter, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        return Filtered(filter).CountAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public void Add(Membership membership)
+    {
+        ArgumentNullException.ThrowIfNull(membership);
+        _context.Set<Membership>().Add(membership);
+    }
+}
+
+/// <summary>Reads and adds relationship names through the application's context.</summary>
+public sealed class EfRelationshipNameStore : IRelationshipNameStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfRelationshipNameStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    private IQueryable<RelationshipName> Names => _context.Set<RelationshipName>().Include(static n => n.Texts);
+
+    /// <inheritdoc />
+    public Task<RelationshipName?> GetAsync(Guid id, CancellationToken cancellationToken) => Names.SingleOrDefaultAsync(n => n.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<RelationshipName>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.ToList();
+        return await Names.AsNoTracking().Where(n => wanted.Contains(n.Id)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<RelationshipName>> ListAsync(bool includeDeactivated, CancellationToken cancellationToken)
+        => await Names.AsNoTracking().Where(n => includeDeactivated || n.IsActive).OrderBy(static n => n.Code).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindByCodeAsync(string code, CancellationToken cancellationToken)
+        => await _context.Set<RelationshipName>().AsNoTracking().Where(n => n.Code == code).Select(static n => (Guid?)n.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public Task<int> CountAsync(CancellationToken cancellationToken) => _context.Set<RelationshipName>().CountAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public void Add(RelationshipName name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        _context.Set<RelationshipName>().Add(name);
+    }
+
+    /// <inheritdoc />
+    public void AddText(RelationshipNameText text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        _context.Set<RelationshipNameText>().Add(text);
+    }
+
+    /// <inheritdoc />
+    public void RemoveText(RelationshipNameText text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        _context.Set<RelationshipNameText>().Remove(text);
     }
 }

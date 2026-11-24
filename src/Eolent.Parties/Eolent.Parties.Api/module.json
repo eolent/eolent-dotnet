@@ -57,6 +57,39 @@
       "name": "Parties.People.ConfirmDistinct",
       "displayName": "Confirm that people with the same name are different humans",
       "parent": "Parties.People"
+    },
+    {
+      "name": "Parties.Memberships",
+      "displayName": "Memberships"
+    },
+    {
+      "name": "Parties.Memberships.Read",
+      "displayName": "Read memberships, relationship names and the hierarchy",
+      "parent": "Parties.Memberships"
+    },
+    {
+      "name": "Parties.Memberships.Create",
+      "displayName": "Link people to companies",
+      "parent": "Parties.Memberships"
+    },
+    {
+      "name": "Parties.Memberships.Update",
+      "displayName": "Change and reopen memberships",
+      "parent": "Parties.Memberships"
+    },
+    {
+      "name": "Parties.Memberships.End",
+      "displayName": "End memberships",
+      "parent": "Parties.Memberships"
+    },
+    {
+      "name": "Parties.RelationshipNames",
+      "displayName": "Relationship names"
+    },
+    {
+      "name": "Parties.RelationshipNames.Manage",
+      "displayName": "Add, rename and deactivate relationship names",
+      "parent": "Parties.RelationshipNames"
     }
   ],
   "entities": [
@@ -94,6 +127,24 @@
     {
       "name": "PersonDistinctPair",
       "description": "Two people confirmed to be different humans although they share a name; the audit entry records who confirmed it and when.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "RelationshipName",
+      "description": "A name for how a person relates to a company; a list kept per tenant.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "RelationshipNameText",
+      "description": "The display name of a relationship name in one language.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "Membership",
+      "description": "The link between a person and a company, with a relationship name, a period and the membership it reports to.",
       "tenancy": "tenantScoped",
       "auditing": true
     }
@@ -172,6 +223,15 @@
       "entity": "Company"
     },
     {
+      "operationId": "partiesCompaniesHierarchy",
+      "method": "GET",
+      "path": "/api/v1/companies/{companyId}/hierarchy",
+      "description": "The reporting tree of a company as a list of memberships that each name their manager: in force today, on a day (asOf=2026-01-31) or the whole history (asOf=all).",
+      "permission": "Parties.Memberships.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Membership"
+    },
+    {
       "operationId": "partiesCompaniesReactivate",
       "method": "POST",
       "path": "/api/v1/companies/{companyId}/reactivate",
@@ -179,6 +239,78 @@
       "permission": "Parties.Companies.Deactivate",
       "tenancy": "tenantScoped",
       "entity": "Company"
+    },
+    {
+      "operationId": "partiesMembershipsList",
+      "method": "GET",
+      "path": "/api/v1/memberships",
+      "description": "The memberships of the current tenant in force today; filter[asOf]=2026-01-31 for a day, filter[asOf]=all for the whole history, and filter[companyId], filter[personId], filter[relationshipNameId].",
+      "permission": "Parties.Memberships.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Membership"
+    },
+    {
+      "operationId": "partiesMembershipsCreate",
+      "method": "POST",
+      "path": "/api/v1/memberships",
+      "description": "Link a person to a company with a relationship name and a period, optionally under another membership of the same company.",
+      "permission": "Parties.Memberships.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Membership"
+    },
+    {
+      "operationId": "partiesMembershipsGet",
+      "method": "GET",
+      "path": "/api/v1/memberships/{membershipId}",
+      "description": "One membership of the current tenant.",
+      "permission": "Parties.Memberships.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Membership"
+    },
+    {
+      "operationId": "partiesMembershipsUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/memberships/{membershipId}",
+      "description": "Change the position, the first day or the manager of a membership (JSON Merge Patch).",
+      "permission": "Parties.Memberships.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Membership"
+    },
+    {
+      "operationId": "partiesMembershipsDirectReports",
+      "method": "GET",
+      "path": "/api/v1/memberships/{membershipId}/direct-reports",
+      "description": "The memberships that report directly to this one, in force today (filter[asOf]=day or all).",
+      "permission": "Parties.Memberships.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Membership"
+    },
+    {
+      "operationId": "partiesMembershipsEnd",
+      "method": "POST",
+      "path": "/api/v1/memberships/{membershipId}/end",
+      "description": "End a membership on a day. A membership with subordinates still in force after that day cannot be ended.",
+      "permission": "Parties.Memberships.End",
+      "tenancy": "tenantScoped",
+      "entity": "Membership"
+    },
+    {
+      "operationId": "partiesMembershipsManagers",
+      "method": "GET",
+      "path": "/api/v1/memberships/{membershipId}/managers",
+      "description": "The chain of managers above a membership, the nearest first.",
+      "permission": "Parties.Memberships.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Membership"
+    },
+    {
+      "operationId": "partiesMembershipsReopen",
+      "method": "POST",
+      "path": "/api/v1/memberships/{membershipId}/reopen",
+      "description": "Clear the last day of a membership again, when the rules of overlap still hold.",
+      "permission": "Parties.Memberships.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Membership"
     },
     {
       "operationId": "partiesPeopleList",
@@ -233,6 +365,60 @@
       "permission": "Parties.People.Deactivate",
       "tenancy": "tenantScoped",
       "entity": "Person"
+    },
+    {
+      "operationId": "partiesRelationshipNamesList",
+      "method": "GET",
+      "path": "/api/v1/relationship-names",
+      "description": "The relationship names of the tenant; includeDeactivated=true adds the deactivated ones. A new tenant starts with owner, director, employee, contact and accountant.",
+      "permission": "Parties.Memberships.Read",
+      "tenancy": "tenantScoped",
+      "entity": "RelationshipName"
+    },
+    {
+      "operationId": "partiesRelationshipNamesCreate",
+      "method": "POST",
+      "path": "/api/v1/relationship-names",
+      "description": "Add a relationship name: a code and a display name per language.",
+      "permission": "Parties.RelationshipNames.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "RelationshipName"
+    },
+    {
+      "operationId": "partiesRelationshipNamesGet",
+      "method": "GET",
+      "path": "/api/v1/relationship-names/{relationshipNameId}",
+      "description": "One relationship name.",
+      "permission": "Parties.Memberships.Read",
+      "tenancy": "tenantScoped",
+      "entity": "RelationshipName"
+    },
+    {
+      "operationId": "partiesRelationshipNamesUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/relationship-names/{relationshipNameId}",
+      "description": "Rename a relationship name: texts maps a language to its display name, null removes a language. The code does not change.",
+      "permission": "Parties.RelationshipNames.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "RelationshipName"
+    },
+    {
+      "operationId": "partiesRelationshipNamesDeactivate",
+      "method": "POST",
+      "path": "/api/v1/relationship-names/{relationshipNameId}/deactivate",
+      "description": "Deactivate a relationship name: it is no longer offered for new memberships and stays on the existing ones.",
+      "permission": "Parties.RelationshipNames.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "RelationshipName"
+    },
+    {
+      "operationId": "partiesRelationshipNamesReactivate",
+      "method": "POST",
+      "path": "/api/v1/relationship-names/{relationshipNameId}/reactivate",
+      "description": "Reactivate a relationship name.",
+      "permission": "Parties.RelationshipNames.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "RelationshipName"
     }
   ],
   "events": [
@@ -283,6 +469,24 @@
       "direction": "publishes",
       "entity": "Person",
       "description": "A person was reactivated."
+    },
+    {
+      "name": "parties.membership.created",
+      "direction": "publishes",
+      "entity": "Membership",
+      "description": "A person was linked to a company."
+    },
+    {
+      "name": "parties.membership.updated",
+      "direction": "publishes",
+      "entity": "Membership",
+      "description": "A membership was changed or reopened."
+    },
+    {
+      "name": "parties.membership.ended",
+      "direction": "publishes",
+      "entity": "Membership",
+      "description": "A membership was ended."
     }
   ]
 }

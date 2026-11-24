@@ -13,6 +13,8 @@ namespace Eolent.Parties.Tests;
 /// <summary>The manifest <c>operations</c> of the module are generated from its endpoints, never hand-written (decision MF1).</summary>
 public sealed class ManifestOperationsTests
 {
+    private static readonly string[] Expected = ["partiesCompaniesCreate", "partiesCompaniesDeactivate", "partiesCompaniesGet", "partiesCompaniesList", "partiesCompaniesReactivate", "partiesCompaniesUpdate", "partiesCompanyAddressesCreate", "partiesCompanyAddressesDelete", "partiesCompanyAddressesUpdate", "partiesPeopleCreate", "partiesPeopleDeactivate", "partiesPeopleGet", "partiesPeopleList", "partiesPeopleReactivate", "partiesPeopleUpdate", "partiesRelationshipNamesCreate", "partiesRelationshipNamesDeactivate", "partiesRelationshipNamesGet", "partiesRelationshipNamesList", "partiesRelationshipNamesReactivate", "partiesRelationshipNamesUpdate", "partiesMembershipsCreate", "partiesMembershipsDirectReports", "partiesMembershipsEnd", "partiesMembershipsGet", "partiesMembershipsList", "partiesMembershipsManagers", "partiesMembershipsReopen", "partiesMembershipsUpdate", "partiesCompaniesHierarchy"];
+
     private static string ManifestPath()
     {
         // The solution is the nearest folder above the test output that holds the module (a repository clone or an application).
@@ -48,6 +50,6 @@ public sealed class ManifestOperationsTests
 
         var problems = ManifestOperations.Check(operations, app.Services.GetRequiredService<IModuleCatalog>());
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
-        Assert.Equal(["partiesCompaniesCreate", "partiesCompaniesDeactivate", "partiesCompaniesGet", "partiesCompaniesList", "partiesCompaniesReactivate", "partiesCompaniesUpdate", "partiesCompanyAddressesCreate", "partiesCompanyAddressesDelete", "partiesCompanyAddressesUpdate", "partiesPeopleCreate", "partiesPeopleDeactivate", "partiesPeopleGet", "partiesPeopleList", "partiesPeopleReactivate", "partiesPeopleUpdate"], operations.Select(static o => o.OperationId).Order(StringComparer.Ordinal));
+        Assert.Equal(Expected.Order(StringComparer.Ordinal), operations.Select(static o => o.OperationId).Order(StringComparer.Ordinal));
     }
 }
