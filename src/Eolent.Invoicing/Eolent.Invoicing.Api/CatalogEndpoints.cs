@@ -124,15 +124,15 @@ internal static class CatalogEndpoints
 
         endpoints.MapGet("/api/v1/customers/{customerCompanyId}/invoicing-settings", (Func<string, HttpContext, CatalogService, Task<IResult>>)GetSettingsAsync)
             .RequirePermission("Invoicing.Catalog.Read")
-            .EolentOperation(InvoicingEndpoints.Module, "invoicingCustomerSettingsGet", Tenancy.TenantScoped, "CustomerSettings", "The invoicing settings of a customer: the group and the invoicing e-mail.")
+            .EolentOperation(InvoicingEndpoints.Module, "invoicingCustomerSettingsGet", Tenancy.TenantScoped, "CustomerSetting", "The invoicing settings of a customer: the group and the invoicing e-mail.")
             .EmitsETag().Produces<CustomerSettingsResponse>(StatusCodes.Status200OK);
         endpoints.MapPut("/api/v1/customers/{customerCompanyId}/invoicing-settings", (Func<string, HttpContext, CatalogService, Task<IResult>>)PutSettingsAsync)
             .RequirePermission("Invoicing.Catalog.Manage")
-            .EolentOperation(InvoicingEndpoints.Module, "invoicingCustomerSettingsPut", Tenancy.TenantScoped, "CustomerSettings", "Set the group and the invoicing e-mail of a customer; a customer without settings gets them. A change of existing settings needs If-Match.")
+            .EolentOperation(InvoicingEndpoints.Module, "invoicingCustomerSettingsPut", Tenancy.TenantScoped, "CustomerSetting", "Set the group and the invoicing e-mail of a customer; a customer without settings gets them. A change of existing settings needs If-Match.")
             .Accepts<SettingsBody>("application/json").EmitsETag().Produces<CustomerSettingsResponse>(StatusCodes.Status200OK);
         endpoints.MapGet("/api/v1/invoices/{invoiceId}/price", (Func<string, HttpContext, InvoiceService, CatalogService, Task<IResult>>)PriceQueryAsync)
             .RequirePermission("Invoicing.Invoices.Read")
-            .EolentOperation(InvoicingEndpoints.Module, "invoicingInvoicePrice", Tenancy.TenantScoped, "Invoice", "Which price would apply to a product (query parameter productId) on this invoice: found, the unit price and the list it comes from. Found false means type the price.")
+            .EolentOperation(InvoicingEndpoints.Module, "invoicingInvoicePrice", Tenancy.TenantScoped, "Invoice", "Which price would apply to a product (query parameter productId) on this invoice: found, the unit price and the list it comes from. Found false means type the price, and also that the product does not exist or is deactivated.")
             .Produces<PriceQueryResponse>(StatusCodes.Status200OK);
     }
 
@@ -431,7 +431,8 @@ internal static class CatalogEndpoints
             throw new EolentValidationException([ValidationItem.InvalidParameter("productId")]);
         }
 
-        var price = await service.ResolveAsync(invoice.CustomerCompanyId, productId, invoice.TaxPointDate, invoice.Currency, context.RequestAborted).ConfigureAwait(false);
+        var product = await service.FindProductAsync(productId, context.RequestAborted).ConfigureAwait(false);
+        var price = product is { IsActive: true } ? await service.ResolveAsync(invoice.CustomerCompanyId, productId, invoice.TaxPointDate, invoice.Currency, context.RequestAborted).ConfigureAwait(false) : null;
         return Results.Ok(new PriceQueryResponse(price is not null, price?.UnitPrice, price?.PriceListId, price?.PriceId));
     }
 }

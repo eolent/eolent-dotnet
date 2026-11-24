@@ -638,4 +638,30 @@ public sealed class ServiceTests
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => f.Invoicing.ListByTaxPointAsync(new DateOnly(2026, 2, 1), new DateOnly(2026, 1, 1), 10, null, CancellationToken.None));
         Assert.DoesNotContain("legacy", System.Text.Json.JsonSerializer.Serialize(info), StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    [Trait("requirement", "P4")]
+    public async Task A_line_keeps_working_after_its_product_is_deactivated_but_the_product_cannot_be_chosen_again()
+    {
+        var f = new Fixture();
+        var unit = await f.Catalog.CreateUnitAsync("pcs", CancellationToken.None);
+        var group = await f.Catalog.CreateGroupAsync("Wholesale", CancellationToken.None);
+        var product = await f.Catalog.CreateProductAsync("Widget", null, unit.Id, CancellationToken.None);
+        var other = await f.Catalog.CreateProductAsync("Gadget", null, unit.Id, CancellationToken.None);
+        var list = await f.Catalog.CreatePriceListAsync("2026", group.Id, null, null, CancellationToken.None);
+        await f.Catalog.CreatePriceAsync(list.Id, product.Id, null, 10m, CancellationToken.None);
+        await f.Catalog.SetSettingsAsync(Fixture.CustomerCompany, group.Id, null, CancellationToken.None);
+        var invoice = await f.DraftAsync();
+        var line = await f.Invoicing.AddLineAsync(invoice, new CreateLine(f.Standard.Id, "Widgets", 2m, ProductId: product.Id), CancellationToken.None);
+        Assert.Equal((10m, 20m), (line.UnitPrice, line.LineTotal));
+
+        await f.Catalog.SetProductActiveAsync(product, false, CancellationToken.None);
+        await f.Invoicing.UpdateLineAsync(invoice, line.Id, PatchOf("""{ "narration": "Widgets, renamed", "quantity": 3 }"""), CancellationToken.None);
+        Assert.Equal(("Widgets, renamed", 3m), (line.Narration, line.Quantity));
+        Assert.Equal((10m, 30m), (line.UnitPrice, line.LineTotal));
+        var refused = await RefusedAsync(() => f.Invoicing.AddLineAsync(invoice, new CreateLine(f.Standard.Id, "Again", LineTotal: 1m, ProductId: product.Id), CancellationToken.None));
+        Assert.Equal("Invoicing.Line.ProductNotActive", Assert.Single(refused.Items).Code);
+        await RefusedAsync(() => f.Invoicing.AddLineAsync(invoice, new CreateLine(f.Standard.Id, "Unknown", LineTotal: 1m, ProductId: Guid.NewGuid()), CancellationToken.None));
+        Assert.NotNull(other);
+    }
 }

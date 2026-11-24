@@ -222,10 +222,10 @@ public sealed class CatalogService
     }
 
     /// <summary>The invoicing settings of a customer, or null when it has none yet.</summary>
-    public Task<CustomerSettings?> GetSettingsAsync(Guid customerCompanyId, CancellationToken cancellationToken) => _store.GetSettingsAsync(customerCompanyId, cancellationToken);
+    public Task<CustomerSetting?> GetSettingsAsync(Guid customerCompanyId, CancellationToken cancellationToken) => _store.GetSettingsAsync(customerCompanyId, cancellationToken);
 
     /// <summary>Sets the group and the invoicing e-mail of a customer (PRD C1); a customer that has none gets them, one that has them is changed. The group must be active.</summary>
-    public async Task<CustomerSettings> SetSettingsAsync(Guid customerCompanyId, Guid? groupId, string? email, CancellationToken cancellationToken)
+    public async Task<CustomerSetting> SetSettingsAsync(Guid customerCompanyId, Guid? groupId, string? email, CancellationToken cancellationToken)
     {
         var address = string.IsNullOrWhiteSpace(email) ? null : email.Trim();
         if (address is not null && (address.Length > 320 || !address.Contains('@', StringComparison.Ordinal)))
@@ -241,7 +241,7 @@ public sealed class CatalogService
         var settings = await _store.GetSettingsAsync(customerCompanyId, cancellationToken).ConfigureAwait(false);
         if (settings is null)
         {
-            settings = new CustomerSettings { Id = _ids.NewId(), CustomerCompanyId = customerCompanyId, CreatedAt = Now };
+            settings = new CustomerSetting { Id = _ids.NewId(), CustomerCompanyId = customerCompanyId, CreatedAt = Now };
             _store.Add(settings);
         }
 

@@ -125,7 +125,7 @@ public sealed class InvoicingModel : IModuleModel
             group.HasIndex(static g => new { g.TenantId, g.LegacyId }).IsUnique();
         });
 
-        modelBuilder.Entity<CustomerSettings>(settings =>
+        modelBuilder.Entity<CustomerSetting>(settings =>
         {
             settings.ToTable("invoicing_customer_settings");
             settings.HasKey(static s => s.Id);
@@ -570,12 +570,12 @@ public sealed class EfCatalogStore : ICatalogStore
 
     /// <inheritdoc />
     public async Task<bool> GroupIsUsedAsync(Guid groupId, CancellationToken cancellationToken)
-        => await _context.Set<CustomerSettings>().AnyAsync(s => s.CustomerGroupId == groupId, cancellationToken).ConfigureAwait(false)
+        => await _context.Set<CustomerSetting>().AnyAsync(s => s.CustomerGroupId == groupId, cancellationToken).ConfigureAwait(false)
             || await _context.Set<PriceList>().AnyAsync(l => l.CustomerGroupId == groupId, cancellationToken).ConfigureAwait(false);
 
     /// <inheritdoc />
-    public Task<CustomerSettings?> GetSettingsAsync(Guid customerCompanyId, CancellationToken cancellationToken)
-        => _context.Set<CustomerSettings>().SingleOrDefaultAsync(s => s.CustomerCompanyId == customerCompanyId, cancellationToken);
+    public Task<CustomerSetting?> GetSettingsAsync(Guid customerCompanyId, CancellationToken cancellationToken)
+        => _context.Set<CustomerSetting>().SingleOrDefaultAsync(s => s.CustomerCompanyId == customerCompanyId, cancellationToken);
 
     /// <inheritdoc />
     public Task<PriceList?> GetPriceListAsync(Guid id, CancellationToken cancellationToken) => _context.Set<PriceList>().SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
@@ -618,7 +618,7 @@ public sealed class EfCatalogStore : ICatalogStore
     public void Add(CustomerGroup group) => _context.Set<CustomerGroup>().Add(group);
 
     /// <inheritdoc />
-    public void Add(CustomerSettings settings) => _context.Set<CustomerSettings>().Add(settings);
+    public void Add(CustomerSetting settings) => _context.Set<CustomerSetting>().Add(settings);
 
     /// <inheritdoc />
     public void Add(PriceList list) => _context.Set<PriceList>().Add(list);
