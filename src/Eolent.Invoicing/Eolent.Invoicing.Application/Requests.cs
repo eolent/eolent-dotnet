@@ -210,6 +210,5 @@ public sealed class CreateLineValidator : AbstractValidator<CreateLine>
         RuleFor(static l => l.Quantity).Must(static q => q is null || (decimal.Round(q.Value, 4) == q.Value && q.Value != 0m)).WithMessage("a quantity is not zero and has up to four decimals");
         RuleFor(static l => l.UnitPrice).Must(static p => p is null || decimal.Round(p.Value, 2) == p.Value).WithMessage("a price has at most two decimals");
         RuleFor(static l => l.LineTotal).Must(static p => p is null || decimal.Round(p.Value, 2) == p.Value).WithMessage("a total has at most two decimals");
-        RuleFor(static l => l).Must(static l => l.UnitPrice is not null || l.LineTotal is not null).WithName("unitPrice").WithMessage("give a unit price or a total");
     }
 }

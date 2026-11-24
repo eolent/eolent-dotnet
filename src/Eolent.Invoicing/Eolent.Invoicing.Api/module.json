@@ -99,6 +99,45 @@
       "name": "TaxRate",
       "tenancy": "tenantScoped",
       "auditing": true
+    },
+    {
+      "name": "Unit",
+      "description": "A unit of measurement.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "Product",
+      "description": "A product.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "CustomerGroup",
+      "description": "A group of customers that price lists are made for.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "PriceList",
+      "description": "A price list of a customer group, valid for a period.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "ProductPrice",
+      "description": "The price of one unit of a product in a price list.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "CustomerSettings",
+      "description": "The group and the invoicing e-mail of a customer.",
+      "tenancy": "tenantScoped",
+      "auditing": true,
+      "sensitiveProperties": [
+        "invoicingEmail"
+      ]
     }
   ],
   "operations": [

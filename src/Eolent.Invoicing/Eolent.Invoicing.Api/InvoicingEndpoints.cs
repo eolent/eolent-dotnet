@@ -122,6 +122,7 @@ public static class InvoicingEndpoints
         MapInvoices(endpoints);
         MapSellers(endpoints);
         MapTaxRates(endpoints);
+        CatalogEndpoints.Map(endpoints);
         return endpoints;
     }
 

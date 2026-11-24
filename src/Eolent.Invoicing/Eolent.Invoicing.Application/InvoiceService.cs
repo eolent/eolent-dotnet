@@ -79,9 +79,10 @@ public sealed class InvoiceService : IInvoiceLookup
     private readonly IIdGenerator _ids;
     private readonly TimeProvider _time;
     private readonly IOutbox _outbox;
+    private readonly CatalogService _catalog;
 
     /// <summary>Creates the service.</summary>
-    public InvoiceService(IInvoiceStore store, ISellerStore sellers, ITaxRateStore rates, ICompanyLookup companies, ISequenceAdmin sequences, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox)
+    public InvoiceService(IInvoiceStore store, ISellerStore sellers, ITaxRateStore rates, ICompanyLookup companies, ISequenceAdmin sequences, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, CatalogService catalog)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(sellers);
@@ -92,6 +93,8 @@ public sealed class InvoiceService : IInvoiceLookup
         ArgumentNullException.ThrowIfNull(ids);
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(outbox);
+        ArgumentNullException.ThrowIfNull(catalog);
+        _catalog = catalog;
         _store = store;
         _sellers = sellers;
         _rates = rates;
@@ -225,6 +228,12 @@ public sealed class InvoiceService : IInvoiceLookup
         RequireDraft(invoice);
         new CreateLineValidator().Validate(request).ThrowIfInvalid();
         var rate = await RequireRateAsync(request.TaxRateId!.Value, invoice.TaxPointDate, cancellationToken).ConfigureAwait(false);
+        var price = await PriceAsync(invoice, request.ProductId, cancellationToken).ConfigureAwait(false);
+        if (price is null && request.UnitPrice is null && request.LineTotal is null)
+        {
+            throw new EolentValidationException([new ValidationItem("Invoicing.Line.PriceRequired", "unitPrice")]);
+        }
+
         var line = new InvoiceLine
         {
             Id = _ids.NewId(),
@@ -233,12 +242,12 @@ public sealed class InvoiceService : IInvoiceLookup
             ProductId = request.ProductId,
             Narration = request.Narration!.Trim(),
             Quantity = request.Quantity ?? 1m,
-            UnitPrice = request.UnitPrice,
+            UnitPrice = price?.UnitPrice ?? request.UnitPrice,
             TaxRateId = rate.Id,
             TaxRatePercent = rate.RatePercent,
             CreatedAt = _time.GetUtcNow(),
         };
-        line.LineTotal = request.UnitPrice is { } price ? InvoiceCalculator.LineTotal(line.Quantity, price) : request.LineTotal!.Value;
+        line.LineTotal = line.UnitPrice is { } unitPrice ? InvoiceCalculator.LineTotal(line.Quantity, unitPrice) : request.LineTotal!.Value;
         invoice.Lines.Add(line);
         _store.AddLine(line);
         await TouchAsync(invoice, cancellationToken).ConfigureAwait(false);
@@ -297,6 +306,13 @@ public sealed class InvoiceService : IInvoiceLookup
             {
                 line.LineTotal = InvoiceCalculator.LineTotal(line.Quantity, price);
             }
+        }
+
+        // A price of a price list wins over what the client sent (PRD P4): the client cannot override it.
+        if (await PriceAsync(invoice, line.ProductId, cancellationToken).ConfigureAwait(false) is { } resolved)
+        {
+            line.UnitPrice = resolved.UnitPrice;
+            line.LineTotal = InvoiceCalculator.LineTotal(line.Quantity, resolved.UnitPrice);
         }
 
         await TouchAsync(invoice, cancellationToken).ConfigureAwait(false);
@@ -513,6 +529,20 @@ public sealed class InvoiceService : IInvoiceLookup
                 [.. i.VatRows.OrderBy(static r => r.RatePercent).Select(static r => new InvoiceVatInfo(r.RatePercent, r.Base, r.Vat, r.Total, r.BaseAccounting, r.VatAccounting, r.TotalAccounting))],
                 i.Snapshot ?? string.Empty)),
         ];
+    }
+
+    // The price list price of an active product for the invoice's customer on its tax point date (PRD P4); null when the line has no product or no price applies.
+    private async Task<ResolvedPrice?> PriceAsync(Invoice invoice, Guid? productId, CancellationToken cancellationToken)
+    {
+        if (productId is not { } id)
+        {
+            return null;
+        }
+
+        var product = await _catalog.FindProductAsync(id, cancellationToken).ConfigureAwait(false);
+        return product is { IsActive: true }
+            ? await _catalog.ResolveAsync(invoice.CustomerCompanyId, id, invoice.TaxPointDate, invoice.Currency, cancellationToken).ConfigureAwait(false)
+            : throw new EolentValidationException([new ValidationItem(product is null ? "Invoicing.Line.ProductNotFound" : "Invoicing.Line.ProductNotActive", "productId")]);
     }
 
     private static PartySnapshot Party(CompanyInfo company) => new(company.Id, company.Name, company.RegistrationNumber, company.TaxNumber, company.Country, company.Email, company.PrimaryAddress);
