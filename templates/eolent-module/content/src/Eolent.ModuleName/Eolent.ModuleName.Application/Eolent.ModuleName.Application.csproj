@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.ModuleName.Application</RootNamespace>
+    <Description>Use cases of the ModuleName module.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <ProjectReference Include="..\Eolent.ModuleName.Contracts\Eolent.ModuleName.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.ModuleName.Domain\Eolent.ModuleName.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

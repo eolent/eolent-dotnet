@@ -1,0 +1,73 @@
+{
+  "manifestVersion": "0.2",
+  "name": "modulekey",
+  "version": "0.1.0-alpha.0",
+  "displayName": "ModuleName",
+  "description": "The ModuleName module: say here what it is for.",
+  "permissions": [
+    {
+      "name": "ModuleName.EntityPlural",
+      "displayName": "EntityPlural"
+    },
+    {
+      "name": "ModuleName.EntityPlural.Read",
+      "displayName": "Read EntityPlural",
+      "parent": "ModuleName.EntityPlural"
+    },
+    {
+      "name": "ModuleName.EntityPlural.Create",
+      "displayName": "Create EntityPlural",
+      "parent": "ModuleName.EntityPlural"
+    },
+    {
+      "name": "ModuleName.EntityPlural.Update",
+      "displayName": "Change EntityPlural",
+      "parent": "ModuleName.EntityPlural"
+    }
+  ],
+  "entities": [
+    {
+      "name": "EntityName",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    }
+  ],
+  "operations": [
+    {
+      "operationId": "modulekeyEntityPluralList",
+      "method": "GET",
+      "path": "/api/v1/entityplural",
+      "description": "The EntityPlural of the current tenant.",
+      "permission": "ModuleName.EntityPlural.Read",
+      "tenancy": "tenantScoped",
+      "entity": "EntityName"
+    },
+    {
+      "operationId": "modulekeyEntityPluralCreate",
+      "method": "POST",
+      "path": "/api/v1/entityplural",
+      "description": "Create a EntityName.",
+      "permission": "ModuleName.EntityPlural.Create",
+      "tenancy": "tenantScoped",
+      "entity": "EntityName"
+    },
+    {
+      "operationId": "modulekeyEntityPluralGet",
+      "method": "GET",
+      "path": "/api/v1/entityplural/{entitynameId}",
+      "description": "One EntityName of the current tenant.",
+      "permission": "ModuleName.EntityPlural.Read",
+      "tenancy": "tenantScoped",
+      "entity": "EntityName"
+    },
+    {
+      "operationId": "modulekeyEntityPluralUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/entityplural/{entitynameId}",
+      "description": "Change a EntityName (JSON Merge Patch).",
+      "permission": "ModuleName.EntityPlural.Update",
+      "tenancy": "tenantScoped",
+      "entity": "EntityName"
+    }
+  ]
+}
