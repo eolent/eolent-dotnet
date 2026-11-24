@@ -44,10 +44,47 @@ public sealed class PartiesModel : IModuleModel
             company.HasIndex(static c => new { c.TenantId, c.Country, c.RegistrationNumber }).IsUnique();
             company.HasIndex(static c => new { c.TenantId, c.Country, c.TaxNumber }).IsUnique();
             company.HasIndex(static c => new { c.TenantId, c.LegacyId }).IsUnique();
+
+            // A person is linked to at most one company record (C4).
+            company.HasIndex(static c => new { c.TenantId, c.PersonId }).IsUnique();
+            company.HasOne<Person>().WithMany().HasForeignKey(static c => new { c.TenantId, c.PersonId }).HasPrincipalKey(static p => new { p.TenantId, p.Id }).OnDelete(DeleteBehavior.NoAction);
             company.HasIndex(static c => new { c.TenantId, c.Name });
             company.HasIndex(static c => new { c.TenantId, c.Email });
             company.HasIndex(static c => new { c.TenantId, c.CreatedAt });
             company.HasMany(static c => c.Addresses).WithOne().HasForeignKey(static a => new { a.TenantId, a.CompanyId }).HasPrincipalKey(static c => new { c.TenantId, c.Id }).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Person>(person =>
+        {
+            person.ToTable("parties_person");
+            person.HasKey(static p => p.Id);
+            person.Property(static p => p.Id).ValueGeneratedNever();
+            person.Property(static p => p.FirstName).HasMaxLength(100).IsRequired();
+            person.Property(static p => p.LastName).HasMaxLength(100).IsRequired();
+            person.Property(static p => p.Title).HasMaxLength(50);
+            person.Property(static p => p.Email).HasMaxLength(320);
+            person.Property(static p => p.Phone).HasMaxLength(50);
+            person.Property(static p => p.Language).HasMaxLength(10);
+            person.Property(static p => p.Note).HasMaxLength(2000);
+            person.Property(static p => p.NameKey).HasMaxLength(200).IsRequired();
+            person.Property(static p => p.Status).HasMaxLength(20).IsRequired();
+            person.Property(static p => p.LegacyId).HasMaxLength(100);
+            person.Ignore(static p => p.IsErased);
+            person.Ignore(static p => p.IsActive);
+            person.HasAlternateKey(static p => new { p.TenantId, p.Id });
+            person.HasIndex(static p => new { p.TenantId, p.Email }).IsUnique();
+            person.HasIndex(static p => new { p.TenantId, p.LegacyId }).IsUnique();
+            person.HasIndex(static p => new { p.TenantId, p.NameKey });
+            person.HasIndex(static p => new { p.TenantId, p.LastName, p.FirstName });
+            person.HasIndex(static p => new { p.TenantId, p.CreatedAt });
+        });
+
+        modelBuilder.Entity<PersonDistinctPair>(pair =>
+        {
+            pair.ToTable("parties_person_distinct_pair");
+            pair.HasKey(static p => new { p.TenantId, p.PersonAId, p.PersonBId });
+            pair.HasOne<Person>().WithMany().HasForeignKey(static p => new { p.TenantId, p.PersonAId }).HasPrincipalKey(static p => new { p.TenantId, p.Id }).OnDelete(DeleteBehavior.Cascade);
+            pair.HasOne<Person>().WithMany().HasForeignKey(static p => new { p.TenantId, p.PersonBId }).HasPrincipalKey(static p => new { p.TenantId, p.Id }).OnDelete(DeleteBehavior.NoAction);
         });
 
         modelBuilder.Entity<CompanyAddress>(address =>
@@ -104,6 +141,7 @@ public sealed class EfCompanyStore : ICompanyStore
         ArgumentNullException.ThrowIfNull(text);
         var number = PartyText.Number(text);
         var email = PartyText.Email(text);
+        var lower = text.ToLowerInvariant();
         var query = Companies.AsNoTracking().Where(static c => c.ErasedAt == null);
         if (!includeDeactivated)
         {
@@ -112,7 +150,9 @@ public sealed class EfCompanyStore : ICompanyStore
 
         if (text.Length > 0)
         {
-            query = query.Where(c => c.Name.Contains(text) || (number != null && (c.RegistrationNumber == number || c.TaxNumber == number)) || (email != null && c.Email != null && c.Email.Contains(email)));
+#pragma warning disable CA1304, CA1311, CA1862 // ToLower() is what EF translates to the database's lower(); the comparison overloads do not translate. Lower-casing both sides gives the same answer on every database.
+            query = query.Where(c => c.Name.ToLower().Contains(lower) || (number != null && (c.RegistrationNumber == number || c.TaxNumber == number)) || (email != null && c.Email != null && c.Email.Contains(email)));
+#pragma warning restore CA1304, CA1311, CA1862
         }
 
         return await query.OrderBy(static c => c.Name).ThenBy(static c => c.Id).Take(limit).ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -131,6 +171,10 @@ public sealed class EfCompanyStore : ICompanyStore
         var found = await _context.Set<Company>().AsNoTracking().Where(c => c.Country == country && c.TaxNumber == number && c.Id != except).Select(static c => (Guid?)c.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         return found;
     }
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindByPersonAsync(Guid personId, Guid? except, CancellationToken cancellationToken)
+        => await _context.Set<Company>().AsNoTracking().Where(c => c.PersonId == personId && c.Id != except).Select(static c => (Guid?)c.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
 
     /// <inheritdoc />
     public async Task<CompanyPage> ListAsync(int limit, CompanyPosition? after, bool includeDeactivated, CancellationToken cancellationToken)
@@ -177,5 +221,103 @@ public sealed class EfCompanyStore : ICompanyStore
     {
         ArgumentNullException.ThrowIfNull(address);
         _context.Set<CompanyAddress>().Remove(address);
+    }
+}
+
+/// <summary>Reads and adds people through the application's context.</summary>
+public sealed class EfPersonStore : IPersonStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfPersonStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    /// <inheritdoc />
+    public Task<Person?> GetAsync(Guid id, CancellationToken cancellationToken) => _context.Set<Person>().SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Person>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.ToList();
+        return await _context.Set<Person>().AsNoTracking().Where(p => wanted.Contains(p.Id)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Person>> SearchAsync(string text, int limit, bool includeDeactivated, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var query = _context.Set<Person>().AsNoTracking().Where(static p => p.ErasedAt == null);
+        if (!includeDeactivated)
+        {
+            query = query.Where(static p => p.Status == PartyStatuses.Active);
+        }
+
+        var email = PartyText.Email(text);
+        var words = PartyText.Plain(text).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var word in words)
+        {
+            var w = word;
+            query = query.Where(p => p.NameKey.Contains(w) || (p.Email != null && p.Email.Contains(email!)));
+        }
+
+        return await query.OrderBy(static p => p.LastName).ThenBy(static p => p.FirstName).ThenBy(static p => p.Id).Take(limit).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindByEmailAsync(string email, Guid? except, CancellationToken cancellationToken)
+        => await _context.Set<Person>().AsNoTracking().Where(p => p.Email == email && p.Id != except).Select(static p => (Guid?)p.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Person>> FindNamesakesAsync(string nameKey, Guid? except, CancellationToken cancellationToken)
+        => await _context.Set<Person>().AsNoTracking().Where(p => p.NameKey == nameKey && p.ErasedAt == null && p.Id != except).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>> GetDistinctIdsAsync(Guid personId, CancellationToken cancellationToken)
+        => await _context.Set<PersonDistinctPair>().AsNoTracking().Where(p => p.PersonAId == personId).Select(static p => p.PersonBId).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<PersonPage> ListAsync(int limit, PersonPosition? after, bool includeDeactivated, CancellationToken cancellationToken)
+    {
+        IQueryable<Person> items = _context.Set<Person>().AsNoTracking();
+        if (!includeDeactivated)
+        {
+            items = items.Where(static p => p.Status == PartyStatuses.Active);
+        }
+
+        if (after is not null)
+        {
+            var (at, id) = (after.CreatedAt, after.Id);
+            items = items.Where(p => p.CreatedAt < at || (p.CreatedAt == at && p.Id.CompareTo(id) < 0));
+        }
+
+        var rows = await items.OrderByDescending(static p => p.CreatedAt).ThenByDescending(static p => p.Id).Take(limit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return new PersonPage(rows.Take(limit).ToList(), rows.Count > limit);
+    }
+
+    /// <inheritdoc />
+    public Task<int> CountAsync(bool includeDeactivated, CancellationToken cancellationToken)
+        => includeDeactivated ? _context.Set<Person>().CountAsync(cancellationToken) : _context.Set<Person>().CountAsync(static p => p.Status == PartyStatuses.Active, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindLinkedCompanyAsync(Guid personId, CancellationToken cancellationToken)
+        => await _context.Set<Company>().AsNoTracking().Where(c => c.PersonId == personId).Select(static c => (Guid?)c.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public void Add(Person person)
+    {
+        ArgumentNullException.ThrowIfNull(person);
+        _context.Set<Person>().Add(person);
+    }
+
+    /// <inheritdoc />
+    public void AddPair(PersonDistinctPair pair)
+    {
+        ArgumentNullException.ThrowIfNull(pair);
+        _context.Set<PersonDistinctPair>().Add(pair);
     }
 }

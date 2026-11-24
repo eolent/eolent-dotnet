@@ -28,6 +28,35 @@
       "name": "Parties.Companies.Deactivate",
       "displayName": "Deactivate and reactivate companies",
       "parent": "Parties.Companies"
+    },
+    {
+      "name": "Parties.People",
+      "displayName": "People"
+    },
+    {
+      "name": "Parties.People.Read",
+      "displayName": "Read people",
+      "parent": "Parties.People"
+    },
+    {
+      "name": "Parties.People.Create",
+      "displayName": "Create people",
+      "parent": "Parties.People"
+    },
+    {
+      "name": "Parties.People.Update",
+      "displayName": "Change people",
+      "parent": "Parties.People"
+    },
+    {
+      "name": "Parties.People.Deactivate",
+      "displayName": "Deactivate and reactivate people",
+      "parent": "Parties.People"
+    },
+    {
+      "name": "Parties.People.ConfirmDistinct",
+      "displayName": "Confirm that people with the same name are different humans",
+      "parent": "Parties.People"
     }
   ],
   "entities": [
@@ -45,6 +74,26 @@
     {
       "name": "CompanyAddress",
       "description": "An address of a company.",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "Person",
+      "description": "A real human being, kept once.",
+      "tenancy": "tenantScoped",
+      "auditing": true,
+      "sensitiveProperties": [
+        "firstName",
+        "lastName",
+        "title",
+        "email",
+        "phone",
+        "note"
+      ]
+    },
+    {
+      "name": "PersonDistinctPair",
+      "description": "Two people confirmed to be different humans although they share a name; the audit entry records who confirmed it and when.",
       "tenancy": "tenantScoped",
       "auditing": true
     }
@@ -130,6 +179,60 @@
       "permission": "Parties.Companies.Deactivate",
       "tenancy": "tenantScoped",
       "entity": "Company"
+    },
+    {
+      "operationId": "partiesPeopleList",
+      "method": "GET",
+      "path": "/api/v1/people",
+      "description": "The people of the current tenant: the active ones, or with filter[status]=active,deactivated; q searches by name and e-mail.",
+      "permission": "Parties.People.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Person"
+    },
+    {
+      "operationId": "partiesPeopleCreate",
+      "method": "POST",
+      "path": "/api/v1/people",
+      "description": "Create a person. A second person with the same e-mail is refused; one with the same name is refused unless confirmDistinct is true and the caller holds Parties.People.ConfirmDistinct.",
+      "permission": "Parties.People.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Person"
+    },
+    {
+      "operationId": "partiesPeopleGet",
+      "method": "GET",
+      "path": "/api/v1/people/{personId}",
+      "description": "One person of the current tenant.",
+      "permission": "Parties.People.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Person"
+    },
+    {
+      "operationId": "partiesPeopleUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/people/{personId}",
+      "description": "Change a person (JSON Merge Patch); confirmDistinct true confirms a namesake as a different human.",
+      "permission": "Parties.People.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Person"
+    },
+    {
+      "operationId": "partiesPeopleDeactivate",
+      "method": "POST",
+      "path": "/api/v1/people/{personId}/deactivate",
+      "description": "Deactivate a person: they stay readable and resolvable by id, and their memberships are not ended.",
+      "permission": "Parties.People.Deactivate",
+      "tenancy": "tenantScoped",
+      "entity": "Person"
+    },
+    {
+      "operationId": "partiesPeopleReactivate",
+      "method": "POST",
+      "path": "/api/v1/people/{personId}/reactivate",
+      "description": "Reactivate a deactivated person.",
+      "permission": "Parties.People.Deactivate",
+      "tenancy": "tenantScoped",
+      "entity": "Person"
     }
   ],
   "events": [
@@ -156,6 +259,30 @@
       "direction": "publishes",
       "entity": "Company",
       "description": "A company was reactivated."
+    },
+    {
+      "name": "parties.person.created",
+      "direction": "publishes",
+      "entity": "Person",
+      "description": "A person was created."
+    },
+    {
+      "name": "parties.person.updated",
+      "direction": "publishes",
+      "entity": "Person",
+      "description": "A person was changed."
+    },
+    {
+      "name": "parties.person.deactivated",
+      "direction": "publishes",
+      "entity": "Person",
+      "description": "A person was deactivated."
+    },
+    {
+      "name": "parties.person.reactivated",
+      "direction": "publishes",
+      "entity": "Person",
+      "description": "A person was reactivated."
     }
   ]
 }

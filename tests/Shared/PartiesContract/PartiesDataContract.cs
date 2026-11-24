@@ -150,4 +150,105 @@ public abstract class PartiesDataContract
         var page = await store.ListAsync(1, null, false, CancellationToken.None);
         Assert.True(page.HasMore);
     }
+
+    private static Person NewPerson(string first, string last, string? email = null)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new Person { Id = Guid.CreateVersion7(), FirstName = first, LastName = last, Email = email, NameKey = PartyText.NameKey(first, last), CreatedAt = now, UpdatedAt = now };
+    }
+
+    [Fact]
+    [Trait("requirement", "P3")]
+    public async Task A_person_e_mail_is_unique_per_tenant_and_a_missing_e_mail_never_collides()
+    {
+        var database = Guid.NewGuid().ToString();
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.AddRange(NewPerson("Jan", "Nowak", "jan@example.com"), NewPerson("Petr", "Svoboda"), NewPerson("Eva", "Svobodova"));
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            db.Add(NewPerson("Jan", "Nowak", "jan@example.com"));
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(NewPerson("Other", "Person", "jan@example.com"));
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "C4")]
+    public async Task A_person_is_linked_to_at_most_one_company_and_the_link_needs_a_real_person()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var person = NewPerson("Jan", "Nowak");
+        await using (var db = Context(database))
+        {
+            var one = NewCompany("Jan one");
+            one.Kind = CompanyKinds.NaturalPerson;
+            one.PersonId = person.Id;
+            db.AddRange(person, one);
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            var two = NewCompany("Jan two");
+            two.Kind = CompanyKinds.NaturalPerson;
+            two.PersonId = person.Id;
+            db.Add(two);
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            var three = NewCompany("Nobody");
+            three.PersonId = Guid.NewGuid();
+            db.Add(three);
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "P3")]
+    public async Task A_distinct_pair_is_stored_in_both_directions_once_and_the_namesake_query_finds_the_name()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var first = NewPerson("Jan", "Nowak");
+        var second = NewPerson("Nowák", "Ján");
+        await using (var db = Context(database))
+        {
+            var now = DateTimeOffset.UtcNow;
+            db.AddRange(first, second);
+            db.AddRange(
+                new PersonDistinctPair { PersonAId = first.Id, PersonBId = second.Id, ConfirmedBy = Guid.NewGuid(), ConfirmedAt = now },
+                new PersonDistinctPair { PersonAId = second.Id, PersonBId = first.Id, ConfirmedBy = Guid.NewGuid(), ConfirmedAt = now });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            db.Add(new PersonDistinctPair { PersonAId = first.Id, PersonBId = second.Id, ConfirmedBy = Guid.NewGuid(), ConfirmedAt = DateTimeOffset.UtcNow });
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            var store = new EfPersonStore(db);
+            Assert.Equal(2, (await store.FindNamesakesAsync(first.NameKey, null, CancellationToken.None)).Count);
+            Assert.Equal([second.Id], await store.GetDistinctIdsAsync(first.Id, CancellationToken.None));
+            Assert.Equal(2, (await store.SearchAsync("NOWAK jan", 10, false, CancellationToken.None)).Count);
+            Assert.Empty(await store.SearchAsync("svoboda", 10, false, CancellationToken.None));
+        }
+    }
 }

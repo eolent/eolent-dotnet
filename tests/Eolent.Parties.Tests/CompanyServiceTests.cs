@@ -35,6 +35,9 @@ public sealed class CompanyServiceTests
         public Task<Guid?> FindByTaxNumberAsync(string country, string number, Guid? except, CancellationToken cancellationToken)
             => Task.FromResult(Rows.FirstOrDefault(r => r.Country == country && r.TaxNumber == number && r.Id != except)?.Id);
 
+        public Task<Guid?> FindByPersonAsync(Guid personId, Guid? except, CancellationToken cancellationToken)
+            => Task.FromResult(Rows.FirstOrDefault(r => r.PersonId == personId && r.Id != except)?.Id);
+
         public Task<CompanyPage> ListAsync(int limit, CompanyPosition? after, bool includeDeactivated, CancellationToken cancellationToken)
             => Task.FromResult(new CompanyPage([.. Rows.Where(r => includeDeactivated || r.IsActive).OrderByDescending(static r => r.CreatedAt).Take(limit)], Rows.Count > limit));
 
@@ -88,12 +91,12 @@ public sealed class CompanyServiceTests
         public void Clear() => Types.Clear();
     }
 
-    private static (CompanyService Service, MemoryStore Store, CountingUnit Unit, RecordingOutbox Outbox) Create()
+    private static (CompanyService Service, MemoryStore Store, CountingUnit Unit, RecordingOutbox Outbox) Create(PersonServiceTests.MemoryPeople? people = null)
     {
         var store = new MemoryStore();
         var unit = new CountingUnit();
         var outbox = new RecordingOutbox();
-        return (new CompanyService(store, unit, new Ids(), TimeProvider.System, outbox), store, unit, outbox);
+        return (new CompanyService(store, unit, new Ids(), TimeProvider.System, outbox, people ?? new PersonServiceTests.MemoryPeople()), store, unit, outbox);
     }
 
     private static CreateAddress Address(bool primary = false, string city = "Brno") => new(AddressTypes.Postal, "Main street 1", null, city, "60200", null, "cz", primary);
@@ -348,5 +351,39 @@ public sealed class CompanyServiceTests
     {
         var (service, _, _, _) = Create();
         await Assert.ThrowsAsync<EolentException>(() => service.GetRequiredAsync(Guid.NewGuid(), CancellationToken.None));
+    }
+
+    [Fact]
+    [Trait("requirement", "C4")]
+    public async Task A_company_of_kind_natural_person_is_linked_to_a_person_and_a_person_has_one_company()
+    {
+        var people = new PersonServiceTests.MemoryPeople();
+        var person = new Person { Id = Guid.CreateVersion7(), FirstName = "Jan", LastName = "Nowak" };
+        people.Rows.Add(person);
+        var (service, _, _, _) = Create(people);
+        var one = await service.CreateAsync(new CreateCompany("Jan Nowak", CompanyKinds.NaturalPerson), CancellationToken.None);
+        var two = await service.CreateAsync(new CreateCompany("Jan Nowak sole trader", CompanyKinds.NaturalPerson), CancellationToken.None);
+        await service.UpdateAsync(one, Patch($$"""{ "personId": "{{person.Id}}" }"""), CancellationToken.None);
+        Assert.Equal(person.Id, one.PersonId);
+        var refused = await RefusedAsync(() => service.UpdateAsync(two, Patch($$"""{ "personId": "{{person.Id}}" }"""), CancellationToken.None));
+        Assert.Equal("Parties.Company.PersonAlreadyLinked", Assert.Single(refused.Items).Code);
+        await service.UpdateAsync(one, Patch("""{ "personId": null }"""), CancellationToken.None);
+        Assert.Null(one.PersonId);
+    }
+
+    [Fact]
+    [Trait("requirement", "C4")]
+    public async Task A_legal_entity_cannot_be_linked_and_the_person_must_exist_and_not_be_erased()
+    {
+        var people = new PersonServiceTests.MemoryPeople();
+        var erased = new Person { Id = Guid.CreateVersion7(), FirstName = "X", LastName = "Y", ErasedAt = DateTimeOffset.UtcNow };
+        people.Rows.Add(erased);
+        var (service, _, _, _) = Create(people);
+        var legal = await service.CreateAsync(new CreateCompany("Acme", CompanyKinds.LegalEntity), CancellationToken.None);
+        var natural = await service.CreateAsync(new CreateCompany("Jan", CompanyKinds.NaturalPerson), CancellationToken.None);
+        await RefusedAsync(() => service.UpdateAsync(legal, Patch($$"""{ "personId": "{{erased.Id}}" }"""), CancellationToken.None));
+        await RefusedAsync(() => service.UpdateAsync(natural, Patch($$"""{ "personId": "{{Guid.NewGuid()}}" }"""), CancellationToken.None));
+        await RefusedAsync(() => service.UpdateAsync(natural, Patch($$"""{ "personId": "{{erased.Id}}" }"""), CancellationToken.None));
+        await RefusedAsync(() => service.UpdateAsync(natural, Patch("""{ "personId": "not-an-id" }"""), CancellationToken.None));
     }
 }
