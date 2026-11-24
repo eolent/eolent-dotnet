@@ -1,0 +1,153 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Data;
+using Eolent.Kernel.Tenants;
+using Eolent.Parties.Domain;
+using Eolent.Parties.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eolent.Parties.DataContract;
+
+/// <summary>
+/// What the database itself enforces for Parties (ERD section 3), run on each real provider: the unique numbers of a company (C3), the one primary address (C2), and the store's queries
+/// (search, paging) translating. The in-memory provider enforces no index, so these checks cannot run there.
+/// </summary>
+public abstract class PartiesDataContract
+{
+    private static readonly Guid TenantA = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
+    private static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
+
+    /// <summary>Configures the provider for the database called <paramref name="database"/>, creating the database and its schema when the provider needs it.</summary>
+    protected abstract void UseProvider(DbContextOptionsBuilder builder, string database);
+
+    private sealed class PartiesContext(DbContextOptions<PartiesContext> options, ITenantContext tenant, IEnumerable<IModuleModel> models)
+        : EolentDbContext(options, tenant, null, models);
+
+    private PartiesContext Context(string database)
+    {
+        var builder = new DbContextOptionsBuilder<PartiesContext>();
+        UseProvider(builder, database);
+        return new PartiesContext(builder.Options, new AmbientTenantContext(), [new PartiesModel()]);
+    }
+
+    private static Company NewCompany(string name, string? registration = null, string? tax = null, string? country = null)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new Company { Id = Guid.CreateVersion7(), Name = name, RegistrationNumber = registration, TaxNumber = tax, Country = country, CreatedAt = now, UpdatedAt = now };
+    }
+
+    private static CompanyAddress NewAddress(Company company, bool primary)
+    {
+        var address = new CompanyAddress { Id = Guid.CreateVersion7(), CompanyId = company.Id, Type = AddressTypes.Postal, Line1 = "Main street 1", City = "Brno", Country = "CZ" };
+        address.SetPrimary(primary);
+        return address;
+    }
+
+    [Fact]
+    [Trait("requirement", "C3")]
+    public async Task A_registration_number_and_a_tax_number_are_unique_per_country_and_tenant_and_a_missing_number_never_collides()
+    {
+        var database = Guid.NewGuid().ToString();
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(NewCompany("One", "12345678", "CZ12345678", "CZ"));
+            db.Add(NewCompany("No numbers one"));
+            db.Add(NewCompany("No numbers two"));
+            db.Add(NewCompany("Other country", "12345678", "12345678", "SK"));
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            db.Add(NewCompany("Other tenant", "12345678", "CZ12345678", "CZ"));
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var sameRegistration = Context(database);
+            sameRegistration.Add(NewCompany("Duplicate", "12345678", null, "CZ"));
+            await Assert.ThrowsAsync<DbUpdateException>(() => sameRegistration.SaveChangesAsync());
+
+            await using var sameTax = Context(database);
+            sameTax.Add(NewCompany("Duplicate tax", null, "CZ12345678", "CZ"));
+            await Assert.ThrowsAsync<DbUpdateException>(() => sameTax.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "C2")]
+    public async Task A_company_has_at_most_one_primary_address_and_the_flag_moves_in_two_saves()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        Company company = NewCompany("Acme");
+        Company other = NewCompany("Other");
+        CompanyAddress first, second;
+        await using (var db = Context(database))
+        {
+            db.Add(company);
+            db.Add(other);
+            first = NewAddress(company, true);
+            second = NewAddress(company, false);
+            db.AddRange(first, second, NewAddress(company, false), NewAddress(other, true));
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            db.Add(NewAddress(company, true));
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            var loaded = await db.Set<CompanyAddress>().Where(a => a.CompanyId == company.Id).ToListAsync();
+            loaded.Single(a => a.Id == first.Id).SetPrimary(false);
+            await db.SaveChangesAsync();
+            loaded.Single(a => a.Id == second.Id).SetPrimary(true);
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            var primaries = await db.Set<CompanyAddress>().Where(a => a.CompanyId == company.Id && a.IsPrimary).Select(static a => a.Id).ToListAsync();
+            Assert.Equal([second.Id], primaries);
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "K1")]
+    public async Task Search_finds_a_company_by_name_number_and_e_mail_and_leaves_out_the_deactivated_and_the_erased()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        await using (var db = Context(database))
+        {
+            var acme = NewCompany("Acme Corp", "11111111", "CZ11111111", "CZ");
+            acme.Email = "info@acme.example";
+            var closed = NewCompany("Acme Closed", null, null, null);
+            closed.Status = PartyStatuses.Deactivated;
+            var erased = NewCompany("Acme Gone", null, null, null);
+            erased.Status = PartyStatuses.Deactivated;
+            erased.ErasedAt = DateTimeOffset.UtcNow;
+            db.AddRange(acme, closed, erased, NewCompany("Beta Ltd"));
+            await db.SaveChangesAsync();
+        }
+
+        await using var read = Context(database);
+        var store = new EfCompanyStore(read);
+        Assert.Equal(["Acme Corp"], (await store.SearchAsync("Acme", 10, false, CancellationToken.None)).Select(static c => c.Name));
+        Assert.Equal(["Acme Closed", "Acme Corp"], (await store.SearchAsync("Acme", 10, true, CancellationToken.None)).Select(static c => c.Name));
+        Assert.Equal(["Acme Corp"], (await store.SearchAsync("11 111 111", 10, false, CancellationToken.None)).Select(static c => c.Name));
+        Assert.Equal(["Acme Corp"], (await store.SearchAsync("INFO@ACME.EXAMPLE", 10, false, CancellationToken.None)).Select(static c => c.Name));
+        Assert.Equal(["Acme Corp", "Beta Ltd"], (await store.SearchAsync(string.Empty, 10, false, CancellationToken.None)).Select(static c => c.Name));
+        var page = await store.ListAsync(1, null, false, CancellationToken.None);
+        Assert.True(page.HasMore);
+    }
+}

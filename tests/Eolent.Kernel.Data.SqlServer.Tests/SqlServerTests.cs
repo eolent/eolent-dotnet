@@ -114,3 +114,11 @@ public sealed class SqlServerAuditStoreTests(SqlServerFixture fixture) : Eolent.
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
+
+/// <summary>What the database enforces for the Parties module on a real SQL Server: unique numbers, the one primary address, search.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerPartiesTests(SqlServerFixture fixture) : Eolent.Parties.DataContract.PartiesDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}

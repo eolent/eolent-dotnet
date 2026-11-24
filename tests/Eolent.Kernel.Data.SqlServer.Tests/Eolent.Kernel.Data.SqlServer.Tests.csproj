@@ -15,11 +15,13 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Eolent.Kernel.Data.SqlServer\Eolent.Kernel.Data.SqlServer.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Audit\Eolent.Audit\Eolent.Audit.csproj" />
+    <ProjectReference Include="..\..\src\Eolent.Parties\Eolent.Parties\Eolent.Parties.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <Compile Include="..\Shared\DataContract\*.cs" LinkBase="Contract" />
     <Compile Include="..\Shared\AuditContract\*.cs" LinkBase="AuditContract" />
+    <Compile Include="..\Shared\PartiesContract\*.cs" LinkBase="PartiesContract" />
   </ItemGroup>
 
   <ItemGroup>

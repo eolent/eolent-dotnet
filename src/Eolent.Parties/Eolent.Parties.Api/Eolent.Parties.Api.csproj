@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Parties.Api</RootNamespace>
+    <Description>The Parties module: its manifest, its registration and its operations.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="module.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Parties.Application\Eolent.Parties.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Parties.Contracts\Eolent.Parties.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Parties.Infrastructure\Eolent.Parties.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

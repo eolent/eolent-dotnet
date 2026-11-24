@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Parties</RootNamespace>
+    <Description>The Eolent Parties module: install this package and add PartiesModule.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Parties.Api\Eolent.Parties.Api.csproj" />
+    <ProjectReference Include="..\Eolent.Parties.Application\Eolent.Parties.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Parties.Contracts\Eolent.Parties.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Parties.Domain\Eolent.Parties.Domain.csproj" />
+    <ProjectReference Include="..\Eolent.Parties.Infrastructure\Eolent.Parties.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

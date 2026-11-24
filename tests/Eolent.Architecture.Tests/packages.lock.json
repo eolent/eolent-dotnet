@@ -519,6 +519,53 @@
       "eolent.localization.contracts": {
         "type": "Project"
       },
+      "eolent.parties": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Parties.Api": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Application": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Contracts": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Domain": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Infrastructure": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.parties.api": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel.AspNetCore": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Application": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Contracts": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Infrastructure": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.parties.application": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel.Validation": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Contracts": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Domain": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.parties.contracts": {
+        "type": "Project"
+      },
+      "eolent.parties.domain": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.parties.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel.Data": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Application": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Contracts": "[0.1.0-alpha.0, )",
+          "Eolent.Parties.Domain": "[0.1.0-alpha.0, )"
+        }
+      },
       "FluentValidation": {
         "type": "CentralTransitive",
         "requested": "[12.2.0, )",
