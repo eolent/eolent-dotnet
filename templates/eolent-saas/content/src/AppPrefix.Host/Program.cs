@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 // A starting host: tenancy, permissions, audit with its read API, localization and the OpenAPI description, with an empty list of your own modules.
 // Authentication validates the tokens of your identity provider (Authentication:Authority and :Audience in the configuration). The tenants and the administrators come from the configuration
@@ -83,9 +84,10 @@ if (string.IsNullOrEmpty(builder.Configuration["Authentication:Authority"]) || s
     throw new InvalidOperationException("Set Authentication:Authority and Authentication:Audience (appsettings.json or the environment) to the issuer and the audience of your identity provider.");
 }
 
-// The host creates its tables from the model for development; an application owns migrations (docs/data-layer.md of eolent-dotnet).
-await using (var scope = app.Services.CreateAsyncScope())
+// In development the host creates its tables from the model; elsewhere an application owns its migrations (docs/data-layer.md of eolent-dotnet).
+if (app.Environment.IsDevelopment())
 {
+    await using var scope = app.Services.CreateAsyncScope();
     await scope.ServiceProvider.GetRequiredService<HostContext>().Database.EnsureCreatedAsync();
 }
 

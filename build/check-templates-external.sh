@@ -45,8 +45,9 @@ s = s.replace("using Acme.Host;", "using Acme.Billing.Api;\nusing Acme.Host;")
 s = s.replace("// Your modules' operations go here, one line each: app.MapEolentBilling();", "app.MapEolentBilling();")
 open(p, "w").write(s)
 PYEOF
-grep -q "BillingModule" src/Acme.Host/Program.cs || { echo "The host was not wired."; exit 1; }
-grep -q "MapEolentBilling" src/Acme.Host/Program.cs || { echo "The endpoints were not mapped."; exit 1; }
+grep -qE '^[[:space:]]*modules\.AddModule\(new BillingModule\(\)\);' src/Acme.Host/Program.cs || { echo "The host was not wired."; exit 1; }
+grep -qE '^[[:space:]]*app\.MapEolentBilling\(\);' src/Acme.Host/Program.cs || { echo "The endpoints were not mapped."; exit 1; }
+grep -q 'ProjectReference Include="..\\Acme.Billing' src/Acme.Host/Acme.Host.csproj || { echo "The host project does not reference the module."; exit 1; }
 
 cat > nuget.config <<NUGET
 <?xml version="1.0" encoding="utf-8"?>
