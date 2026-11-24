@@ -36,6 +36,14 @@ Architecture tests (`tests/Eolent.Architecture.Tests`) and the banned-API analyz
 - A document that must not change after it is issued takes a snapshot of what it needs from other modules (ADR 0009, rule 4).
 - The module ships no migrations: the application owns them (`docs/data-layer.md`).
 
+## What the platform does for you (so you do not write it again)
+
+- **Idempotency**: `.Idempotent()` on an endpoint makes the platform read the `Idempotency-Key`, replay the stored response for a repeat, and refuse a reused key with another body. The claim is saved in the same transaction as the work, which is why a use case must save through `IUnitOfWork.CommitAsync`: an idempotent endpoint whose use case saves any other way is not protected (the platform logs a warning).
+- **Concurrency**: `.RequiresIfMatch()` and `.EmitsETag()` declare the contract; the endpoint calls `CheckIfMatch` and `SetETag`, the data layer sets `Version`.
+- **Tenant isolation, audit and the outbox** come from the data layer and the unit of work.
+
 ## Tests
 
 `dotnet test tests/Eolent.ModuleName.Tests`. Write the rules as tests of the use cases with the store replaced by a list in memory (see `EntityNameServiceTests`); add a test on a real database for anything the database enforces (unique indexes, constraints) in the data tests of the repository. Name each test after the PRD requirement it checks.
+
+The store tests of the template run on the in-memory provider: they do not check how a query is translated or how the database compares text and ids. The repository's data tests check the patterns the template uses (paging by sort value and id) on a real PostgreSQL and SQL Server (`KeysetPagingContract`); add a test there for any other query shape you introduce.

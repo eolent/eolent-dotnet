@@ -46,6 +46,14 @@ public sealed class PostgreSqlMoneyTests(PostgreSqlFixture fixture) : MoneyContr
     public Task Filters_and_sorting_on_the_amount_run_in_the_database() => FiltersAndSortingOnTheAmountRunInTheDatabaseAsync();
 }
 
+/// <summary>Keyset paging on a real PostgreSQL: the id comparison of the module template translates and agrees with the database's own ordering of uuids.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlKeysetPagingTests(PostgreSqlFixture fixture) : KeysetPagingContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
 /// <summary>The sequence service on a real PostgreSQL: the counter statement and its lock, concurrent savers, a failed save, a failed commit and the transaction of the caller.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
