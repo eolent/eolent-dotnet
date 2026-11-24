@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Eolent.Cli</RootNamespace>
+    <AssemblyName>Eolent.Cli</AssemblyName>
+    <Description>The eolent command line: creates an application and its modules from the Eolent templates, wires a module into the host, and creates and applies migrations. Every command has --json and --dry-run, so an agent can call it.</Description>
+    <PackageTags>$(PackageTags);cli;scaffolding</PackageTags>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>eolent</ToolCommandName>
+    <EolentPackageReadme>$(MSBuildProjectDirectory)/README.md</EolentPackageReadme>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Eolent.Cli.Tests" />
+  </ItemGroup>
+
+</Project>

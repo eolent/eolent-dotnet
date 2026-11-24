@@ -1,0 +1,205 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Threading.Tasks;
+
+namespace Eolent.Cli.Tests;
+
+public sealed class CliTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-cli-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeRunner _runner = new();
+    private readonly StringWriter _output = new();
+
+    public CliTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose() => Directory.Delete(_root, true);
+
+    private static string TemplateHost(string file)
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var path = Path.Combine(directory.FullName, "templates", "eolent-saas", "content", "src", "AppPrefix.Host", file);
+            if (File.Exists(path))
+            {
+                return File.ReadAllText(path);
+            }
+        }
+
+        throw new FileNotFoundException(file);
+    }
+
+    private string MakeApplication()
+    {
+        File.WriteAllText(Path.Combine(_root, "Acme.slnx"), "<Solution />");
+        var host = Path.Combine(_root, "src", "Acme.Host");
+        Directory.CreateDirectory(host);
+        File.WriteAllText(Path.Combine(host, "Acme.Host.csproj"), TemplateHost("AppPrefix.Host.csproj").Replace("AppPrefix", "Acme", StringComparison.Ordinal));
+        File.WriteAllText(Path.Combine(host, "Program.cs"), TemplateHost("Program.cs").Replace("AppPrefix", "Acme", StringComparison.Ordinal));
+        return host;
+    }
+
+    private Task<int> RunAsync(params string[] words) => new CliApp(_runner, _output).RunAsync(words, _root);
+
+    [Fact]
+    public void Options_are_values_flags_or_equals()
+    {
+        var args = new Args(["module", "add", "Billing", "--entity", "Invoice", "--json", "--external=false", "--dry-run"]);
+        Assert.Equal(["module", "add", "Billing"], args.Positional);
+        Assert.Equal("Invoice", args.Get("entity"));
+        Assert.True(args.Flag("json"));
+        Assert.True(args.Flag("dry-run"));
+        Assert.False(args.Flag("external"));
+        Assert.Equal(["json", "external", "dry-run"], args.Unknown(["entity"]));
+    }
+
+    [Fact]
+    public void Wiring_edits_the_template_host_and_is_idempotent()
+    {
+        var code = TemplateHost("Program.cs");
+        var once = HostWiring.AddEndpointMapping(HostWiring.AddModuleRegistration(HostWiring.AddUsing(code, "AppPrefix.Billing.Api"), "Billing"), "Billing");
+        Assert.Contains("    modules.AddModule(new BillingModule());", once, StringComparison.Ordinal);
+        Assert.Contains("\napp.MapEolentBilling();", once, StringComparison.Ordinal);
+        Assert.True(once.IndexOf("using AppPrefix.Billing.Api;", StringComparison.Ordinal) < once.IndexOf("using AppPrefix.Host;", StringComparison.Ordinal));
+        Assert.Contains("// Your modules go here", once, StringComparison.Ordinal);
+        var twice = HostWiring.AddEndpointMapping(HostWiring.AddModuleRegistration(HostWiring.AddUsing(once, "AppPrefix.Billing.Api"), "Billing"), "Billing");
+        Assert.Equal(once, twice);
+    }
+
+    [Fact]
+    public void A_second_module_goes_after_the_first()
+    {
+        var code = HostWiring.AddModuleRegistration(TemplateHost("Program.cs"), "Billing");
+        var two = HostWiring.AddModuleRegistration(code, "Orders");
+        Assert.True(two.IndexOf("new BillingModule()", StringComparison.Ordinal) < two.IndexOf("new OrdersModule()", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Wiring_without_a_place_for_the_line_says_what_to_add()
+    {
+        var failure = Assert.Throws<InvalidOperationException>(() => HostWiring.AddModuleRegistration("var x = 1;", "Billing"));
+        Assert.Contains("modules.AddModule(new BillingModule());", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_project_reference_goes_after_the_last_one_or_in_a_new_group()
+    {
+        var withOne = HostWiring.AddProjectReference("<Project>\n  <ItemGroup>\n    <ProjectReference Include=\"..\\A\\A.csproj\" />\n  </ItemGroup>\n</Project>\n", "..\\B\\B.csproj");
+        Assert.Contains("A.csproj\" />\n    <ProjectReference Include=\"..\\B\\B.csproj\" />", withOne, StringComparison.Ordinal);
+        var none = HostWiring.AddProjectReference("<Project>\n</Project>\n", "..\\B\\B.csproj");
+        Assert.Contains("<ItemGroup>", none, StringComparison.Ordinal);
+        Assert.Equal(none, HostWiring.AddProjectReference(none, "..\\B\\B.csproj"));
+    }
+
+    [Fact]
+    public async Task Module_add_creates_the_module_and_wires_the_host()
+    {
+        var host = MakeApplication();
+        var exit = await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--plural", "Invoices");
+        Assert.Equal(0, exit);
+        var command = Assert.Single(_runner.Commands);
+        Assert.Equal("dotnet new eolent-module -n Billing --entity Invoice --plural Invoices --prefix Acme --external true", command);
+        Assert.Contains("Acme.Billing", File.ReadAllText(Path.Combine(host, "Acme.Host.csproj")), StringComparison.Ordinal);
+        Assert.Contains("new BillingModule()", File.ReadAllText(Path.Combine(host, "Program.cs")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Module_add_a_second_time_changes_nothing()
+    {
+        MakeApplication();
+        await RunAsync("module", "add", "Billing", "--entity", "Invoice");
+        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Billing"));
+        var before = File.ReadAllText(Path.Combine(_root, "src", "Acme.Host", "Program.cs"));
+        _runner.Commands.Clear();
+        _output.GetStringBuilder().Clear();
+        var exit = await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--json");
+        Assert.Equal(0, exit);
+        Assert.Empty(_runner.Commands);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(_root, "src", "Acme.Host", "Program.cs")));
+        using var report = JsonDocument.Parse(_output.ToString());
+        Assert.True(report.RootElement.GetProperty("ok").GetBoolean());
+        foreach (var step in report.RootElement.GetProperty("steps").EnumerateArray())
+        {
+            Assert.Equal("skipped", step.GetProperty("status").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Dry_run_changes_nothing_and_lists_the_steps()
+    {
+        var host = MakeApplication();
+        var before = File.ReadAllText(Path.Combine(host, "Program.cs"));
+        var exit = await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--dry-run", "--json");
+        Assert.Equal(0, exit);
+        Assert.Empty(_runner.Commands);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(host, "Program.cs")));
+        using var report = JsonDocument.Parse(_output.ToString());
+        Assert.True(report.RootElement.GetProperty("dryRun").GetBoolean());
+        Assert.All(report.RootElement.GetProperty("steps").EnumerateArray(), step => Assert.Equal("planned", step.GetProperty("status").GetString()));
+        Assert.Equal(3, report.RootElement.GetProperty("steps").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task A_failing_command_is_reported_with_its_output_and_a_hint()
+    {
+        MakeApplication();
+        _runner.Fail = (1, "No templates found");
+        var exit = await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--json");
+        Assert.Equal(1, exit);
+        using var report = JsonDocument.Parse(_output.ToString());
+        Assert.False(report.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Contains("dotnet new install Eolent.Templates", report.RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("nonsense")]
+    [InlineData("module", "add", "billing", "--entity", "Invoice")]
+    [InlineData("module", "add", "Billing")]
+    [InlineData("new", "Acme", "--bogus", "1")]
+    public async Task A_wrong_command_line_exits_with_2_and_runs_nothing(params string[] words)
+    {
+        MakeApplication();
+        Assert.Equal(2, await RunAsync(words));
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task New_runs_the_template_and_an_existing_application_is_skipped()
+    {
+        Assert.Equal(0, await RunAsync("new", "Acme", "--eolentVersion", "0.1.0-alpha.1"));
+        Assert.Equal("dotnet new eolent-saas -n Acme --eolentVersion 0.1.0-alpha.1", Assert.Single(_runner.Commands));
+        Directory.CreateDirectory(Path.Combine(_root, "Acme"));
+        File.WriteAllText(Path.Combine(_root, "Acme", "Acme.slnx"), "<Solution />");
+        _runner.Commands.Clear();
+        Assert.Equal(0, await RunAsync("new", "Acme"));
+        Assert.Empty(_runner.Commands);
+        Directory.CreateDirectory(Path.Combine(_root, "Other"));
+        Assert.Equal(1, await RunAsync("new", "Other"));
+    }
+
+    [Fact]
+    public async Task Migrations_run_dotnet_ef_in_the_host_with_a_folder_per_provider()
+    {
+        var host = MakeApplication();
+        Assert.Equal(0, await RunAsync("migrations", "add", "Initial", "--provider", "sqlserver"));
+        var hostFile = Path.Combine(host, "Acme.Host.csproj");
+        Assert.Equal($"dotnet ef migrations add Initial --project {hostFile} --startup-project {hostFile} --output-dir Migrations/SqlServer", _runner.Commands[0]);
+        Assert.Equal(0, await RunAsync("migrations", "apply"));
+        Assert.StartsWith("dotnet ef database update", _runner.Commands[1], StringComparison.Ordinal);
+        Assert.Equal(2, await RunAsync("migrations", "add", "Initial", "--provider", "oracle"));
+    }
+
+    private sealed class FakeRunner : IProcessRunner
+    {
+        public List<string> Commands { get; } = [];
+
+        public (int, string) Fail { get; set; } = (0, string.Empty);
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory)
+        {
+            Commands.Add(file + " " + string.Join(' ', arguments));
+            return Task.FromResult(Fail);
+        }
+    }
+}
