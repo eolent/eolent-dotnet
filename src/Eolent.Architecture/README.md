@@ -15,8 +15,10 @@ A project named `<Prefix>.<Module>.<Layer>` with at least three name parts (for 
 ## 2. In a test
 
 ```csharp
-var options = new ArchitectureOptions { Prefix = "Acme", KernelProject = null };
-var graph = ProjectGraph.Load(ProjectGraph.FindRoot("Acme.sln"), options);
+var options = new ArchitectureOptions { Prefix = "Acme" };
+var solutionRoot = ProjectGraph.FindRoot("Acme.sln");
+var rulesFolder = Path.Combine(solutionRoot, "layer-rules"); // one folder per layer with a BannedSymbols.txt: copy build/layer-rules of the package (in your NuGet cache) or write your own
+var graph = ProjectGraph.Load(solutionRoot, options);
 var rules = new ArchitectureChecks(options);
 
 Assert.Empty(rules.Layout(graph));            // names and folders

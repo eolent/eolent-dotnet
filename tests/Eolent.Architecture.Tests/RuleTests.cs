@@ -38,7 +38,7 @@ public sealed class RuleTests
         var empty = Directory.CreateTempSubdirectory().FullName;
         try
         {
-            Assert.Throws<DirectoryNotFoundException>(() => ProjectGraph.Load(empty));
+            Assert.Throws<DirectoryNotFoundException>(() => ProjectGraph.Load(empty, ArchitectureOptions.Eolent));
         }
         finally
         {
@@ -144,7 +144,7 @@ public sealed class RuleTests
             File.WriteAllText(Path.Combine(project, "obj", "Eolent.Thing.csproj"), "<Project />");
             Directory.CreateDirectory(Path.Combine(root, "bin", "checkout", "tests"));
 
-            var graph = ProjectGraph.Load(Path.Combine(root, "bin", "checkout"));
+            var graph = ProjectGraph.Load(Path.Combine(root, "bin", "checkout"), ArchitectureOptions.Eolent);
 
             Assert.Equal(["Eolent.Thing"], graph.Sources.Select(p => p.Name));
         }

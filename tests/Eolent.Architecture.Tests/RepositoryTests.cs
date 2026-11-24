@@ -12,7 +12,7 @@ public sealed class RepositoryTests
 
     private static readonly string Root = ProjectGraph.FindRoot("Eolent.sln");
     private static readonly string RulesFolder = Path.Combine(Root, "build", "layer-rules");
-    private static readonly ProjectGraph Graph = ProjectGraph.Load(Root);
+    private static readonly ProjectGraph Graph = ProjectGraph.Load(Root, ArchitectureOptions.Eolent);
 
     [Fact]
     public void The_project_graph_is_not_empty_so_no_rule_passes_vacuously()

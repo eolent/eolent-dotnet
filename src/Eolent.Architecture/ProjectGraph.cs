@@ -60,11 +60,12 @@ public sealed class ProjectGraph
         return directory?.FullName ?? throw new InvalidOperationException($"{marker} was not found above {start}");
     }
 
-    /// <summary>Reads the project files below the source and test folders of <paramref name="root"/>.</summary>
-    public static ProjectGraph Load(string root, ArchitectureOptions? options = null)
+    /// <summary>Reads the project files below the source and test folders of <paramref name="root"/>. The options are required: the rules of another solution must not be applied by default.</summary>
+    public static ProjectGraph Load(string root, ArchitectureOptions options)
     {
         ArgumentException.ThrowIfNullOrEmpty(root);
-        var settings = options ?? ArchitectureOptions.Eolent;
+        ArgumentNullException.ThrowIfNull(options);
+        var settings = options;
 
         // A misspelled source folder or a wrong root must fail loudly: every rule passes on an empty graph. The test folder may legitimately be missing.
         var sourceFolder = Path.Combine(root, settings.SourceFolder);
