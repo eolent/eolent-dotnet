@@ -69,7 +69,7 @@ internal static class MembershipEndpoints
             .EolentOperation(PartiesEndpoints.Module, "partiesMembershipsList", Tenancy.TenantScoped, "Membership", "The memberships of the current tenant in force today; filter[asOf]=2026-01-31 for a day, filter[asOf]=all for the whole history, and filter[companyId], filter[personId], filter[relationshipNameId].")
             .EolentList(Spec)
             .Produces<MembershipListResponse>(StatusCodes.Status200OK);
-        endpoints.MapPost("/api/v1/memberships", (Func<HttpContext, MembershipService, Task<IResult>>)CreateAsync)
+        endpoints.MapPost("/api/v1/memberships", (Func<HttpContext, MembershipService, TimeProvider, Task<IResult>>)CreateAsync)
             .RequirePermission("Parties.Memberships.Create")
             .EolentOperation(PartiesEndpoints.Module, "partiesMembershipsCreate", Tenancy.TenantScoped, "Membership", "Link a person to a company with a relationship name and a period, optionally under another membership of the same company.")
             .Idempotent()
@@ -256,13 +256,13 @@ internal static class MembershipEndpoints
         return Results.Ok(ShowName(name));
     }
 
-    private static async Task<IResult> CreateAsync(HttpContext context, MembershipService service)
+    private static async Task<IResult> CreateAsync(HttpContext context, MembershipService service, TimeProvider time)
     {
         var request = await context.Request.ReadFromJsonAsync<CreateMembership>(context.RequestAborted).ConfigureAwait(false)
             ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
         var membership = await service.CreateAsync(request, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(membership);
-        return Results.Created($"/api/v1/memberships/{membership.Id}", Show(membership, DateOnly.FromDateTime(DateTime.UtcNow)));
+        return Results.Created($"/api/v1/memberships/{membership.Id}", Show(membership, Today(time)));
     }
 
     private static async Task<IResult> GetAsync(string membershipId, HttpContext context, MembershipService service, TimeProvider time)
