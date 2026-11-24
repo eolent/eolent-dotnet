@@ -22,6 +22,10 @@ dotnet test tests/Eolent.Parties.Tests
 | `--entity` | The first entity, PascalCase and singular |
 | `--plural` | Its plural, PascalCase: used in permission names, operation ids and the route |
 
-The new projects are added to `Eolent.sln`. Run `dotnet restore` once afterwards and commit the new `packages.lock.json` files: the repository restores in locked mode. Outside the Eolent repository the template does not work yet, because the layer rules and the project references it uses live there.
+The new projects are added to `Eolent.sln`. Run `dotnet restore` once afterwards and commit the new `packages.lock.json` files: the repository restores in locked mode. 
+## Who uses it how
+
+- **A module of the Eolent repository itself** (Parties, Audit, Localization and the like): clone `eolent-dotnet`, run the template there, open a pull request. This is the only mode that works today.
+- **An application of your own on top of Eolent** (planned): you do not clone or fork the repository. You install the published packages, create a solution with an `eolent-saas` host template, and add your own modules with the same `eolent-module` template in an "external mode" that references the `Eolent.*` packages at the lockstep version instead of repository projects. For that, the packages must be published, the layer rules and architecture tests must ship as a package a test project can reference, and the host template must exist. Until then the template does not work outside the Eolent repository.
 
 Licence: Apache-2.0.
