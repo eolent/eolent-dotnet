@@ -664,4 +664,18 @@ public sealed class ServiceTests
         await RefusedAsync(() => f.Invoicing.AddLineAsync(invoice, new CreateLine(f.Standard.Id, "Unknown", LineTotal: 1m, ProductId: Guid.NewGuid()), CancellationToken.None));
         Assert.NotNull(other);
     }
+
+    [Fact]
+    [Trait("requirement", "I3a")]
+    public async Task The_reverse_charge_flag_changes_no_arithmetic()
+    {
+        var f = new Fixture();
+        var plain = await f.ConfirmedAsync(total: 100m);
+        var invoice = await f.DraftAsync();
+        await f.Invoicing.UpdateAsync(invoice, PatchOf("""{ "isReverseCharge": true }"""), CancellationToken.None);
+        await f.Invoicing.AddLineAsync(invoice, new CreateLine(f.Standard.Id, "Work", LineTotal: 100m), CancellationToken.None);
+        await f.Invoicing.ConfirmAsync(invoice, CancellationToken.None);
+        Assert.True(invoice.IsReverseCharge);
+        Assert.Equal((plain.TotalLines, plain.GrandTotal), (invoice.TotalLines, invoice.GrandTotal));
+    }
 }

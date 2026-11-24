@@ -333,6 +333,15 @@
       "entity": "Invoice"
     },
     {
+      "operationId": "invoicingInvoicesPrint",
+      "method": "GET",
+      "path": "/api/v1/invoices/{invoiceId}/print",
+      "description": "The printable invoice as an HTML page (print it to PDF from the browser), from the snapshot of the parties taken at confirmation. A draft is not printed: 409.",
+      "permission": "Invoicing.Invoices.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
       "operationId": "invoicingPriceListsList",
       "method": "GET",
       "path": "/api/v1/price-lists",

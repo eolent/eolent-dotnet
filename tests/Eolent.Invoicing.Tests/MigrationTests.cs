@@ -66,7 +66,6 @@ public sealed class MigrationTests
     }
 
     [Fact]
-    [Trait("requirement", "K3")]
     [Trait("requirement", "G1")]
     public async Task The_migration_side_is_closed_to_a_caller_without_the_host_permission()
     {

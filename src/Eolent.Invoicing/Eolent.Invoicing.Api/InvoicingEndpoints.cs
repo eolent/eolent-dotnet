@@ -168,6 +168,10 @@ public static class InvoicingEndpoints
             .RequirePermission("Invoicing.Invoices.Read")
             .EolentOperation(Module, "invoicingInvoicesPreview", Tenancy.TenantScoped, "Invoice", "The totals and VAT rows of the invoice as its lines are now, saved nowhere, with no number taken.")
             .Produces<InvoicePreviewResponse>(StatusCodes.Status200OK);
+        endpoints.MapGet("/api/v1/invoices/{invoiceId}/print", (Func<string, HttpContext, InvoiceService, Task<IResult>>)PrintAsync)
+            .RequirePermission("Invoicing.Invoices.Read")
+            .EolentOperation(Module, "invoicingInvoicesPrint", Tenancy.TenantScoped, "Invoice", "The printable invoice as an HTML page (print it to PDF from the browser), from the snapshot of the parties taken at confirmation. A draft is not printed: 409.")
+            .Produces(StatusCodes.Status200OK, contentType: "text/html");
         endpoints.MapPost("/api/v1/invoices/{invoiceId}/duplicate", (Func<string, HttpContext, InvoiceService, Task<IResult>>)DuplicateAsync)
             .RequirePermission("Invoicing.Invoices.Create")
             .EolentOperation(Module, "invoicingInvoicesDuplicate", Tenancy.TenantScoped, "Invoice", "Copy an invoice into a new draft: the header with today's dates and the lines, no number.")
@@ -392,6 +396,12 @@ public static class InvoicingEndpoints
         var totals = InvoiceService.Preview(invoice);
         return Results.Ok(new InvoicePreviewResponse(totals.TotalLines, totals.GrandTotal, totals.TotalLinesAccounting, totals.GrandTotalAccounting,
             [.. totals.Rows.Select(static r => new VatRowResponse(r.RatePercent, r.Base, r.Vat, r.Total, r.BaseAccounting, r.VatAccounting, r.TotalAccounting))]));
+    }
+
+    private static async Task<IResult> PrintAsync(string invoiceId, HttpContext context, InvoiceService service)
+    {
+        var invoice = await service.GetRequiredAsync(ParseId(invoiceId), context.RequestAborted).ConfigureAwait(false);
+        return invoice.IsDraft ? throw EolentException.Of("Invoicing.Invoice.NotConfirmed", 409) : Results.Content(InvoicePrint.Render(invoice), "text/html; charset=utf-8");
     }
 
     private static async Task<IResult> DuplicateAsync(string invoiceId, HttpContext context, InvoiceService service)
