@@ -1,0 +1,42 @@
+# Releasing the packages
+
+Every `Eolent.*` package of this repository is released together, with one version (ADR 0004, lockstep). The release workflow (`.github/workflows/release.yml`) does everything up to the publication on every version tag, and publishes only when two switches are on. This page is the maintainer's guide; the gates that a release must pass are in the hub's [release checklist](https://github.com/eolent/eolent/blob/main/docs/release-checklist.md).
+
+## What the pipeline does
+
+| Step | Where | What it guarantees |
+|---|---|---|
+| Pack and check on every pull request | `ci.yml`, job `build` | every source project packs, and `build/check-packages.py` finds in every package: id with the reserved prefix `Eolent.`, authors, licence expression Apache-2.0, readme, icon, project URL, repository URL and commit, a symbol package |
+| The module template generates, builds and tests a module | `ci.yml`, job `template` | the template follows the kernel |
+| Licence scan of the dependencies | `ci.yml`, job `licences` | ADR 0005 |
+| Pack, check, SBOM, attestation | `release.yml`, job `pack`, on a `v*` tag or a manual run | the tag equals the version in `Directory.Build.props`; the software bill of materials (CycloneDX, JSON) is built; where the repository is public, GitHub attests where each package was built (a signature without a key of ours) |
+| Publish | `release.yml`, job `publish` | see below |
+
+## The two switches that guard publication
+
+1. The repository variable **`PUBLISH_ENABLED`** is `true`. It stays unset until the trademark clearance of the release checklist is done.
+2. The **`release` environment** has a required reviewer (the maintainer). The publish job waits for their approval every time.
+
+When both hold, the job asks nuget.org for a short-lived API key with **trusted publishing** (`NuGet/login`, the repository variable `NUGET_USER` names the nuget.org account that owns the prefix) and pushes the packages and their symbols. There is no long-lived API key in the repository or in its secrets.
+
+## One-time setup (the maintainer, on the websites)
+
+1. nuget.org: the organisation exists and the prefix `Eolent.` is reserved for it (an e-mail to account@nuget.org).
+2. nuget.org, Trusted Publishing: add a policy for the owner, with the repository `eolent/eolent-dotnet` and the workflow file `release.yml`, and the environment `release`.
+3. GitHub, repository settings: create the environment `release` with the maintainer as required reviewer; add the repository variable `NUGET_USER` (the nuget.org user name, not an e-mail address).
+4. Leave `PUBLISH_ENABLED` unset until the release checklist is complete.
+
+## To release
+
+1. Change `<Version>` in `Directory.Build.props` in a pull request, with the release notes. All checks green.
+2. Tag the merge commit `vX.Y.Z` (or `vX.Y.Z-alpha.N`) and push the tag. The tag must equal the version, or the workflow stops.
+3. Read the `pack` job: the checked packages, the SBOM and the attestation are its artifacts. To rehearse, run the workflow by hand from the Actions tab (`publish` off): the artifacts are produced and nothing is pushed.
+4. With `PUBLISH_ENABLED` on, approve the `release` environment. The packages appear on nuget.org after its validation.
+
+A published version cannot be changed or reused. A mistake is fixed with a new version, and the bad one is unlisted.
+
+## Not done yet
+
+- Signing the packages with a certificate of our own (nuget.org signs every package it accepts as the repository; the attestation proves the build origin).
+- The architecture rules as a package that applications reference (plan item P0, next pull request).
+- A real logo: `build/package-icon.png` is a placeholder.

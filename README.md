@@ -19,6 +19,10 @@ Warnings are errors. The build runs the .NET analyzers at the recommended level 
 
 See [AGENTS.md](AGENTS.md). In short: `src/` holds the packages, `tests/` the test projects, and every module follows the same folder and project names ([ADR 0004](https://github.com/eolent/eolent/blob/main/docs/adr/0004-naming-and-versioning-conventions.md)).
 
+## Releasing
+
+The packages are packed, checked and described by a software bill of materials on every version tag; publishing is guarded and off. See [docs/releasing.md](docs/releasing.md).
+
 ## Licence
 
 Apache-2.0, see [LICENSE](LICENSE). Contributions are signed off under the Developer Certificate of Origin ([CONTRIBUTING.md](CONTRIBUTING.md)).

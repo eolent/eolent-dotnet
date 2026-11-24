@@ -1,0 +1,92 @@
+name: Release
+
+# Packs every package, checks it, writes the software bill of materials and attests where the build came from, on every version tag and on request.
+# Nothing is published unless the repository variable PUBLISH_ENABLED is "true" AND a person approves the "release" environment. See docs/releasing.md.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Also publish to nuget.org (still needs PUBLISH_ENABLED and the approval of the release environment)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    name: pack, check and attest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: The version of the build
+        id: version
+        run: |
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # A tag names the version the packages carry: they must agree, so a tag cannot publish another version than the one in the repository.
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$version" ]]; then
+            echo "The tag $GITHUB_REF_NAME does not match the version $version in Directory.Build.props."
+            exit 1
+          fi
+      - run: dotnet tool restore
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore -c Release
+      - name: Tests (the data tests run in the CI workflow, which must be green on this commit)
+        run: dotnet test --no-build -c Release --filter "Category!=Database"
+      - run: dotnet pack --no-build -c Release -o artifacts
+      - name: Check the packages (metadata, readme, icon, licence, symbols, version)
+        run: python3 build/check-packages.py artifacts "${{ steps.version.outputs.version }}"
+      - name: Software bill of materials (CycloneDX)
+        run: dotnet dotnet-CycloneDX Eolent.sln -o sbom -fn eolent-dotnet.bom.json -t -dpr
+      - name: Attest the origin of the packages (GitHub artifact attestation, signed without a key of ours)
+        # Attestations need a public repository or a plan that has them; until then the step is skipped, not failed.
+        if: github.event.repository.private == false
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: artifacts/*.nupkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            artifacts/*.nupkg
+            artifacts/*.snupkg
+            sbom/eolent-dotnet.bom.json
+          if-no-files-found: error
+
+  publish:
+    name: publish to nuget.org
+    needs: pack
+    # Both switches must be on: the repository variable (set only after the trademark gate of the release checklist) and, for a manual run, the input.
+    if: vars.PUBLISH_ENABLED == 'true' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish)
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      # Trusted publishing: nuget.org trusts this repository and workflow and hands out an API key that lives for minutes. There is no long-lived key in the repository.
+      - name: Get a short-lived API key from nuget.org
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push the packages and their symbols
+        run: dotnet nuget push "artifacts/*.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
