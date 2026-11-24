@@ -57,3 +57,5 @@ public sealed class AuditEntry : AuditRecord, ITenantScoped
 public sealed class HostAuditEntry : AuditRecord
 {
 }
+
+// Smoke test of the standards rules; this change is not meant to be merged.
