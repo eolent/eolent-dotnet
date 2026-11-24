@@ -294,4 +294,126 @@ public abstract class PartiesDataContract
 
         Assert.Equal(expected, seen);
     }
+
+    private static Membership NewMembership(Guid company, Guid person, Guid name, string from, string? to = null, Guid? manager = null)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new Membership
+        {
+            Id = Guid.CreateVersion7(),
+            CompanyId = company,
+            PersonId = person,
+            RelationshipNameId = name,
+            ValidFrom = DateOnly.Parse(from, System.Globalization.CultureInfo.InvariantCulture),
+            ValidTo = to is null ? null : DateOnly.Parse(to, System.Globalization.CultureInfo.InvariantCulture),
+            ReportsToMembershipId = manager,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+    }
+
+    [Fact]
+    [Trait("requirement", "R1")]
+    public async Task A_relationship_name_code_is_unique_per_tenant_and_a_text_per_language()
+    {
+        var database = Guid.NewGuid().ToString();
+        var now = DateTimeOffset.UtcNow;
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            var name = new RelationshipName { Id = Guid.CreateVersion7(), Code = "owner", CreatedAt = now, UpdatedAt = now };
+            name.Texts.Add(new RelationshipNameText { RelationshipNameId = name.Id, Language = "en", Text = "Owner" });
+            db.Add(name);
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            db.Add(new RelationshipName { Id = Guid.CreateVersion7(), Code = "owner", CreatedAt = now, UpdatedAt = now });
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(new RelationshipName { Id = Guid.CreateVersion7(), Code = "owner", CreatedAt = now, UpdatedAt = now });
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "M3")]
+    public async Task A_manager_must_be_a_membership_of_the_same_company_and_the_period_must_not_run_backwards()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var now = DateTimeOffset.UtcNow;
+        var acme = NewCompany("Acme");
+        var other = NewCompany("Other");
+        var jan = NewPerson("Jan", "Nowak");
+        var eva = NewPerson("Eva", "Svoboda");
+        var role = new RelationshipName { Id = Guid.CreateVersion7(), Code = "employee", CreatedAt = now, UpdatedAt = now };
+        var boss = NewMembership(acme.Id, jan.Id, role.Id, "2026-01-01");
+        var foreign = NewMembership(other.Id, jan.Id, role.Id, "2026-01-01");
+        await using (var db = Context(database))
+        {
+            db.AddRange(acme, other, jan, eva, role);
+            await db.SaveChangesAsync();
+            db.AddRange(boss, foreign);
+            await db.SaveChangesAsync();
+            db.Add(NewMembership(acme.Id, eva.Id, role.Id, "2026-02-01", manager: boss.Id));
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            db.Add(NewMembership(acme.Id, eva.Id, role.Id, "2027-02-01", manager: foreign.Id));
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            db.Add(NewMembership(acme.Id, eva.Id, role.Id, "2026-02-01", "2026-01-01"));
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "M2")]
+    public async Task The_overlap_and_current_queries_translate_and_agree_on_the_edges_of_a_period()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var now = DateTimeOffset.UtcNow;
+        var acme = NewCompany("Acme");
+        var jan = NewPerson("Jan", "Nowak");
+        var twin = NewPerson("Nowák", "Ján");
+        var role = new RelationshipName { Id = Guid.CreateVersion7(), Code = "director", CreatedAt = now, UpdatedAt = now };
+        var first = NewMembership(acme.Id, jan.Id, role.Id, "2026-01-01", "2026-06-30");
+        await using (var db = Context(database))
+        {
+            db.AddRange(acme, jan, twin, role);
+            await db.SaveChangesAsync();
+            db.Add(first);
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            var store = new EfMembershipStore(db);
+            var day = (string s) => DateOnly.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
+            Assert.NotNull(await store.FindOverlappingAsync(acme.Id, jan.Id, role.Id, day("2026-06-30"), null, null, CancellationToken.None));
+            Assert.Null(await store.FindOverlappingAsync(acme.Id, jan.Id, role.Id, day("2026-07-01"), null, null, CancellationToken.None));
+            Assert.Null(await store.FindOverlappingAsync(acme.Id, jan.Id, role.Id, day("2025-01-01"), day("2025-12-31"), null, CancellationToken.None));
+            Assert.NotNull(await store.FindOverlappingAsync(acme.Id, jan.Id, role.Id, day("2025-01-01"), day("2026-01-01"), null, CancellationToken.None));
+            Assert.Null(await store.FindOverlappingAsync(acme.Id, jan.Id, role.Id, day("2026-03-01"), day("2026-03-02"), first.Id, CancellationToken.None));
+            Assert.Single(await store.FindNamesakeOverlapsAsync(acme.Id, role.Id, jan.NameKey, twin.Id, day("2026-06-01"), null, null, CancellationToken.None));
+            Assert.Empty(await store.FindNamesakeOverlapsAsync(acme.Id, role.Id, jan.NameKey, twin.Id, day("2026-07-01"), null, null, CancellationToken.None));
+            Assert.Single((await store.ListAsync(10, null, new MembershipFilter(acme.Id, null, null, day("2026-06-30")), CancellationToken.None)).Items);
+            Assert.Empty((await store.ListAsync(10, null, new MembershipFilter(acme.Id, null, null, day("2026-07-01")), CancellationToken.None)).Items);
+            Assert.Single((await store.ListAsync(10, null, new MembershipFilter(null, jan.Id, role.Id, null), CancellationToken.None)).Items);
+            Assert.Equal(1, await store.CountAsync(new MembershipFilter(acme.Id, null, null, null), CancellationToken.None));
+        }
+    }
 }
