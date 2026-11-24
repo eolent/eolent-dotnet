@@ -23,6 +23,9 @@ public interface ILegacyStore
 
     /// <summary>The value <see cref="GetAsync"/> returns for a record that does not exist.</summary>
     public const string RecordMissing = "\u0000missing";
+
+    /// <summary>The value <see cref="GetAsync"/> returns for a record that was erased (D3): it takes no legacy identifier any more.</summary>
+    public const string RecordErased = "\u0000erased";
 }
 
 /// <summary>Lets only a host principal with <c>Parties.Migration.Resolve</c> use the migration side (PRD K3).</summary>
@@ -81,6 +84,11 @@ public sealed class MigrationService : IPartiesMigration
         if (current == ILegacyStore.RecordMissing)
         {
             throw EolentException.NotFound();
+        }
+
+        if (current == ILegacyStore.RecordErased)
+        {
+            throw new EolentValidationException([new ValidationItem("Parties.Legacy.RecordErased", "id")]);
         }
 
         if (current == legacyId)

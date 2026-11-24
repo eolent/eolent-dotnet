@@ -93,8 +93,8 @@ public sealed class ErasureTests
 
         public Task<string?> GetAsync(string entityType, Guid id, CancellationToken cancellationToken) => Task.FromResult(entityType switch
         {
-            LegacyEntityTypes.Company => companies.Rows.SingleOrDefault(r => r.Id == id) is { } c ? c.LegacyId : ILegacyStore.RecordMissing,
-            LegacyEntityTypes.Person => people.Rows.SingleOrDefault(r => r.Id == id) is { } p ? p.LegacyId : ILegacyStore.RecordMissing,
+            LegacyEntityTypes.Company => companies.Rows.SingleOrDefault(r => r.Id == id) is { } c ? (c.IsErased ? ILegacyStore.RecordErased : c.LegacyId) : ILegacyStore.RecordMissing,
+            LegacyEntityTypes.Person => people.Rows.SingleOrDefault(r => r.Id == id) is { } p ? (p.IsErased ? ILegacyStore.RecordErased : p.LegacyId) : ILegacyStore.RecordMissing,
             _ => ILegacyStore.RecordMissing,
         });
 
@@ -319,5 +319,10 @@ public sealed class ErasureTests
         var refused = await Assert.ThrowsAsync<EolentValidationException>(() => f.Migration.AttachLegacyIdAsync(LegacyEntityTypes.Company, fresh.Id, "erp:77", CancellationToken.None));
         Assert.Equal("Parties.Legacy.Erased", Assert.Single(refused.Items).Code);
         Assert.Null(fresh.LegacyId);
+
+        // An erased record takes no legacy identifier at all.
+        var onErased = await Assert.ThrowsAsync<EolentValidationException>(() => f.Migration.AttachLegacyIdAsync(LegacyEntityTypes.Company, erased.Id, "erp:78", CancellationToken.None));
+        Assert.Equal("Parties.Legacy.RecordErased", Assert.Single(onErased.Items).Code);
+        Assert.Null(erased.LegacyId);
     }
 }

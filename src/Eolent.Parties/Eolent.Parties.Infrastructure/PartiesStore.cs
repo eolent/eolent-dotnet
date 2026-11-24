@@ -607,13 +607,13 @@ public sealed class EfLegacyStore : ILegacyStore
     {
         var found = entityType switch
         {
-            LegacyEntityTypes.Company => await _context.Set<Company>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
-            LegacyEntityTypes.Person => await _context.Set<Person>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
-            LegacyEntityTypes.Membership => await _context.Set<Membership>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
-            LegacyEntityTypes.RelationshipName => await _context.Set<RelationshipName>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+            LegacyEntityTypes.Company => await _context.Set<Company>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId, Erased = e.ErasedAt != null }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+            LegacyEntityTypes.Person => await _context.Set<Person>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId, Erased = e.ErasedAt != null }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+            LegacyEntityTypes.Membership => await _context.Set<Membership>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId, Erased = false }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
+            LegacyEntityTypes.RelationshipName => await _context.Set<RelationshipName>().AsNoTracking().Where(e => e.Id == id).Select(static e => new { e.LegacyId, Erased = false }).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false),
             _ => null,
         };
-        return found is null ? ILegacyStore.RecordMissing : found.LegacyId;
+        return found is null ? ILegacyStore.RecordMissing : found.Erased ? ILegacyStore.RecordErased : found.LegacyId;
     }
 
     /// <inheritdoc />
