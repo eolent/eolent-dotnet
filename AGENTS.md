@@ -72,6 +72,10 @@ It creates `src/Eolent.Parties/` (the five layers, the umbrella package, a manif
 
 CI generates a module in this repository from the template and builds and tests it (job `template`), and generates an application and a module from the packed packages in a local feed (job `templates-external`, `build/check-templates-external.sh`), so the templates follow the kernel: a kernel change that breaks them fails the pull request, and the fix belongs in the template files in the same pull request. The Eolent version that `eolent-saas` defaults to must equal the version of this repository; the check fails when it does not, so change both when you release.
 
+## The command line (C1)
+
+`src/Eolent.Cli` is the `eolent` dotnet tool (package `Eolent.Cli`): `eolent new <Name>`, `eolent module add <Name> --entity <E>` (creates the module from the template and wires it into the host: project reference, using, `modules.AddModule`, `app.MapEolent<Name>()`) and `eolent migrations add|apply` (`dotnet ef` in the host project). Every command takes `--json` (one report on stdout) and `--dry-run`, and a step already done is `skipped` (idempotent). Exit codes: 0 done, 1 a step failed, 2 a wrong command line. The wiring edits anchor on the comments of the `eolent-saas` host (`// Your modules go here`); when a host has no anchor the command names the line to add by hand. `build/check-templates-external.sh` installs the tool from the local feed and uses it for the application and the module, so the template and the tool cannot drift apart. Entity scaffolding (`eolent entity add`, C2) is the next item.
+
 ## The kernel and modules (D2)
 
 `Eolent.Kernel` composes an application from modules:

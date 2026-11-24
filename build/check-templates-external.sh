@@ -23,28 +23,21 @@ dotnet pack Eolent.sln -c Release -o "$feed" --no-build >/dev/null
 dotnet new install "$root/templates/eolent-saas" "$root/templates/eolent-module" >/dev/null
 
 cd "$work"
-echo "1. Generate an application and a module."
-dotnet new eolent-saas -n Acme >/dev/null
+echo "1. Generate an application and a module with the eolent command line (installed from the feed)."
+dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$feed" --version "$version" >/dev/null
+eolent="$work/tools/eolent"
+"$eolent" new Acme --dry-run --json | grep -q '"dryRun": true' || { echo "The dry run did not report itself."; exit 1; }
+test ! -e Acme || { echo "The dry run created the application."; exit 1; }
+"$eolent" new Acme >/dev/null
 cd Acme
-dotnet new eolent-module -n Billing --entity Invoice --plural Invoices --prefix Acme --external true >/dev/null
+"$eolent" module add Billing --entity Invoice --plural Invoices >/dev/null
+again=$("$eolent" module add Billing --entity Invoice --plural Invoices --json) || { echo "The second module add failed: $again"; exit 1; }
+if echo "$again" | grep -q '"status": "done"'; then echo "The second module add changed something."; exit 1; fi
 for project in Acme.Billing Acme.Billing.Domain Acme.Billing.Contracts Acme.Billing.Application Acme.Billing.Infrastructure Acme.Billing.Api Acme.Billing.Tests; do
   grep -q "$project.csproj" Acme.slnx || { echo "$project is not in Acme.slnx"; exit 1; }
 done
 
-echo "2. Wire the module into the host."
-python3 - <<'PYEOF'
-import re
-p = "src/Acme.Host/Acme.Host.csproj"
-s = open(p).read()
-s = s.replace("  <ItemGroup>\n    <EmbeddedResource", '  <ItemGroup>\n    <ProjectReference Include="..\\Acme.Billing\\Acme.Billing\\Acme.Billing.csproj" />\n  </ItemGroup>\n\n  <ItemGroup>\n    <EmbeddedResource', 1)
-open(p, "w").write(s)
-p = "src/Acme.Host/Program.cs"
-s = open(p).read()
-s = s.replace("    // Your modules go here, one line each: modules.AddModule(new BillingModule());", "    modules.AddModule(new BillingModule());")
-s = s.replace("using Acme.Host;", "using Acme.Billing.Api;\nusing Acme.Host;")
-s = s.replace("// Your modules' operations go here, one line each: app.MapEolentBilling();", "app.MapEolentBilling();")
-open(p, "w").write(s)
-PYEOF
+echo "2. The module is wired into the host (by eolent module add)."
 grep -qE '^[[:space:]]*modules\.AddModule\(new BillingModule\(\)\);' src/Acme.Host/Program.cs || { echo "The host was not wired."; exit 1; }
 grep -qE '^[[:space:]]*app\.MapEolentBilling\(\);' src/Acme.Host/Program.cs || { echo "The endpoints were not mapped."; exit 1; }
 grep -q 'ProjectReference Include="..\\Acme.Billing' src/Acme.Host/Acme.Host.csproj || { echo "The host project does not reference the module."; exit 1; }
