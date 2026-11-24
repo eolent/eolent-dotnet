@@ -139,6 +139,11 @@ public sealed class EfCompanyStore : ICompanyStore
     public async Task<IReadOnlyList<Company>> SearchAsync(string text, int limit, bool includeDeactivated, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(text);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return [];
+        }
+
         var number = PartyText.Number(text);
         var email = PartyText.Email(text);
         var lower = text.ToLowerInvariant();
@@ -259,6 +264,11 @@ public sealed class EfPersonStore : IPersonStore
 
         var email = PartyText.Email(text);
         var words = PartyText.Plain(text).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+        {
+            return [];
+        }
+
         foreach (var word in words)
         {
             var w = word;
