@@ -551,6 +551,10 @@ public sealed class ServiceTests
         await RefusedAsync(() => f.Invoicing.UpdateAsync(invoice, PatchOf("""{ "issueDate": null }"""), CancellationToken.None));
         await RefusedAsync(() => f.Invoicing.UpdateAsync(invoice, PatchOf("""{ "dueDate": "tomorrow" }"""), CancellationToken.None));
         await RefusedAsync(() => f.Invoicing.UpdateAsync(invoice, PatchOf("""{ "paymentTermDays": -1 }"""), CancellationToken.None));
+        await RefusedAsync(() => f.Invoicing.UpdateAsync(invoice, PatchOf("""{ "paymentTermDays": 30.7 }"""), CancellationToken.None));
+        await RefusedAsync(() => f.Invoicing.UpdateAsync(invoice, PatchOf("""{ "paymentTermDays": 99999999999 }"""), CancellationToken.None));
+        await RefusedAsync(() => f.SellerService.UpdateAsync(f.Seller, PatchOf("""{ "defaultPaymentTermDays": 99999999999 }"""), CancellationToken.None));
+        await RefusedAsync(() => f.SellerService.UpdateAsync(f.Seller, PatchOf("""{ "defaultPaymentTermDays": 1.5 }"""), CancellationToken.None));
         await f.Invoicing.UpdateAsync(invoice, PatchOf("""{ "currency": "CZK" }"""), CancellationToken.None);
         Assert.Equal(1m, invoice.ConversionRate);
     }

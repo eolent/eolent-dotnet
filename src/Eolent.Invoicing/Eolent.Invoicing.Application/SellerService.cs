@@ -84,7 +84,7 @@ public sealed class SellerService
         patch.ThrowIfInvalid();
         var currency = patch.Apply("defaultCurrency", seller.DefaultCurrency);
         var accounting = patch.Apply("accountingCurrency", seller.AccountingCurrency);
-        var term = patch.Has("defaultPaymentTermDays") ? (int?)patch.Number("defaultPaymentTermDays") : seller.DefaultPaymentTermDays;
+        var term = patch.Has("defaultPaymentTermDays") ? patch.WholeNumber("defaultPaymentTermDays") : seller.DefaultPaymentTermDays;
         var language = patch.Apply("defaultPrintLanguage", seller.DefaultPrintLanguage);
         if (!InvoicingRules.IsCurrency(currency) || !InvoicingRules.IsCurrency(accounting))
         {

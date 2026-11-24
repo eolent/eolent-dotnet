@@ -83,6 +83,18 @@ public sealed class Patch
         return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : throw Invalid(name);
     }
 
+    /// <summary>The new value of a whole-number property, null when cleared; a validation error when it is not a whole number that fits.</summary>
+    public int? WholeNumber(string name)
+    {
+        var value = Number(name);
+        if (value is null)
+        {
+            return null;
+        }
+
+        return value == decimal.Truncate(value.Value) && value >= int.MinValue && value <= int.MaxValue ? (int)value : throw Invalid(name);
+    }
+
     /// <summary>The new value of a date property (yyyy-MM-dd), null when cleared; a validation error when it is not a date.</summary>
     public DateOnly? Date(string name)
     {

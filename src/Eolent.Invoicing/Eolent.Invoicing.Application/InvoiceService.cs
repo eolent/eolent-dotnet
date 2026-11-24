@@ -168,7 +168,7 @@ public sealed class InvoiceService : IInvoiceLookup
         var issue = patch.Has("issueDate") ? patch.Date("issueDate") ?? throw new EolentValidationException([ValidationItem.Required("issueDate")]) : invoice.IssueDate;
         var taxPoint = patch.Has("taxPointDate") ? patch.Date("taxPointDate") ?? throw new EolentValidationException([ValidationItem.Required("taxPointDate")]) : invoice.TaxPointDate;
         var due = patch.Has("dueDate") ? patch.Date("dueDate") ?? throw new EolentValidationException([ValidationItem.Required("dueDate")]) : invoice.DueDate;
-        var term = patch.Has("paymentTermDays") ? (int?)patch.Number("paymentTermDays") : invoice.PaymentTermDays;
+        var term = patch.Has("paymentTermDays") ? patch.WholeNumber("paymentTermDays") : invoice.PaymentTermDays;
         if (term is null or < 0 or > 3650)
         {
             throw new EolentValidationException([ValidationItem.Invalid("paymentTermDays")]);
