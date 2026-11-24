@@ -31,7 +31,8 @@ test ! -e Acme || { echo "The dry run created the application."; exit 1; }
 "$eolent" new Acme >/dev/null
 cd Acme
 "$eolent" module add Billing --entity Invoice --plural Invoices >/dev/null
-"$eolent" module add Billing --entity Invoice --plural Invoices --json | grep -q '"status": "done"' && { echo "The second module add changed something."; exit 1; }
+again=$("$eolent" module add Billing --entity Invoice --plural Invoices --json) || { echo "The second module add failed: $again"; exit 1; }
+if echo "$again" | grep -q '"status": "done"'; then echo "The second module add changed something."; exit 1; fi
 for project in Acme.Billing Acme.Billing.Domain Acme.Billing.Contracts Acme.Billing.Application Acme.Billing.Infrastructure Acme.Billing.Api Acme.Billing.Tests; do
   grep -q "$project.csproj" Acme.slnx || { echo "$project is not in Acme.slnx"; exit 1; }
 done

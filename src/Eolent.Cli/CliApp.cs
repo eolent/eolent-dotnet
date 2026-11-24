@@ -258,7 +258,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         }
 
         var host = FindHost(session, args);
-        if (host is not null)
+        if (host is not null && Directory.Exists(Path.Combine(Path.GetDirectoryName(host)!, "Migrations")) && Directory.EnumerateFiles(Path.Combine(Path.GetDirectoryName(host)!, "Migrations"), "*_" + args.Positional[2] + ".cs", SearchOption.AllDirectories).Any())
+        {
+            session.Skip("check", "migration " + args.Positional[2], "the migration already exists");
+        }
+        else if (host is not null)
         {
             await session.RunAsync(Path.GetDirectoryName(host)!, "dotnet", "ef", "migrations", "add", args.Positional[2], "--project", host, "--startup-project", host, "--output-dir", "Migrations/" + folder).ConfigureAwait(false);
             HintEf(session);

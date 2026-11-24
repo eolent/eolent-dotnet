@@ -216,6 +216,13 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, await RunAsync("migrations", "apply"));
         Assert.StartsWith("dotnet ef database update", _runner.Commands[1], StringComparison.Ordinal);
         Assert.Equal(2, await RunAsync("migrations", "add", "Initial", "--provider", "oracle"));
+
+        // A migration that exists is skipped.
+        Directory.CreateDirectory(Path.Combine(host, "Migrations", "SqlServer"));
+        File.WriteAllText(Path.Combine(host, "Migrations", "SqlServer", "20261124000000_Initial.cs"), "// migration");
+        _runner.Commands.Clear();
+        Assert.Equal(0, await RunAsync("migrations", "add", "Initial", "--provider", "sqlserver"));
+        Assert.Empty(_runner.Commands);
     }
 
     private sealed class FakeRunner : IProcessRunner
