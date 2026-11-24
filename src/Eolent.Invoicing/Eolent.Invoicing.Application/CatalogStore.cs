@@ -43,7 +43,7 @@ public interface ICatalogStore
     Task<bool> GroupIsUsedAsync(Guid groupId, CancellationToken cancellationToken);
 
     /// <summary>The tracked settings of a customer, or null.</summary>
-    Task<CustomerSettings?> GetSettingsAsync(Guid customerCompanyId, CancellationToken cancellationToken);
+    Task<CustomerSetting?> GetSettingsAsync(Guid customerCompanyId, CancellationToken cancellationToken);
 
     /// <summary>One tracked price list, or null.</summary>
     Task<PriceList?> GetPriceListAsync(Guid id, CancellationToken cancellationToken);
@@ -76,7 +76,7 @@ public interface ICatalogStore
     void Add(CustomerGroup group);
 
     /// <summary>Starts tracking new customer settings.</summary>
-    void Add(CustomerSettings settings);
+    void Add(CustomerSetting settings);
 
     /// <summary>Starts tracking a new price list.</summary>
     void Add(PriceList list);

@@ -116,7 +116,7 @@ public sealed class CustomerGroup : ITenantScoped, IVersioned
 }
 
 /// <summary>What invoicing keeps about a customer (PRD C1): the group and the e-mail the invoices go to.</summary>
-public sealed class CustomerSettings : ITenantScoped, IVersioned
+public sealed class CustomerSetting : ITenantScoped, IVersioned
 {
     /// <summary>The identifier.</summary>
     public Guid Id { get; set; }

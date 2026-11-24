@@ -228,7 +228,7 @@ public sealed class InvoiceService : IInvoiceLookup
         RequireDraft(invoice);
         new CreateLineValidator().Validate(request).ThrowIfInvalid();
         var rate = await RequireRateAsync(request.TaxRateId!.Value, invoice.TaxPointDate, cancellationToken).ConfigureAwait(false);
-        var price = await PriceAsync(invoice, request.ProductId, cancellationToken).ConfigureAwait(false);
+        var price = await PriceAsync(invoice, request.ProductId, true, cancellationToken).ConfigureAwait(false);
         if (price is null && request.UnitPrice is null && request.LineTotal is null)
         {
             throw new EolentValidationException([new ValidationItem("Invoicing.Line.PriceRequired", "unitPrice")]);
@@ -291,6 +291,7 @@ public sealed class InvoiceService : IInvoiceLookup
         }
 
         var rate = rateId == line.TaxRateId && !patch.Has("taxRateId") ? null : await RequireRateAsync(rateId, invoice.TaxPointDate, cancellationToken).ConfigureAwait(false);
+        var previousProduct = line.ProductId;
         line.Narration = narration.Trim();
         line.Quantity = quantity.Value;
         line.ProductId = product;
@@ -316,7 +317,7 @@ public sealed class InvoiceService : IInvoiceLookup
         }
 
         // A price of a price list wins over what the client sent (PRD P4): the client cannot override it.
-        if (await PriceAsync(invoice, line.ProductId, cancellationToken).ConfigureAwait(false) is { } resolved)
+        if (await PriceAsync(invoice, line.ProductId, patch.Has("productId") && product != previousProduct, cancellationToken).ConfigureAwait(false) is { } resolved)
         {
             line.UnitPrice = resolved.UnitPrice;
             line.LineTotal = InvoiceCalculator.LineTotal(line.Quantity, resolved.UnitPrice);
@@ -539,7 +540,8 @@ public sealed class InvoiceService : IInvoiceLookup
     }
 
     // The price list price of an active product for the invoice's customer on its tax point date (PRD P4); null when the line has no product or no price applies.
-    private async Task<ResolvedPrice?> PriceAsync(Invoice invoice, Guid? productId, CancellationToken cancellationToken)
+    // A product that is deactivated or missing cannot be chosen for a line (<paramref name="chosen"/>); a line that already has one keeps working: it is re-priced only while the product is active.
+    private async Task<ResolvedPrice?> PriceAsync(Invoice invoice, Guid? productId, bool chosen, CancellationToken cancellationToken)
     {
         if (productId is not { } id)
         {
@@ -547,9 +549,14 @@ public sealed class InvoiceService : IInvoiceLookup
         }
 
         var product = await _catalog.FindProductAsync(id, cancellationToken).ConfigureAwait(false);
-        return product is { IsActive: true }
-            ? await _catalog.ResolveAsync(invoice.CustomerCompanyId, id, invoice.TaxPointDate, invoice.Currency, cancellationToken).ConfigureAwait(false)
-            : throw new EolentValidationException([new ValidationItem(product is null ? "Invoicing.Line.ProductNotFound" : "Invoicing.Line.ProductNotActive", "productId")]);
+        if (product is { IsActive: true })
+        {
+            return await _catalog.ResolveAsync(invoice.CustomerCompanyId, id, invoice.TaxPointDate, invoice.Currency, cancellationToken).ConfigureAwait(false);
+        }
+
+        return chosen
+            ? throw new EolentValidationException([new ValidationItem(product is null ? "Invoicing.Line.ProductNotFound" : "Invoicing.Line.ProductNotActive", "productId")])
+            : null;
     }
 
     private static PartySnapshot Party(CompanyInfo company) => new(company.Id, company.Name, company.RegistrationNumber, company.TaxNumber, company.Country, company.Email, company.PrimaryAddress);

@@ -17,7 +17,7 @@ internal sealed class MemoryCatalog : ICatalogStore
 
     public List<CustomerGroup> Groups { get; } = [];
 
-    public List<CustomerSettings> Settings { get; } = [];
+    public List<CustomerSetting> Settings { get; } = [];
 
     public List<PriceList> Lists { get; } = [];
 
@@ -46,7 +46,7 @@ internal sealed class MemoryCatalog : ICatalogStore
 
     public Task<bool> GroupIsUsedAsync(Guid groupId, CancellationToken cancellationToken) => Task.FromResult(Settings.Any(s => s.CustomerGroupId == groupId) || Lists.Any(l => l.CustomerGroupId == groupId));
 
-    public Task<CustomerSettings?> GetSettingsAsync(Guid customerCompanyId, CancellationToken cancellationToken) => Task.FromResult(Settings.SingleOrDefault(s => s.CustomerCompanyId == customerCompanyId));
+    public Task<CustomerSetting?> GetSettingsAsync(Guid customerCompanyId, CancellationToken cancellationToken) => Task.FromResult(Settings.SingleOrDefault(s => s.CustomerCompanyId == customerCompanyId));
 
     public Task<PriceList?> GetPriceListAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(Lists.SingleOrDefault(r => r.Id == id));
 
@@ -70,7 +70,7 @@ internal sealed class MemoryCatalog : ICatalogStore
 
     public void Add(CustomerGroup group) => Groups.Add(group);
 
-    public void Add(CustomerSettings settings) => Settings.Add(settings);
+    public void Add(CustomerSetting settings) => Settings.Add(settings);
 
     public void Add(PriceList list) => Lists.Add(list);
 

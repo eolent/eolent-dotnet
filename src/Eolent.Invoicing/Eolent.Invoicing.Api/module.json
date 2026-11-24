@@ -131,7 +131,7 @@
       "auditing": true
     },
     {
-      "name": "CustomerSettings",
+      "name": "CustomerSetting",
       "description": "The group and the invoicing e-mail of a customer.",
       "tenancy": "tenantScoped",
       "auditing": true,
@@ -202,7 +202,7 @@
       "description": "The invoicing settings of a customer: the group and the invoicing e-mail.",
       "permission": "Invoicing.Catalog.Read",
       "tenancy": "tenantScoped",
-      "entity": "CustomerSettings"
+      "entity": "CustomerSetting"
     },
     {
       "operationId": "invoicingCustomerSettingsPut",
@@ -211,7 +211,7 @@
       "description": "Set the group and the invoicing e-mail of a customer; a customer without settings gets them. A change of existing settings needs If-Match.",
       "permission": "Invoicing.Catalog.Manage",
       "tenancy": "tenantScoped",
-      "entity": "CustomerSettings"
+      "entity": "CustomerSetting"
     },
     {
       "operationId": "invoicingInvoicesList",
@@ -316,7 +316,7 @@
       "operationId": "invoicingInvoicePrice",
       "method": "GET",
       "path": "/api/v1/invoices/{invoiceId}/price",
-      "description": "Which price would apply to a product (query parameter productId) on this invoice: found, the unit price and the list it comes from. Found false means type the price.",
+      "description": "Which price would apply to a product (query parameter productId) on this invoice: found, the unit price and the list it comes from. Found false means type the price, and also that the product does not exist or is deactivated.",
       "permission": "Invoicing.Invoices.Read",
       "tenancy": "tenantScoped",
       "entity": "Invoice"
