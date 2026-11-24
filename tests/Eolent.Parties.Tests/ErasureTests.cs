@@ -304,6 +304,10 @@ public sealed class ErasureTests
         await Assert.ThrowsAsync<EolentValidationException>(() => f.Migration.ResolveAsync(LegacyEntityTypes.Company, legacyId, CancellationToken.None));
         await Assert.ThrowsAsync<EolentValidationException>(() => f.Migration.ResolveAsync("invoice", "erp:1", CancellationToken.None));
         await Assert.ThrowsAsync<EolentValidationException>(() => f.Migration.ResolveAsync(LegacyEntityTypes.Company, new string('x', 101), CancellationToken.None));
+
+        // A control character is refused, so no identifier can look like the store's markers for a missing or an erased record.
+        await Assert.ThrowsAsync<EolentValidationException>(() => f.Migration.ResolveAsync(LegacyEntityTypes.Company, ILegacyStore.RecordMissing, CancellationToken.None));
+        await Assert.ThrowsAsync<EolentValidationException>(() => f.Migration.ResolveAsync(LegacyEntityTypes.Company, ILegacyStore.RecordErased, CancellationToken.None));
     }
 
     [Fact]

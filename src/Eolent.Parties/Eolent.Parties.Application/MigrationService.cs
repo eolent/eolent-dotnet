@@ -114,7 +114,7 @@ public sealed class MigrationService : IPartiesMigration
     {
         ArgumentNullException.ThrowIfNull(entityType);
         ArgumentNullException.ThrowIfNull(legacyId);
-        if (!LegacyEntityTypes.All.Contains(entityType) || legacyId.Length is 0 or > MaxLength || string.IsNullOrWhiteSpace(legacyId))
+        if (!LegacyEntityTypes.All.Contains(entityType) || legacyId.Length is 0 or > MaxLength || string.IsNullOrWhiteSpace(legacyId) || legacyId.Any(char.IsControl))
         {
             throw new EolentValidationException([ValidationItem.Invalid("legacyId")]);
         }
