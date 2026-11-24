@@ -63,7 +63,10 @@ NUGET
 echo "3. Restore from the feed, build with warnings as errors, test."
 dotnet restore Acme.slnx >/dev/null
 dotnet build Acme.slnx --no-restore -c Release 2>&1 | grep -E "error|warn|Build succeeded" | sort -u | head -20
-dotnet test Acme.slnx --no-build -c Release 2>&1 | grep -E "Passed!|Failed" | head
+tests=$(dotnet test Acme.slnx --no-build -c Release 2>&1) || { echo "$tests"; exit 1; }
+echo "$tests" | grep -E "Passed!|Failed"
+echo "$tests" | grep -qE "Passed!.* Passed: +13,.*Acme.Billing.Tests" || { echo "Expected 13 module tests."; exit 1; }
+echo "$tests" | grep -qE "Passed!.* Passed: +6,.*Acme.Architecture.Tests" || { echo "Expected 6 architecture tests."; exit 1; }
 
 echo "4. The module's lock files exist (a developer commits them)."
 test -f src/Acme.Billing/Acme.Billing.Domain/packages.lock.json || { echo "no lock file"; exit 1; }

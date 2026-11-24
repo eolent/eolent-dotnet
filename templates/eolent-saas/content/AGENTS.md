@@ -36,7 +36,7 @@ Write the PRD and the ERD of a module before its code (the hub's `docs/prd/` and
 ## Configure before the host runs
 
 - **Authentication**: set `Authentication:Authority` and `Authentication:Audience` (appsettings or environment) to your identity provider. The host validates its bearer tokens and fails at startup without them. The kernel reads the claims `sub`, `tenant_id` (a user of a tenant), `principal_type` and `on_behalf_of` as they are in the token.
-- **Tenants and administrators**: `Tenants` and `Administrators` in the configuration are starting stores (`ConfiguredStores.cs`) until the tenants and identity modules exist; settings and feature overrides are in memory.
+- **Tenants and administrators**: `Tenants` and `Administrators` in the configuration are starting stores (`ConfiguredStores.cs`) until the tenants and identity modules exist; each `Tenants` entry has `Id` (GUID) and `Slug`; each `Administrators` entry has `Subject` (the user's GUID, the token's `sub`) and `TenantId` (GUID); a malformed value stops the host at startup with the key named. Settings and feature overrides are in memory.
 - **Database**: `APP_CONNECTION` is the PostgreSQL connection string. The host creates the tables from the model for development; an application owns migrations (`docs/data-layer.md` in the eolent-dotnet repository).
 
 ## Checks
