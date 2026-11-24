@@ -119,7 +119,11 @@ internal static class MembershipEndpoints
     {
         endpoints.MapGet("/api/v1/relationship-names", (Func<HttpContext, RelationshipNameService, Task<IResult>>)ListNamesAsync)
             .RequirePermission("Parties.Memberships.Read")
-            .EolentOperation(PartiesEndpoints.Module, "partiesRelationshipNamesList", Tenancy.TenantScoped, "RelationshipName", "The relationship names of the tenant; includeDeactivated=true adds the deactivated ones. A new tenant starts with owner, director, employee, contact and accountant.")
+            .EolentOperation(PartiesEndpoints.Module, "partiesRelationshipNamesList", Tenancy.TenantScoped, "RelationshipName", "The relationship names of the tenant; includeDeactivated=true adds the deactivated ones. A tenant starts with none until the starting set is added (starting-set) or a write needs a name.")
+            .Produces<RelationshipNameListResponse>(StatusCodes.Status200OK);
+        endpoints.MapPost("/api/v1/relationship-names/starting-set", (Func<HttpContext, RelationshipNameService, Task<IResult>>)SeedNamesAsync)
+            .RequirePermission("Parties.RelationshipNames.Manage")
+            .EolentOperation(PartiesEndpoints.Module, "partiesRelationshipNamesSeed", Tenancy.TenantScoped, "RelationshipName", "Add the starting set (owner, director, employee, contact, accountant) when the tenant has no relationship name yet, and answer the names. Safe to repeat.")
             .Produces<RelationshipNameListResponse>(StatusCodes.Status200OK);
         endpoints.MapPost("/api/v1/relationship-names", (Func<HttpContext, RelationshipNameService, Task<IResult>>)CreateNameAsync)
             .RequirePermission("Parties.RelationshipNames.Manage")
@@ -188,6 +192,9 @@ internal static class MembershipEndpoints
         var names = await service.ListAsync(all, context.RequestAborted).ConfigureAwait(false);
         return Results.Json(new RelationshipNameListResponse([.. names.Select(ShowName)]));
     }
+
+    private static async Task<IResult> SeedNamesAsync(HttpContext context, RelationshipNameService service)
+        => Results.Json(new RelationshipNameListResponse([.. (await service.SeedAsync(context.RequestAborted).ConfigureAwait(false)).Select(ShowName)]));
 
     private static async Task<IResult> CreateNameAsync(HttpContext context, RelationshipNameService service)
     {

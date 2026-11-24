@@ -33,8 +33,18 @@ public sealed class RelationshipNameService
     }
 
     /// <summary>
-    /// Adds the starting set (R2) to a tenant that has no relationship name yet. Names are never deleted, so an empty list means the set was never added. The set is added the first time a name is read or
-    /// written through the module, because the platform has no hook that runs when a module is installed for a tenant (an open question of the build).
+    /// Adds the starting set (R2) to a tenant that has no relationship name yet and answers the names. Names are never deleted, so an empty list means the set was never added. The platform has no hook that runs when a
+    /// module is installed for a tenant (an open question of the build), so provisioning calls this (the operation <c>starting-set</c>), and a write that needs a name calls it too. A read never writes.
+    /// </summary>
+    public async Task<IReadOnlyList<RelationshipName>> SeedAsync(CancellationToken cancellationToken)
+    {
+        await EnsureStartingSetAsync(cancellationToken).ConfigureAwait(false);
+        return await _store.ListAsync(false, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Adds the starting set (R2) to a tenant that has no relationship name yet; used by the writes that need a name. Two first writes of a tenant at the same moment can both try: the second is refused by the unique code
+    /// and answers an error the client may repeat.
     /// </summary>
     public async Task EnsureStartingSetAsync(CancellationToken cancellationToken)
     {
@@ -55,18 +65,11 @@ public sealed class RelationshipNameService
     }
 
     /// <summary>The relationship names, by code.</summary>
-    public async Task<IReadOnlyList<RelationshipName>> ListAsync(bool includeDeactivated, CancellationToken cancellationToken)
-    {
-        await EnsureStartingSetAsync(cancellationToken).ConfigureAwait(false);
-        return await _store.ListAsync(includeDeactivated, cancellationToken).ConfigureAwait(false);
-    }
+    public Task<IReadOnlyList<RelationshipName>> ListAsync(bool includeDeactivated, CancellationToken cancellationToken) => _store.ListAsync(includeDeactivated, cancellationToken);
 
     /// <summary>One relationship name; <see cref="EolentException.NotFound"/> when there is none.</summary>
     public async Task<RelationshipName> GetRequiredAsync(Guid id, CancellationToken cancellationToken)
-    {
-        await EnsureStartingSetAsync(cancellationToken).ConfigureAwait(false);
-        return await _store.GetAsync(id, cancellationToken).ConfigureAwait(false) ?? throw EolentException.NotFound();
-    }
+        => await _store.GetAsync(id, cancellationToken).ConfigureAwait(false) ?? throw EolentException.NotFound();
 
     /// <summary>Adds a relationship name.</summary>
     public async Task<RelationshipName> CreateAsync(CreateRelationshipName request, CancellationToken cancellationToken)

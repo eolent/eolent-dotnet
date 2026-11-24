@@ -191,10 +191,11 @@ public sealed class MembershipServiceTests
     public async Task A_tenant_starts_with_owner_director_employee_contact_and_accountant()
     {
         var f = new Fixture();
-        var names = await f.Names2.ListAsync(false, CancellationToken.None);
+        Assert.Empty(await f.Names2.ListAsync(false, CancellationToken.None));
+        Assert.Empty(f.Names.Rows);
+        var names = await f.Names2.SeedAsync(CancellationToken.None);
         Assert.Equal(["accountant", "contact", "director", "employee", "owner"], names.Select(static n => n.Code));
-        Assert.Equal(5, f.Names.Rows.Count);
-        await f.Names2.ListAsync(false, CancellationToken.None);
+        await f.Names2.SeedAsync(CancellationToken.None);
         Assert.Equal(5, f.Names.Rows.Count);
     }
 
@@ -203,6 +204,7 @@ public sealed class MembershipServiceTests
     public async Task A_relationship_name_is_added_renamed_and_deactivated_and_a_code_is_unique()
     {
         var f = new Fixture();
+        await f.Names2.SeedAsync(CancellationToken.None);
         var added = await f.Names2.CreateAsync(new CreateRelationshipName("board-member", new Dictionary<string, string> { ["en"] = "Board member", ["cs"] = "Člen představenstva" }), CancellationToken.None);
         Assert.Equal(2, added.Texts.Count);
         var refused = await RefusedAsync(() => f.Names2.CreateAsync(new CreateRelationshipName("board-member", new Dictionary<string, string> { ["en"] = "Again" }), CancellationToken.None));

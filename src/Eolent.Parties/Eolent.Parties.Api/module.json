@@ -370,7 +370,7 @@
       "operationId": "partiesRelationshipNamesList",
       "method": "GET",
       "path": "/api/v1/relationship-names",
-      "description": "The relationship names of the tenant; includeDeactivated=true adds the deactivated ones. A new tenant starts with owner, director, employee, contact and accountant.",
+      "description": "The relationship names of the tenant; includeDeactivated=true adds the deactivated ones. A tenant starts with none until the starting set is added (starting-set) or a write needs a name.",
       "permission": "Parties.Memberships.Read",
       "tenancy": "tenantScoped",
       "entity": "RelationshipName"
@@ -380,6 +380,15 @@
       "method": "POST",
       "path": "/api/v1/relationship-names",
       "description": "Add a relationship name: a code and a display name per language.",
+      "permission": "Parties.RelationshipNames.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "RelationshipName"
+    },
+    {
+      "operationId": "partiesRelationshipNamesSeed",
+      "method": "POST",
+      "path": "/api/v1/relationship-names/starting-set",
+      "description": "Add the starting set (owner, director, employee, contact, accountant) when the tenant has no relationship name yet, and answer the names. Safe to repeat.",
       "permission": "Parties.RelationshipNames.Manage",
       "tenancy": "tenantScoped",
       "entity": "RelationshipName"
