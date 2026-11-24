@@ -37,7 +37,7 @@ permissions:
 
 jobs:
   pack:
-    name: pack, check and attest
+    name: pack and check
     runs-on: ubuntu-latest
     permissions:
       contents: read
