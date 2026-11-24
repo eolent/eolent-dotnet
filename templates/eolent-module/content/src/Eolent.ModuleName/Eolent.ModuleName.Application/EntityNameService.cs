@@ -79,6 +79,7 @@ public sealed class EntityNameService : IEntityNameLookup
     public async Task<IReadOnlyList<EntityNameInfo>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(ids);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(ids.Count, IEntityNameLookup.MaxItems);
         var found = await _store.GetManyAsync(ids, cancellationToken).ConfigureAwait(false);
         return [.. found.Select(Info)];
     }
@@ -87,6 +88,8 @@ public sealed class EntityNameService : IEntityNameLookup
     public async Task<IReadOnlyList<EntityNameInfo>> SearchAsync(string text, int limit, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(text);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, IEntityNameLookup.MaxItems);
         var found = await _store.SearchAsync(text, limit, cancellationToken).ConfigureAwait(false);
         return [.. found.Select(Info)];
     }

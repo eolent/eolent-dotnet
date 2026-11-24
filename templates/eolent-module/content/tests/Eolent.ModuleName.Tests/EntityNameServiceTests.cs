@@ -7,6 +7,7 @@ using Eolent.Kernel.Errors;
 using Eolent.Kernel.Identifiers;
 using Eolent.Kernel.Persistence;
 using Eolent.ModuleName.Application;
+using Eolent.ModuleName.Contracts;
 using Eolent.ModuleName.Domain;
 
 namespace Eolent.ModuleName.Tests;
@@ -119,5 +120,15 @@ public sealed class EntityNameServiceTests
         Assert.Null(await service.GetAsync(Guid.NewGuid(), CancellationToken.None));
         Assert.Equal(2, (await service.GetManyAsync([first.Id, second.Id, Guid.NewGuid()], CancellationToken.None)).Count);
         Assert.Equal("Beta", Assert.Single(await service.SearchAsync("et", 10, CancellationToken.None)).Name);
+    }
+
+    [Fact]
+    public async Task The_lookup_refuses_an_unbounded_request()
+    {
+        var (service, _, _) = Create();
+        var tooMany = Enumerable.Range(0, IEntityNameLookup.MaxItems + 1).Select(static _ => Guid.NewGuid()).ToList();
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.GetManyAsync(tooMany, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.SearchAsync("a", IEntityNameLookup.MaxItems + 1, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.SearchAsync("a", 0, CancellationToken.None));
     }
 }

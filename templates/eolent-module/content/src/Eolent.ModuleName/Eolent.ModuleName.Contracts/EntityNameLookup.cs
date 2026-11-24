@@ -16,12 +16,15 @@ public sealed record EntityNameInfo(Guid Id, string Name);
 /// </summary>
 public interface IEntityNameLookup
 {
+    /// <summary>The most ids <see cref="GetManyAsync"/> accepts and the most items <see cref="SearchAsync"/> returns: a larger request is refused, so no caller hands the database an unbounded query.</summary>
+    public const int MaxItems = 200;
+
     /// <summary>One entity by id, or null when the current tenant has none.</summary>
     Task<EntityNameInfo?> GetAsync(Guid id, CancellationToken cancellationToken);
 
-    /// <summary>The entities with these ids; an id the current tenant does not own is left out.</summary>
+    /// <summary>The entities with these ids (at most <see cref="MaxItems"/> ids); an id the current tenant does not own is left out.</summary>
     Task<IReadOnlyList<EntityNameInfo>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
-    /// <summary>The entities whose name contains the text, at most <paramref name="limit"/>.</summary>
+    /// <summary>The entities whose name contains the text, at most <paramref name="limit"/> (1 to <see cref="MaxItems"/>).</summary>
     Task<IReadOnlyList<EntityNameInfo>> SearchAsync(string text, int limit, CancellationToken cancellationToken);
 }
