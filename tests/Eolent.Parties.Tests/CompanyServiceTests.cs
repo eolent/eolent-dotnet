@@ -385,5 +385,9 @@ public sealed class CompanyServiceTests
         await RefusedAsync(() => service.UpdateAsync(natural, Patch($$"""{ "personId": "{{Guid.NewGuid()}}" }"""), CancellationToken.None));
         await RefusedAsync(() => service.UpdateAsync(natural, Patch($$"""{ "personId": "{{erased.Id}}" }"""), CancellationToken.None));
         await RefusedAsync(() => service.UpdateAsync(natural, Patch("""{ "personId": "not-an-id" }"""), CancellationToken.None));
+        var deactivated = new Person { Id = Guid.CreateVersion7(), FirstName = "A", LastName = "B", Status = PartyStatuses.Deactivated };
+        people.Rows.Add(deactivated);
+        var refused = await RefusedAsync(() => service.UpdateAsync(natural, Patch($$"""{ "personId": "{{deactivated.Id}}" }"""), CancellationToken.None));
+        Assert.Equal("Parties.Company.PersonNotActive", Assert.Single(refused.Items).Code);
     }
 }

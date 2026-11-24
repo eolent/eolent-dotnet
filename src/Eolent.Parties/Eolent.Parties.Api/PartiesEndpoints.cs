@@ -137,7 +137,7 @@ public static class PartiesEndpoints
 
     private static CompanyResponse Show(Company c) => new(
         c.Id, c.Name, c.Kind, c.RegistrationNumber, c.TaxNumber, c.Country, c.Email, c.Phone, c.Language, c.Note, c.Status, c.IsErased,
-        [.. c.Addresses.OrderBy(static a => a.Id).Select(static a => new AddressResponse(a.Id, a.Type, a.Line1, a.Line2, a.City, a.PostalCode, a.Region, a.Country, a.IsPrimary))],
+        [.. c.Addresses.OrderBy(static a => a.CreatedAt).ThenBy(static a => a.Id).Select(static a => new AddressResponse(a.Id, a.Type, a.Line1, a.Line2, a.City, a.PostalCode, a.Region, a.Country, a.IsPrimary))],
         c.Version, c.CreatedAt, c.UpdatedAt);
 
     private static async Task<T> ReadBodyAsync<T>(HttpContext context)

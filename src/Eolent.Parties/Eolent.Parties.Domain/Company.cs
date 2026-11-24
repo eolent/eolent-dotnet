@@ -116,6 +116,9 @@ public sealed class CompanyAddress : ITenantScoped
     /// <summary>The country, ISO 3166-1 alpha-2, upper case.</summary>
     public string Country { get; set; } = string.Empty;
 
+    /// <summary>When the address was added: the order in which "the oldest address" is decided.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+
     /// <summary>Whether this is the primary address.</summary>
     public bool IsPrimary { get; private set; }
 
