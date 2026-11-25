@@ -365,6 +365,20 @@ public sealed class HttpTests : IDisposable
     }
 
     [Fact]
+    [Trait("requirement", "I12b")]
+    public async Task A_link_of_a_suspended_tenant_is_gone_and_stays_unused_when_the_page_could_not_be_served()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var world = await SetUpAsync(client);
+        var (id, _) = await ConfirmedAsync(client, world);
+        var path = new Uri((await InvoicingHost.ReadAsync(await ExpectAsync(await client.PostAsync($"/api/v1/invoices/{id}/print-link", null), HttpStatusCode.Created))).GetProperty("url").GetString()!).AbsolutePath;
+
+        _host.Suspend(Eolent.Kernel.Testing.ConformanceFixture.TenantA);
+
+        await ExpectAsync(await _host.Anonymous().GetAsync(path), HttpStatusCode.Gone);
+    }
+
+    [Fact]
     [Trait("requirement", "I12c")]
     public async Task Of_two_requests_for_the_same_link_at_once_exactly_one_gets_the_page()
     {

@@ -44,12 +44,41 @@ public sealed class InvoicingHost : IAsyncDisposable
 
     private sealed class Tenants : ITenantDirectory
     {
-        private static readonly TenantInfo[] All = [new(ConformanceFixture.TenantA, "alpha", TenantStatus.Active), new(ConformanceFixture.TenantB, "beta", TenantStatus.Active)];
+        private readonly Dictionary<Guid, TenantInfo> _all = new()
+        {
+            [ConformanceFixture.TenantA] = new(ConformanceFixture.TenantA, "alpha", TenantStatus.Active),
+            [ConformanceFixture.TenantB] = new(ConformanceFixture.TenantB, "beta", TenantStatus.Active),
+        };
 
-        public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(All.FirstOrDefault(t => t.Id == id));
+        public void Suspend(Guid id)
+        {
+            lock (_all)
+            {
+                _all[id] = _all[id] with { Status = TenantStatus.Suspended };
+            }
+        }
 
-        public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult(All.FirstOrDefault(t => t.Slug == slug));
+        public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken)
+        {
+            lock (_all)
+            {
+                return Task.FromResult(_all.TryGetValue(id, out var tenant) ? tenant : null);
+            }
+        }
+
+        public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken)
+        {
+            lock (_all)
+            {
+                return Task.FromResult(_all.Values.FirstOrDefault(t => t.Slug == slug));
+            }
+        }
     }
+
+    private readonly Tenants _tenants = new();
+
+    /// <summary>Suspends a tenant: every request in it, and every print link of it, is refused from now on.</summary>
+    public void Suspend(Guid tenantId) => _tenants.Suspend(tenantId);
 
     public InvoicingHost()
     {
@@ -57,13 +86,13 @@ public sealed class InvoicingHost : IAsyncDisposable
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Logging.AddProvider(new Capture(Errors));
-        // The host keeps the request path out of its logs (a print link is in it, PRD I12d): the framework's request logging is at Warning, and everything the application logs is captured here.
-        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+        // The host keeps the request path out of its logs (a print link is in it, PRD I12d): the framework's request logging (Microsoft.AspNetCore.Hosting.Diagnostics, the category the sample host silences) is at Warning, and everything the application logs is captured here.
+        builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
         builder.Logging.AddProvider(new CaptureAll(Logs));
         builder.Configuration["Parties:TombstoneSecret"] = "test-secret-of-the-installation";
         builder.Services.AddEolent(modules => modules.AddModule(new PartiesModule()).AddModule(new InvoicingModule()));
         builder.Services.AddEolentTenancy();
-        builder.Services.AddSingleton<ITenantDirectory, Tenants>();
+        builder.Services.AddSingleton<ITenantDirectory>(_tenants);
         builder.Services.AddEolentAuthorization(options => options.HostPrincipalsMayHoldTenantPermissions = true);
         var grants = new InMemoryGrantStore();
         grants.Set(Admin, ConformanceFixture.TenantA, true);

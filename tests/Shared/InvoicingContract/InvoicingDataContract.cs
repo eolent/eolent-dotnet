@@ -51,12 +51,20 @@ public abstract class InvoicingDataContract
         public Task RequireAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
+    private sealed class ActiveTenants : ITenantDirectory
+    {
+        public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(new(id, "t", TenantStatus.Active));
+
+        public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(null);
+    }
+
     private ServiceProvider Host(string database)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IInvoicingMigrationGuard, OpenGuard>();
         services.AddSingleton<ICompanyLookup, Companies>();
+        services.AddSingleton<ITenantDirectory, ActiveTenants>();
         services.AddEolent(modules => modules.AddModule(new PartiesModule()).AddModule(new InvoicingModule()));
         services.AddEolentTenancy();
         services.AddEolentData<Context>((_, options) => UseProvider(options, database));

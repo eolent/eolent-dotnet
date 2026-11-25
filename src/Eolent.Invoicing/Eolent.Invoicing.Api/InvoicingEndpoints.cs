@@ -420,7 +420,10 @@ public static class InvoicingEndpoints
     {
         var invoice = await invoices.GetRequiredAsync(ParseId(invoiceId), context.RequestAborted).ConfigureAwait(false);
         var link = await links.CreateAsync(invoice, context.RequestAborted).ConfigureAwait(false);
-        var url = $"{context.Request.Scheme}://{context.Request.Host}{context.Request.PathBase}/api/v1/print/{link.Token}";
+        // The public address of the API: configured (Invoicing:PublicBaseUrl) behind a proxy that does not forward the host reliably, otherwise the address the request came to.
+        var configured = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetService<Microsoft.Extensions.Configuration.IConfiguration>(context.RequestServices)?["Invoicing:PublicBaseUrl"];
+        var origin = string.IsNullOrWhiteSpace(configured) ? $"{context.Request.Scheme}://{context.Request.Host}{context.Request.PathBase}" : configured.TrimEnd('/');
+        var url = $"{origin}/api/v1/print/{link.Token}";
         context.Response.Headers.CacheControl = "no-store";
         return Results.Json(new PrintLinkResponse(url, link.ExpiresAt), statusCode: StatusCodes.Status201Created);
     }

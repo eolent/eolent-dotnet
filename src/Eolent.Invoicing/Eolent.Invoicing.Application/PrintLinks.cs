@@ -40,9 +40,10 @@ public sealed class PrintLinkService
     private readonly IIdGenerator _ids;
     private readonly TimeProvider _time;
     private readonly ITenantContext _tenant;
+    private readonly ITenantDirectory _tenants;
 
     /// <summary>Creates the service.</summary>
-    public PrintLinkService(IPrintLinkStore links, IInvoiceStore invoices, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, ITenantContext tenant)
+    public PrintLinkService(IPrintLinkStore links, IInvoiceStore invoices, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, ITenantContext tenant, ITenantDirectory tenants)
     {
         ArgumentNullException.ThrowIfNull(links);
         ArgumentNullException.ThrowIfNull(invoices);
@@ -50,12 +51,14 @@ public sealed class PrintLinkService
         ArgumentNullException.ThrowIfNull(ids);
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(tenant);
+        ArgumentNullException.ThrowIfNull(tenants);
         _links = links;
         _invoices = invoices;
         _unit = unit;
         _ids = ids;
         _time = time;
         _tenant = tenant;
+        _tenants = tenants;
     }
 
     /// <summary>Creates a print link for a confirmed invoice of the current tenant (I12a): a draft is a conflict.</summary>
@@ -85,8 +88,8 @@ public sealed class PrintLinkService
     }
 
     /// <summary>
-    /// Opens the link: consumes it in one atomic step and answers the invoice, or null when the link is unknown, used or expired (I12c: the caller answers <c>410</c> for all three). The invoice is loaded in the
-    /// link's tenant; the caller has none of its own.
+    /// Opens the link: answers the invoice and consumes the link in one atomic step, or null when the link is unknown, used or expired, or its tenant is not active (I12c: the caller answers <c>410</c> for all of
+    /// them). The invoice is loaded in the link's tenant, the caller has none of its own, and it is loaded <b>before</b> the link is consumed, so a failed read leaves the link usable.
     /// </summary>
     public async Task<Invoice?> OpenAsync(string token, CancellationToken cancellationToken)
     {
@@ -96,13 +99,25 @@ public sealed class PrintLinkService
         }
 
         var link = await _links.FindByHashAsync(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(token)), cancellationToken).ConfigureAwait(false);
-        if (link is null || !await _links.TryConsumeAsync(link.Id, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false))
+        if (link is null || link.UsedAt is not null || link.ExpiresAt <= _time.GetUtcNow())
         {
             return null;
         }
 
-        using var scope = AmbientTenantContext.Use(link.TenantId);
-        return await _invoices.GetAsync(link.InvoiceId, cancellationToken).ConfigureAwait(false);
+        // The request has no tenant resolution of its own: the tenant of the link must exist and be active, like for any request in it.
+        if (await _tenants.FindByIdAsync(link.TenantId, cancellationToken).ConfigureAwait(false) is not { Status: TenantStatus.Active })
+        {
+            return null;
+        }
+
+        Invoice? invoice;
+        using (AmbientTenantContext.Use(link.TenantId))
+        {
+            invoice = await _invoices.GetAsync(link.InvoiceId, cancellationToken).ConfigureAwait(false);
+        }
+
+        // Of two requests at once both load the invoice; exactly one consumes the link and gets the page.
+        return invoice is null || invoice.IsDraft || !await _links.TryConsumeAsync(link.Id, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false) ? null : invoice;
     }
 
     private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
