@@ -135,6 +135,7 @@ public sealed class EntityAddTests : IDisposable
     {
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "a:string", "--field", "A:int"));
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "count:int"));
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "customer:string"));
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Nope"));
         Assert.Equal(2, await RunAsync("entity", "add", "customer", "--module", "Billing"));
         Assert.Equal(2, await RunAsync("entity", "add", "Customer"));

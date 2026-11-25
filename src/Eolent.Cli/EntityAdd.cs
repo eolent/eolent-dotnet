@@ -29,6 +29,11 @@ public sealed partial class CliApp
             return fieldProblem;
         }
 
+        if (fields.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return $"the field \"{name}\" has the name of the entity, which C# does not allow for a member; choose another name";
+        }
+
         var root = HostWiring.FindRoot(session.WorkingDirectory);
         if (root is null)
         {
