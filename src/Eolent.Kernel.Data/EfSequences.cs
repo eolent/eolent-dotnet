@@ -45,7 +45,8 @@ public sealed class EfSequenceAdmin<TContext> : ISequenceAdmin
         }
         else if (provider.Contains("SqlServer", StringComparison.Ordinal))
         {
-            await _context.Database.ExecuteSqlAsync($"IF NOT EXISTS (SELECT 1 FROM eolent_sequences WITH (UPDLOCK, HOLDLOCK) WHERE [TenantId] = {tenant} AND [Key] = {key}) INSERT INTO eolent_sequences ([Id], [TenantId], [Key], [Current]) VALUES ({id}, {tenant}, {key}, {current})", cancellationToken).ConfigureAwait(false);
+            // One MERGE with HOLDLOCK: the check and the insert are one statement, so two first confirmations at the same time cannot both insert.
+            await _context.Database.ExecuteSqlAsync($"MERGE eolent_sequences WITH (HOLDLOCK) AS t USING (SELECT {tenant} AS [TenantId], {key} AS [Key]) AS s ON t.[TenantId] = s.[TenantId] AND t.[Key] = s.[Key] WHEN NOT MATCHED THEN INSERT ([Id], [TenantId], [Key], [Current]) VALUES ({id}, s.[TenantId], s.[Key], {current});", cancellationToken).ConfigureAwait(false);
         }
         else
         {
