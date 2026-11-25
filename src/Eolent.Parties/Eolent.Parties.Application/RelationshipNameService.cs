@@ -72,7 +72,14 @@ public sealed class RelationshipNameService
         => await _store.GetAsync(id, cancellationToken).ConfigureAwait(false) ?? throw EolentException.NotFound();
 
     /// <summary>Adds a relationship name.</summary>
-    public async Task<RelationshipName> CreateAsync(CreateRelationshipName request, CancellationToken cancellationToken)
+    public Task<RelationshipName> CreateAsync(CreateRelationshipName request, CancellationToken cancellationToken)
+        => InSerializableAsync(token => CreateCoreAsync(request, token), cancellationToken);
+
+    /// <summary>Runs <paramref name="work"/> (its reads, checks and commit) in a serialisable transaction: the rules over rows hold when requests race (PRD X3), and a unique index that still refuses is answered like its check (PRD X4).</summary>
+    public Task<T> InSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+        => PartiesTransactions.RunAsync(_unit, work, cancellationToken);
+
+    private async Task<RelationshipName> CreateCoreAsync(CreateRelationshipName request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         new CreateRelationshipNameValidator().Validate(request).ThrowIfInvalid();

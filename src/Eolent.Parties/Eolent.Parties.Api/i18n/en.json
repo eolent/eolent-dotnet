@@ -23,5 +23,11 @@
   "Parties.Membership.HasCurrentSubordinates.Detail": "The membership still has subordinates after this day: {subordinateIds}. Point them at another manager or end them first.",
   "Parties.Legacy.InUse.Detail": "This legacy identifier belongs to another record: {existingId}.",
   "Parties.Legacy.RecordErased.Detail": "The record was erased and takes no legacy identifier.",
-  "Parties.Legacy.Erased.Detail": "A record with this legacy identifier was erased and is not loaded again."
+  "Parties.Legacy.Erased.Detail": "A record with this legacy identifier was erased and is not loaded again.",
+  "Parties.Request.Conflict.Detail": "Another request changed the same data at the same moment; repeat the request.",
+  "Parties.Company.RegistrationNumberRaced.Detail": "Another request just created a company with this registration number in this country.",
+  "Parties.Company.TaxNumberRaced.Detail": "Another request just created a company with this tax number in this country.",
+  "Parties.Company.PersonLinkRaced.Detail": "Another request just linked this person to a company.",
+  "Parties.Person.EmailRaced.Detail": "Another request just created a person with this e-mail address.",
+  "Parties.RelationshipName.CodeRaced.Detail": "Another request just created a relationship name with this code."
 }

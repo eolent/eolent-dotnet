@@ -202,7 +202,7 @@ jobs:
     name: requirements have tests
     runs-on: ubuntu-latest
     env:
-      HUB_REF: 25b60210b9b47c04a0b46e8b142894ccca22a752
+      HUB_REF: 9d32d35d703a73ee727817627b2d9ad763fe72db
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

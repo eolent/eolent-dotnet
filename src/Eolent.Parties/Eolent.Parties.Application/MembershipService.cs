@@ -70,7 +70,14 @@ public sealed class MembershipService : IMembershipLookup
     private DateOnly Today => DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
 
     /// <summary>Links a person to a company (M1).</summary>
-    public async Task<Membership> CreateAsync(CreateMembership request, CancellationToken cancellationToken)
+    public Task<Membership> CreateAsync(CreateMembership request, CancellationToken cancellationToken)
+        => InSerializableAsync(token => CreateCoreAsync(request, token), cancellationToken);
+
+    /// <summary>Runs <paramref name="work"/> (its reads, checks and commit) in a serialisable transaction: the rules over rows hold when requests race (PRD X3), and a unique index that still refuses is answered like its check (PRD X4).</summary>
+    public Task<T> InSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+        => PartiesTransactions.RunAsync(_unit, work, cancellationToken);
+
+    private async Task<Membership> CreateCoreAsync(CreateMembership request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         new CreateMembershipValidator().Validate(request).ThrowIfInvalid();

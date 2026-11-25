@@ -214,26 +214,31 @@ internal static class MembershipEndpoints
 
     private static async Task<IResult> RenameAsync(string relationshipNameId, HttpContext context, RelationshipNameService service)
     {
-        var name = await service.GetRequiredAsync(ParseId(relationshipNameId), context.RequestAborted).ConfigureAwait(false);
-        context.Request.CheckIfMatch(name);
-        var body = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
-        if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("texts", out var texts) || texts.ValueKind != JsonValueKind.Object)
+        var raw = await RequestBodies.ReadAsync(context).ConfigureAwait(false);
+        var name = await service.InSerializableAsync(async token =>
         {
-            throw new EolentValidationException([ValidationItem.Invalid("texts")]);
-        }
-
-        var map = new Dictionary<string, string?>(StringComparer.Ordinal);
-        foreach (var property in texts.EnumerateObject())
-        {
-            map[property.Name] = property.Value.ValueKind switch
+            var loaded = await service.GetRequiredAsync(ParseId(relationshipNameId), token).ConfigureAwait(false);
+            context.Request.CheckIfMatch(loaded);
+            var body = RequestBodies.Json(raw);
+            if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("texts", out var texts) || texts.ValueKind != JsonValueKind.Object)
             {
-                JsonValueKind.Null => null,
-                JsonValueKind.String => property.Value.GetString(),
-                _ => throw new EolentValidationException([ValidationItem.Invalid("texts")]),
-            };
-        }
+                throw new EolentValidationException([ValidationItem.Invalid("texts")]);
+            }
 
-        await service.RenameAsync(name, map, context.RequestAborted).ConfigureAwait(false);
+            var map = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var property in texts.EnumerateObject())
+            {
+                map[property.Name] = property.Value.ValueKind switch
+                {
+                    JsonValueKind.Null => null,
+                    JsonValueKind.String => property.Value.GetString(),
+                    _ => throw new EolentValidationException([ValidationItem.Invalid("texts")]),
+                };
+            }
+
+            await service.RenameAsync(loaded, map, token).ConfigureAwait(false);
+            return loaded;
+        }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(name);
         return Results.Ok(ShowName(name));
     }
@@ -274,31 +279,41 @@ internal static class MembershipEndpoints
 
     private static async Task<IResult> UpdateAsync(string membershipId, HttpContext context, MembershipService service, TimeProvider time)
     {
-        var membership = await service.GetRequiredAsync(ParseId(membershipId), context.RequestAborted).ConfigureAwait(false);
-        context.Request.CheckIfMatch(membership);
-        var body = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
-        var patch = MergePatch.Read(body, MembershipDraft.PatchNames);
-        await service.UpdateAsync(membership, patch, context.RequestAborted).ConfigureAwait(false);
+        var body = await RequestBodies.ReadAsync(context).ConfigureAwait(false);
+        var membership = await service.InSerializableAsync(async token =>
+        {
+            var loaded = await service.GetRequiredAsync(ParseId(membershipId), token).ConfigureAwait(false);
+            context.Request.CheckIfMatch(loaded);
+            await service.UpdateAsync(loaded, MergePatch.Read(RequestBodies.Json(body), MembershipDraft.PatchNames), token).ConfigureAwait(false);
+            return loaded;
+        }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(membership);
         return Results.Ok(Show(membership, Today(time)));
     }
 
     private static async Task<IResult> EndAsync(string membershipId, HttpContext context, MembershipService service, TimeProvider time)
     {
-        var membership = await service.GetRequiredAsync(ParseId(membershipId), context.RequestAborted).ConfigureAwait(false);
-        context.Request.CheckIfMatch(membership);
-        var request = await context.Request.ReadFromJsonAsync<EndMembership>(context.RequestAborted).ConfigureAwait(false)
-            ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
-        await service.EndAsync(membership, request, context.RequestAborted).ConfigureAwait(false);
+        var body = await RequestBodies.ReadAsync(context).ConfigureAwait(false);
+        var membership = await service.InSerializableAsync(async token =>
+        {
+            var loaded = await service.GetRequiredAsync(ParseId(membershipId), token).ConfigureAwait(false);
+            context.Request.CheckIfMatch(loaded);
+            await service.EndAsync(loaded, RequestBodies.Typed<EndMembership>(context, body), token).ConfigureAwait(false);
+            return loaded;
+        }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(membership);
         return Results.Ok(Show(membership, Today(time)));
     }
 
     private static async Task<IResult> ReopenAsync(string membershipId, HttpContext context, MembershipService service, TimeProvider time)
     {
-        var membership = await service.GetRequiredAsync(ParseId(membershipId), context.RequestAborted).ConfigureAwait(false);
-        context.Request.CheckIfMatch(membership);
-        await service.ReopenAsync(membership, context.RequestAborted).ConfigureAwait(false);
+        var membership = await service.InSerializableAsync(async token =>
+        {
+            var loaded = await service.GetRequiredAsync(ParseId(membershipId), token).ConfigureAwait(false);
+            context.Request.CheckIfMatch(loaded);
+            await service.ReopenAsync(loaded, token).ConfigureAwait(false);
+            return loaded;
+        }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(membership);
         return Results.Ok(Show(membership, Today(time)));
     }

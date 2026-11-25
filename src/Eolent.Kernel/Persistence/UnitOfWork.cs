@@ -105,6 +105,9 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     protected virtual Task SaveAsync(IReadOnlyList<OutboxMessage> messages, IReadOnlyList<DeferredEvent> deferred, CancellationToken cancellationToken)
         => deferred.Count == 0 ? SaveAsync(messages, cancellationToken) : throw new NotSupportedException("This unit of work cannot record an event built after numbering (IOutbox.PublishAfterNumbering).");
 
+    /// <summary>Whether a commit of this unit of work failed and it has not been reset since.</summary>
+    protected bool HasFailed => _failed;
+
     /// <summary>Forgets the failure of an attempt that was rolled back and is about to be repeated as a whole (<see cref="IUnitOfWork.ExecuteSerializableAsync{T}"/>).</summary>
     protected void ResetAfterRollback()
     {

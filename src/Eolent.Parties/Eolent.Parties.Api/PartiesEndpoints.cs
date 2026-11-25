@@ -170,12 +170,17 @@ public static class PartiesEndpoints
 
     private static async Task<IResult> UpdateCompanyAsync(string companyId, HttpContext context, CompanyService service)
     {
-        var company = await service.GetRequiredAsync(ParseId(companyId), context.RequestAborted).ConfigureAwait(false);
+        // The body is read once, before the use case (a repeated attempt, PRD X3, cannot read the stream again) and parsed after the precondition.
+        var raw = await RequestBodies.ReadAsync(context).ConfigureAwait(false);
+        var company = await service.InSerializableAsync(async token =>
+        {
+            var loaded = await service.GetRequiredAsync(ParseId(companyId), token).ConfigureAwait(false);
 
-        // The precondition comes before the body is looked at: a stale or missing If-Match is 412 or 428 whatever the body says.
-        context.Request.CheckIfMatch(company);
-        var patch = MergePatch.Read(await ReadPatchAsync(context).ConfigureAwait(false), CompanyDraft.PatchNames);
-        await service.UpdateAsync(company, patch, context.RequestAborted).ConfigureAwait(false);
+            // The precondition comes before the body is looked at: a stale or missing If-Match is 412 or 428 whatever the body says.
+            context.Request.CheckIfMatch(loaded);
+            await service.UpdateAsync(loaded, MergePatch.Read(RequestBodies.Json(raw), CompanyDraft.PatchNames), token).ConfigureAwait(false);
+            return loaded;
+        }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(company);
         return Results.Ok(Show(company));
     }
@@ -209,28 +214,40 @@ public static class PartiesEndpoints
 
     private static async Task<IResult> CreateAddressAsync(string companyId, HttpContext context, CompanyService service)
     {
-        var company = await service.GetRequiredAsync(ParseId(companyId), context.RequestAborted).ConfigureAwait(false);
-        context.Request.CheckIfMatch(company);
-        var address = await service.AddAddressAsync(company, await ReadBodyAsync<CreateAddress>(context).ConfigureAwait(false), context.RequestAborted).ConfigureAwait(false);
+        var raw = await RequestBodies.ReadAsync(context).ConfigureAwait(false);
+        var (company, address) = await service.InSerializableAsync(async token =>
+        {
+            var loaded = await service.GetRequiredAsync(ParseId(companyId), token).ConfigureAwait(false);
+            context.Request.CheckIfMatch(loaded);
+            return (loaded, await service.AddAddressAsync(loaded, RequestBodies.Typed<CreateAddress>(context, raw), token).ConfigureAwait(false));
+        }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(company);
         return Results.Created($"/api/v1/companies/{company.Id}/addresses/{address.Id}", Show(company));
     }
 
     private static async Task<IResult> UpdateAddressAsync(string companyId, string addressId, HttpContext context, CompanyService service)
     {
-        var company = await service.GetRequiredAsync(ParseId(companyId), context.RequestAborted).ConfigureAwait(false);
-        context.Request.CheckIfMatch(company);
-        var patch = MergePatch.Read(await ReadPatchAsync(context).ConfigureAwait(false), AddressDraft.PatchNames, AddressDraft.PatchBooleans);
-        await service.UpdateAddressAsync(company, ParseId(addressId), patch, context.RequestAborted).ConfigureAwait(false);
+        var raw = await RequestBodies.ReadAsync(context).ConfigureAwait(false);
+        var company = await service.InSerializableAsync(async token =>
+        {
+            var loaded = await service.GetRequiredAsync(ParseId(companyId), token).ConfigureAwait(false);
+            context.Request.CheckIfMatch(loaded);
+            await service.UpdateAddressAsync(loaded, ParseId(addressId), MergePatch.Read(RequestBodies.Json(raw), AddressDraft.PatchNames, AddressDraft.PatchBooleans), token).ConfigureAwait(false);
+            return loaded;
+        }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(company);
         return Results.Ok(Show(company));
     }
 
     private static async Task<IResult> DeleteAddressAsync(string companyId, string addressId, HttpContext context, CompanyService service)
     {
-        var company = await service.GetRequiredAsync(ParseId(companyId), context.RequestAborted).ConfigureAwait(false);
-        context.Request.CheckIfMatch(company);
-        await service.RemoveAddressAsync(company, ParseId(addressId), context.RequestAborted).ConfigureAwait(false);
+        var company = await service.InSerializableAsync(async token =>
+        {
+            var loaded = await service.GetRequiredAsync(ParseId(companyId), token).ConfigureAwait(false);
+            context.Request.CheckIfMatch(loaded);
+            await service.RemoveAddressAsync(loaded, ParseId(addressId), token).ConfigureAwait(false);
+            return loaded;
+        }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(company);
         return Results.Ok(Show(company));
     }
