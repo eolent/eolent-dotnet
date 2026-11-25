@@ -56,6 +56,17 @@
       "name": "Invoicing.Catalog.Manage",
       "displayName": "Change tax rates",
       "parent": "Invoicing.Catalog"
+    },
+    {
+      "name": "Invoicing.Migration",
+      "displayName": "Migration",
+      "scope": "host"
+    },
+    {
+      "name": "Invoicing.Migration.Resolve",
+      "displayName": "Load invoices of the old system and look them up (migration only)",
+      "parent": "Invoicing.Migration",
+      "scope": "host"
     }
   ],
   "entities": [
@@ -317,6 +328,15 @@
       "method": "GET",
       "path": "/api/v1/invoices/{invoiceId}/price",
       "description": "Which price would apply to a product (query parameter productId) on this invoice: found, the unit price and the list it comes from. Found false means type the price, and also that the product does not exist or is deactivated.",
+      "permission": "Invoicing.Invoices.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
+      "operationId": "invoicingInvoicesPrint",
+      "method": "GET",
+      "path": "/api/v1/invoices/{invoiceId}/print",
+      "description": "The printable invoice as an HTML page (print it to PDF from the browser), from the snapshot of the parties taken at confirmation. A draft is not printed: 409.",
       "permission": "Invoicing.Invoices.Read",
       "tenancy": "tenantScoped",
       "entity": "Invoice"

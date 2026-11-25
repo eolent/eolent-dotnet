@@ -30,5 +30,6 @@
   "Invoicing.CustomerGroup.NotFound.Detail": "The customer group does not exist or is deactivated.",
   "Invoicing.PriceList.HasPrices.Detail": "The price list has prices, so it cannot be deleted. Deactivate it instead.",
   "Invoicing.Price.Exists.Detail": "The list already has a price for this product in this currency: {existingId}.",
-  "Invoicing.Price.ProductNotFound.Detail": "The product does not exist."
+  "Invoicing.Price.ProductNotFound.Detail": "The product does not exist.",
+  "Invoicing.Invoice.NotConfirmed.Detail": "Only a confirmed invoice is printed."
 }

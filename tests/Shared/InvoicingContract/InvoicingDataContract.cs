@@ -5,8 +5,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Invoicing.Api;
 using Eolent.Invoicing.Application;
+using Eolent.Invoicing.Contracts;
 using Eolent.Invoicing.Domain;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.Errors;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
 using Eolent.Parties.Api;
@@ -43,10 +45,16 @@ public abstract class InvoicingDataContract
         public Task<IReadOnlyList<CompanyInfo>> SearchAsync(string text, int limit, bool includeDeactivated, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<CompanyInfo>>([]);
     }
 
+    private sealed class OpenGuard : IInvoicingMigrationGuard
+    {
+        public Task RequireAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     private ServiceProvider Host(string database)
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton<IInvoicingMigrationGuard, OpenGuard>();
         services.AddSingleton<ICompanyLookup, Companies>();
         services.AddEolent(modules => modules.AddModule(new PartiesModule()).AddModule(new InvoicingModule()));
         services.AddEolentTenancy();
@@ -343,5 +351,38 @@ public abstract class InvoicingDataContract
         Assert.Equal(["Gadget"], (await catalog.ListProductsAsync(false, "g-9", 10, CancellationToken.None)).Select(static p => p.Name));
         Assert.Equal(10m, (await catalog.ResolveAsync(CustomerCompany, widget.Id, new DateOnly(2026, 6, 1), "CZK", CancellationToken.None))!.UnitPrice);
         Assert.Null(await catalog.ResolveAsync(CustomerCompany, widget.Id, new DateOnly(2026, 6, 1), "EUR", CancellationToken.None));
+    }
+
+    [Fact]
+    [Trait("requirement", "G3")]
+    public async Task An_old_invoice_is_loaded_with_its_stored_figures_once_and_the_check_reads_it_back()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        var (seller, rate) = await SetUpAsync(host);
+        LegacyInvoice Old(string id, string number, decimal grand) => new(
+            id, seller, CustomerCompany, number, "CZK", new DateOnly(2026, 10, 5), new DateOnly(2026, 9, 30), new DateOnly(2026, 10, 19), 14, 1m, false, "cs",
+            100m, grand, 100m, grand, [new LegacyLine(1, "Work", 1m, 100m, rate, 21m)], [new LegacyVatRow(21m, 100m, grand - 100m, 100m, grand - 100m)]);
+        Guid first;
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var migration = scope.ServiceProvider.GetRequiredService<IInvoicingMigration>();
+            first = await migration.ImportInvoiceAsync(Old("erp:1", "20260042", 121m), CancellationToken.None);
+            await migration.ImportInvoiceAsync(Old("erp:2", "20260043", 150m), CancellationToken.None);
+            Assert.Equal(first, await migration.ImportInvoiceAsync(Old("erp:1", "20260042", 121m), CancellationToken.None));
+        }
+
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var migration = scope.ServiceProvider.GetRequiredService<IInvoicingMigration>();
+            Assert.Equal(first, await migration.ResolveInvoiceAsync("erp:1", CancellationToken.None));
+            var differences = (await migration.FindDifferencesAsync(10, null, CancellationToken.None)).Items;
+            Assert.All(differences, static d => Assert.Equal("20260043", d.DocumentNumber));
+            Assert.NotEmpty(differences);
+            await Assert.ThrowsAsync<EolentValidationException>(() => migration.ImportInvoiceAsync(Old("erp:3", "20260042", 121m), CancellationToken.None));
+            var info = await scope.ServiceProvider.GetRequiredService<InvoiceService>().GetAsync(first, CancellationToken.None);
+            Assert.Equal(("20260042", 121m), (info!.DocumentNumber, info.GrandTotal));
+            Assert.Contains("Customer Ltd", info.Snapshot, StringComparison.Ordinal);
+        }
     }
 }

@@ -273,4 +273,31 @@ public sealed class HttpTests : IDisposable
             await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, $"/api/v1/{path}/{id}/deactivate")), HttpStatusCode.PreconditionRequired);
         }
     }
+
+    [Fact]
+    [Trait("requirement", "I11")]
+    public async Task The_print_is_a_page_from_the_snapshot_in_the_invoices_language_with_everything_encoded_and_a_draft_is_not_printed()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var world = await SetUpAsync(client);
+        var (id, tag) = await DraftAsync(client, world);
+        await ExpectAsync(await client.GetAsync($"/api/v1/invoices/{id}/print"), HttpStatusCode.Conflict);
+        var line = await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, $"/api/v1/invoices/{id}/lines", new { taxRateId = world.Standard, narration = "<script>alert(1)</script> & co", lineTotal = 100m }, tag, "l")), HttpStatusCode.Created);
+        await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, $"/api/v1/invoices/{id}/confirm", ifMatch: line.Headers.ETag!.Tag, key: "c")), HttpStatusCode.OK);
+
+        // The customer is renamed after the invoice was issued: the print still shows the name of the day of confirmation.
+        var company = await client.GetAsync($"/api/v1/companies/{world.Customer}");
+        await ExpectAsync(await client.SendAsync(Request(HttpMethod.Patch, $"/api/v1/companies/{world.Customer}", new { name = "Renamed Ltd" }, company.Headers.ETag!.Tag, contentType: "application/merge-patch+json")), HttpStatusCode.OK);
+
+        var response = await ExpectAsync(await client.GetAsync($"/api/v1/invoices/{id}/print"), HttpStatusCode.OK);
+        Assert.StartsWith("text/html", response.Content.Headers.ContentType!.MediaType, StringComparison.Ordinal);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Faktura 20260001", html, StringComparison.Ordinal);
+        Assert.Contains(System.Net.WebUtility.HtmlEncode("Variabilní symbol"), html, StringComparison.Ordinal);
+        Assert.Contains("Customer Ltd", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Renamed", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<script>", html, StringComparison.Ordinal);
+        Assert.Contains("&lt;script&gt;", html, StringComparison.Ordinal);
+        Assert.Contains("121.00", html, StringComparison.Ordinal);
+    }
 }
