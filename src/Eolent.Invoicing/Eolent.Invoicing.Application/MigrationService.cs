@@ -175,7 +175,7 @@ public sealed class MigrationService : IInvoicingMigration
 
             throw;
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception)
         {
             _invoices.Discard(loadedInvoice);
             throw;
