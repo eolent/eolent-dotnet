@@ -16,7 +16,7 @@ Status: proposed 2026-11-25. Decided by David on 2026-11-25 (open questions 9, 1
 
 - The whole use case (reads, checks, commits) is the `work`. A transaction opened in the middle of a use case would not cover the reads that the checks made.
 - The data layer runs `work` inside `Database.CreateExecutionStrategy().ExecuteAsync` with `BeginTransactionAsync(IsolationLevel.Serializable)`, because both providers retry on transient errors and the retrying strategies refuse a user transaction outside the strategy.
-- A serialisation failure (PostgreSQL 40001, SQL Server 1205) is transient for both strategies, so `work` is repeated. A repeated attempt starts with `ChangeTracker.Clear()` and a reset of the unit of work (`ResetAfterRollback`: the failed flag and the pending events), so `work` must load its entities inside.
+- A serialisation failure (PostgreSQL 40001, SQL Server 1205) is transient for both strategies, so `work` is repeated. A repeated attempt starts with `ChangeTracker.Clear()` and a reset of the unit of work (`ResetAfterRollback`: the failed flag, the pending and the deferred events, and the post-numbering hooks), so `work` must load its entities inside. The hook list is also cleared in a `finally` of every save, successful or not, so a failed attempt can never leave a hook behind for the next one.
 - Inside the transaction `CommitAsync` saves without committing; the numbered save already supports a caller's transaction. The commit happens when `work` returns.
 - The in-memory provider (tests) and a store that has no transactions run `work` directly: the interface has a default implementation that does so.
 - Used by Parties for the rules named in X3 (membership overlap, namesakes, primary promotion where it spans rows, recursion). Wrapping is done in the application services; the rule code does not change.
@@ -30,14 +30,14 @@ Status: proposed 2026-11-25. Decided by David on 2026-11-25 (open questions 9, 1
 
 ### 3. `IOutbox.PublishAfterNumbering<TData>(type, Func<TData>, subject)` (question 18)
 
-- The event id is chosen when the event is recorded. The data function runs after the counters of the save are taken and before the rows are written, in the same `SaveChangesAsync`, so the invoice, its number and the event are one transaction.
+- The event id is chosen when the event is recorded. The tenant, actor and trace of the envelope come from the one ambient event context at the time the hook runs, the same source `Publish` uses; the hook copies the tenant of that envelope into the outbox row, so the row and the envelope cannot disagree, and a test asserts it. The data function runs after the counters of the save are taken and before the rows are written, in the same `SaveChangesAsync`, so the invoice, its number and the event are one transaction.
 - `EolentDbContext` gets an internal list of hooks that run after `AssignNumbers` (or, when nothing is numbered, just before the save). `EfUnitOfWork` adds the outbox row with a placeholder body and registers a hook that fills type, tenant and JSON from the envelope built by `EventEnvelopeFactory.CreateWithId`.
 - A unit of work that cannot do this (the base class) refuses with `NotSupportedException`. The `IOutbox` members are default interface members, so existing fakes keep compiling.
 - Invoicing confirms with one commit and publishes `confirmed` with `PublishAfterNumbering`; the second commit goes away.
 
 ### 4. Numbering formats (question 17, no platform change)
 
-David's real formats are `20261001` and `INV-2026-0001`. Formats are per series and free: `{yyyy}{counter:0000}` gives the first, `INV-{yyyy}-{counter:0000}` the second. Tests of both are added to Invoicing. No code change is expected beyond the tests.
+David's real formats look like `20261001` and `INV-2026-0001`. Formats are per series and free, and the first counter is part of the series: `{yyyy}{counter:0000}` with the first counter 1001 gives `20261001` as the first number of 2026 (with first counter 1 it gives `20260001`); `INV-{yyyy}-{counter:0000}` gives `INV-2026-0001`. Invoicing tests cover both, each with its own first counter, and the number after the first. No code change is expected beyond the tests.
 
 ## Pull requests (eolent-dotnet), in order
 
@@ -49,11 +49,11 @@ David's real formats are `20261001` and `INV-2026-0001`. Formats are per series 
 3. **K-c: Invoicing** confirms with `PublishAfterNumbering`; the confirmed-event contract test; the numbering format tests (question 17); the migration race uses the typed error.
 4. Docs: `docs/data-layer.md` and the module AGENTS.md templates mention the three APIs; the author guide (hub #49) already does.
 
-Each PR runs the whole CI (both databases). Open questions 9, 12, 18 and 26 are updated in the strategy repository when the PRs merge.
+Each PR runs the whole CI (both databases). Open questions 9, 12, 17 and 18 are updated in the strategy repository when the PRs merge.
 
 ## Risks and how they are covered
 
-- **User transaction under a retrying strategy.** The data contract test on both databases proves it works; a unit test on the in-memory provider proves the fallback.
+- **User transaction under a retrying strategy.** The data contract tests run on PostgreSQL and SQL Server in the CI jobs `data (postgresql)` and `data (sqlserver)` and are never skipped; the Parties X3 contract tests (two writers, a forced serialisation failure) are among them. The in-memory fallback only serves unit tests of other code and proves nothing about transactions, so no requirement is marked as tested by a unit test alone.
 - **Serialisable transactions are slower and can fail more often.** Only the rules that need it use it; all of them are admin-style writes. The retry count of the providers bounds the repeats and an exhausted retry is the existing `503` with `Retry-After`.
 - **The event hook runs once per attempt.** It is idempotent (it fills fields of the row it owns) and is cleared after every save.
 - **Reflection on provider exceptions.** Covered by the two data contract tests; if a provider changes its exception, the test fails in CI.
