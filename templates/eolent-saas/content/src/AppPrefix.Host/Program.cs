@@ -8,7 +8,6 @@ using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.PostgreSql;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
-using Eolent.Kernel.Tenants;
 using Eolent.Localization.Api;
 using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Authentication.JwtBearer;

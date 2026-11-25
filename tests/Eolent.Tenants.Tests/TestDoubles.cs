@@ -29,16 +29,16 @@ internal class MemoryStore : ITenantStore
 
     public Task<Tenant?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult(Rows.SingleOrDefault(r => r.Slug == slug));
 
-    public Task<IReadOnlyList<Tenant>> SearchAsync(string text, int limit, TenantStatus? status, CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlyList<Tenant>>([.. Rows.Where(r => (r.Slug.Contains(text, StringComparison.Ordinal) || r.Name.Contains(text, StringComparison.Ordinal)) && (status is null || r.Status == status)).Take(limit)]);
-
-    public Task<TenantPage> ListAsync(int limit, TenantPosition? after, TenantStatus? status, CancellationToken cancellationToken)
+    public Task<TenantPage> ListAsync(int limit, TenantPosition? after, TenantStatus? status, string? text, CancellationToken cancellationToken)
     {
-        var rows = Rows.Where(r => status is null || r.Status == status).OrderByDescending(static r => r.CreatedAt).ToList();
+        var rows = Filter(status, text).OrderByDescending(static r => r.CreatedAt).ToList();
         return Task.FromResult(new TenantPage([.. rows.Take(limit)], rows.Count > limit));
     }
 
-    public virtual Task<int> CountAsync(TenantStatus? status, CancellationToken cancellationToken) => Task.FromResult(Rows.Count(r => status is null || r.Status == status));
+    public virtual Task<int> CountAsync(TenantStatus? status, string? text, CancellationToken cancellationToken) => Task.FromResult(Filter(status, text).Count());
+
+    private IEnumerable<Tenant> Filter(TenantStatus? status, string? text)
+        => Rows.Where(r => (status is null || r.Status == status) && (string.IsNullOrWhiteSpace(text) || r.Slug.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase) || r.Name.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase)));
 
     public void Add(Tenant tenant) => Rows.Add(tenant);
 

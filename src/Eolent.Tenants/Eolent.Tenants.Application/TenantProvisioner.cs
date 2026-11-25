@@ -61,7 +61,7 @@ public sealed class TenantProvisioner
     }
 
     /// <summary>Whether there is no tenant at all (the installation is new).</summary>
-    public async Task<bool> IsEmptyAsync(CancellationToken cancellationToken) => await _store.CountAsync(null, cancellationToken).ConfigureAwait(false) == 0;
+    public async Task<bool> IsEmptyAsync(CancellationToken cancellationToken) => await _store.CountAsync(null, null, cancellationToken).ConfigureAwait(false) == 0;
 
     /// <summary>
     /// After a <see cref="TenantRaceException"/>: true when a tenant with this slug (and this id, when given) exists now, which means another instance created the very tenant that was wanted. Call it in a fresh scope.

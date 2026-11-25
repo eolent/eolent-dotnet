@@ -133,16 +133,12 @@ public sealed class TenantService : ITenantLookup, ITenantAdministratorHandover
     /// <summary>Reactivates a tenant. Reactivating an active tenant changes nothing and publishes nothing.</summary>
     public Task ReactivateAsync(Tenant tenant, CancellationToken cancellationToken) => SetStatusAsync(tenant, TenantStatus.Active, cancellationToken);
 
-    /// <summary>How many tenants have this status (all when null).</summary>
-    public Task<int> CountAsync(TenantStatus? status, CancellationToken cancellationToken) => _store.CountAsync(status, cancellationToken);
+    /// <summary>How many tenants match the status (all when null) and the text (slug or name, ignoring case).</summary>
+    public Task<int> CountAsync(TenantStatus? status, string? text, CancellationToken cancellationToken) => _store.CountAsync(status, text, cancellationToken);
 
     /// <summary>A page of the list.</summary>
-    public Task<TenantPage> ListAsync(int limit, TenantPosition? after, TenantStatus? status, CancellationToken cancellationToken)
-        => _store.ListAsync(limit, after, status, cancellationToken);
-
-    /// <summary>The tenants whose slug or name contains the text.</summary>
-    public Task<IReadOnlyList<Tenant>> SearchAsync(string text, int limit, TenantStatus? status, CancellationToken cancellationToken)
-        => _store.SearchAsync(text, limit, status, cancellationToken);
+    public Task<TenantPage> ListAsync(int limit, TenantPosition? after, TenantStatus? status, string? text, CancellationToken cancellationToken)
+        => _store.ListAsync(limit, after, status, text, cancellationToken);
 
     /// <inheritdoc />
     public async Task<TenantSummary?> GetAsync(Guid id, CancellationToken cancellationToken)
@@ -234,7 +230,8 @@ public sealed class TenantService : ITenantLookup, ITenantAdministratorHandover
         }
         catch (UniqueViolationException violation) when (violation.ConstraintName is null || violation.ConstraintName.Contains("Slug", StringComparison.OrdinalIgnoreCase))
         {
-            // Two requests raced past the check: the unique index decided.
+            // Two requests raced past the check: the unique index of the slug (or of the released slugs) decided. A database that does not report the constraint is taken for the slug, the only unique rule a
+            // create or a rename can meet; a violation of anything else (a duplicate id) is not a slug conflict and is not caught here.
             throw Taken(slug);
         }
     }

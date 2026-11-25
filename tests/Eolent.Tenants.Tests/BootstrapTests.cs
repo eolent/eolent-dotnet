@@ -21,7 +21,7 @@ public sealed class BootstrapTests
 {
     private sealed class CountFailsStore : MemoryStore
     {
-        public override Task<int> CountAsync(TenantStatus? status, CancellationToken cancellationToken) => throw new InvalidOperationException("relation \"tenants_tenants\" does not exist");
+        public override Task<int> CountAsync(TenantStatus? status, string? text, CancellationToken cancellationToken) => throw new InvalidOperationException("relation \"tenants_tenants\" does not exist");
     }
 
     private sealed record Setup(TenantsBootstrap Bootstrap, MemoryStore Store, CountingUnit Unit, RecordingOutbox Outbox);

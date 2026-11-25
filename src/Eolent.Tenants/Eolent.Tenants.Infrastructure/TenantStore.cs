@@ -78,27 +78,10 @@ public sealed class EfTenantStore : ITenantStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<Tenant>> SearchAsync(string text, int limit, TenantStatus? status, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        var query = _context.Set<Tenant>().AsNoTracking().Where(e => e.Slug.Contains(text) || e.Name.Contains(text));
-        if (status is { } wanted)
-        {
-            query = query.Where(e => e.Status == wanted);
-        }
-
-        return await query.OrderByDescending(static e => e.CreatedAt).ThenByDescending(static e => e.Id).Take(limit).ToListAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc />
-    public async Task<TenantPage> ListAsync(int limit, TenantPosition? after, TenantStatus? status, CancellationToken cancellationToken)
+    public async Task<TenantPage> ListAsync(int limit, TenantPosition? after, TenantStatus? status, string? text, CancellationToken cancellationToken)
     {
         // Keyset paging: stable under inserts, no offset to skip. The id breaks ties between items of the same instant.
-        IQueryable<Tenant> items = _context.Set<Tenant>().AsNoTracking();
-        if (status is { } wanted)
-        {
-            items = items.Where(e => e.Status == wanted);
-        }
+        var items = Filter(status, text);
 
         if (after is not null)
         {
@@ -113,10 +96,27 @@ public sealed class EfTenantStore : ITenantStore
     }
 
     /// <inheritdoc />
-    public Task<int> CountAsync(TenantStatus? status, CancellationToken cancellationToken)
-        => status is { } wanted
-            ? _context.Set<Tenant>().CountAsync(e => e.Status == wanted, cancellationToken)
-            : _context.Set<Tenant>().CountAsync(cancellationToken);
+    public Task<int> CountAsync(TenantStatus? status, string? text, CancellationToken cancellationToken) => Filter(status, text).CountAsync(cancellationToken);
+
+    // The status filter and the text search. Text matches the slug (always lower case) and the name, both compared in lower case, so PostgreSQL (case-sensitive) and SQL Server (usually case-insensitive) agree.
+    private IQueryable<Tenant> Filter(TenantStatus? status, string? text)
+    {
+        IQueryable<Tenant> items = _context.Set<Tenant>().AsNoTracking();
+        if (status is { } wanted)
+        {
+            items = items.Where(e => e.Status == wanted);
+        }
+
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            var needle = text.Trim().ToLowerInvariant();
+#pragma warning disable CA1304, CA1311, CA1862 // ToLower() is what EF translates to the database's lower(); the comparison overloads do not translate. Lower-casing both sides gives the same answer everywhere.
+            items = items.Where(e => e.Slug.Contains(needle) || e.Name.ToLower().Contains(needle));
+#pragma warning restore CA1304, CA1311, CA1862
+        }
+
+        return items;
+    }
 
     /// <inheritdoc />
     public void Add(Tenant tenant)
