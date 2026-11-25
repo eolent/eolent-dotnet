@@ -8,6 +8,7 @@ public sealed class Args
 {
     private readonly Dictionary<string, string> _options = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _positional = [];
+    private readonly Dictionary<string, List<string>> _all = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Parses the words.</summary>
     public Args(IReadOnlyList<string> words)
@@ -26,18 +27,32 @@ public sealed class Args
             var eq = name.IndexOf('=', StringComparison.Ordinal);
             if (eq >= 0)
             {
-                _options[name[..eq]] = name[(eq + 1)..];
+                Set(name[..eq], name[(eq + 1)..]);
             }
             else if (i + 1 < words.Count && !words[i + 1].StartsWith("--", StringComparison.Ordinal) && name is not ("json" or "dry-run" or "help"))
             {
-                _options[name] = words[++i];
+                Set(name, words[++i]);
             }
             else
             {
-                _options[name] = "true";
+                Set(name, "true");
             }
         }
     }
+
+    private void Set(string name, string value)
+    {
+        _options[name] = value;
+        if (!_all.TryGetValue(name, out var values))
+        {
+            _all[name] = values = [];
+        }
+
+        values.Add(value);
+    }
+
+    /// <summary>Every value an option was given, in order (an option that repeats, such as <c>--field</c>).</summary>
+    public IReadOnlyList<string> GetAll(string name) => _all.TryGetValue(name, out var values) ? values : [];
 
     /// <summary>The words that are not options, in order.</summary>
     public IReadOnlyList<string> Positional => _positional;

@@ -21,6 +21,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates).
         eolent module add <Name> --entity <Entity> [--plural <Plural>] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints).
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S]]... [--prefix <Prefix>]
+            Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid
+            (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
@@ -59,6 +62,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         {
             "new" => await NewAsync(session, args).ConfigureAwait(false),
             "module add" => await ModuleAddAsync(session, args).ConfigureAwait(false),
+            "entity add" => await EntityAddAsync(session, args).ConfigureAwait(false),
             "migrations add" => await MigrationsAddAsync(session, args).ConfigureAwait(false),
             "migrations apply" => await MigrationsApplyAsync(session, args).ConfigureAwait(false),
             _ => "unknown command \"" + string.Join(' ', positional) + "\"",
@@ -86,6 +90,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         foreach (var step in report.Steps)
         {
             output.WriteLine($"[{step.Status}] {step.Action}: {step.Target}" + (step.Detail is null ? string.Empty : "\n    " + step.Detail.ReplaceLineEndings("\n    ")));
+        }
+
+        if (report.Next is { Count: > 0 })
+        {
+            output.WriteLine("Next: " + string.Join("; ", report.Next));
         }
 
         if (report.Error is not null)

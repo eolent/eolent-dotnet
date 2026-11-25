@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Modules;
 using AppPrefix.ModuleName.Api;
@@ -48,7 +50,9 @@ public sealed class ManifestOperationsTests
         var problems = ManifestOperations.Check(operations, app.Services.GetRequiredService<IModuleCatalog>());
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
 
-        // Not a list of ids: a module with several entities declares more, and the check above already compares the manifest with the declarations.
-        Assert.NotEmpty(operations);
+        // The operations of the first entity are pinned by name, so that renaming or removing one is a decision made in this test; an entity added later (`eolent entity add`) declares more, which is why
+        // the list is not compared for equality (the check above already compares the manifest with the declarations).
+        var ids = operations.Select(static o => o.OperationId).ToHashSet(StringComparer.Ordinal);
+        Assert.Superset(new HashSet<string>(["modulekeyEntityPluralCreate", "modulekeyEntityPluralGet", "modulekeyEntityPluralList", "modulekeyEntityPluralUpdate"], StringComparer.Ordinal), ids);
     }
 }

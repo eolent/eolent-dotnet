@@ -22,7 +22,7 @@ Architecture tests (`tests/Eolent.Architecture.Tests`) and the banned-API analyz
 ## How to add things (do it in this order)
 
 1. **A property of an entity**: Domain (the property), Infrastructure (`EntityNameModel`: type, length, index), Application (the validator and the DTOs), Api (the response record and the endpoint). Update the PRD requirement and the ERD first.
-2. **A new entity**: copy the pattern of `EntityName` (entity, store interface and EF store, service, validator, endpoints, manifest entity and permissions). The entity name in `module.json` must match the class name; a tenant-scoped entity must implement `ITenantScoped`.
+2. **A new entity**: run `eolent entity add <Entity> --module ModuleName --field name:string:required ...` (it writes the files of all layers, the registration, the endpoint mapping, the permissions and the manifest, and runs the tests; `--dry-run` shows the steps; `--json` for an agent), then `eolent migrations add`. Do it by hand only for what the command cannot do (references, rules, events). The entity name in `module.json` must match the class name; a tenant-scoped entity must implement `ITenantScoped`.
 3. **An operation**: declare it once with `EolentOperation` in `EntityNameEndpoints`, add its permission to `module.json`, then run the module's tests with `EOLENT_UPDATE_MANIFESTS=1` (they rewrite `operations`), build, and run them again.
 4. **An event**: add it to `module.json` (`events`, direction `publishes`, with `entity`), and create it through `IOutbox.Publish` inside the use case so it is saved with the change.
 5. **A permission or feature**: only in `module.json`, with the module's PascalCase prefix; check it with `RequirePermission` on the endpoint.
