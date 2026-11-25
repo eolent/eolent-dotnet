@@ -112,6 +112,7 @@ internal static class MembershipEndpoints
         endpoints.MapGet("/api/v1/companies/{companyId}/hierarchy", (Func<string, HttpContext, MembershipService, TimeProvider, Task<IResult>>)HierarchyAsync)
             .RequirePermission("Parties.Memberships.Read")
             .EolentOperation(PartiesEndpoints.Module, "partiesCompaniesHierarchy", Tenancy.TenantScoped, "Membership", "The reporting tree of a company as a list of memberships that each name their manager: in force today, on a day (asOf=2026-01-31) or the whole history (asOf=all).")
+            .WithQueryParameter("asOf", "string", "A day (2026-01-31) for the tree in force on it, or all for the whole history; absent means today.")
             .Produces<MembershipSetResponse>(StatusCodes.Status200OK);
     }
 
