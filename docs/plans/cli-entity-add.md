@@ -10,13 +10,13 @@ Status: proposed 2026-11-25. Item C2 of the implementation plan ("CLI: `entity a
 
 ```bash
 eolent entity add Customer --module Billing [--plural Customers] \
-    [--field name:string:100:required] [--field email:string:200] [--field limit:decimal] [--field active:bool] [--field since:date] \
+    [--field name:string:required] [--field email:string:200] [--field limit:decimal:precision=18,2] [--field active:bool] [--field since:date] \
     [--host <Host.csproj>] [--json] [--dry-run]
 ```
 
 - `<Entity>` is PascalCase and singular; `--plural` defaults to the entity plus `s` (as `module add`).
 - `--module` names the module (the folder `src/<Prefix>.<Module>`; the prefix is read from the host project name as `module add` does). Inside a module folder it may be left out.
-- `--field name:type[:length][:required]` repeats. Types in the first version: `string` (length required, default 100), `int`, `long`, `decimal`, `bool`, `date`, `datetime`, `guid`. A `string` or `guid` field with `:required` is not nullable; the others are nullable unless `:required`. The name is camelCase on the wire and PascalCase in code. An entity with no `--field` has `name` (string, 100, required), as the template's first entity does.
+- `--field name:type[:option]...` repeats. The text is split on `:`; the first segment is the name, the second the type, and every further segment is one option, in any order and each at most once: `required`; a bare whole number, or `len=N`, which is the length of a `string` (default 100 when absent, so `string:required` and `string:200` are both valid); `precision=P,S` for a `decimal` (default `18,4`; the comma is inside one segment, so it does not collide with the separator). An option that does not fit the type (a length on an `int`) is refused. Types in the first version: `string`, `int`, `long`, `decimal`, `bool`, `date`, `datetime`, `guid`. A field is nullable unless `required`. The name is camelCase on the wire and PascalCase in code. An entity with no `--field` has `name` (string, 100, required), as the template's first entity does.
 - Same conventions as C1: every command takes `--json` (one report on stdout) and `--dry-run` (changes nothing, lists the steps); exit codes 0 done, 1 a step failed, 2 the command line is wrong; a step that is already done is `skipped`, so running it twice is harmless.
 
 ## What it creates (per entity, in the module `src/<Prefix>.<Module>/`)
@@ -35,8 +35,8 @@ eolent entity add Customer --module Billing [--plural Customers] \
 ## What it edits (idempotent text edits, as `HostWiring` does for the host)
 
 1. `<Module>Module.cs`: `services.TryAddEnumerable(... IModuleModel, <Entity>Model)`, `TryAddScoped<I<Entity>Store, Ef<Entity>Store>()`, `TryAddScoped<<Entity>Service>()`, the lookup registration.
-2. `<Module>Endpoints.cs` (`MapEolent<Module>`): one line `endpoints.Map<Entity>Operations();` before `return endpoints;`. The module's own endpoints file keeps no entity code after the first entity is moved out (see the template change below).
-3. `module.json`: the entity block, four permissions (the group and Read, Create, Update, as the template), four operations. The CLI does not hand-write operations; it runs the module's test project with `EOLENT_UPDATE_MANIFESTS=1` (the mechanism the template already uses), so the manifest comes from the `EolentOperation` declarations and cannot disagree with them. A dry run lists this step without running it.
+2. `<Module>Endpoints.cs` (`MapEolent<Module>`): one line `endpoints.Map<Entity>Operations();` before `return endpoints;`. This relies on the template change in step 2 of the order of work: the entity-level code of the template's first entity moves out of `<Module>Endpoints.cs` and `<Module>Store.cs` into `<Entity>Endpoints.cs` and `<Entity>Store.cs`, and `MapEolent<Module>` only calls `Map<Entity>Operations()`. This is a refactor of the files, the generated module behaves the same, and it is not the generator (open question 1).
+3. `module.json`: the CLI edits the JSON itself for the entity block and the four permissions (the group and Read, Create, Update, as the template); `ManifestOperations.Update` rewrites only `operations`. The operations are not hand-written: after the edit the CLI (a) runs the module's test project with `EOLENT_UPDATE_MANIFESTS=1`, whose manifest test fails by design when it rewrote the file (its message asks for a build and a second run), so that failure is **not** read as an error; (b) runs `dotnet build` of the module; (c) runs the tests again without the variable, and only that second run decides: if it fails, the step fails and the report carries its output. A dry run lists the three steps without running them. The template's manifest test also changes (same step): its exact list of the first entity's four operation ids is removed, because a module with two entities declares eight; the check that the manifest equals the declarations (`ManifestOperations.Check`) stays, and the test asserts that the module declares at least one operation.
 4. Nothing in the host: the module is already registered, and the model reaches the context through `IModuleModel`.
 
 It does **not** create a migration. The report ends with the hint `eolent migrations add <Name>` (a migration belongs to the application and names a change, not an entity), and says so in `--json` as a `next` field.
@@ -50,7 +50,7 @@ To keep one source of truth, the first entity of `dotnet new eolent-module` stay
 ## Safety rules
 
 - Refuses (exit 2) a name that is not PascalCase, a duplicate field name, a field name that clashes with `Id`, `TenantId`, `CreatedAt`, `UpdatedAt`, `Version`, an unknown type, a string field without a usable length.
-- Never overwrites: if `<Entity>.cs` exists the whole command is `skipped` with "the entity already exists" (a changed definition is edited by hand, or by deleting the entity and adding it again); a half-done earlier run is completed because each file and each edit is checked on its own.
+- Never overwrites a file, and decides per file and per edit: a file that exists is `skipped` if its text equals what the current definition would generate; a file that exists and differs makes the command refuse (exit 1, nothing further written) with "the entity already exists with another definition" and the name of the file (a changed definition is edited by hand, or by deleting the entity and adding it again). Files that do not exist yet are created and edits not yet made are made, so a run that stopped half way is completed by running the same command again; the report then says `partial` for the entity until every file and edit is in place, and `done` after. Only when every file and edit is already present is the whole command `skipped` ("the entity already exists").
 - Never touches files outside the module folder and the module's test project.
 - `--dry-run` produces the full list of files and edits and writes nothing, so an agent can show the plan before it acts.
 
@@ -70,7 +70,7 @@ To keep one source of truth, the first entity of `dotnet new eolent-module` stay
 ## Order of work
 
 1. This plan merged (MD PR, ReviewBot sorted).
-2. The generator with its approved-text tests and the command (`Eolent.Cli`), no CI change.
+2. The template refactor (entity-level code of the first entity moves to `<Entity>Endpoints.cs` and `<Entity>Store.cs`; the manifest test no longer lists operation ids), checked by the existing `template` and `templates-external` jobs; then the generator with its approved-text tests and the command (`Eolent.Cli`).
 3. The CI `template` job step; the README of the CLI, the module author guide recipe ("add an entity") and `AGENTS.md` of the template point to the command.
 4. A release note and the changeset of the CLI package.
 
@@ -78,4 +78,4 @@ To keep one source of truth, the first entity of `dotnet new eolent-module` stay
 
 1. Should `module add --entity` later use the same generator for the first entity, so the template holds only the module-level files? It removes the duplicated first-entity code in the template and one place to drift, at the cost of a bigger change to a template that is already in use. Recommendation: not now; revisit after C2 is merged and used once.
 2. The first field types (`string`, `int`, `long`, `decimal`, `bool`, `date`, `datetime`, `guid`) and no references. Recommendation: as written; references wait for the first module that needs one in the same module.
-3. Money: a `decimal` field is stored with the provider default precision unless given. Recommendation: `decimal` takes `:precision,scale` (for example `decimal:18,2`) and defaults to `18,4`; money-specific handling stays out of the scaffold.
+3. Money: a `decimal` field is stored with the provider default precision unless given. Recommendation: `decimal` takes the option `precision=P,S` (for example `decimal:precision=18,2`) and defaults to `18,4`; money-specific handling stays out of the scaffold.
