@@ -63,13 +63,15 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         => _context.ChangeTracker.Entries<IHasDomainEvents>().Select(static entry => entry.Entity).ToList();
 
     /// <inheritdoc />
-    protected override Task SaveAsync(IReadOnlyList<OutboxMessage> messages, IReadOnlyList<DeferredEvent> deferred, CancellationToken cancellationToken)
+    protected override async Task SaveAsync(IReadOnlyList<OutboxMessage> messages, IReadOnlyList<DeferredEvent> deferred, CancellationToken cancellationToken)
     {
+        var rows = new List<OutboxRow>();
         foreach (var message in deferred)
         {
             // The row is saved with the change; its data is built by the hook once the counters are taken, in the same save.
             var now = Now;
             var row = new OutboxRow { Id = message.Id, Type = message.Type, Json = "{}", CreatedAt = now, DueAt = now };
+            rows.Add(row);
             _context.Outbox.Add(row);
             _context.AfterNumbering.Add(() =>
             {
@@ -80,7 +82,21 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
             });
         }
 
-        return SaveAsync(messages, cancellationToken);
+        try
+        {
+            await SaveAsync(messages, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // A failure before the save ran (the claims could not be read, say) leaves neither the placeholder rows nor their hooks behind for a later save on this context.
+            _context.AfterNumbering.Clear();
+            foreach (var row in rows)
+            {
+                _context.Entry(row).State = EntityState.Detached;
+            }
+
+            throw;
+        }
     }
 
     /// <inheritdoc />

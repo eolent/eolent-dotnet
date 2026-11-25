@@ -11,6 +11,7 @@ namespace Eolent.Kernel.Data;
 /// </summary>
 internal static partial class UniqueViolations
 {
+    // The coupling to the provider packages is by name on purpose (no reference to either): a rename in a provider stops the mapping silently, and only the data contracts (UniqueViolationContract on PostgreSQL and SQL Server in CI) notice.
     /// <summary>The typed error when <paramref name="exception"/> or one of its causes is a unique violation; otherwise null.</summary>
     public static UniqueViolationException? Read(DbUpdateException exception)
     {
