@@ -16,6 +16,7 @@ using Eolent.Parties.Api;
 using Eolent.Samples.Erp;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 // The sales-invoicing host of the frontend kit: tenancy, permissions, Parties, Invoicing, audit, localization and the OpenAPI description. It is the backend that the screens of @eolent/parties and
 // @eolent/invoicing are generated against and tested with. Authentication is the test token issuer of the conformance fixtures: THIS SAMPLE IS NOT FOR PRODUCTION.
@@ -45,6 +46,9 @@ builder.Services.AddEolentAudit();
 builder.Services.AddEolentOutbox();
 builder.Services.AddEolentTestAuthentication(issuer);
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy.WithOrigins("http://localhost:5173", "http://127.0.0.1:5173").AllowAnyHeader().AllowAnyMethod().WithExposedHeaders("ETag", "Location", "Retry-After")));
+
+// The request path is not logged: a print link of Invoicing (PRD I12d) is in it.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 
 var app = builder.Build();
 

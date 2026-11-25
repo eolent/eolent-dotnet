@@ -18,6 +18,16 @@ public sealed class InvoicingModel : IModuleModel
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
 
+        modelBuilder.Entity<PrintLink>(link =>
+        {
+            link.ToTable("invoicing_print_link");
+            link.HasKey(static l => l.Id);
+            link.Property(static l => l.Id).ValueGeneratedNever();
+            link.Property(static l => l.TokenHash).HasMaxLength(32).IsRequired();
+            link.HasIndex(static l => l.TokenHash).IsUnique();
+            link.HasIndex(static l => l.ExpiresAt);
+        });
+
         modelBuilder.Entity<Seller>(seller =>
         {
             seller.ToTable("invoicing_seller");
@@ -641,4 +651,66 @@ public sealed class EfCatalogStore : ICatalogStore
 
     /// <inheritdoc />
     public void Remove(ProductPrice price) => _context.Set<ProductPrice>().Remove(price);
+}
+
+/// <summary>Reads and writes the print links: a link is found by the hash of its secret without a tenant, and consumed by one conditional statement.</summary>
+public sealed class EfPrintLinkStore : IPrintLinkStore
+{
+    private static readonly object InMemoryLock = new();
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfPrintLinkStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    private bool InMemory => _context.Database.ProviderName?.Contains("InMemory", StringComparison.Ordinal) == true;
+
+    /// <inheritdoc />
+    public void Add(PrintLink link)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        _context.Set<PrintLink>().Add(link);
+    }
+
+    /// <inheritdoc />
+    public async Task<PrintLink?> FindByHashAsync(byte[] tokenHash, CancellationToken cancellationToken)
+        => await _context.Set<PrintLink>().AsNoTracking().FirstOrDefaultAsync(l => l.TokenHash == tokenHash, cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<bool> TryConsumeAsync(Guid id, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (InMemory)
+        {
+            // The in-memory provider (tests) has no conditional update: the check and the set are one step under a lock.
+            lock (InMemoryLock)
+            {
+                var link = _context.Set<PrintLink>().FirstOrDefault(l => l.Id == id);
+                if (link is null || link.UsedAt is not null || link.ExpiresAt <= now)
+                {
+                    return false;
+                }
+
+                link.UsedAt = now;
+                _context.SaveChanges();
+                return true;
+            }
+        }
+
+        // One statement: it sets UsedAt only where the link is unused and valid, and says how many rows it changed, so of two requests at once exactly one gets 1.
+        var changed = await _context.Set<PrintLink>().Where(l => l.Id == id && l.UsedAt == null && l.ExpiresAt > now)
+            .ExecuteUpdateAsync(set => set.SetProperty(static l => l.UsedAt, now), cancellationToken).ConfigureAwait(false);
+        return changed == 1;
+    }
+
+    /// <inheritdoc />
+    public async Task PurgeAsync(DateTimeOffset before, CancellationToken cancellationToken)
+    {
+        if (!InMemory)
+        {
+            await _context.Set<PrintLink>().Where(l => l.ExpiresAt < before).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
 }

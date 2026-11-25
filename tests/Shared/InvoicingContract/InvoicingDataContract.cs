@@ -51,12 +51,20 @@ public abstract class InvoicingDataContract
         public Task RequireAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
+    private sealed class ActiveTenants : ITenantDirectory
+    {
+        public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(new(id, "t", TenantStatus.Active));
+
+        public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(null);
+    }
+
     private ServiceProvider Host(string database)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IInvoicingMigrationGuard, OpenGuard>();
         services.AddSingleton<ICompanyLookup, Companies>();
+        services.AddSingleton<ITenantDirectory, ActiveTenants>();
         services.AddEolent(modules => modules.AddModule(new PartiesModule()).AddModule(new InvoicingModule()));
         services.AddEolentTenancy();
         services.AddEolentData<Context>((_, options) => UseProvider(options, database));
@@ -95,6 +103,35 @@ public abstract class InvoicingDataContract
             return await ConfirmOneAsync(host, seller, rate, new DateOnly(2026, 11, 24));
         }));
         Assert.Equal(Enumerable.Range(1, 8).Select(static n => "2026" + n.ToString("D4", System.Globalization.CultureInfo.InvariantCulture)), results.Select(static r => r.Number).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    [Trait("requirement", "I12c")]
+    public async Task Of_many_requests_for_one_print_link_at_once_exactly_one_consumes_it_and_none_needs_a_tenant()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        string token;
+        Guid invoiceId;
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            var (seller, rate) = await SetUpAsync(host);
+            invoiceId = (await ConfirmOneAsync(host, seller, rate, new DateOnly(2026, 11, 24))).Id;
+            await using var scope = host.CreateAsyncScope();
+            var invoice = await scope.ServiceProvider.GetRequiredService<InvoiceService>().GetRequiredAsync(invoiceId, CancellationToken.None);
+            token = (await scope.ServiceProvider.GetRequiredService<PrintLinkService>().CreateAsync(invoice, CancellationToken.None)).Token;
+        }
+
+        // The requests of a browser tab have no tenant at all.
+        var opened = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
+        {
+            using var none = AmbientTenantContext.Use(null);
+            await using var scope = host.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<PrintLinkService>().OpenAsync(token, CancellationToken.None);
+        }));
+
+        var winner = Assert.Single(opened, static i => i is not null);
+        Assert.Equal(invoiceId, winner!.Id);
+        Assert.NotEmpty(winner.Lines);
     }
 
     [Fact]

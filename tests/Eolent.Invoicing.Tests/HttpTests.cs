@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Net;
 using System.Net.Http;
@@ -299,5 +300,141 @@ public sealed class HttpTests : IDisposable
         Assert.DoesNotContain("<script>", html, StringComparison.Ordinal);
         Assert.Contains("&lt;script&gt;", html, StringComparison.Ordinal);
         Assert.Contains("121.00", html, StringComparison.Ordinal);
+    }
+
+    private async Task<(string Id, string Number)> ConfirmedAsync(HttpClient client, World world)
+    {
+        var (id, tag) = await DraftAsync(client, world);
+        var line = await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, $"/api/v1/invoices/{id}/lines", new { taxRateId = world.Standard, narration = "Work", lineTotal = 100m }, tag, "l")), HttpStatusCode.Created);
+        var confirmed = await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, $"/api/v1/invoices/{id}/confirm", ifMatch: line.Headers.ETag!.Tag, key: "c")), HttpStatusCode.OK);
+        return (id, (await InvoicingHost.ReadAsync(confirmed)).GetProperty("documentNumber").GetString()!);
+    }
+
+    private static string Token(string url) => url[(url.LastIndexOf('/') + 1)..];
+
+    [Fact]
+    [Trait("requirement", "I12")]
+    [Trait("requirement", "I12a")]
+    public async Task Only_a_confirmed_invoice_of_the_callers_tenant_has_a_print_link_and_a_reader_may_ask_for_one()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var world = await SetUpAsync(client);
+        var (draft, _) = await DraftAsync(client, world);
+        await ExpectAsync(await client.PostAsync($"/api/v1/invoices/{draft}/print-link", null), HttpStatusCode.Conflict);
+        await ExpectAsync(await client.PostAsync($"/api/v1/invoices/{Guid.NewGuid()}/print-link", null), HttpStatusCode.NotFound);
+        var (confirmed, _) = await ConfirmedAsync(client, world);
+        await ExpectAsync(await _host.Client(Eolent.Kernel.Testing.ConformanceFixture.UserB.Subject, Eolent.Kernel.Testing.ConformanceFixture.TenantB).PostAsync($"/api/v1/invoices/{confirmed}/print-link", null), HttpStatusCode.NotFound);
+        await ExpectAsync(await _host.Client(InvoicingHost.Reader).PostAsync($"/api/v1/invoices/{confirmed}/print-link", null), HttpStatusCode.Created);
+    }
+
+    [Fact]
+    [Trait("requirement", "I12b")]
+    [Trait("requirement", "I12c")]
+    [Trait("requirement", "I12e")]
+    public async Task A_link_opens_the_page_once_without_a_credential_and_every_later_request_unknown_or_expired_link_is_gone()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var world = await SetUpAsync(client);
+        var (id, number) = await ConfirmedAsync(client, world);
+        var created = await ExpectAsync(await client.PostAsync($"/api/v1/invoices/{id}/print-link", null), HttpStatusCode.Created);
+        var link = await InvoicingHost.ReadAsync(created);
+        var url = link.GetProperty("url").GetString()!;
+        Assert.StartsWith("http", url, StringComparison.Ordinal);
+        Assert.True(link.GetProperty("expiresAt").GetDateTimeOffset() > DateTimeOffset.UtcNow);
+        Assert.True(link.GetProperty("expiresAt").GetDateTimeOffset() <= DateTimeOffset.UtcNow.AddSeconds(61));
+        Assert.Equal("no-store", created.Headers.CacheControl?.ToString());
+
+        // No bearer header, no tenant: the link is the only credential.
+        var anonymous = _host.Anonymous();
+        var page = await ExpectAsync(await anonymous.GetAsync(new Uri(url).AbsolutePath), HttpStatusCode.OK);
+        Assert.Contains($"Faktura {number}", await page.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal("default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", string.Join(";", page.Headers.GetValues("Content-Security-Policy")));
+        Assert.Equal("no-referrer", string.Join(",", page.Headers.GetValues("Referrer-Policy")));
+        Assert.Equal("no-store", page.Headers.CacheControl?.ToString());
+
+        // A reload, an unknown link and a made-up one are gone, with a problem and no page.
+        var again = await ExpectAsync(await anonymous.GetAsync(new Uri(url).AbsolutePath), HttpStatusCode.Gone);
+        Assert.Equal("Invoicing.PrintLink.Gone", (await InvoicingHost.ReadAsync(again)).GetProperty("code").GetString());
+        await ExpectAsync(await anonymous.GetAsync("/api/v1/print/" + new string('x', 43)), HttpStatusCode.Gone);
+        await ExpectAsync(await anonymous.GetAsync("/api/v1/print/" + new string('y', 500)), HttpStatusCode.Gone);
+
+        // A link that expired is gone, even though it was never used: its clock is the moment it was created, one minute.
+        var second = await InvoicingHost.ReadAsync(await ExpectAsync(await client.PostAsync($"/api/v1/invoices/{id}/print-link", null), HttpStatusCode.Created));
+        await _host.ExpireAllPrintLinksAsync();
+        await ExpectAsync(await anonymous.GetAsync(new Uri(second.GetProperty("url").GetString()!).AbsolutePath), HttpStatusCode.Gone);
+    }
+
+    [Fact]
+    [Trait("requirement", "I12b")]
+    public async Task A_link_of_a_suspended_tenant_is_gone()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var world = await SetUpAsync(client);
+        var (id, _) = await ConfirmedAsync(client, world);
+        var path = new Uri((await InvoicingHost.ReadAsync(await ExpectAsync(await client.PostAsync($"/api/v1/invoices/{id}/print-link", null), HttpStatusCode.Created))).GetProperty("url").GetString()!).AbsolutePath;
+
+        _host.Suspend(Eolent.Kernel.Testing.ConformanceFixture.TenantA);
+
+        await ExpectAsync(await _host.Anonymous().GetAsync(path), HttpStatusCode.Gone);
+    }
+
+    [Fact]
+    [Trait("requirement", "I12d")]
+    public async Task A_failure_while_opening_a_link_is_logged_with_the_route_and_never_with_the_link()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var world = await SetUpAsync(client);
+        var (id, _) = await ConfirmedAsync(client, world);
+        var url = (await InvoicingHost.ReadAsync(await ExpectAsync(await client.PostAsync($"/api/v1/invoices/{id}/print-link", null), HttpStatusCode.Created))).GetProperty("url").GetString()!;
+        var token = Token(url);
+
+        _host.BreakPrintLinkReads = true;
+        var answer = await _host.Anonymous().GetAsync(new Uri(url).AbsolutePath);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, answer.StatusCode);
+        Assert.Contains(_host.Errors, static line => line.Contains("/api/v1/print/{token}", StringComparison.Ordinal));
+        Assert.DoesNotContain(_host.Errors, line => line.Contains(token, StringComparison.Ordinal));
+        lock (_host.Logs)
+        {
+            Assert.DoesNotContain(_host.Logs, line => line.Contains(token, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "I12c")]
+    public async Task Of_two_requests_for_the_same_link_at_once_exactly_one_gets_the_page()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var world = await SetUpAsync(client);
+        var (id, _) = await ConfirmedAsync(client, world);
+        var url = (await InvoicingHost.ReadAsync(await ExpectAsync(await client.PostAsync($"/api/v1/invoices/{id}/print-link", null), HttpStatusCode.Created))).GetProperty("url").GetString()!;
+        var path = new Uri(url).AbsolutePath;
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => _host.Anonymous().GetAsync(path)));
+
+        Assert.Single(answers, static a => a.StatusCode == HttpStatusCode.OK);
+        Assert.Equal(5, answers.Count(static a => a.StatusCode == HttpStatusCode.Gone));
+    }
+
+    [Fact]
+    [Trait("requirement", "I12d")]
+    public async Task The_link_is_not_written_to_any_log_or_audit_entry_and_not_to_the_output_of_the_gone_path()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var world = await SetUpAsync(client);
+        var (id, _) = await ConfirmedAsync(client, world);
+        var url = (await InvoicingHost.ReadAsync(await ExpectAsync(await client.PostAsync($"/api/v1/invoices/{id}/print-link", null), HttpStatusCode.Created))).GetProperty("url").GetString()!;
+        var token = Token(url);
+        var anonymous = _host.Anonymous();
+        await ExpectAsync(await anonymous.GetAsync(new Uri(url).AbsolutePath), HttpStatusCode.OK);
+        var gone = await ExpectAsync(await anonymous.GetAsync(new Uri(url).AbsolutePath), HttpStatusCode.Gone);
+
+        Assert.DoesNotContain(token, await gone.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        lock (_host.Logs)
+        {
+            Assert.DoesNotContain(_host.Logs, line => line.Contains(token, StringComparison.Ordinal));
+        }
+
+        Assert.DoesNotContain(token, await _host.OutboxAndRowsAsText(), StringComparison.Ordinal);
     }
 }

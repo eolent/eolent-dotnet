@@ -22,6 +22,11 @@ public sealed record InvoiceLineResponse(Guid Id, int Position, Guid? ProductId,
 /// <summary>A VAT row as the API shows it.</summary>
 public sealed record VatRowResponse(decimal RatePercent, decimal Base, decimal Vat, decimal Total, decimal BaseAccounting, decimal VatAccounting, decimal TotalAccounting);
 
+/// <summary>A print link: the URL to open and when it stops being valid (one minute after it was made).</summary>
+/// <param name="Url">The URL; the secret is in it and is never shown again.</param>
+/// <param name="ExpiresAt">When the link expires.</param>
+public sealed record PrintLinkResponse(string Url, DateTimeOffset ExpiresAt);
+
 /// <summary>
 /// An invoice as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4); <c>version</c> is the concurrency token, also sent as the <c>ETag</c>.
 /// The totals and the VAT rows are null and empty for a draft; the legacy identifier is never shown (PRD G1).
@@ -171,6 +176,13 @@ public static class InvoicingEndpoints
         endpoints.MapGet("/api/v1/invoices/{invoiceId}/print", (Func<string, HttpContext, InvoiceService, Task<IResult>>)PrintAsync)
             .RequirePermission("Invoicing.Invoices.Read")
             .EolentOperation(Module, "invoicingInvoicesPrint", Tenancy.TenantScoped, "Invoice", "The printable invoice as an HTML page (print it to PDF from the browser), from the snapshot of the parties taken at confirmation. A draft is not printed: 409.")
+            .Produces(StatusCodes.Status200OK, contentType: "text/html");
+        endpoints.MapPost("/api/v1/invoices/{invoiceId}/print-link", (Func<string, HttpContext, InvoiceService, PrintLinkService, Task<IResult>>)CreatePrintLinkAsync)
+            .RequirePermission("Invoicing.Invoices.Read")
+            .EolentOperation(Module, "invoicingInvoicesPrintLinkCreate", Tenancy.TenantScoped, "Invoice", "A print link: a URL on this API that opens the printable page of a confirmed invoice once, within one minute, without any other credential. A draft is not printed: 409.")
+            .Produces<PrintLinkResponse>(StatusCodes.Status201Created);
+        endpoints.MapGet("/api/v1/print/{token}", (Func<string, HttpContext, PrintLinkService, Task<IResult>>)OpenPrintLinkAsync)
+            .EolentOperation(Module, "invoicingPrintLinksOpen", Tenancy.None, null, "The printable invoice of a print link, as an HTML page with a strict Content-Security-Policy. The link is the only credential; it is consumed by the first request, and a repeat, an expired or an unknown link is 410.")
             .Produces(StatusCodes.Status200OK, contentType: "text/html");
         endpoints.MapPost("/api/v1/invoices/{invoiceId}/duplicate", (Func<string, HttpContext, InvoiceService, Task<IResult>>)DuplicateAsync)
             .RequirePermission("Invoicing.Invoices.Create")
@@ -402,6 +414,29 @@ public static class InvoicingEndpoints
     {
         var invoice = await service.GetRequiredAsync(ParseId(invoiceId), context.RequestAborted).ConfigureAwait(false);
         return invoice.IsDraft ? throw EolentException.Of("Invoicing.Invoice.NotConfirmed", 409) : Results.Content(InvoicePrint.Render(invoice), "text/html; charset=utf-8");
+    }
+
+    private static async Task<IResult> CreatePrintLinkAsync(string invoiceId, HttpContext context, InvoiceService invoices, PrintLinkService links)
+    {
+        var invoice = await invoices.GetRequiredAsync(ParseId(invoiceId), context.RequestAborted).ConfigureAwait(false);
+        var link = await links.CreateAsync(invoice, context.RequestAborted).ConfigureAwait(false);
+        // The public address of the API: configured (Invoicing:PublicBaseUrl) behind a proxy that does not forward the host reliably, otherwise the address the request came to.
+        var configured = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetService<Microsoft.Extensions.Configuration.IConfiguration>(context.RequestServices)?["Invoicing:PublicBaseUrl"];
+        var origin = string.IsNullOrWhiteSpace(configured) ? $"{context.Request.Scheme}://{context.Request.Host}{context.Request.PathBase}" : configured.TrimEnd('/');
+        var url = $"{origin}/api/v1/print/{link.Token}";
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Json(new PrintLinkResponse(url, link.ExpiresAt), statusCode: StatusCodes.Status201Created);
+    }
+
+    // The page of a print link (PRD I12): no credential but the link, no script, no frames, no outside resources, never cached, no referrer. Nothing here logs the link.
+    private static async Task<IResult> OpenPrintLinkAsync(string token, HttpContext context, PrintLinkService links)
+    {
+        var invoice = await links.OpenAsync(token, context.RequestAborted).ConfigureAwait(false) ?? throw EolentException.Of("Invoicing.PrintLink.Gone", 410);
+        var headers = context.Response.Headers;
+        headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        headers["Referrer-Policy"] = "no-referrer";
+        headers.CacheControl = "no-store";
+        return Results.Content(InvoicePrint.Render(invoice), "text/html; charset=utf-8");
     }
 
     private static async Task<IResult> DuplicateAsync(string invoiceId, HttpContext context, InvoiceService service)

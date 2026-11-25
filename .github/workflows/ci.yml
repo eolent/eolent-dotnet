@@ -254,7 +254,7 @@ jobs:
     name: requirements have tests
     runs-on: ubuntu-latest
     env:
-      HUB_REF: 9d32d35d703a73ee727817627b2d9ad763fe72db
+      HUB_REF: 9deee3ba170d4594bc21585b901a7f92bf06b795
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
