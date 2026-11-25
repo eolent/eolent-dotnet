@@ -43,9 +43,16 @@ jobs:
       - run: dotnet tool restore
       - run: dotnet restore --locked-mode
       # The documents of the hub travel in the command line tool (eolent mcp, search_docs): the checkout's commit is written next to them, so a package says which documents it holds.
+      - name: The commit of the hub that this release documents
+        id: hub
+        run: |
+          ref=$(tr -d '[:space:]' < build/hub-ref.txt)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "build/hub-ref.txt must hold the 40 character commit of eolent/eolent whose documents this release carries."; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: eolent/eolent
+          ref: ${{ steps.hub.outputs.ref }}
           path: hub
       - name: The commit of the hub documents
         run: git -C hub rev-parse HEAD | sed 's/^/eolent\/eolent@/' > hub/SOURCE.txt

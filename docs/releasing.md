@@ -28,7 +28,7 @@ When both hold, the job asks nuget.org for a short-lived API key with **trusted 
 
 ## To release
 
-1. Change `<Version>` in `Directory.Build.props` in a pull request, with the release notes. All checks green.
+1. Change `<Version>` in `Directory.Build.props` in a pull request, with the release notes, and set `build/hub-ref.txt` to the commit of `eolent/eolent` whose documents this release carries (the command line tool packs them for `search_docs`; the workflow checks out exactly that commit, so a build is reproducible). All checks green.
 2. Tag the merge commit `vX.Y.Z` (or `vX.Y.Z-alpha.N`) and push the tag. The tag must equal the version, or the workflow stops.
 3. Read the `pack` job: the checked packages, the SBOM and the attestation are its artifacts. To rehearse, run the workflow by hand from the Actions tab (`publish` off): the artifacts are produced and nothing is pushed.
 4. With `PUBLISH_ENABLED` on, approve the `release` environment. The packages appear on nuget.org after its validation.
