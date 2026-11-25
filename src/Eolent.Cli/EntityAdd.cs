@@ -91,7 +91,11 @@ public sealed partial class CliApp
             }
         }
 
-        session.Next.Add("eolent migrations add Add" + name);
+        if (!session.Failed)
+        {
+            session.Next.Add("eolent migrations add Add" + name);
+        }
+
         return null;
     }
 

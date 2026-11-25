@@ -168,8 +168,10 @@ public sealed class EntityAddTests : IDisposable
         _runner.Results.Enqueue((0, string.Empty));
         _runner.Results.Enqueue((0, string.Empty));
         _runner.Results.Enqueue((1, "Failed: 1 test"));
+        _output.GetStringBuilder().Clear();
         Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing"));
         Assert.Equal(3, _runner.Commands.Count);
+        Assert.DoesNotContain("Next:", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
