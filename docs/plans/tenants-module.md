@@ -63,12 +63,12 @@ Published through the outbox in the same transaction as the change (`IOutbox.Pub
 
 | Event | When | Data |
 |---|---|---|
-| `tenants.tenant.created` | create | `tenantId`, `slug`, `name`, and, when the request had an administrator, `administratorEmail` |
+| `tenants.tenant.created` | create | `tenantId`, `slug`, `name`, and `hasAdministrator` (a boolean). **The email is not in the event** |
 | `tenants.tenant.updated` | rename or slug change | `tenantId`, `slug`, `name` |
 | `tenants.tenant.suspended` | suspend | `tenantId` |
 | `tenants.tenant.reactivated` | reactivate | `tenantId` |
 
-`administratorEmail` is the only personal datum. It is not a property of the `Tenant` entity, so the event factory's refusal of redacted properties does not apply, and it stays in the outbox row of the event until the row is pruned. Delivered rows are pruned by the outbox maintenance of item D18 (go-live W2: a configured retention, default 7 days, to be set in that item); until it exists nothing prunes them, and the module's `AGENTS.md` says so. Who can read it: outbox rows are read only by the dispatcher inside the process and by the database administrators of the deployment; no API operation exposes them. Erasure: a tenant deletion is out of scope in 0.1; when it is designed it must also remove or redact this address in the outbox, and that is written into question 2's follow-up. The audit log does not hold it (it is not an entity property and the request body is not logged). The administrator can change the address before the first sign-in by the invitation of the identity module, so the email in the event is never the only copy that matters. Question 5 asks whether that is acceptable or whether the hand-over should be by a Contracts interface.
+**The administrator's email never enters the outbox.** The create use case stores it in the table `tenants_pending_administrators` (`TenantId`, `Email` marked sensitive, `CreatedAt`) in the same transaction as the tenant, and the event says only `hasAdministrator: true`. `Eolent.Tenants.Contracts` offers `ITenantAdministratorHandover` (`FindAsync(tenantId)` returns the email or null, `CompleteAsync(tenantId)` deletes the row); the identity module's subscriber reads the address through it, creates the invitation, then calls `CompleteAsync`. A row is therefore alive only between the creation of a tenant and the consumption of the event, normally a second. Two safeguards bound it: a row older than `TenantsOptions.PendingAdministratorLifetime` (default 24 hours) is deleted at startup and when a tenant is created, and the table is read by no API operation (database administrators only). The audit log does not hold it (the request body is not logged), and a tenant deletion, when designed, deletes the row with the tenant. Question 5 records this.
 
 Each has a `dataSchema` under `events/` (JSON Schema, hub rules), checked by the manifest tests.
 
@@ -93,9 +93,9 @@ Each has a `dataSchema` under `events/` (JSON Schema, hub rules), checked by the
 
 ## The first administrator
 
-The permission contract says the first administrator is assigned when the tenant is created (`spec/permissions.md` section 2). The identity module owns users and roles and depends on this module, so this module cannot call it. The create operation takes an optional `administrator.email`; the event carries it; the identity module's subscriber creates the tenant's built-in administrator role and an invitation for that email in the new tenant (identity plan, step I-1). The creation of the tenant and the appearance of its administrator are therefore **eventually consistent** (delivery of the outbox, normally within a second). The caller of create gets no administrator id back. Decision to confirm (question 6).
+The permission contract says the first administrator is assigned when the tenant is created (`spec/permissions.md` section 2). The identity module owns users and roles and depends on this module, so this module cannot call it. The create operation takes an optional `administrator.email`; the address is kept in `tenants_pending_administrators` (see Events) and the event says `hasAdministrator`; the identity module's subscriber reads it through `ITenantAdministratorHandover`, creates the tenant's built-in administrator role and an invitation for that email in the new tenant (identity plan, step I-1). The creation of the tenant and the appearance of its administrator are therefore **eventually consistent** (delivery of the outbox, normally within a second). The caller of create gets no administrator id back. Decision to confirm (question 6).
 
-A host without the identity module ignores the field's effect: the event has no subscriber.
+A host without the identity module has no subscriber: the pending row is deleted by the 24-hour lifetime rule, and the field has no other effect.
 
 ## Layers and files
 
@@ -116,6 +116,7 @@ The module is a template-conformant module: `AGENTS.md` and `llms.txt` of its ow
 - HTTP: a host operator with the permissions can do every operation with no tenant; one without gets `403 Eolent.Forbidden`; a tenant principal gets `403`; a suspended tenant: its user gets `403 Eolent.TenantSuspended` on a tenant-scoped operation and a host operator with `Tenants.Tenants.Switch` still acts within it (the existing kernel behaviour, exercised end to end with the real directory); the directory sees a suspension within the cache duration (a test with a short duration).
 - Cache: `DirectoryCacheDuration` of 0 sees a suspension on the very next request.
 - Cache: a slug change drops the old and the new slug entries (a second tenant takes the old slug at once and resolves to itself), a read that started before a suspension cannot repopulate the cache after it (a test with a gate in the store), a miss is cached for 2 seconds, a duration of 0 reads every time, the replacement registration wins over a host's configured directory, a failing store fails the request and caches nothing.
+- Pending administrator: the row is created with the tenant, `FindAsync` returns it, `CompleteAsync` deletes it, a row older than the lifetime is deleted at startup, and the email appears in no outbox row or event (a test reads the outbox).
 - Slug cooldown: a released slug is refused to another tenant inside the cooldown and accepted after it, the same tenant can take it back, the options validator refuses a cooldown shorter than the cache duration plus 30 seconds.
 - Bootstrap: a missing administrator email on an empty table stops the startup, a conflict with another tenant's slug stops it, a conflict with the same tenant does not.
 - Bootstrap: disabled by default does nothing; enabled on an empty table creates the tenant with one event; two instances at once end with one tenant, one event and no failed start; a non-empty table is left alone and the administrator email is not used; an invalid slug stops the startup.
@@ -130,6 +131,6 @@ The module is a template-conformant module: `AGENTS.md` and `llms.txt` of its ow
 | 2 | No tenant deletion in 0.1 | Suspension only |
 | 3 | A slug change breaks bookmarks of the old host name: keep a redirect for the old slug? | No redirect; the old slug is held for the cooldown (60 seconds) and then free |
 | 4 | The hub example manifest checks `Tenants.Tenants` on the list; the module needs a `.Read` child | Hub example changed in a small pull request first |
-| 5 | `administratorEmail` travels in the event until delivery | Accepted; revisit with a Contracts hand-over if audit objects |
+| 5 | The administrator email is kept in `tenants_pending_administrators` until the identity module consumes it (24 h at most), never in the event or the outbox | As stated |
 | 6 | The first administrator appears eventually, not in the create transaction | Accepted |
 | 7 | A directory failure should be `503` with `Retry-After`, not `500` (a kernel change) | `500`, fails closed |
