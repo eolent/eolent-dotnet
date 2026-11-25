@@ -148,7 +148,7 @@ public sealed class MigrationTests
         {
             invoices.Rows.Clear();
             invoices.Rows.Add(winner);
-            throw new InvalidOperationException("duplicate key");
+            throw new UniqueViolationException("duplicate key");
         }
     }
 

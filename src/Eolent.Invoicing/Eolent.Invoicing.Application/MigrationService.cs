@@ -163,19 +163,21 @@ public sealed class MigrationService : IInvoicingMigration
         {
             await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
-#pragma warning disable CA1031 // The provider's duplicate-key exception is not visible here; the re-read below decides whether it was that.
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-#pragma warning restore CA1031
+        catch (UniqueViolationException)
         {
-            // Two loads of the same old invoice at the same time: the unique index on the legacy id let one commit win. The loser answers with the winner's invoice (the loading is idempotent);
-            // any other failure finds no invoice with this legacy id and goes on as it was.
-            // Either way this invoice was not saved: forget it, so the next load in the same unit of work does not insert it again.
+            // Two loads of the same old invoice at the same time: the unique index on the legacy id let one commit win. The loser forgets its invoice (the next load in the same unit of work must not insert it
+            // again) and answers with the winner's, the loading being idempotent; a violation of another index (the document number) finds no invoice with this legacy id and goes on as it was.
             _invoices.Discard(loadedInvoice);
             if (await _invoices.FindByLegacyIdAsync(legacyId, cancellationToken).ConfigureAwait(false) is { } winner && winner != loadedInvoice.Id)
             {
                 return winner;
             }
 
+            throw;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            _invoices.Discard(loadedInvoice);
             throw;
         }
 
