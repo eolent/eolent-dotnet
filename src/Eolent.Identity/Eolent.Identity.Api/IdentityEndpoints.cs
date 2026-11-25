@@ -62,6 +62,8 @@ public static class IdentityEndpoints
     public static IEndpointRouteBuilder MapEolentIdentity(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        endpoints.MapHostOperations();
+
         endpoints.MapGet("/api/v1/users", (Func<HttpContext, IdentityService, ListCursorCodec, Task<IResult>>)ListUsersAsync)
             .RequirePermission("Identity.Users.Read")
             .EolentOperation(Module, "identityUsersList", Tenancy.TenantScoped, "Principal", "The users of the current tenant, newest first; filter[status]=invited, active or disabled; q searches e-mail address and display name.")

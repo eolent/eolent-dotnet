@@ -14,6 +14,7 @@ using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
 using Eolent.Tenants.Api;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Identity.DataContract;
@@ -248,10 +249,12 @@ public abstract class IdentityDataContract
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<ITenantDirectory, ActiveTenants>();
-        services.AddEolent(modules => modules.AddModule(new TenantsModule()).AddModule(new IdentityModule()));
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddEolent(modules => modules.AddModule(new TenantsModule()).AddModule(new Eolent.Audit.Api.AuditModule()).AddModule(new IdentityModule()));
         services.AddEolentTenancy();
         services.AddEolentAuthorization();
         services.AddEolentData<ServiceContext>((_, options) => UseProvider(options, database));
+        services.AddEolentAudit();
         return services.BuildServiceProvider(validateScopes: true);
     }
 
@@ -288,5 +291,84 @@ public abstract class IdentityDataContract
         await using var check = host.CreateAsyncScope();
         var admin = await check.ServiceProvider.GetRequiredService<IIdentityStore>().GetAdministratorRoleAsync(CancellationToken.None);
         Assert.Equal(1, await check.ServiceProvider.GetRequiredService<IIdentityStore>().CountActiveHoldersOfRoleAsync(admin!.Id, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Host_operators_and_roles_are_unique_where_they_must_be_and_the_effective_host_grants_follow_the_roles()
+    {
+        var database = Guid.NewGuid().ToString();
+        var now = DateTimeOffset.UtcNow;
+        var boss = new HostOperator { Id = Guid.CreateVersion7(), Issuer = "https://idp", Subject = "1", Status = PrincipalStatus.Active, CreatedAt = now, UpdatedAt = now };
+        var off = new HostOperator { Id = Guid.CreateVersion7(), Issuer = "https://idp", Subject = "2", Status = PrincipalStatus.Disabled, CreatedAt = now, UpdatedAt = now };
+        var admin = new HostRole { Id = Guid.CreateVersion7(), Name = "Host administrator", NormalizedName = "host administrator", IsAdministrator = true, CreatedAt = now, UpdatedAt = now };
+        var tenants = new HostRole { Id = Guid.CreateVersion7(), Name = "Tenants", NormalizedName = "tenants", CreatedAt = now, UpdatedAt = now };
+        await using (var db = Context(database))
+        {
+            db.AddRange(boss, off, admin, tenants);
+            db.Add(new HostRoleGrant { Id = Guid.CreateVersion7(), RoleId = tenants.Id, Permission = "Tenants.Tenants.Read", CreatedAt = now });
+            db.AddRange(
+                new HostRoleAssignment { Id = Guid.CreateVersion7(), OperatorId = boss.Id, RoleId = admin.Id, CreatedAt = now },
+                new HostRoleAssignment { Id = Guid.CreateVersion7(), OperatorId = off.Id, RoleId = tenants.Id, CreatedAt = now });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            db.Add(new HostOperator { Id = Guid.CreateVersion7(), Issuer = "https://idp", Subject = "1", CreatedAt = now, UpdatedAt = now });
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            db.Add(new HostRole { Id = Guid.CreateVersion7(), Name = "TENANTS", NormalizedName = "tenants", CreatedAt = now, UpdatedAt = now });
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            var store = new EfHostStore(db);
+            Assert.True((await store.GetEffectiveGrantsAsync(boss.Id, default)).IsTenantAdministrator);
+            Assert.Empty((await store.GetEffectiveGrantsAsync(off.Id, default)).Permissions);
+            Assert.Equal(1, await store.CountActiveHoldersOfRoleAsync(admin.Id, default));
+            Assert.Equal(1, await store.CountAssignmentsOfRoleAsync(tenants.Id, default));
+            Assert.Equal(2, await store.CountOperatorsAsync(default));
+            Assert.Equal(boss.Id, (await store.FindOperatorAsync("https://idp", "1", default))!.Id);
+        }
+    }
+
+    [Fact]
+    public async Task Two_requests_that_disable_two_different_host_administrators_at_the_same_time_leave_one()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        await using (var scope = host.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<HostService>().BootstrapAsync([new BootstrapOperator { Issuer = "https://idp", Subject = "a" }, new BootstrapOperator { Issuer = "https://idp", Subject = "b" }], CancellationToken.None);
+        }
+
+        Guid[] ids;
+        await using (var scope = host.CreateAsyncScope())
+        {
+            ids = [.. (await scope.ServiceProvider.GetRequiredService<HostService>().ListOperatorsAsync(10, null, CancellationToken.None)).Items.Select(static o => o.Id)];
+        }
+
+        async Task<string> DisableAsync(Guid id)
+        {
+            await using var scope = host.CreateAsyncScope();
+            try
+            {
+                await scope.ServiceProvider.GetRequiredService<HostService>().DisableOperatorAsync(id, CancellationToken.None);
+                return "disabled";
+            }
+            catch (EolentException refused) when (refused.Code == HostService.LastAdministrator)
+            {
+                return "refused";
+            }
+        }
+
+        var outcomes = await Task.WhenAll(ids.Select(DisableAsync));
+        Assert.Equal(["disabled", "refused"], outcomes.Order(StringComparer.Ordinal));
+        await using var check = host.CreateAsyncScope();
+        var store = check.ServiceProvider.GetRequiredService<IHostStore>();
+        Assert.Equal(1, await store.CountActiveHoldersOfRoleAsync((await store.GetAdministratorRoleAsync(default))!.Id, default));
     }
 }

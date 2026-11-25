@@ -54,6 +54,45 @@ public sealed class IdentityModel : IModuleModel
             entity.Property(static e => e.Permission).HasMaxLength(200).IsRequired();
             entity.HasIndex(static e => new { e.RoleId, e.Permission }).IsUnique();
         });
+        modelBuilder.Entity<HostOperator>(entity =>
+        {
+            entity.ToTable("identity_host_operators");
+            entity.HasKey(static e => e.Id);
+            entity.Property(static e => e.Id).ValueGeneratedNever();
+            entity.Property(static e => e.Issuer).HasMaxLength(500).IsRequired();
+            entity.Property(static e => e.Subject).HasMaxLength(500).IsRequired();
+            entity.Property(static e => e.DisplayName).HasMaxLength(IdentityLimits.DisplayNameLength);
+            entity.Property(static e => e.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
+            entity.HasIndex(static e => new { e.Issuer, e.Subject }).IsUnique();
+            entity.HasIndex(static e => e.CreatedAt);
+        });
+        modelBuilder.Entity<HostRole>(entity =>
+        {
+            entity.ToTable("identity_host_roles");
+            entity.HasKey(static e => e.Id);
+            entity.Property(static e => e.Id).ValueGeneratedNever();
+            entity.Property(static e => e.Name).HasMaxLength(IdentityLimits.RoleNameLength).IsRequired();
+            entity.Property(static e => e.NormalizedName).HasMaxLength(IdentityLimits.RoleNameLength).IsRequired();
+            entity.Property(static e => e.Description).HasMaxLength(IdentityLimits.DescriptionLength);
+            entity.HasIndex(static e => e.NormalizedName).IsUnique();
+            entity.HasIndex(static e => e.CreatedAt);
+        });
+        modelBuilder.Entity<HostRoleGrant>(entity =>
+        {
+            entity.ToTable("identity_host_role_grants");
+            entity.HasKey(static e => e.Id);
+            entity.Property(static e => e.Id).ValueGeneratedNever();
+            entity.Property(static e => e.Permission).HasMaxLength(200).IsRequired();
+            entity.HasIndex(static e => new { e.RoleId, e.Permission }).IsUnique();
+        });
+        modelBuilder.Entity<HostRoleAssignment>(entity =>
+        {
+            entity.ToTable("identity_host_role_assignments");
+            entity.HasKey(static e => e.Id);
+            entity.Property(static e => e.Id).ValueGeneratedNever();
+            entity.HasIndex(static e => new { e.OperatorId, e.RoleId }).IsUnique();
+            entity.HasIndex(static e => e.RoleId);
+        });
         modelBuilder.Entity<RoleAssignment>(entity =>
         {
             entity.ToTable("identity_role_assignments");

@@ -32,12 +32,15 @@ public sealed class IdentityModule : EolentModule
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, IdentityModel>());
         services.TryAddScoped<IIdentityStore, EfIdentityStore>();
         services.TryAddScoped<IdentityService>();
+        services.TryAddScoped<IHostStore, EfHostStore>();
+        services.TryAddScoped<HostService>();
 
         // Other modules use this one only through its Contracts project (ADR 0009).
         services.TryAddScoped<IPrincipalLookup>(static provider => provider.GetRequiredService<IdentityService>());
 
         // The grants of the permission checker come from the roles of this module. A registration made after AddEolent wins over this one: a host with this module registers none.
-        services.Replace(ServiceDescriptor.Scoped<IGrantStore, IdentityGrantStore>());
+        services.TryAddScoped<IdentityGrantStore>();
+        services.Replace(ServiceDescriptor.Scoped<IGrantStore>(static provider => provider.GetRequiredService<IdentityGrantStore>()));
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IEventSubscriber, TenantCreatedSubscriber>());
 
         // Sign-in: the token of the identity provider becomes a caller of the kernel (the claims transformation), remembered per instance for a short time.

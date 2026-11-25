@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Modules;
+using Eolent.Audit.Api;
 using Eolent.Identity.Api;
 using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Builder;
@@ -31,9 +32,10 @@ public sealed class ManifestOperationsTests
     public void The_manifest_lists_exactly_the_operations_the_endpoints_declare()
     {
         var builder = WebApplication.CreateBuilder();
-        builder.Services.AddEolent(b => b.AddModule(new TenantsModule()).AddModule(new IdentityModule()));
+        builder.Services.AddEolent(b => b.AddModule(new TenantsModule()).AddModule(new AuditModule()).AddModule(new IdentityModule()));
         builder.Services.AddEolentListQueries();
         using var app = builder.Build();
+        app.MapEolentAudit();
         app.MapEolentTenants();
         app.MapEolentIdentity();
         var operations = OpenApiDocument.Operations(((IEndpointRouteBuilder)app).DataSources);
@@ -54,7 +56,7 @@ public sealed class ManifestOperationsTests
         // The operations of the first entity are pinned by name, so that renaming or removing one is a decision made in this test; an entity added later (`eolent entity add`) declares more, which is why
         // the list is not compared for equality (the check above already compares the manifest with the declarations).
         var ids = operations.Select(static o => o.OperationId).ToHashSet(StringComparer.Ordinal);
-        var pinned = new[] { "identityUsersList", "identityUsersInvite", "identityUsersGet", "identityUsersUpdate", "identityUsersDisable", "identityUsersEnable", "identityUsersRolesAssign", "identityUsersRolesUnassign", "identityRolesList", "identityRolesCreate", "identityRolesGet", "identityRolesUpdate", "identityRolesDelete", "identityRolesGrantsAdd", "identityRolesGrantsRemove", "identityPermissionsList" };
+        var pinned = new[] { "identityUsersList", "identityUsersInvite", "identityUsersGet", "identityUsersUpdate", "identityUsersDisable", "identityUsersEnable", "identityUsersRolesAssign", "identityUsersRolesUnassign", "identityRolesList", "identityRolesCreate", "identityRolesGet", "identityRolesUpdate", "identityRolesDelete", "identityRolesGrantsAdd", "identityRolesGrantsRemove", "identityPermissionsList", "identityHostOperatorsList", "identityHostOperatorsCreate", "identityHostOperatorsDisable", "identityHostOperatorsEnable", "identityHostOperatorsRolesAssign", "identityHostOperatorsRolesUnassign", "identityHostRolesList", "identityHostRolesCreate", "identityHostRolesDelete", "identityHostRolesGrantsAdd", "identityHostRolesGrantsRemove", "identityTenantAdministratorsInvite" };
         foreach (var id in pinned)
         {
             Assert.Contains(id, ids);
