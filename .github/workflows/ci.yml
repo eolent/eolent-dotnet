@@ -202,7 +202,7 @@ jobs:
     name: requirements have tests
     runs-on: ubuntu-latest
     env:
-      HUB_REF: e8aedda88e83e0ee3822468063cd80ab852d2d70
+      HUB_REF: 25b60210b9b47c04a0b46e8b142894ccca22a752
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -216,3 +216,5 @@ jobs:
       - name: "Parties (D4 has no test of its own: documents in other modules keep their own snapshots and the module reaches into none)"
         run: node hub/scripts/requirements-check.mjs hub/docs/prd/parties.md tests/Eolent.Parties.Tests tests/Shared/PartiesContract --module parties --fail-on-missing --allow-missing D4
 
+      - name: Invoicing (every requirement of the PRD has a test)
+        run: node hub/scripts/requirements-check.mjs hub/docs/prd/invoicing.md tests/Eolent.Invoicing.Tests tests/Shared/InvoicingContract --module invoicing --fail-on-missing
