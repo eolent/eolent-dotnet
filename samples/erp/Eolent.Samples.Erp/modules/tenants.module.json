@@ -1,0 +1,20 @@
+{
+  "manifestVersion": "0.2",
+  "name": "tenants",
+  "version": "0.1.0-alpha.0",
+  "displayName": "Tenants (sample)",
+  "description": "The permission to act within a tenant. The tenants module (D15) replaces this stand-in.",
+  "permissions": [
+    { "name": "Tenants.Tenants", "displayName": "Tenants", "scope": "host" },
+    { "name": "Tenants.Tenants.Switch", "displayName": "Act within a tenant", "parent": "Tenants.Tenants", "scope": "host" }
+  ],
+  "operations": [
+    {
+      "operationId": "tenantsMeAccessGet",
+      "method": "GET",
+      "path": "/api/v1/me/access",
+      "description": "What the current caller may do in the current tenant: the permissions and the features.",
+      "tenancy": "tenantScoped"
+    }
+  ]
+}

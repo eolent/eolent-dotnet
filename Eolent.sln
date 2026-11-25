@@ -105,6 +105,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Eolent.Invoicing.Infrastruc
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Eolent.Invoicing.Tests", "tests\Eolent.Invoicing.Tests\Eolent.Invoicing.Tests.csproj", "{98D242F9-ED46-489F-AD22-1C1A8F055C99}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Eolent.Samples.Erp", "samples\erp\Eolent.Samples.Erp\Eolent.Samples.Erp.csproj", "{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -655,6 +657,18 @@ Global
 		{98D242F9-ED46-489F-AD22-1C1A8F055C99}.Release|x64.Build.0 = Release|Any CPU
 		{98D242F9-ED46-489F-AD22-1C1A8F055C99}.Release|x86.ActiveCfg = Release|Any CPU
 		{98D242F9-ED46-489F-AD22-1C1A8F055C99}.Release|x86.Build.0 = Release|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Debug|x64.Build.0 = Debug|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Debug|x86.Build.0 = Debug|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Release|x64.ActiveCfg = Release|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Release|x64.Build.0 = Release|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Release|x86.ActiveCfg = Release|Any CPU
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -707,5 +721,6 @@ Global
 		{07DA0A5C-5890-4CDA-998F-4D3F2210C462} = {D04B6252-9222-49AB-09DE-F6CA61B49571}
 		{01B7F400-99D3-487D-8ACF-DAE2DDE087A4} = {D04B6252-9222-49AB-09DE-F6CA61B49571}
 		{98D242F9-ED46-489F-AD22-1C1A8F055C99} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{813778FC-4B60-4A8F-8F2C-D0E63FDEC45D} = {5D20AA90-6969-D8BD-9DCD-8634F4692FDA}
 	EndGlobalSection
 EndGlobal

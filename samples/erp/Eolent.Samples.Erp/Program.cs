@@ -1,0 +1,93 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Eolent.Audit.Api;
+using Eolent.Invoicing.Api;
+using Eolent.Kernel.AspNetCore;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Data;
+using Eolent.Kernel.Data.PostgreSql;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Settings;
+using Eolent.Kernel.Tenants;
+using Eolent.Kernel.Testing;
+using Eolent.Localization.Api;
+using Eolent.Parties.Api;
+using Eolent.Samples.Erp;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+
+// The sales-invoicing host of the frontend kit: tenancy, permissions, Parties, Invoicing, audit, localization and the OpenAPI description. It is the backend that the screens of @eolent/parties and
+// @eolent/invoicing are generated against and tested with. Authentication is the test token issuer of the conformance fixtures: THIS SAMPLE IS NOT FOR PRODUCTION.
+var builder = WebApplication.CreateBuilder(args);
+var issuer = new TestTokenIssuer();
+var connection = builder.Configuration["EOLENT_SAMPLE_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_erp";
+builder.Configuration["Parties:TombstoneSecret"] ??= "sample-secret-of-this-installation";
+
+builder.Services.AddEolent(modules =>
+{
+    modules.AddModule(new TenantsStandInModule());
+    modules.AddModule(new AuditModule());
+    modules.AddModule(new LocalizationModule());
+    modules.AddModule(new PartiesModule());
+    modules.AddModule(new InvoicingModule());
+});
+builder.Services.AddEolentTenancy();
+builder.Services.AddSingleton<ITenantDirectory, Development.FixtureTenants>();
+builder.Services.AddEolentAuthorization();
+builder.Services.AddSingleton<IGrantStore>(Development.Grants());
+builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
+builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
+builder.Services.AddEolentSettings();
+builder.Services.AddEolentListQueries();
+builder.Services.AddEolentData<ErpContext>((_, options) => options.UseEolentPostgreSql(connection));
+builder.Services.AddEolentAudit();
+builder.Services.AddEolentOutbox();
+builder.Services.AddEolentTestAuthentication(issuer);
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy.WithOrigins("http://localhost:5173", "http://127.0.0.1:5173").AllowAnyHeader().AllowAnyMethod().WithExposedHeaders("ETag", "Location", "Retry-After")));
+
+var app = builder.Build();
+
+app.UseEolentProblemDetails();
+app.UseCors();
+app.UseRouting();
+app.UseAuthentication();
+app.UseEolentAuthenticationCheck();
+app.UseEolentTenancy();
+app.UseEolentAuthorization();
+app.MapEolentAccess("tenants");
+app.MapEolentLocalization();
+app.MapEolentAudit();
+app.MapEolentParties();
+app.MapEolentInvoicing();
+app.MapEolentOpenApi(options => options.Title = "Eolent sales invoicing sample");
+
+// `dotnet run -- --manifests=check` fails when the manifest of a module lists other operations than its endpoints declare (the modules of this host keep their manifests in their own projects).
+if (args.FirstOrDefault(static a => a.StartsWith("--manifests=", StringComparison.Ordinal)) is { } mode)
+{
+    return ManifestTool.Run(mode["--manifests=".Length..], app);
+}
+
+// The sample creates its tables from the model; a real application owns migrations (docs/data-layer.md).
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var context = scope.ServiceProvider.GetRequiredService<ErpContext>();
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            await context.Database.EnsureCreatedAsync();
+            break;
+        }
+        catch (Exception exception) when (attempt < 30 && exception is not OperationCanceledException)
+        {
+            // The database may still be starting (a service container in CI).
+            await Task.Delay(TimeSpan.FromSeconds(1));
+        }
+    }
+}
+
+Development.WriteTokens(issuer);
+
+await app.RunAsync();
+return 0;
