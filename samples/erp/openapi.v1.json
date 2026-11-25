@@ -3562,6 +3562,16 @@
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "name": "includeDeactivated",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true adds the deactivated records to the answer."
+          }
+        ],
         "responses": {
           "200": {
             "description": "The customer-groups by name; includeDeactivated=true adds the deactivated ones.",
@@ -12029,6 +12039,16 @@
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "name": "includeDeactivated",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true adds the deactivated records to the answer."
+          }
+        ],
         "responses": {
           "200": {
             "description": "The price lists by name; includeDeactivated=true adds the deactivated ones.",
@@ -13835,6 +13855,16 @@
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "name": "includeDeactivated",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true adds the deactivated records to the answer."
+          }
+        ],
         "responses": {
           "200": {
             "description": "The products by name; q is part of the name or the SKU; includeDeactivated=true adds the deactivated ones. At most 200.",
@@ -14784,6 +14814,16 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "includeDeactivated",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true adds the deactivated records to the answer."
           }
         ],
         "responses": {
@@ -15785,6 +15825,16 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "includeDeactivated",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true adds the deactivated records to the answer."
           }
         ],
         "responses": {
@@ -18146,6 +18196,16 @@
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "name": "includeDeactivated",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true adds the deactivated records to the answer."
+          }
+        ],
         "responses": {
           "200": {
             "description": "The tax rates by percent; includeDeactivated=true adds the deactivated ones.",
@@ -19207,6 +19267,16 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "includeDeactivated",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true adds the deactivated records to the answer."
           }
         ],
         "responses": {

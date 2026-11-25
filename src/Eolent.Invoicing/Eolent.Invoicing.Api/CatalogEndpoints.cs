@@ -55,7 +55,7 @@ internal static class CatalogEndpoints
         endpoints.MapGet("/api/v1/products", (Func<HttpContext, CatalogService, Task<IResult>>)ListProductsAsync)
             .RequirePermission("Invoicing.Catalog.Read")
             .EolentOperation(InvoicingEndpoints.Module, "invoicingProductsList", Tenancy.TenantScoped, "Product", "The products by name; q is part of the name or the SKU; includeDeactivated=true adds the deactivated ones. At most 200.")
-            .Produces<MasterListResponse<ProductResponse>>(StatusCodes.Status200OK);
+            .WithQueryParameter("includeDeactivated", "boolean", "true adds the deactivated records to the answer.").Produces<MasterListResponse<ProductResponse>>(StatusCodes.Status200OK);
         endpoints.MapPost("/api/v1/products", (Func<HttpContext, CatalogService, Task<IResult>>)CreateProductAsync)
             .RequirePermission("Invoicing.Catalog.Manage")
             .EolentOperation(InvoicingEndpoints.Module, "invoicingProductsCreate", Tenancy.TenantScoped, "Product", "Create a product: a name, an optional SKU, an active unit.")
@@ -80,7 +80,7 @@ internal static class CatalogEndpoints
         endpoints.MapGet("/api/v1/price-lists", (Func<HttpContext, CatalogService, Task<IResult>>)ListPriceListsAsync)
             .RequirePermission("Invoicing.Catalog.Read")
             .EolentOperation(InvoicingEndpoints.Module, "invoicingPriceListsList", Tenancy.TenantScoped, "PriceList", "The price lists by name; includeDeactivated=true adds the deactivated ones.")
-            .Produces<MasterListResponse<PriceListResponse>>(StatusCodes.Status200OK);
+            .WithQueryParameter("includeDeactivated", "boolean", "true adds the deactivated records to the answer.").Produces<MasterListResponse<PriceListResponse>>(StatusCodes.Status200OK);
         endpoints.MapPost("/api/v1/price-lists", (Func<HttpContext, CatalogService, Task<IResult>>)CreatePriceListAsync)
             .RequirePermission("Invoicing.Catalog.Manage")
             .EolentOperation(InvoicingEndpoints.Module, "invoicingPriceListsCreate", Tenancy.TenantScoped, "PriceList", "Create a price list of a customer group, valid for a period (an open end is open).")
@@ -144,7 +144,7 @@ internal static class CatalogEndpoints
         var id = "{" + char.ToLowerInvariant(entity[0]) + entity[1..] + "Id}";
         endpoints.MapGet($"/api/v1/{path}", list).RequirePermission("Invoicing.Catalog.Read")
             .EolentOperation(InvoicingEndpoints.Module, prefix + "List", Tenancy.TenantScoped, entity, $"The {path} by name; includeDeactivated=true adds the deactivated ones.")
-            .Produces<MasterListResponse<NamedResponse>>(StatusCodes.Status200OK);
+            .WithQueryParameter("includeDeactivated", "boolean", "true adds the deactivated records to the answer.").Produces<MasterListResponse<NamedResponse>>(StatusCodes.Status200OK);
         endpoints.MapPost($"/api/v1/{path}", create).RequirePermission("Invoicing.Catalog.Manage")
             .EolentOperation(InvoicingEndpoints.Module, prefix + "Create", Tenancy.TenantScoped, entity, "Create it: a name, unique within the tenant.")
             .Idempotent().Accepts<NameBody>("application/json").EmitsETag().Produces<NamedResponse>(StatusCodes.Status201Created);

@@ -68,6 +68,28 @@ public static class EolentPreconditions
         return builder;
     }
 
+    /// <summary>
+    /// Declares a query parameter of the operation that the handler reads itself (for example <c>includeDeactivated</c>): the generated description lists it, so a typed client can send it.
+    /// The list parameters (<c>limit</c>, <c>cursor</c>, <c>sort</c>, ...) are declared by <see cref="EolentListAttribute"/>, not here.
+    /// </summary>
+    /// <param name="builder">The endpoint.</param>
+    /// <param name="name">The name of the parameter.</param>
+    /// <param name="type">The JSON Schema type: <c>boolean</c>, <c>integer</c>, <c>number</c> or <c>string</c>.</param>
+    /// <param name="description">What the parameter does.</param>
+    public static TBuilder WithQueryParameter<TBuilder>(this TBuilder builder, string name, string type, string description)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        if (type is not ("boolean" or "integer" or "number" or "string"))
+        {
+            throw new ArgumentException("The type of a query parameter is boolean, integer, number or string.", nameof(type));
+        }
+
+        builder.WithMetadata(new EolentQueryParameterAttribute(name, type, description));
+        return builder;
+    }
+
     /// <summary>Declares that the operation's success responses carry the <c>ETag</c> header of the resource.</summary>
     public static TBuilder EmitsETag<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
