@@ -1,0 +1,196 @@
+using System;
+using System.Collections.Generic;
+using FluentValidation;
+
+namespace Eolent.Identity.Application;
+
+/// <summary>What a client sends to invite a user.</summary>
+/// <param name="Email">The e-mail address the person signs in with at the identity provider.</param>
+/// <param name="DisplayName">A display name, or null.</param>
+/// <param name="RoleIds">Roles to assign at once, or null.</param>
+public sealed record InviteUser(string Email, string? DisplayName = null, IReadOnlyList<Guid>? RoleIds = null);
+
+/// <summary>What a client sends to change a user: a JSON Merge Patch, so an absent property is left alone.</summary>
+public sealed class UpdateUser
+{
+    /// <summary>The new display name, or null to leave it alone (an empty text clears it).</summary>
+    public string? DisplayName { get; init; }
+}
+
+/// <summary>What a client sends to create a role.</summary>
+/// <param name="Name">The name, unique in the tenant (case does not matter).</param>
+/// <param name="Description">What it is for, or null.</param>
+public sealed record CreateRole(string Name, string? Description = null);
+
+/// <summary>What a client sends to change a role: a JSON Merge Patch.</summary>
+public sealed class UpdateRole
+{
+    /// <summary>The new name, or null to leave it alone.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>The new description, or null to leave it alone (an empty text clears it).</summary>
+    public string? Description { get; init; }
+}
+
+/// <summary>What a client sends to grant permissions to a role: single permissions (a client expands a group into them).</summary>
+/// <param name="Permissions">The permission names.</param>
+public sealed record GrantPermissions(IReadOnlyList<string> Permissions);
+
+/// <summary>The limits of the module's text fields.</summary>
+public static class IdentityLimits
+{
+    /// <summary>The longest e-mail address (RFC 5321).</summary>
+    public const int EmailLength = 254;
+
+    /// <summary>The longest display name.</summary>
+    public const int DisplayNameLength = 200;
+
+    /// <summary>The longest role name.</summary>
+    public const int RoleNameLength = 100;
+
+    /// <summary>The longest role description.</summary>
+    public const int DescriptionLength = 500;
+
+    /// <summary>The most permissions in one grant request.</summary>
+    public const int MaxGrantsPerRequest = 200;
+
+    /// <summary>The name of the built-in administrator role of every tenant; no other role may take it.</summary>
+    public const string AdministratorRoleName = "Tenant administrator";
+}
+
+/// <summary>The rules of an invitation.</summary>
+public sealed class InviteUserValidator : AbstractValidator<InviteUser>
+{
+    /// <summary>Creates the validator.</summary>
+    public InviteUserValidator()
+    {
+        RuleFor(static e => e.Email).NotEmpty().MaximumLength(IdentityLimits.EmailLength).EmailAddress();
+        RuleFor(static e => e.DisplayName!).MaximumLength(IdentityLimits.DisplayNameLength).When(static e => e.DisplayName is not null);
+        RuleFor(static e => e.RoleIds!).Must(static ids => ids.Count <= 50).When(static e => e.RoleIds is not null);
+    }
+}
+
+/// <summary>The rules of a change of a user.</summary>
+public sealed class UpdateUserValidator : AbstractValidator<UpdateUser>
+{
+    /// <summary>Creates the validator.</summary>
+    public UpdateUserValidator()
+    {
+        RuleFor(static e => e.DisplayName!).MaximumLength(IdentityLimits.DisplayNameLength).When(static e => e.DisplayName is not null);
+    }
+}
+
+/// <summary>The rules of a new role.</summary>
+public sealed class CreateRoleValidator : AbstractValidator<CreateRole>
+{
+    /// <summary>Creates the validator.</summary>
+    public CreateRoleValidator()
+    {
+        RuleFor(static e => e.Name).NotEmpty().MaximumLength(IdentityLimits.RoleNameLength);
+        RuleFor(static e => e.Description!).MaximumLength(IdentityLimits.DescriptionLength).When(static e => e.Description is not null);
+    }
+}
+
+/// <summary>The rules of a change of a role.</summary>
+public sealed class UpdateRoleValidator : AbstractValidator<UpdateRole>
+{
+    /// <summary>Creates the validator.</summary>
+    public UpdateRoleValidator()
+    {
+        RuleFor(static e => e.Name!).NotEmpty().MaximumLength(IdentityLimits.RoleNameLength).When(static e => e.Name is not null);
+        RuleFor(static e => e.Description!).MaximumLength(IdentityLimits.DescriptionLength).When(static e => e.Description is not null);
+    }
+}
+
+/// <summary>The rules of a grant request.</summary>
+public sealed class GrantPermissionsValidator : AbstractValidator<GrantPermissions>
+{
+    /// <summary>Creates the validator.</summary>
+    public GrantPermissionsValidator()
+    {
+        RuleFor(static e => e.Permissions).NotNull().Must(static p => p is { Count: > 0 and <= IdentityLimits.MaxGrantsPerRequest });
+        RuleForEach(static e => e.Permissions).NotEmpty().MaximumLength(200);
+    }
+}
+
+/// <summary>Settings of the module (configuration section <c>Identity</c>).</summary>
+public sealed class IdentityOptions
+{
+    /// <summary>Issuers of tokens whose <c>sub</c> already is the Eolent principal id (the test token issuer, the conformance tokens). For tests, samples and conformance runs only: a Production host refuses to start with one.</summary>
+    public IList<IssuerOptions> Issuers { get; } = [];
+
+    /// <summary>The development seed: principals and their grants, registered at startup. A Production host refuses to start with it enabled.</summary>
+    public SeedOptions Seed { get; set; } = new();
+
+    /// <summary>The problems with these settings in the environment <paramref name="isProduction"/>; empty when they are valid.</summary>
+    public IReadOnlyList<string> Problems(bool isProduction)
+    {
+        var problems = new List<string>();
+        if (isProduction && Seed.Enabled)
+        {
+            problems.Add("Identity:Seed:Enabled must not be true in the Production environment: the seed registers principals with grants and is for development and tests only.");
+        }
+
+        if (isProduction && Issuers.Count > 0)
+        {
+            problems.Add("Identity:Issuers (tokens whose subject is the principal id) must not be configured in the Production environment: it is for tests, samples and conformance runs only.");
+        }
+
+        foreach (var issuer in Issuers)
+        {
+            if (string.IsNullOrWhiteSpace(issuer.Issuer))
+            {
+                problems.Add("Identity:Issuers: every issuer needs its Issuer value.");
+            }
+        }
+
+        foreach (var principal in Seed.Principals)
+        {
+            if (principal.TenantId == Guid.Empty || principal.PrincipalId == Guid.Empty || string.IsNullOrWhiteSpace(principal.Email))
+            {
+                problems.Add("Identity:Seed:Principals: every principal needs TenantId, PrincipalId and Email.");
+            }
+        }
+
+        return problems;
+    }
+}
+
+/// <summary>An issuer whose token subject is the Eolent principal id.</summary>
+public sealed class IssuerOptions
+{
+    /// <summary>The <c>iss</c> value of its tokens.</summary>
+    public string Issuer { get; set; } = string.Empty;
+
+    /// <summary>Whether <c>sub</c> is the principal id as it is.</summary>
+    public bool SubjectIsPrincipalId { get; set; } = true;
+}
+
+/// <summary>The development seed.</summary>
+public sealed class SeedOptions
+{
+    /// <summary>Whether the seed runs.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>The principals.</summary>
+    public IList<SeedPrincipal> Principals { get; } = [];
+}
+
+/// <summary>A principal of the development seed.</summary>
+public sealed class SeedPrincipal
+{
+    /// <summary>The tenant.</summary>
+    public Guid TenantId { get; set; }
+
+    /// <summary>The principal id (the <c>sub</c> of its tokens).</summary>
+    public Guid PrincipalId { get; set; }
+
+    /// <summary>The e-mail address.</summary>
+    public string Email { get; set; } = string.Empty;
+
+    /// <summary>Whether the principal is a tenant administrator.</summary>
+    public bool Administrator { get; set; }
+
+    /// <summary>The permissions of its own role, for a principal that is not an administrator.</summary>
+    public IList<string> Permissions { get; } = [];
+}

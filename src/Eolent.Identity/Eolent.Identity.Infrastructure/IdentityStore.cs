@@ -1,0 +1,275 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Identity.Application;
+using Eolent.Identity.Domain;
+using Eolent.Kernel.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eolent.Identity.Infrastructure;
+
+/// <summary>The tables of the module. The application's migrations create them from the combined model (modules ship no migrations).</summary>
+public sealed class IdentityModel : IModuleModel
+{
+    /// <inheritdoc />
+    public void Configure(ModelBuilder modelBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+        modelBuilder.Entity<Principal>(entity =>
+        {
+            entity.ToTable("identity_principals");
+            entity.HasKey(static e => e.Id);
+            entity.Property(static e => e.Id).ValueGeneratedNever();
+            entity.Property(static e => e.Kind).HasMaxLength(20).IsRequired();
+            entity.Property(static e => e.Issuer).HasMaxLength(500);
+            entity.Property(static e => e.Subject).HasMaxLength(500);
+            entity.Property(static e => e.Email).HasMaxLength(IdentityLimits.EmailLength).IsRequired();
+            entity.Property(static e => e.DisplayName).HasMaxLength(IdentityLimits.DisplayNameLength);
+            entity.Property(static e => e.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
+            entity.Property(static e => e.Source).HasMaxLength(20).IsRequired();
+            entity.HasIndex(static e => new { e.TenantId, e.Email }).IsUnique();
+
+            // Unique once the principal is bound to the identity provider; two invited principals (both null) never collide (the SQL Server provider filters a unique index on nullable columns, PostgreSQL does not compare nulls).
+            entity.HasIndex(static e => new { e.Issuer, e.Subject }).IsUnique();
+            entity.HasIndex(static e => new { e.TenantId, e.CreatedAt });
+        });
+        modelBuilder.Entity<Role>(entity =>
+        {
+            entity.ToTable("identity_roles");
+            entity.HasKey(static e => e.Id);
+            entity.Property(static e => e.Id).ValueGeneratedNever();
+            entity.Property(static e => e.Name).HasMaxLength(IdentityLimits.RoleNameLength).IsRequired();
+            entity.Property(static e => e.NormalizedName).HasMaxLength(IdentityLimits.RoleNameLength).IsRequired();
+            entity.Property(static e => e.Description).HasMaxLength(IdentityLimits.DescriptionLength);
+            entity.HasIndex(static e => new { e.TenantId, e.NormalizedName }).IsUnique();
+            entity.HasIndex(static e => new { e.TenantId, e.CreatedAt });
+        });
+        modelBuilder.Entity<RoleGrant>(entity =>
+        {
+            entity.ToTable("identity_role_grants");
+            entity.HasKey(static e => e.Id);
+            entity.Property(static e => e.Id).ValueGeneratedNever();
+            entity.Property(static e => e.Permission).HasMaxLength(200).IsRequired();
+            entity.HasIndex(static e => new { e.RoleId, e.Permission }).IsUnique();
+        });
+        modelBuilder.Entity<RoleAssignment>(entity =>
+        {
+            entity.ToTable("identity_role_assignments");
+            entity.HasKey(static e => e.Id);
+            entity.Property(static e => e.Id).ValueGeneratedNever();
+            entity.HasIndex(static e => new { e.PrincipalId, e.RoleId }).IsUnique();
+            entity.HasIndex(static e => e.RoleId);
+        });
+    }
+}
+
+/// <summary>Reads and writes the module's entities through the application's context: the tenant filter of the data layer decides what exists.</summary>
+public sealed class EfIdentityStore : IIdentityStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfIdentityStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    /// <inheritdoc />
+    public Task<Principal?> GetPrincipalAsync(Guid id, CancellationToken cancellationToken) => _context.Set<Principal>().SingleOrDefaultAsync(e => e.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Principal>> GetPrincipalsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.ToList();
+        return await _context.Set<Principal>().AsNoTracking().Where(e => wanted.Contains(e.Id)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public Task<Principal?> FindPrincipalByEmailAsync(string email, CancellationToken cancellationToken) => _context.Set<Principal>().SingleOrDefaultAsync(e => e.Email == email, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PrincipalPage> ListPrincipalsAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken)
+    {
+        var items = FilterPrincipals(statuses, text);
+        if (after is not null)
+        {
+            var (at, id) = (after.CreatedAt, after.Id);
+            items = items.Where(e => e.CreatedAt < at || (e.CreatedAt == at && e.Id.CompareTo(id) < 0));
+        }
+
+        var rows = await items.OrderByDescending(static e => e.CreatedAt).ThenByDescending(static e => e.Id).Take(limit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return new PrincipalPage(rows.Take(limit).ToList(), rows.Count > limit);
+    }
+
+    /// <inheritdoc />
+    public Task<int> CountPrincipalsAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken) => FilterPrincipals(statuses, text).CountAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public void AddPrincipal(Principal principal)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        _context.Set<Principal>().Add(principal);
+    }
+
+    /// <inheritdoc />
+    public Task<Role?> GetRoleAsync(Guid id, CancellationToken cancellationToken) => _context.Set<Role>().SingleOrDefaultAsync(e => e.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Role>> GetRolesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.ToList();
+        return await _context.Set<Role>().AsNoTracking().Where(e => wanted.Contains(e.Id)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public Task<Role?> FindRoleByNameAsync(string normalizedName, CancellationToken cancellationToken) => _context.Set<Role>().SingleOrDefaultAsync(e => e.NormalizedName == normalizedName, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<Role?> GetAdministratorRoleAsync(CancellationToken cancellationToken) => _context.Set<Role>().SingleOrDefaultAsync(e => e.IsAdministrator, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<RolePage> ListRolesAsync(int limit, IdentityPosition? after, CancellationToken cancellationToken)
+    {
+        IQueryable<Role> items = _context.Set<Role>().AsNoTracking();
+        if (after is not null)
+        {
+            var (at, id) = (after.CreatedAt, after.Id);
+            items = items.Where(e => e.CreatedAt < at || (e.CreatedAt == at && e.Id.CompareTo(id) < 0));
+        }
+
+        var rows = await items.OrderByDescending(static e => e.CreatedAt).ThenByDescending(static e => e.Id).Take(limit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return new RolePage(rows.Take(limit).ToList(), rows.Count > limit);
+    }
+
+    /// <inheritdoc />
+    public Task<int> CountRolesAsync(CancellationToken cancellationToken) => _context.Set<Role>().CountAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public void AddRole(Role role)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        _context.Set<Role>().Add(role);
+    }
+
+    /// <inheritdoc />
+    public void RemoveRole(Role role)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        _context.Set<Role>().Remove(role);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<RoleGrant>> GetGrantsAsync(Guid roleId, CancellationToken cancellationToken)
+        => await _context.Set<RoleGrant>().Where(e => e.RoleId == roleId).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<RoleGrant>> GetGrantsOfRolesAsync(IReadOnlyCollection<Guid> roleIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(roleIds);
+        var wanted = roleIds.ToList();
+        return await _context.Set<RoleGrant>().AsNoTracking().Where(e => wanted.Contains(e.RoleId)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public void AddGrant(RoleGrant grant)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        _context.Set<RoleGrant>().Add(grant);
+    }
+
+    /// <inheritdoc />
+    public void RemoveGrant(RoleGrant grant)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        _context.Set<RoleGrant>().Remove(grant);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<RoleAssignment>> GetAssignmentsOfPrincipalAsync(Guid principalId, CancellationToken cancellationToken)
+        => await _context.Set<RoleAssignment>().Where(e => e.PrincipalId == principalId).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<RoleAssignment>> GetAssignmentsOfPrincipalsAsync(IReadOnlyCollection<Guid> principalIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(principalIds);
+        var wanted = principalIds.ToList();
+        return await _context.Set<RoleAssignment>().AsNoTracking().Where(e => wanted.Contains(e.PrincipalId)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public Task<int> CountAssignmentsOfRoleAsync(Guid roleId, CancellationToken cancellationToken) => _context.Set<RoleAssignment>().CountAsync(e => e.RoleId == roleId, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<int> CountEnabledHoldersOfRoleAsync(Guid roleId, CancellationToken cancellationToken)
+        => (from assignment in _context.Set<RoleAssignment>()
+            join principal in _context.Set<Principal>() on assignment.PrincipalId equals principal.Id
+            where assignment.RoleId == roleId && principal.Status != PrincipalStatus.Disabled
+            select assignment.Id).CountAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public Task<int> CountActiveHoldersOfRoleAsync(Guid roleId, CancellationToken cancellationToken)
+        => (from assignment in _context.Set<RoleAssignment>()
+            join principal in _context.Set<Principal>() on assignment.PrincipalId equals principal.Id
+            where assignment.RoleId == roleId && principal.Status == PrincipalStatus.Active
+            select assignment.Id).CountAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public void AddAssignment(RoleAssignment assignment)
+    {
+        ArgumentNullException.ThrowIfNull(assignment);
+        _context.Set<RoleAssignment>().Add(assignment);
+    }
+
+    /// <inheritdoc />
+    public void RemoveAssignment(RoleAssignment assignment)
+    {
+        ArgumentNullException.ThrowIfNull(assignment);
+        _context.Set<RoleAssignment>().Remove(assignment);
+    }
+
+    /// <inheritdoc />
+    public async Task<EffectiveGrants> GetEffectiveGrantsAsync(Guid principalId, CancellationToken cancellationToken)
+    {
+        var active = await _context.Set<Principal>().AsNoTracking().AnyAsync(e => e.Id == principalId && e.Status == PrincipalStatus.Active, cancellationToken).ConfigureAwait(false);
+        if (!active)
+        {
+            return new EffectiveGrants(false, new HashSet<string>());
+        }
+
+        var roles = await (from assignment in _context.Set<RoleAssignment>().AsNoTracking()
+                           join role in _context.Set<Role>().AsNoTracking() on assignment.RoleId equals role.Id
+                           where assignment.PrincipalId == principalId
+                           select new { role.Id, role.IsAdministrator }).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var ids = roles.Select(static r => r.Id).ToList();
+        var permissions = ids.Count == 0
+            ? []
+            : await _context.Set<RoleGrant>().AsNoTracking().Where(e => ids.Contains(e.RoleId)).Select(static e => e.Permission).Distinct().ToListAsync(cancellationToken).ConfigureAwait(false);
+        return new EffectiveGrants(roles.Any(static r => r.IsAdministrator), permissions.ToHashSet(StringComparer.Ordinal));
+    }
+
+    // The status filter and the text search: the e-mail (lower case) and the display name, both compared in lower case, so PostgreSQL (case-sensitive) and SQL Server agree.
+    private IQueryable<Principal> FilterPrincipals(IReadOnlyCollection<PrincipalStatus> statuses, string? text)
+    {
+        IQueryable<Principal> items = _context.Set<Principal>().AsNoTracking();
+        if (statuses.Count > 0)
+        {
+            var wanted = statuses.ToList();
+            items = items.Where(e => wanted.Contains(e.Status));
+        }
+
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            var needle = text.Trim().ToLowerInvariant();
+#pragma warning disable CA1304, CA1311, CA1862 // ToLower() is what EF translates to the database's lower(); the comparison overloads do not translate.
+            items = items.Where(e => e.Email.Contains(needle) || (e.DisplayName != null && e.DisplayName.ToLower().Contains(needle)));
+#pragma warning restore CA1304, CA1311, CA1862
+        }
+
+        return items;
+    }
+}

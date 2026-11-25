@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Identity</RootNamespace>
+    <Description>The Eolent Identity module: install this package and add IdentityModule.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Identity.Api\Eolent.Identity.Api.csproj" />
+    <ProjectReference Include="..\Eolent.Identity.Application\Eolent.Identity.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Identity.Contracts\Eolent.Identity.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Identity.Domain\Eolent.Identity.Domain.csproj" />
+    <ProjectReference Include="..\Eolent.Identity.Infrastructure\Eolent.Identity.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

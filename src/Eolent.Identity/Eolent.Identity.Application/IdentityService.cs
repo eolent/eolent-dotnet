@@ -1,0 +1,560 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Identity.Contracts;
+using Eolent.Identity.Domain;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Errors;
+using Eolent.Kernel.Identifiers;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Outbox;
+using Eolent.Kernel.Persistence;
+using Eolent.Kernel.Validation;
+
+namespace Eolent.Identity.Application;
+
+/// <summary>The use cases of the identity module for users, roles, their permissions and their assignments. All of it happens in the current tenant.</summary>
+public sealed class IdentityService : IPrincipalLookup
+{
+    /// <summary>The module code of an e-mail address that a user of the tenant already has.</summary>
+    public const string EmailTaken = "Identity.Users.EmailTaken";
+
+    /// <summary>The module code of a role name that the tenant already has.</summary>
+    public const string RoleNameTaken = "Identity.Roles.NameTaken";
+
+    /// <summary>The module code of a change to the built-in administrator role.</summary>
+    public const string SystemRole = "Identity.Roles.SystemRole";
+
+    /// <summary>The module code of a role that is still assigned.</summary>
+    public const string RoleInUse = "Identity.Roles.InUse";
+
+    /// <summary>The module code of a change that would leave the tenant without an administrator.</summary>
+    public const string LastAdministrator = "Identity.Roles.LastAdministrator";
+
+    private readonly IIdentityStore _store;
+    private readonly IUnitOfWork _unit;
+    private readonly IIdGenerator _ids;
+    private readonly TimeProvider _time;
+    private readonly IOutbox _outbox;
+    private readonly IPermissionCatalog _catalog;
+
+    /// <summary>Creates the service.</summary>
+    public IdentityService(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(unit);
+        ArgumentNullException.ThrowIfNull(ids);
+        ArgumentNullException.ThrowIfNull(time);
+        ArgumentNullException.ThrowIfNull(outbox);
+        ArgumentNullException.ThrowIfNull(catalog);
+        _store = store;
+        _unit = unit;
+        _ids = ids;
+        _time = time;
+        _outbox = outbox;
+        _catalog = catalog;
+    }
+
+    // ----- users
+
+    /// <summary>Invites a user: an `invited` principal with the address, and the roles named.</summary>
+    public async Task<Principal> InviteAsync(InviteUser request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        new InviteUserValidator().Validate(request).ThrowIfInvalid();
+        var email = request.Email.Trim().ToLowerInvariant();
+        if (await _store.FindPrincipalByEmailAsync(email, cancellationToken).ConfigureAwait(false) is not null)
+        {
+            throw EolentException.Of(EmailTaken, 409, ("email", email));
+        }
+
+        var now = _time.GetUtcNow();
+        var principal = new Principal { Id = _ids.NewId(), Email = email, DisplayName = Clean(request.DisplayName), Status = PrincipalStatus.Invited, Source = PrincipalSources.Invited, CreatedAt = now, UpdatedAt = now };
+        _store.AddPrincipal(principal);
+        foreach (var roleId in (request.RoleIds ?? []).Distinct())
+        {
+            var role = await _store.GetRoleAsync(roleId, cancellationToken).ConfigureAwait(false)
+                ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "roleIds")]);
+            AddAssignment(principal.Id, role, now);
+        }
+
+        _outbox.Publish(IdentityEvents.UserInvited, new UserEventData(principal.Id), principal.Id.ToString());
+        await CommitAsync(email, cancellationToken).ConfigureAwait(false);
+        return principal;
+    }
+
+    /// <summary>One user of the tenant; <see cref="EolentException.NotFound"/> when there is none.</summary>
+    public async Task<Principal> GetUserAsync(Guid id, CancellationToken cancellationToken)
+        => await _store.GetPrincipalAsync(id, cancellationToken).ConfigureAwait(false) ?? throw EolentException.NotFound();
+
+    /// <summary>The ids of the roles each of these principals holds.</summary>
+    public async Task<IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>> RoleIdsOfAsync(IReadOnlyCollection<Guid> principalIds, CancellationToken cancellationToken)
+    {
+        var assignments = await _store.GetAssignmentsOfPrincipalsAsync(principalIds, cancellationToken).ConfigureAwait(false);
+        return assignments.GroupBy(static a => a.PrincipalId).ToDictionary(static g => g.Key, static g => (IReadOnlyList<Guid>)[.. g.Select(static a => a.RoleId).Order()]);
+    }
+
+    /// <summary>A page of users.</summary>
+    public Task<PrincipalPage> ListUsersAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken)
+        => _store.ListPrincipalsAsync(limit, after, statuses, text, cancellationToken);
+
+    /// <summary>How many users match.</summary>
+    public Task<int> CountUsersAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken) => _store.CountPrincipalsAsync(statuses, text, cancellationToken);
+
+    /// <summary>Changes a user's display name. The caller has checked the version.</summary>
+    public async Task UpdateUserAsync(Principal user, UpdateUser change, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(change);
+        new UpdateUserValidator().Validate(change).ThrowIfInvalid();
+        if (change.DisplayName is null)
+        {
+            return;
+        }
+
+        user.DisplayName = Clean(change.DisplayName);
+        user.UpdatedAt = _time.GetUtcNow();
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Disables a user: it can no longer sign in. The last administrator cannot be disabled. Disabling a disabled user changes nothing. The check and the change run in one serialisable transaction, so two requests
+    /// that disable two different administrators cannot both pass the check.
+    /// </summary>
+    public async Task<Principal> DisableAsync(Guid userId, CancellationToken cancellationToken)
+        => await _unit.ExecuteSerializableAsync(
+            async token =>
+            {
+                var user = await GetUserAsync(userId, token).ConfigureAwait(false);
+                await DisableCoreAsync(user, token).ConfigureAwait(false);
+                return user;
+            },
+            cancellationToken).ConfigureAwait(false);
+
+    private async Task DisableCoreAsync(Principal user, CancellationToken cancellationToken)
+    {
+        if (user.Status == PrincipalStatus.Disabled)
+        {
+            return;
+        }
+
+        var admin = await _store.GetAdministratorRoleAsync(cancellationToken).ConfigureAwait(false);
+        if (admin is not null && (await _store.GetAssignmentsOfPrincipalAsync(user.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == admin.Id))
+        {
+            await EnsureAnotherAdministratorAsync(user, admin, cancellationToken).ConfigureAwait(false);
+        }
+
+        user.Status = PrincipalStatus.Disabled;
+        user.UpdatedAt = _time.GetUtcNow();
+        _outbox.Publish(IdentityEvents.UserDisabled, new UserEventData(user.Id), user.Id.ToString());
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Enables a disabled user: active when it has signed in before, invited otherwise. Enabling an enabled user changes nothing.</summary>
+    public async Task EnableAsync(Principal user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        if (user.Status != PrincipalStatus.Disabled)
+        {
+            return;
+        }
+
+        user.Status = user.Subject is null ? PrincipalStatus.Invited : PrincipalStatus.Active;
+        user.UpdatedAt = _time.GetUtcNow();
+        _outbox.Publish(IdentityEvents.UserEnabled, new UserEventData(user.Id), user.Id.ToString());
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<PrincipalSummary?> GetAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var principal = await _store.GetPrincipalAsync(id, cancellationToken).ConfigureAwait(false);
+        return principal is null ? null : new PrincipalSummary(principal.Id, principal.DisplayName);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<PrincipalSummary>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(ids.Count, IPrincipalLookup.MaxItems);
+        var found = await _store.GetPrincipalsAsync(ids, cancellationToken).ConfigureAwait(false);
+        return [.. found.Select(static p => new PrincipalSummary(p.Id, p.DisplayName))];
+    }
+
+    // ----- roles
+
+    /// <summary>Creates a role.</summary>
+    public async Task<Role> CreateRoleAsync(CreateRole request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        new CreateRoleValidator().Validate(request).ThrowIfInvalid();
+        var name = request.Name.Trim();
+        await EnsureRoleNameFreeAsync(name, null, cancellationToken).ConfigureAwait(false);
+        var now = _time.GetUtcNow();
+        var role = new Role { Id = _ids.NewId(), Name = name, NormalizedName = Normalize(name), Description = Clean(request.Description), CreatedAt = now, UpdatedAt = now };
+        _store.AddRole(role);
+        _outbox.Publish(IdentityEvents.RoleCreated, new RoleEventData(role.Id, role.Name), role.Id.ToString());
+        await CommitAsync(name, cancellationToken).ConfigureAwait(false);
+        return role;
+    }
+
+    /// <summary>One role of the tenant; <see cref="EolentException.NotFound"/> when there is none.</summary>
+    public async Task<Role> GetRoleAsync(Guid id, CancellationToken cancellationToken)
+        => await _store.GetRoleAsync(id, cancellationToken).ConfigureAwait(false) ?? throw EolentException.NotFound();
+
+    /// <summary>A page of roles.</summary>
+    public Task<RolePage> ListRolesAsync(int limit, IdentityPosition? after, CancellationToken cancellationToken) => _store.ListRolesAsync(limit, after, cancellationToken);
+
+    /// <summary>How many roles the tenant has.</summary>
+    public Task<int> CountRolesAsync(CancellationToken cancellationToken) => _store.CountRolesAsync(cancellationToken);
+
+    /// <summary>The permissions of these roles by role id: stored grants, and for the administrator role every permission of tenant scope that the installed modules declare.</summary>
+    public async Task<IReadOnlyDictionary<Guid, IReadOnlyList<string>>> PermissionsOfAsync(IReadOnlyCollection<Role> roles, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(roles);
+        var grants = await _store.GetGrantsOfRolesAsync([.. roles.Select(static r => r.Id)], cancellationToken).ConfigureAwait(false);
+        var byRole = grants.GroupBy(static g => g.RoleId).ToDictionary(static g => g.Key, static g => g.Select(static x => x.Permission).Order(StringComparer.Ordinal).ToList());
+        var all = _catalog.TenantPermissions.Order(StringComparer.Ordinal).ToList();
+        return roles.ToDictionary(static r => r.Id, r => (IReadOnlyList<string>)(r.IsAdministrator ? all : byRole.GetValueOrDefault(r.Id) ?? []));
+    }
+
+    /// <summary>Changes a role. The administrator role cannot be changed. The caller has checked the version.</summary>
+    public async Task UpdateRoleAsync(Role role, UpdateRole change, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        ArgumentNullException.ThrowIfNull(change);
+        EnsureNotSystem(role);
+        new UpdateRoleValidator().Validate(change).ThrowIfInvalid();
+        var changed = false;
+        if (change.Name is not null && change.Name.Trim() != role.Name)
+        {
+            var name = change.Name.Trim();
+            await EnsureRoleNameFreeAsync(name, role.Id, cancellationToken).ConfigureAwait(false);
+            role.Name = name;
+            role.NormalizedName = Normalize(name);
+            changed = true;
+        }
+
+        if (change.Description is not null && Clean(change.Description) != role.Description)
+        {
+            role.Description = Clean(change.Description);
+            changed = true;
+        }
+
+        if (!changed)
+        {
+            return;
+        }
+
+        role.UpdatedAt = _time.GetUtcNow();
+        await CommitAsync(role.Name, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Deletes a role that nobody holds, with its grants. The administrator role cannot be deleted.</summary>
+    public async Task DeleteRoleAsync(Role role, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        EnsureNotSystem(role);
+        if (await _store.CountAssignmentsOfRoleAsync(role.Id, cancellationToken).ConfigureAwait(false) > 0)
+        {
+            throw EolentException.Of(RoleInUse, 409);
+        }
+
+        foreach (var grant in await _store.GetGrantsAsync(role.Id, cancellationToken).ConfigureAwait(false))
+        {
+            _store.RemoveGrant(grant);
+        }
+
+        _store.RemoveRole(role);
+        _outbox.Publish(IdentityEvents.RoleDeleted, new RoleEventData(role.Id, role.Name), role.Id.ToString());
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // ----- grants
+
+    /// <summary>Grants permissions to a role. Each must be declared by an installed module with tenant scope; one that is granted already is left as it is. All or nothing.</summary>
+    public async Task GrantAsync(Role role, GrantPermissions request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        ArgumentNullException.ThrowIfNull(request);
+        EnsureNotSystem(role);
+        new GrantPermissionsValidator().Validate(request).ThrowIfInvalid();
+        var items = new List<ValidationItem>();
+        for (var i = 0; i < request.Permissions.Count; i++)
+        {
+            // A permission that no module declares does not exist; one of host scope cannot be in a tenant role (spec/permissions.md section 2).
+            if (_catalog.FindPermission(request.Permissions[i]) is not { Scope: PermissionScope.Tenant })
+            {
+                items.Add(new ValidationItem("Eolent.Validation.UnknownValue", $"permissions/{i.ToString(CultureInfo.InvariantCulture)}"));
+            }
+        }
+
+        if (items.Count > 0)
+        {
+            throw new EolentValidationException(items);
+        }
+
+        var held = (await _store.GetGrantsAsync(role.Id, cancellationToken).ConfigureAwait(false)).Select(static g => g.Permission).ToHashSet(StringComparer.Ordinal);
+        var now = _time.GetUtcNow();
+        var added = false;
+        foreach (var permission in request.Permissions.Distinct(StringComparer.Ordinal).Where(p => !held.Contains(p)))
+        {
+            _store.AddGrant(new RoleGrant { Id = _ids.NewId(), RoleId = role.Id, Permission = permission, CreatedAt = now });
+            added = true;
+        }
+
+        if (added)
+        {
+            _outbox.Publish(IdentityEvents.RoleGrantsChanged, new RoleEventData(role.Id, role.Name), role.Id.ToString());
+            await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Takes a permission from a role. Taking one the role does not have changes nothing.</summary>
+    public async Task RevokeAsync(Role role, string permission, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        ArgumentNullException.ThrowIfNull(permission);
+        EnsureNotSystem(role);
+        var grant = (await _store.GetGrantsAsync(role.Id, cancellationToken).ConfigureAwait(false)).FirstOrDefault(g => g.Permission == permission);
+        if (grant is null)
+        {
+            return;
+        }
+
+        _store.RemoveGrant(grant);
+        _outbox.Publish(IdentityEvents.RoleGrantsChanged, new RoleEventData(role.Id, role.Name), role.Id.ToString());
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // ----- assignments
+
+    /// <summary>Gives a role to a user. A user that holds it already is left as it is. The administrator role goes to users only.</summary>
+    public async Task AssignAsync(Principal user, Role role, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(role);
+        if (role.IsAdministrator && user.Kind != PrincipalKinds.User)
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "roleId")]);
+        }
+
+        if ((await _store.GetAssignmentsOfPrincipalAsync(user.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == role.Id))
+        {
+            return;
+        }
+
+        AddAssignment(user.Id, role, _time.GetUtcNow());
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Takes a role from a user. The last administrator keeps the administrator role. Taking a role the user does not hold changes nothing. The check and the change run in one serialisable transaction, so two
+    /// requests that take the role from two different administrators cannot both pass the check.
+    /// </summary>
+    public async Task UnassignAsync(Guid userId, Guid roleId, CancellationToken cancellationToken)
+        => await _unit.ExecuteSerializableAsync(
+            async token =>
+            {
+                var user = await GetUserAsync(userId, token).ConfigureAwait(false);
+                var role = await GetRoleAsync(roleId, token).ConfigureAwait(false);
+                await UnassignCoreAsync(user, role, token).ConfigureAwait(false);
+                return 0;
+            },
+            cancellationToken).ConfigureAwait(false);
+
+    private async Task UnassignCoreAsync(Principal user, Role role, CancellationToken cancellationToken)
+    {
+        var assignment = (await _store.GetAssignmentsOfPrincipalAsync(user.Id, cancellationToken).ConfigureAwait(false)).FirstOrDefault(a => a.RoleId == role.Id);
+        if (assignment is null)
+        {
+            return;
+        }
+
+        if (role.IsAdministrator && user.Status != PrincipalStatus.Disabled)
+        {
+            await EnsureAnotherAdministratorAsync(user, role, cancellationToken).ConfigureAwait(false);
+        }
+
+        _store.RemoveAssignment(assignment);
+        _outbox.Publish(IdentityEvents.RoleUnassigned, new RoleAssignmentEventData(user.Id, role.Id), user.Id.ToString());
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // ----- the first administrator of a tenant, and the development seed
+
+    /// <summary>The built-in administrator role of the current tenant, created when it does not exist yet. Idempotent.</summary>
+    public async Task<Role> EnsureAdministratorRoleAsync(CancellationToken cancellationToken)
+    {
+        var existing = await _store.GetAdministratorRoleAsync(cancellationToken).ConfigureAwait(false);
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        var now = _time.GetUtcNow();
+        var role = new Role
+        {
+            Id = _ids.NewId(),
+            Name = IdentityLimits.AdministratorRoleName,
+            NormalizedName = Normalize(IdentityLimits.AdministratorRoleName),
+            Description = "Holds every permission of the installed modules. It cannot be changed or deleted.",
+            IsAdministrator = true,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+        _store.AddRole(role);
+        _outbox.Publish(IdentityEvents.RoleCreated, new RoleEventData(role.Id, role.Name), role.Id.ToString());
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return role;
+    }
+
+    /// <summary>
+    /// Invites the first administrator of the current tenant: a principal with the address that holds the administrator role. If the address is known already, that principal is given the role. Idempotent,
+    /// because the event that triggers it is delivered at least once.
+    /// </summary>
+    public async Task InviteAdministratorAsync(string email, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(email);
+        var admin = await EnsureAdministratorRoleAsync(cancellationToken).ConfigureAwait(false);
+        var normalized = email.Trim().ToLowerInvariant();
+        var principal = await _store.FindPrincipalByEmailAsync(normalized, cancellationToken).ConfigureAwait(false);
+        var now = _time.GetUtcNow();
+        if (principal is null)
+        {
+            principal = new Principal { Id = _ids.NewId(), Email = normalized, Status = PrincipalStatus.Invited, Source = PrincipalSources.Invited, CreatedAt = now, UpdatedAt = now };
+            _store.AddPrincipal(principal);
+            _outbox.Publish(IdentityEvents.UserInvited, new UserEventData(principal.Id), principal.Id.ToString());
+        }
+
+        if (!(await _store.GetAssignmentsOfPrincipalAsync(principal.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == admin.Id))
+        {
+            AddAssignment(principal.Id, admin, now);
+        }
+
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Registers a principal of the development seed with its grants: an active user with the given id, the administrator role or a role of its own with the permissions listed. Idempotent. Never call it
+    /// from a request: the host refuses the seed in Production.
+    /// </summary>
+    public async Task SeedAsync(Guid principalId, string email, bool administrator, IReadOnlyCollection<string> permissions, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(permissions);
+        var now = _time.GetUtcNow();
+        var principal = await _store.GetPrincipalAsync(principalId, cancellationToken).ConfigureAwait(false);
+        if (principal is null)
+        {
+            principal = new Principal { Id = principalId, Email = email.Trim().ToLowerInvariant(), Status = PrincipalStatus.Active, Source = PrincipalSources.Seed, CreatedAt = now, UpdatedAt = now };
+            _store.AddPrincipal(principal);
+        }
+
+        Role role;
+        if (administrator)
+        {
+            role = await EnsureAdministratorRoleAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            foreach (var permission in permissions)
+            {
+                // The seed obeys the rule of the API: only a permission that an installed module declares with tenant scope can be in a tenant role.
+                if (_catalog.FindPermission(permission) is not { Scope: PermissionScope.Tenant })
+                {
+                    throw new InvalidOperationException($"Identity:Seed grants \"{permission}\", which no installed module declares as a permission of tenant scope.");
+                }
+            }
+
+            var name = "seed:" + principal.Email;
+            var own = await _store.FindRoleByNameAsync(Normalize(name), cancellationToken).ConfigureAwait(false);
+            if (own is null)
+            {
+                own = new Role { Id = _ids.NewId(), Name = name, NormalizedName = Normalize(name), CreatedAt = now, UpdatedAt = now };
+                _store.AddRole(own);
+            }
+
+            role = own;
+
+            var held = (await _store.GetGrantsAsync(role.Id, cancellationToken).ConfigureAwait(false)).Select(static g => g.Permission).ToHashSet(StringComparer.Ordinal);
+            foreach (var permission in permissions.Where(p => !held.Contains(p)))
+            {
+                _store.AddGrant(new RoleGrant { Id = _ids.NewId(), RoleId = role.Id, Permission = permission, CreatedAt = now });
+            }
+        }
+
+        if (!(await _store.GetAssignmentsOfPrincipalAsync(principal.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == role.Id))
+        {
+            AddAssignment(principal.Id, role, now);
+        }
+
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // The tenant must keep an administrator that can act. Invited administrators (who have never signed in) hold the role but cannot use it, so they do not stand in for an active one: while the tenant has an active
+    // administrator, removing the last active one is refused whoever else is invited; and the tenant never ends up with no administrator at all.
+    private async Task EnsureAnotherAdministratorAsync(Principal leaving, Role admin, CancellationToken cancellationToken)
+    {
+        var active = await _store.CountActiveHoldersOfRoleAsync(admin.Id, cancellationToken).ConfigureAwait(false);
+        var holders = await _store.CountEnabledHoldersOfRoleAsync(admin.Id, cancellationToken).ConfigureAwait(false);
+        var activeAfter = active - (leaving.Status == PrincipalStatus.Active ? 1 : 0);
+        var holdersAfter = holders - (leaving.Status != PrincipalStatus.Disabled ? 1 : 0);
+        if ((active > 0 && activeAfter == 0) || holdersAfter == 0)
+        {
+            throw EolentException.Of(LastAdministrator, 409);
+        }
+    }
+
+    private void AddAssignment(Guid principalId, Role role, DateTimeOffset now)
+    {
+        _store.AddAssignment(new RoleAssignment { Id = _ids.NewId(), PrincipalId = principalId, RoleId = role.Id, CreatedAt = now });
+        _outbox.Publish(IdentityEvents.RoleAssigned, new RoleAssignmentEventData(principalId, role.Id), principalId.ToString());
+    }
+
+    private async Task EnsureRoleNameFreeAsync(string name, Guid? self, CancellationToken cancellationToken)
+    {
+        var normalized = Normalize(name);
+        var existing = await _store.FindRoleByNameAsync(normalized, cancellationToken).ConfigureAwait(false);
+        if (existing is not null && existing.Id != self)
+        {
+            throw EolentException.Of(RoleNameTaken, 409, ("name", name));
+        }
+
+        if (existing is null && normalized == Normalize(IdentityLimits.AdministratorRoleName))
+        {
+            // The name of the built-in role is reserved for it, also in a tenant where it has not been created yet.
+            throw EolentException.Of(RoleNameTaken, 409, ("name", name));
+        }
+    }
+
+    private static void EnsureNotSystem(Role role)
+    {
+        if (role.IsAdministrator)
+        {
+            throw EolentException.Of(SystemRole, 409);
+        }
+    }
+
+    // A unique index that decided a race is the same conflict the check would have reported.
+    private async Task CommitAsync(string value, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (UniqueViolationException violation)
+        {
+            var name = violation.ConstraintName ?? string.Empty;
+            throw name.Contains("Email", StringComparison.OrdinalIgnoreCase)
+                ? EolentException.Of(EmailTaken, 409, ("email", value))
+                : name.Contains("Role", StringComparison.OrdinalIgnoreCase) ? EolentException.Of(RoleNameTaken, 409, ("name", value)) : violation;
+        }
+    }
+
+    private static string Normalize(string name) => name.Trim().ToLowerInvariant();
+
+    private static string? Clean(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+}

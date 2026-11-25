@@ -1,0 +1,43 @@
+using System;
+using Eolent.Identity.Application;
+using Eolent.Identity.Contracts;
+using Eolent.Identity.Infrastructure;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Data;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Outbox;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Eolent.Identity.Api;
+
+/// <summary>
+/// The Identity module: the principals of a tenant (invited, active, disabled), its roles, the permissions of its roles and who holds them. It supplies the grants the permission checker reads
+/// (<see cref="IGrantStore"/>), serves <c>GET /api/v1/me/access</c>, and takes over a new tenant (its administrator role and its first administrator). Add it with <c>builder.AddModule(new IdentityModule())</c>
+/// after the tenants module; the application's context must be given the module's model (<c>IModuleModel</c>), which this registers. Map the operations with <c>endpoints.MapEolentIdentity()</c> and call
+/// <c>AddEolentListQueries()</c> for their cursors. A host that has this module registers no <see cref="IGrantStore"/>. Settings are read from the configuration section <c>Identity</c>.
+/// </summary>
+public sealed class IdentityModule : EolentModule
+{
+    /// <summary>The configuration section the module reads.</summary>
+    public const string ConfigurationSection = "Identity";
+
+    /// <inheritdoc />
+    public override void ConfigureServices(IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.AddOptions<IdentityOptions>().BindConfiguration(ConfigurationSection);
+        services.TryAddSingleton(static provider => provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<IdentityOptions>>().Value);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, IdentityModel>());
+        services.TryAddScoped<IIdentityStore, EfIdentityStore>();
+        services.TryAddScoped<IdentityService>();
+
+        // Other modules use this one only through its Contracts project (ADR 0009).
+        services.TryAddScoped<IPrincipalLookup>(static provider => provider.GetRequiredService<IdentityService>());
+
+        // The grants of the permission checker come from the roles of this module. A registration made after AddEolent wins over this one: a host with this module registers none.
+        services.Replace(ServiceDescriptor.Scoped<IGrantStore, IdentityGrantStore>());
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IEventSubscriber, TenantCreatedSubscriber>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, IdentityStartup>());
+    }
+}

@@ -45,7 +45,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
         // Migrations belong to the application; the tests build the schema from the model.
         var builder = new DbContextOptionsBuilder<BillingContext>();
         builder.UseEolentSqlServer(For(database));
-        using var context = new BillingContext(builder.Options, new AmbientTenantContext(), null, [new Eolent.Audit.Infrastructure.AuditModel(), new Eolent.Parties.Infrastructure.PartiesModel(), new Eolent.Invoicing.Infrastructure.InvoicingModel(), new Eolent.Tenants.Infrastructure.TenantsModel()]);
+        using var context = new BillingContext(builder.Options, new AmbientTenantContext(), null, [new Eolent.Audit.Infrastructure.AuditModel(), new Eolent.Parties.Infrastructure.PartiesModel(), new Eolent.Invoicing.Infrastructure.InvoicingModel(), new Eolent.Tenants.Infrastructure.TenantsModel(), new Eolent.Identity.Infrastructure.IdentityModel()]);
         context.Database.EnsureCreated();
         return true;
     }

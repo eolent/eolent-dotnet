@@ -123,6 +123,14 @@ public sealed class SqlServerPartiesTests(SqlServerFixture fixture) : Eolent.Par
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>What the database enforces for the identity module on a real SqlServer: the unique e-mail and role name per tenant, the binding to the identity provider, grants and assignments, the effective grants.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerIdentityTests(SqlServerFixture fixture) : Eolent.Identity.DataContract.IdentityDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
 /// <summary>What the database enforces for the tenants module on a real SqlServer: the unique slug, the released slug, paging and filters, no tenant context needed.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

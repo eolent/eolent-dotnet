@@ -1,0 +1,157 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Identity.Api;
+using Eolent.Kernel.AspNetCore;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Data;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Settings;
+using Eolent.Kernel.Tenants;
+using Eolent.Kernel.Testing;
+using Eolent.Tenants.Api;
+using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Eolent.Identity.Tests;
+
+/// <summary>The identity module in a real pipeline (authentication, permissions from the module's own roles, errors, ETags, idempotency, the data layer on the in-memory provider).</summary>
+public sealed class IdentityHost : IAsyncDisposable
+{
+    /// <summary>An administrator of tenant A (seeded).</summary>
+    public static readonly Guid Admin = Guid.Parse("a0000000-0000-4000-8000-0000000000aa");
+
+    /// <summary>A user of tenant A who may read users and roles only (seeded).</summary>
+    public static readonly Guid Reader = Guid.Parse("a0000000-0000-4000-8000-0000000000bb");
+
+    /// <summary>A user of tenant A with no permission at all (seeded).</summary>
+    public static readonly Guid Nobody = Guid.Parse("a0000000-0000-4000-8000-0000000000cc");
+
+    /// <summary>An administrator of tenant B (seeded).</summary>
+    public static readonly Guid OtherAdmin = Guid.Parse("b0000000-0000-4000-8000-0000000000aa");
+
+    private readonly WebApplication _app;
+    private readonly TestTokenIssuer _issuer = new();
+
+    private sealed class Context(DbContextOptions<Context> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
+        : EolentDbContext(options, tenant, catalog, models);
+
+    private sealed class Directory : ITenantDirectory
+    {
+        private static readonly TenantInfo[] All = [new(ConformanceFixture.TenantA, "alpha", TenantStatus.Active), new(ConformanceFixture.TenantB, "beta", TenantStatus.Active)];
+
+        public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(All.FirstOrDefault(t => t.Id == id));
+
+        public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult(All.FirstOrDefault(t => t.Slug == slug));
+    }
+
+    public IdentityHost(Action<IDictionary<string, string?>>? configure = null, string environment = "Development")
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(new Capture(Errors));
+        var settings = new Dictionary<string, string?>
+        {
+            ["Identity:Seed:Enabled"] = "true",
+            ["Identity:Seed:Principals:0:TenantId"] = ConformanceFixture.TenantA.ToString(),
+            ["Identity:Seed:Principals:0:PrincipalId"] = Admin.ToString(),
+            ["Identity:Seed:Principals:0:Email"] = "admin@alpha.example",
+            ["Identity:Seed:Principals:0:Administrator"] = "true",
+            ["Identity:Seed:Principals:1:TenantId"] = ConformanceFixture.TenantA.ToString(),
+            ["Identity:Seed:Principals:1:PrincipalId"] = Reader.ToString(),
+            ["Identity:Seed:Principals:1:Email"] = "reader@alpha.example",
+            ["Identity:Seed:Principals:1:Permissions:0"] = "Identity.Users.Read",
+            ["Identity:Seed:Principals:1:Permissions:1"] = "Identity.Roles.Read",
+            ["Identity:Seed:Principals:2:TenantId"] = ConformanceFixture.TenantA.ToString(),
+            ["Identity:Seed:Principals:2:PrincipalId"] = Nobody.ToString(),
+            ["Identity:Seed:Principals:2:Email"] = "nobody@alpha.example",
+            ["Identity:Seed:Principals:3:TenantId"] = ConformanceFixture.TenantB.ToString(),
+            ["Identity:Seed:Principals:3:PrincipalId"] = OtherAdmin.ToString(),
+            ["Identity:Seed:Principals:3:Email"] = "admin@beta.example",
+            ["Identity:Seed:Principals:3:Administrator"] = "true",
+        };
+        configure?.Invoke(settings);
+        builder.Configuration.AddInMemoryCollection(settings);
+        builder.Services.AddEolent(modules => modules.AddModule(new TenantsModule()).AddModule(new IdentityModule()));
+        builder.Services.AddEolentTenancy();
+        builder.Services.AddSingleton<ITenantDirectory, Directory>();
+
+        // A cache that lasts a millisecond: a change of grants is seen by the next request.
+        builder.Services.AddEolentAuthorization(options => options.CacheDuration = TimeSpan.FromMilliseconds(1));
+        builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
+        builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
+        builder.Services.AddEolentSettings();
+        builder.Services.AddEolentListQueries();
+        var database = Guid.NewGuid().ToString();
+        builder.Services.AddEolentData<Context>((_, options) => options.UseInMemoryDatabase(database));
+        builder.Services.AddEolentOutbox();
+        builder.Services.AddEolentTestAuthentication(_issuer);
+        _app = builder.Build();
+        _app.UseEolentProblemDetails();
+        _app.UseRouting();
+        _app.UseAuthentication();
+        _app.UseEolentAuthenticationCheck();
+        _app.UseEolentTenancy();
+        _app.UseEolentAuthorization();
+        _app.MapEolentTenants();
+        _app.MapEolentIdentity();
+        _app.StartAsync().GetAwaiter().GetResult();
+    }
+
+    public List<string> Errors { get; } = [];
+
+    public IServiceProvider Services => _app.Services;
+
+    private sealed class Capture(List<string> errors) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new Sink(errors);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Sink(List<string> errors) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+                => errors.Add(exception?.ToString() ?? formatter(state, exception));
+        }
+    }
+
+    public HttpClient Client(Guid subject, Guid? tenant = null)
+    {
+        var client = _app.GetTestClient();
+        var principal = new TestPrincipal("test", subject, tenant ?? (subject == OtherAdmin ? ConformanceFixture.TenantB : ConformanceFixture.TenantA));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _issuer.Issue(principal));
+        return client;
+    }
+
+    public static StringContent Json(object body, string contentType = "application/json") => new(JsonSerializer.Serialize(body), Encoding.UTF8, contentType);
+
+    public static async Task<JsonElement> ReadAsync(HttpResponseMessage response)
+    {
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.Clone();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.DisposeAsync();
+        _issuer.Dispose();
+    }
+}
