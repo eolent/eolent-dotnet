@@ -366,7 +366,7 @@ public sealed class HttpTests : IDisposable
 
     [Fact]
     [Trait("requirement", "I12b")]
-    public async Task A_link_of_a_suspended_tenant_is_gone_and_stays_unused_when_the_page_could_not_be_served()
+    public async Task A_link_of_a_suspended_tenant_is_gone()
     {
         var client = _host.Client(InvoicingHost.Admin);
         var world = await SetUpAsync(client);
