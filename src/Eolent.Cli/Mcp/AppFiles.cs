@@ -45,7 +45,7 @@ internal sealed class AppFiles(string root)
         var modules = new List<ModuleInfo>();
         foreach (var folder in Directory.EnumerateDirectories(src).Order(StringComparer.Ordinal))
         {
-            if (!Directory.EnumerateDirectories(folder, "*.Domain").Any())
+            if (!Directory.EnumerateDirectories(folder, "*.Domain").Any() || new DirectoryInfo(folder).LinkTarget is not null)
             {
                 continue;
             }
@@ -57,7 +57,7 @@ internal sealed class AppFiles(string root)
                 continue;
             }
 
-            modules.Add(new ModuleInfo(folder, name[..dot], name[(dot + 1)..], ReadManifest(Path.Combine(folder, name + ".Api", "module.json"))));
+            modules.Add(new ModuleInfo(folder, name[..dot], name[(dot + 1)..], ReadManifest(app!, Path.Combine(folder, name + ".Api", "module.json"))));
         }
 
         return modules;
@@ -67,16 +67,20 @@ internal sealed class AppFiles(string root)
     public ModuleInfo? Find(string module)
         => Modules().FirstOrDefault(m => string.Equals(m.Module, module, StringComparison.OrdinalIgnoreCase) || string.Equals(m.Key, module, StringComparison.OrdinalIgnoreCase));
 
-    private static JsonObject? ReadManifest(string path)
+    /// <summary>The text of a file under the application root, or null when it does not exist or is, or lies behind, a link.</summary>
+    public string? ReadText(string path) => AppRoot is { } app ? Confinement.ReadText(app, path) : null;
+
+    private static JsonObject? ReadManifest(string app, string path)
     {
-        if (!File.Exists(path))
+        var text = Confinement.ReadText(app, path);
+        if (text is null)
         {
             return null;
         }
 
         try
         {
-            return JsonNode.Parse(File.ReadAllText(path), documentOptions: Lenient) as JsonObject;
+            return JsonNode.Parse(text, documentOptions: Lenient) as JsonObject;
         }
         catch (JsonException)
         {

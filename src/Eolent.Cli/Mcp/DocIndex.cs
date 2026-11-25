@@ -102,25 +102,11 @@ internal sealed partial class DocIndex
             }
 
             var full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(llms)!, target));
-            if (full.StartsWith(root, StringComparison.Ordinal) && Allowed.Contains(Path.GetExtension(full)) && File.Exists(full) && NoLinkBetween(root, full))
+            if (full.StartsWith(root, StringComparison.Ordinal) && Allowed.Contains(Path.GetExtension(full)) && File.Exists(full) && Confinement.NoLinkBetween(root, full))
             {
                 yield return full;
             }
         }
-    }
-
-    // Neither the file nor any folder on the way from the root to it is a link (a symbolic link or a junction could lead outside the root).
-    private static bool NoLinkBetween(string root, string file)
-    {
-        for (var current = new FileInfo(file).Directory; current is not null && (current.FullName + Path.DirectorySeparatorChar).StartsWith(root, StringComparison.Ordinal) && current.FullName.Length >= root.Length - 1; current = current.Parent)
-        {
-            if (current.LinkTarget is not null || current.Attributes.HasFlag(FileAttributes.ReparsePoint))
-            {
-                return false;
-            }
-        }
-
-        return new FileInfo(file).LinkTarget is null;
     }
 
     private void Add(string path, string file)

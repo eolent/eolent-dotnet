@@ -6,7 +6,7 @@ namespace Eolent.Cli.Mcp;
 internal static partial class Redactor
 {
     // The value is a quoted text (a password may hold a semicolon), the same with the quotes escaped as they are inside a JSON string, or text up to the next semicolon.
-    [GeneratedRegex(@"(?i)\b(password|pwd|user id|uid|accountkey|sharedaccesskey)\s*=\s*(?:\\""(?:(?!\\"").)*\\""|""[^""]*""|'[^']*'|[^;""'\\\r\n]*)")]
+    [GeneratedRegex(@"(?i)\b(password|pwd|user id|uid|accountkey|sharedaccesskey)\s*=\s*(?:\\""(?:(?!\\"").)*\\""|""[^""]*""|'[^']*'|(?:[^;""'\\\r\n]|\\(?![""']))*)")]
     private static partial Regex Connection();
 
     [GeneratedRegex(@"(?i)\b(authorization|bearer|basic)\b[:\s]+[^\s""\\]+(\s+[^\s""\\]+)?")]

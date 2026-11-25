@@ -171,7 +171,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         foreach (var name in new[] { "AGENTS.md", "llms.txt" })
         {
             var path = Path.Combine(found.Folder, name);
-            result[name] = File.Exists(path) ? File.ReadAllText(path) : null;
+            result[name] = files.ReadText(path);
         }
 
         return Ok(result);

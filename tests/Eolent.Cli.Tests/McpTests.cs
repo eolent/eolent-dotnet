@@ -296,6 +296,8 @@ public sealed class McpTests : IDisposable
     [InlineData("Host=x;Password=\"p;ss\";Port=1")]
     [InlineData("{\"output\": \"Host=x;Password=\\\"p;ss\\\";Port=1\"}")]
     [InlineData("Host=x;Password='p;ss';Port=1")]
+    [InlineData("Host=x;Password=ab\\cdss\\ef;Port=1")]
+    [InlineData("{\"output\": \"Host=x;Password=ab\\\\cdss\\\\ef;Port=1\"}")]
     public void A_quoted_password_with_a_semicolon_is_replaced_whole(string text)
     {
         var redacted = Redactor.Redact(text);
@@ -342,6 +344,34 @@ public sealed class McpTests : IDisposable
         finally
         {
             Directory.Delete(outside, true);
+        }
+    }
+
+    [Fact]
+    public async Task A_guide_or_manifest_that_is_a_link_to_a_file_outside_the_root_is_not_read()
+    {
+        var outside = Path.Combine(Path.GetTempPath(), "eolent-outside-" + Guid.NewGuid().ToString("N") + ".md");
+        File.WriteAllText(outside, "the launch codes");
+        try
+        {
+            var module = Path.Combine(_root, "src", "Acme.Billing");
+            File.Delete(Path.Combine(module, "AGENTS.md"));
+            File.CreateSymbolicLink(Path.Combine(module, "AGENTS.md"), outside);
+            var (client, stop) = await ConnectAsync();
+            try
+            {
+                var guide = Json(await client.CallToolAsync("get_module_guide", new Dictionary<string, object?> { ["module"] = "Billing" }))!;
+                Assert.Null(guide["AGENTS.md"]);
+                Assert.DoesNotContain("launch codes", guide.ToJsonString(), StringComparison.Ordinal);
+            }
+            finally
+            {
+                await stop();
+            }
+        }
+        finally
+        {
+            File.Delete(outside);
         }
     }
 
