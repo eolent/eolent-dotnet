@@ -172,7 +172,7 @@ public sealed class SignInTests : IDisposable
         await InTenantAsync(async service =>
         {
             // Two administrators now: the second may be disabled.
-            await service.DisableAsync(await service.GetUserAsync(second.Id, CancellationToken.None), CancellationToken.None);
+            await service.DisableAsync(second.Id, CancellationToken.None);
             return 0;
         });
         Assert.Equal(HttpStatusCode.Unauthorized, await AccessAsync(Token("9000006", "second@alpha.example", true)));

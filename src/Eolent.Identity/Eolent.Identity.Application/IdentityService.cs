@@ -128,7 +128,8 @@ public sealed class IdentityService : IPrincipalLookup
     /// that disable two different administrators cannot both pass the check.
     /// </summary>
     public async Task<Principal> DisableAsync(Guid userId, CancellationToken cancellationToken)
-        => await _unit.ExecuteSerializableAsync(
+    {
+        var disabled = await _unit.ExecuteSerializableAsync(
             async token =>
             {
                 var user = await GetUserAsync(userId, token).ConfigureAwait(false);
@@ -136,6 +137,9 @@ public sealed class IdentityService : IPrincipalLookup
                 return user;
             },
             cancellationToken).ConfigureAwait(false);
+        _cache.Invalidate(disabled.Id);
+        return disabled;
+    }
 
     private async Task DisableCoreAsync(Principal user, CancellationToken cancellationToken)
     {
@@ -154,7 +158,6 @@ public sealed class IdentityService : IPrincipalLookup
         user.UpdatedAt = _time.GetUtcNow();
         _outbox.Publish(IdentityEvents.UserDisabled, new UserEventData(user.Id), user.Id.ToString());
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
-        _cache.Invalidate(user.Id);
     }
 
     /// <summary>Enables a disabled user: active when it has signed in before, invited otherwise. Enabling an enabled user changes nothing.</summary>
