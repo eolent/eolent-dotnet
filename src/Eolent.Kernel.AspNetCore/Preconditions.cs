@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Eolent.Kernel.Domain;
@@ -59,6 +60,8 @@ public static class EolentPreconditions
         }
     }
 
+    private static readonly HashSet<string> ReservedQueryNames = new(["limit", "cursor", "sort", "includeTotal", "q"], StringComparer.Ordinal);
+
     /// <summary>Declares that the operation requires <c>If-Match</c>: the generated description lists the header as required and the <c>412</c> and <c>428</c> responses.</summary>
     public static TBuilder RequiresIfMatch<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
@@ -81,6 +84,12 @@ public static class EolentPreconditions
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        if (ReservedQueryNames.Contains(name))
+        {
+            throw new ArgumentException($"\"{name}\" is a list parameter that EolentListAttribute declares; it cannot be declared again.", nameof(name));
+        }
+
         if (type is not ("boolean" or "integer" or "number" or "string"))
         {
             throw new ArgumentException("The type of a query parameter is boolean, integer, number or string.", nameof(type));

@@ -31,4 +31,24 @@ public sealed class QueryParameterTests
 
         Assert.Throws<ArgumentException>(() => app.MapGet("/x", () => "ok").WithQueryParameter("p", type, "d"));
     }
+
+    [Theory]
+    [InlineData("limit")]
+    [InlineData("q")]
+    public void A_list_parameter_cannot_be_declared_again(string name)
+    {
+        var builder = WebApplication.CreateBuilder();
+        using var app = builder.Build();
+
+        Assert.Throws<ArgumentException>(() => app.MapGet("/x", () => "ok").WithQueryParameter(name, "string", "d"));
+    }
+
+    [Fact]
+    public void A_description_is_required()
+    {
+        var builder = WebApplication.CreateBuilder();
+        using var app = builder.Build();
+
+        Assert.Throws<ArgumentException>(() => app.MapGet("/x", () => "ok").WithQueryParameter("p", "string", " "));
+    }
 }

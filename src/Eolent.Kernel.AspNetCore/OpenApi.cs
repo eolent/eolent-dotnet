@@ -215,6 +215,11 @@ public static class OpenApiDocument
 
         foreach (var declared in metadata.GetOrderedMetadata<EolentQueryParameterAttribute>())
         {
+            if (parameters.Any(existing => existing is JsonObject known && string.Equals(known["in"]?.GetValue<string>(), "query", StringComparison.Ordinal) && string.Equals(known["name"]?.GetValue<string>(), declared.Name, StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException($"The operation {operation.OperationId} declares the query parameter \"{declared.Name}\" twice.");
+            }
+
             var query = Query(declared.Name, new JsonObject { ["type"] = declared.Type });
             query["description"] = declared.Description;
             parameters.Add(query);
