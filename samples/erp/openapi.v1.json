@@ -8488,6 +8488,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "productId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The product (its id) whose price is asked.",
+            "required": true
           }
         ],
         "responses": {

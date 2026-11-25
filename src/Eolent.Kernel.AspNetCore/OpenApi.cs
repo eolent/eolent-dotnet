@@ -220,8 +220,19 @@ public static class OpenApiDocument
                 throw new InvalidOperationException($"The operation {operation.OperationId} declares the query parameter \"{declared.Name}\" twice.");
             }
 
-            var query = Query(declared.Name, new JsonObject { ["type"] = declared.Type });
+            var schema = new JsonObject { ["type"] = declared.Type };
+            if (declared.Format is not null)
+            {
+                schema["format"] = declared.Format;
+            }
+
+            var query = Query(declared.Name, schema);
             query["description"] = declared.Description;
+            if (declared.Required)
+            {
+                query["required"] = true;
+            }
+
             parameters.Add(query);
         }
 

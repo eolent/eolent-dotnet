@@ -21,6 +21,18 @@ public sealed class QueryParameterTests
         Assert.Equal([("includeDeactivated", "boolean"), ("asOf", "string")], declared);
     }
 
+    [Fact]
+    public void Required_and_format_are_kept_in_the_metadata()
+    {
+        var builder = WebApplication.CreateBuilder();
+        using var app = builder.Build();
+        app.MapGet("/x", () => "ok").WithQueryParameter("productId", "string", "The product.", required: true, format: "uuid");
+
+        var declared = ((IEndpointRouteBuilder)app).DataSources.SelectMany(static source => source.Endpoints).Single().Metadata.GetMetadata<EolentQueryParameterAttribute>();
+
+        Assert.Equal((true, "uuid"), (declared!.Required, declared.Format));
+    }
+
     [Theory]
     [InlineData("date")]
     [InlineData("array")]

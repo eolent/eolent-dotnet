@@ -133,6 +133,7 @@ internal static class CatalogEndpoints
         endpoints.MapGet("/api/v1/invoices/{invoiceId}/price", (Func<string, HttpContext, InvoiceService, CatalogService, Task<IResult>>)PriceQueryAsync)
             .RequirePermission("Invoicing.Invoices.Read")
             .EolentOperation(InvoicingEndpoints.Module, "invoicingInvoicePrice", Tenancy.TenantScoped, "Invoice", "Which price would apply to a product (query parameter productId) on this invoice: found, the unit price and the list it comes from. Found false means type the price, and also that the product does not exist or is deactivated.")
+            .WithQueryParameter("productId", "string", "The product (its id) whose price is asked.", required: true, format: "uuid")
             .Produces<PriceQueryResponse>(StatusCodes.Status200OK);
     }
 

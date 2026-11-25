@@ -79,7 +79,9 @@ public static class EolentPreconditions
     /// <param name="name">The name of the parameter.</param>
     /// <param name="type">The JSON Schema type: <c>boolean</c>, <c>integer</c>, <c>number</c> or <c>string</c>.</param>
     /// <param name="description">What the parameter does.</param>
-    public static TBuilder WithQueryParameter<TBuilder>(this TBuilder builder, string name, string type, string description)
+    /// <param name="required">Whether the operation refuses a request without it.</param>
+    /// <param name="format">The JSON Schema format of the value (for example <c>uuid</c> or <c>date</c>), or null.</param>
+    public static TBuilder WithQueryParameter<TBuilder>(this TBuilder builder, string name, string type, string description, bool required = false, string? format = null)
         where TBuilder : IEndpointConventionBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -95,7 +97,7 @@ public static class EolentPreconditions
             throw new ArgumentException("The type of a query parameter is boolean, integer, number or string.", nameof(type));
         }
 
-        builder.WithMetadata(new EolentQueryParameterAttribute(name, type, description));
+        builder.WithMetadata(new EolentQueryParameterAttribute(name, type, description) { Required = required, Format = format });
         return builder;
     }
 

@@ -77,6 +77,12 @@ public sealed class EolentQueryParameterAttribute : Attribute
 
     /// <summary>What it does.</summary>
     public string Description { get; }
+
+    /// <summary>Whether the operation refuses a request without it.</summary>
+    public bool Required { get; init; }
+
+    /// <summary>The JSON Schema format of the value, or null.</summary>
+    public string? Format { get; init; }
 }
 
 /// <summary>A response described by a JSON Schema written for it, for a body that has no CLR type of its own (for example a stored JSON document). <c>Produces&lt;T&gt;</c> is the normal way.</summary>
