@@ -376,7 +376,7 @@ public sealed class MembershipServiceTests
         var refused = await RefusedAsync(() => f.Service.EndAsync(boss, new EndMembership(new DateOnly(2026, 6, 30)), CancellationToken.None));
         var item = Assert.Single(refused.Items);
         Assert.Equal("Parties.Membership.HasCurrentSubordinates", item.Code);
-        Assert.Equal([worker.Id], (List<Guid>)item.Arguments!["subordinateIds"]!);
+        Assert.Equal(worker.Id.ToString(), item.Arguments!["subordinateIds"]);
         Assert.Null(boss.ValidTo);
 
         await f.Service.EndAsync(worker, new EndMembership(new DateOnly(2026, 6, 30)), CancellationToken.None);

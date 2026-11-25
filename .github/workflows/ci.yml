@@ -134,7 +134,7 @@ jobs:
     name: conformance (sample)
     runs-on: ubuntu-latest
     env:
-      HUB_REF: 33a2a3642d6f06d8acac8ced7ec4f1698bdae32e
+      HUB_REF: e8aedda88e83e0ee3822468063cd80ab852d2d70
       SAMPLE: samples/minimal/Eolent.Samples.Minimal
     services:
       postgres:
@@ -196,3 +196,23 @@ jobs:
       - name: The sample's log
         if: failure()
         run: cat "$RUNNER_TEMP/sample.log"
+
+  # Every requirement of a module's PRD has a test that names it (hub docs/prd/README.md), except those a database constraint or another module's act enforces; they are listed here with the reason.
+  requirements:
+    name: requirements have tests
+    runs-on: ubuntu-latest
+    env:
+      HUB_REF: e8aedda88e83e0ee3822468063cd80ab852d2d70
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: eolent/eolent
+          ref: ${{ env.HUB_REF }}
+          path: hub
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: "Parties (D4 has no test of its own: documents in other modules keep their own snapshots and the module reaches into none)"
+        run: node hub/scripts/requirements-check.mjs hub/docs/prd/parties.md tests/Eolent.Parties.Tests tests/Shared/PartiesContract --module parties --fail-on-missing --allow-missing D4
+

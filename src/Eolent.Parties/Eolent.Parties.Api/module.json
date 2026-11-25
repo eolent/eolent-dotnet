@@ -90,6 +90,21 @@
       "name": "Parties.RelationshipNames.Manage",
       "displayName": "Add, rename and deactivate relationship names",
       "parent": "Parties.RelationshipNames"
+    },
+    {
+      "name": "Parties.Erase",
+      "displayName": "Erase companies and people (data-protection requests)"
+    },
+    {
+      "name": "Parties.Migration",
+      "displayName": "Migration",
+      "scope": "host"
+    },
+    {
+      "name": "Parties.Migration.Resolve",
+      "displayName": "Look up and attach legacy identifiers (migration only)",
+      "parent": "Parties.Migration",
+      "scope": "host"
     }
   ],
   "entities": [
@@ -147,6 +162,12 @@
       "description": "The link between a person and a company, with a relationship name, a period and the membership it reports to.",
       "tenancy": "tenantScoped",
       "auditing": true
+    },
+    {
+      "name": "LegacyTombstone",
+      "description": "A keyed hash of a legacy identifier whose record was erased; read only by the migration check.",
+      "tenancy": "tenantScoped",
+      "auditing": false
     }
   ],
   "operations": [
@@ -219,6 +240,15 @@
       "path": "/api/v1/companies/{companyId}/deactivate",
       "description": "Deactivate a company: it stays readable and resolvable by id but cannot be chosen for a new reference.",
       "permission": "Parties.Companies.Deactivate",
+      "tenancy": "tenantScoped",
+      "entity": "Company"
+    },
+    {
+      "operationId": "partiesCompaniesErase",
+      "method": "POST",
+      "path": "/api/v1/companies/{companyId}/erase",
+      "description": "Erase a company for a data-protection request: its personal facts become placeholders, its addresses and legacy identifier are removed, the id stays. A company of kind naturalPerson is erased together with its person. Cannot be undone.",
+      "permission": "Parties.Erase",
       "tenancy": "tenantScoped",
       "entity": "Company"
     },
@@ -354,6 +384,15 @@
       "path": "/api/v1/people/{personId}/deactivate",
       "description": "Deactivate a person: they stay readable and resolvable by id, and their memberships are not ended.",
       "permission": "Parties.People.Deactivate",
+      "tenancy": "tenantScoped",
+      "entity": "Person"
+    },
+    {
+      "operationId": "partiesPeopleErase",
+      "method": "POST",
+      "path": "/api/v1/people/{personId}/erase",
+      "description": "Erase a person for a data-protection request: their personal facts become placeholders and their legacy identifier is removed, the id and the memberships stay. The company of kind naturalPerson that is the same human is erased too. Cannot be undone.",
+      "permission": "Parties.Erase",
       "tenancy": "tenantScoped",
       "entity": "Person"
     },
@@ -496,6 +535,25 @@
       "direction": "publishes",
       "entity": "Membership",
       "description": "A membership was ended."
+    },
+    {
+      "name": "parties.company.erased",
+      "direction": "publishes",
+      "entity": "Company",
+      "description": "A company was erased."
+    },
+    {
+      "name": "parties.person.erased",
+      "direction": "publishes",
+      "entity": "Person",
+      "description": "A person was erased."
     }
-  ]
+  ],
+  "localization": {
+    "defaultCulture": "en",
+    "resources": [
+      "i18n/en.json",
+      "i18n/cs.json"
+    ]
+  }
 }
