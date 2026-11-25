@@ -120,10 +120,22 @@ public sealed class IdentityService : IPrincipalLookup
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Disables a user: it can no longer sign in. The last administrator cannot be disabled. Disabling a disabled user changes nothing.</summary>
-    public async Task DisableAsync(Principal user, CancellationToken cancellationToken)
+    /// <summary>
+    /// Disables a user: it can no longer sign in. The last administrator cannot be disabled. Disabling a disabled user changes nothing. The check and the change run in one serialisable transaction, so two requests
+    /// that disable two different administrators cannot both pass the check.
+    /// </summary>
+    public async Task<Principal> DisableAsync(Guid userId, CancellationToken cancellationToken)
+        => await _unit.ExecuteSerializableAsync(
+            async token =>
+            {
+                var user = await GetUserAsync(userId, token).ConfigureAwait(false);
+                await DisableCoreAsync(user, token).ConfigureAwait(false);
+                return user;
+            },
+            cancellationToken).ConfigureAwait(false);
+
+    private async Task DisableCoreAsync(Principal user, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(user);
         if (user.Status == PrincipalStatus.Disabled)
         {
             return;
@@ -339,11 +351,23 @@ public sealed class IdentityService : IPrincipalLookup
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Takes a role from a user. The last administrator keeps the administrator role. Taking a role the user does not hold changes nothing.</summary>
-    public async Task UnassignAsync(Principal user, Role role, CancellationToken cancellationToken)
+    /// <summary>
+    /// Takes a role from a user. The last administrator keeps the administrator role. Taking a role the user does not hold changes nothing. The check and the change run in one serialisable transaction, so two
+    /// requests that take the role from two different administrators cannot both pass the check.
+    /// </summary>
+    public async Task UnassignAsync(Guid userId, Guid roleId, CancellationToken cancellationToken)
+        => await _unit.ExecuteSerializableAsync(
+            async token =>
+            {
+                var user = await GetUserAsync(userId, token).ConfigureAwait(false);
+                var role = await GetRoleAsync(roleId, token).ConfigureAwait(false);
+                await UnassignCoreAsync(user, role, token).ConfigureAwait(false);
+                return 0;
+            },
+            cancellationToken).ConfigureAwait(false);
+
+    private async Task UnassignCoreAsync(Principal user, Role role, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(user);
-        ArgumentNullException.ThrowIfNull(role);
         var assignment = (await _store.GetAssignmentsOfPrincipalAsync(user.Id, cancellationToken).ConfigureAwait(false)).FirstOrDefault(a => a.RoleId == role.Id);
         if (assignment is null)
         {
@@ -436,6 +460,15 @@ public sealed class IdentityService : IPrincipalLookup
         }
         else
         {
+            foreach (var permission in permissions)
+            {
+                // The seed obeys the rule of the API: only a permission that an installed module declares with tenant scope can be in a tenant role.
+                if (_catalog.FindPermission(permission) is not { Scope: PermissionScope.Tenant })
+                {
+                    throw new InvalidOperationException($"Identity:Seed grants \"{permission}\", which no installed module declares as a permission of tenant scope.");
+                }
+            }
+
             var name = "seed:" + principal.Email;
             var own = await _store.FindRoleByNameAsync(Normalize(name), cancellationToken).ConfigureAwait(false);
             if (own is null)

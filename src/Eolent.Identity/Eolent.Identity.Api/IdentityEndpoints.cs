@@ -197,8 +197,7 @@ public static class IdentityEndpoints
 
     private static async Task<IResult> DisableUserAsync(string userId, HttpContext context, IdentityService service)
     {
-        var user = await service.GetUserAsync(ParseId(userId), context.RequestAborted).ConfigureAwait(false);
-        await service.DisableAsync(user, context.RequestAborted).ConfigureAwait(false);
+        var user = await service.DisableAsync(ParseId(userId), context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(user);
         return Results.Ok(await ShowUserAsync(user, service, context).ConfigureAwait(false));
     }
@@ -222,9 +221,7 @@ public static class IdentityEndpoints
 
     private static async Task<IResult> UnassignRoleAsync(string userId, string roleId, HttpContext context, IdentityService service)
     {
-        var user = await service.GetUserAsync(ParseId(userId), context.RequestAborted).ConfigureAwait(false);
-        var role = await service.GetRoleAsync(ParseId(roleId), context.RequestAborted).ConfigureAwait(false);
-        await service.UnassignAsync(user, role, context.RequestAborted).ConfigureAwait(false);
+        await service.UnassignAsync(ParseId(userId), ParseId(roleId), context.RequestAborted).ConfigureAwait(false);
         return Results.NoContent();
     }
 
