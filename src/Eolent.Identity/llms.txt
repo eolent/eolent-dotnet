@@ -1,0 +1,14 @@
+# Eolent.Identity
+
+> The Identity module of Eolent: the users of a tenant, its roles, the permissions of its roles and who holds them; it supplies the grants the permission checker reads. Authentication stays with an external identity provider.
+
+## Contract
+
+- [Manifest](Eolent.Identity.Api/module.json): permissions, entities, events and operations
+- [Lookup and events for other modules](Eolent.Identity.Contracts/Identity.cs): `IPrincipalLookup`, the event names and data
+
+## Docs
+
+- [Module guide](AGENTS.md): layout, how to add an entity, an operation, an event, and the rules that are easy to break
+- [Plan of the module](../../docs/plans/identity-module.md): the design, the decisions and the open questions
+- Contract: the hub's `spec/permissions.md` and `spec/tenancy.md`

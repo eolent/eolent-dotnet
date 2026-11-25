@@ -1,0 +1,364 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading.Tasks;
+using Eolent.Identity.Application;
+using Eolent.Identity.Domain;
+using Eolent.Kernel.AspNetCore;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Errors;
+using Eolent.Kernel.Manifests;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+
+namespace Eolent.Identity.Api;
+
+/// <summary>A user as the API shows it. <c>version</c> is the concurrency token, also sent as the <c>ETag</c>.</summary>
+public sealed record UserResponse(Guid Id, string Email, string? DisplayName, string Status, string Source, IReadOnlyList<Guid> RoleIds, DateTimeOffset? LastSeenAt, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+
+/// <summary>A role as the API shows it: its permissions are the stored grants, and for the administrator role every tenant permission of the installed modules.</summary>
+public sealed record RoleResponse(Guid Id, string Name, string? Description, bool IsAdministrator, IReadOnlyList<string> Permissions, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+
+/// <summary>A permission that a role may be granted.</summary>
+public sealed record PermissionResponse(string Name, string? Parent, string Module);
+
+/// <summary>The envelope of a list of users.</summary>
+public sealed record UserListResponse(IReadOnlyList<UserResponse> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
+
+/// <summary>The envelope of a list of roles.</summary>
+public sealed record RoleListResponse(IReadOnlyList<RoleResponse> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
+
+/// <summary>The permissions a role may hold: every permission of tenant scope that an installed module declares, by name.</summary>
+public sealed record PermissionListResponse(IReadOnlyList<PermissionResponse> Items);
+
+/// <summary>The operations of the identity module.</summary>
+public static class IdentityEndpoints
+{
+    /// <summary>The module's manifest name.</summary>
+    public const string Module = "identity";
+
+    private const string UserCursor = "identity-users";
+    private const string RoleCursor = "identity-roles";
+
+    private static readonly ListQuerySpec UserSpec = new()
+    {
+        Filterable = [new ListFilterSpec("status")],
+        Sortable = ["createdAt"],
+        DefaultSort = new ListSort("createdAt", Descending: true),
+        Searchable = true,
+    };
+
+    private static readonly ListQuerySpec RoleSpec = new()
+    {
+        Sortable = ["createdAt"],
+        DefaultSort = new ListSort("createdAt", Descending: true),
+    };
+
+    /// <summary>Maps the operations of the module, and <c>GET /api/v1/me/access</c>.</summary>
+    public static IEndpointRouteBuilder MapEolentIdentity(this IEndpointRouteBuilder endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        endpoints.MapEolentAccess(Module);
+
+        endpoints.MapGet("/api/v1/users", (Func<HttpContext, IdentityService, ListCursorCodec, Task<IResult>>)ListUsersAsync)
+            .RequirePermission("Identity.Users.Read")
+            .EolentOperation(Module, "identityUsersList", Tenancy.TenantScoped, "Principal", "The users of the current tenant, newest first; filter[status]=invited, active or disabled; q searches e-mail address and display name.")
+            .EolentList(UserSpec)
+            .Produces<UserListResponse>(StatusCodes.Status200OK);
+        endpoints.MapPost("/api/v1/users", (Func<HttpContext, IdentityService, Task<IResult>>)InviteUserAsync)
+            .RequirePermission("Identity.Users.Invite")
+            .EolentOperation(Module, "identityUsersInvite", Tenancy.TenantScoped, "Principal", "Invite a user: the person signs in at the identity provider with this e-mail address and is bound to the invitation.")
+            .Idempotent()
+            .Accepts<InviteUser>("application/json")
+            .EmitsETag()
+            .Produces<UserResponse>(StatusCodes.Status201Created);
+        endpoints.MapGet("/api/v1/users/{userId}", (Func<string, HttpContext, IdentityService, Task<IResult>>)GetUserAsync)
+            .RequirePermission("Identity.Users.Read")
+            .EolentOperation(Module, "identityUsersGet", Tenancy.TenantScoped, "Principal", "One user of the current tenant, with the ids of the roles it holds.")
+            .EmitsETag()
+            .Produces<UserResponse>(StatusCodes.Status200OK);
+        endpoints.MapPatch("/api/v1/users/{userId}", (Func<string, HttpContext, IdentityService, Task<IResult>>)UpdateUserAsync)
+            .RequirePermission("Identity.Users.Update")
+            .EolentOperation(Module, "identityUsersUpdate", Tenancy.TenantScoped, "Principal", "Change a user's display name (JSON Merge Patch).")
+            .Accepts<UpdateUser>("application/merge-patch+json", "application/json")
+            .RequiresIfMatch()
+            .EmitsETag()
+            .Produces<UserResponse>(StatusCodes.Status200OK);
+        endpoints.MapPost("/api/v1/users/{userId}/actions/disable", (Func<string, HttpContext, IdentityService, Task<IResult>>)DisableUserAsync)
+            .RequirePermission("Identity.Users.Disable")
+            .EolentOperation(Module, "identityUsersDisable", Tenancy.TenantScoped, "Principal", "Disable a user: it can no longer sign in. The last administrator of the tenant cannot be disabled. Disabling a disabled user changes nothing.")
+            .EmitsETag()
+            .Produces<UserResponse>(StatusCodes.Status200OK);
+        endpoints.MapPost("/api/v1/users/{userId}/actions/enable", (Func<string, HttpContext, IdentityService, Task<IResult>>)EnableUserAsync)
+            .RequirePermission("Identity.Users.Disable")
+            .EolentOperation(Module, "identityUsersEnable", Tenancy.TenantScoped, "Principal", "Enable a disabled user again. Enabling an enabled user changes nothing.")
+            .EmitsETag()
+            .Produces<UserResponse>(StatusCodes.Status200OK);
+        endpoints.MapPut("/api/v1/users/{userId}/roles/{roleId}", (Func<string, string, HttpContext, IdentityService, Task<IResult>>)AssignRoleAsync)
+            .RequirePermission("Identity.Users.AssignRoles")
+            .EolentOperation(Module, "identityUsersRolesAssign", Tenancy.TenantScoped, "Principal", "Give a role to a user. A user that holds the role already is left as it is.")
+            .EmitsETag()
+            .Produces<UserResponse>(StatusCodes.Status200OK);
+        endpoints.MapDelete("/api/v1/users/{userId}/roles/{roleId}", (Func<string, string, HttpContext, IdentityService, Task<IResult>>)UnassignRoleAsync)
+            .RequirePermission("Identity.Users.AssignRoles")
+            .EolentOperation(Module, "identityUsersRolesUnassign", Tenancy.TenantScoped, "Principal", "Take a role from a user. The last administrator keeps the administrator role.")
+            .Produces(StatusCodes.Status204NoContent);
+
+        endpoints.MapGet("/api/v1/roles", (Func<HttpContext, IdentityService, ListCursorCodec, Task<IResult>>)ListRolesAsync)
+            .RequirePermission("Identity.Roles.Read")
+            .EolentOperation(Module, "identityRolesList", Tenancy.TenantScoped, "Role", "The roles of the current tenant, newest first, with their permissions.")
+            .EolentList(RoleSpec)
+            .Produces<RoleListResponse>(StatusCodes.Status200OK);
+        endpoints.MapPost("/api/v1/roles", (Func<HttpContext, IdentityService, Task<IResult>>)CreateRoleAsync)
+            .RequirePermission("Identity.Roles.Create")
+            .EolentOperation(Module, "identityRolesCreate", Tenancy.TenantScoped, "Role", "Create a role with no permissions.")
+            .Idempotent()
+            .Accepts<CreateRole>("application/json")
+            .EmitsETag()
+            .Produces<RoleResponse>(StatusCodes.Status201Created);
+        endpoints.MapGet("/api/v1/roles/{roleId}", (Func<string, HttpContext, IdentityService, Task<IResult>>)GetRoleAsync)
+            .RequirePermission("Identity.Roles.Read")
+            .EolentOperation(Module, "identityRolesGet", Tenancy.TenantScoped, "Role", "One role of the current tenant, with its permissions.")
+            .EmitsETag()
+            .Produces<RoleResponse>(StatusCodes.Status200OK);
+        endpoints.MapPatch("/api/v1/roles/{roleId}", (Func<string, HttpContext, IdentityService, Task<IResult>>)UpdateRoleAsync)
+            .RequirePermission("Identity.Roles.Update")
+            .EolentOperation(Module, "identityRolesUpdate", Tenancy.TenantScoped, "Role", "Rename a role or change its description (JSON Merge Patch). The administrator role cannot be changed.")
+            .Accepts<UpdateRole>("application/merge-patch+json", "application/json")
+            .RequiresIfMatch()
+            .EmitsETag()
+            .Produces<RoleResponse>(StatusCodes.Status200OK);
+        endpoints.MapDelete("/api/v1/roles/{roleId}", (Func<string, HttpContext, IdentityService, Task<IResult>>)DeleteRoleAsync)
+            .RequirePermission("Identity.Roles.Delete")
+            .EolentOperation(Module, "identityRolesDelete", Tenancy.TenantScoped, "Role", "Delete a role nobody holds. The administrator role cannot be deleted.")
+            .Produces(StatusCodes.Status204NoContent);
+        endpoints.MapPost("/api/v1/roles/{roleId}/grants", (Func<string, HttpContext, IdentityService, IPermissionCatalog, Task<IResult>>)GrantAsync)
+            .RequirePermission("Identity.Roles.Grant")
+            .EolentOperation(Module, "identityRolesGrantsAdd", Tenancy.TenantScoped, "Role", "Grant permissions to a role: single permissions, all or nothing; a client that grants a group expands it first. One that is granted already is left as it is.")
+            .Accepts<GrantPermissions>("application/json")
+            .EmitsETag()
+            .Produces<RoleResponse>(StatusCodes.Status200OK);
+        endpoints.MapDelete("/api/v1/roles/{roleId}/grants/{permission}", (Func<string, string, HttpContext, IdentityService, Task<IResult>>)RevokeAsync)
+            .RequirePermission("Identity.Roles.Grant")
+            .EolentOperation(Module, "identityRolesGrantsRemove", Tenancy.TenantScoped, "Role", "Take a permission from a role. Taking one the role does not have changes nothing.")
+            .Produces(StatusCodes.Status204NoContent);
+        endpoints.MapGet("/api/v1/permissions", (Func<IPermissionCatalog, IResult>)ListPermissions)
+            .RequirePermission("Identity.Roles.Read")
+            .EolentOperation(Module, "identityPermissionsList", Tenancy.TenantScoped, "Role", "The permissions a role may be granted: every permission of tenant scope that an installed module declares, with its parent and module.")
+            .Produces<PermissionListResponse>(StatusCodes.Status200OK);
+        return endpoints;
+    }
+
+    private static UserResponse Show(Principal user, IReadOnlyList<Guid> roleIds)
+        => new(user.Id, user.Email, user.DisplayName, user.Status.ToString().ToLowerInvariant(), user.Source, roleIds, user.LastSeenAt, user.Version, user.CreatedAt, user.UpdatedAt);
+
+    private static RoleResponse Show(Role role, IReadOnlyList<string> permissions)
+        => new(role.Id, role.Name, role.Description, role.IsAdministrator, permissions, role.Version, role.CreatedAt, role.UpdatedAt);
+
+    private static async Task<UserResponse> ShowUserAsync(Principal user, IdentityService service, HttpContext context)
+    {
+        var roles = await service.RoleIdsOfAsync([user.Id], context.RequestAborted).ConfigureAwait(false);
+        return Show(user, roles.GetValueOrDefault(user.Id) ?? []);
+    }
+
+    private static async Task<RoleResponse> ShowRoleAsync(Role role, IdentityService service, HttpContext context)
+    {
+        var permissions = await service.PermissionsOfAsync([role], context.RequestAborted).ConfigureAwait(false);
+        return Show(role, permissions[role.Id]);
+    }
+
+    private static async Task<IResult> InviteUserAsync(HttpContext context, IdentityService service)
+    {
+        var request = await context.Request.ReadFromJsonAsync<InviteUser>(context.RequestAborted).ConfigureAwait(false)
+            ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+        var user = await service.InviteAsync(request, context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(user);
+        return Results.Created($"/api/v1/users/{user.Id}", await ShowUserAsync(user, service, context).ConfigureAwait(false));
+    }
+
+    private static async Task<IResult> GetUserAsync(string userId, HttpContext context, IdentityService service)
+    {
+        var user = await service.GetUserAsync(ParseId(userId), context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(user);
+        return Results.Ok(await ShowUserAsync(user, service, context).ConfigureAwait(false));
+    }
+
+    private static async Task<IResult> UpdateUserAsync(string userId, HttpContext context, IdentityService service)
+    {
+        var user = await service.GetUserAsync(ParseId(userId), context.RequestAborted).ConfigureAwait(false);
+        context.Request.CheckIfMatch(user);
+        var patch = await ReadPatchAsync(context).ConfigureAwait(false);
+        await service.UpdateUserAsync(user, new UpdateUser { DisplayName = Text(patch, "displayName") }, context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(user);
+        return Results.Ok(await ShowUserAsync(user, service, context).ConfigureAwait(false));
+    }
+
+    private static async Task<IResult> DisableUserAsync(string userId, HttpContext context, IdentityService service)
+    {
+        var user = await service.GetUserAsync(ParseId(userId), context.RequestAborted).ConfigureAwait(false);
+        await service.DisableAsync(user, context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(user);
+        return Results.Ok(await ShowUserAsync(user, service, context).ConfigureAwait(false));
+    }
+
+    private static async Task<IResult> EnableUserAsync(string userId, HttpContext context, IdentityService service)
+    {
+        var user = await service.GetUserAsync(ParseId(userId), context.RequestAborted).ConfigureAwait(false);
+        await service.EnableAsync(user, context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(user);
+        return Results.Ok(await ShowUserAsync(user, service, context).ConfigureAwait(false));
+    }
+
+    private static async Task<IResult> AssignRoleAsync(string userId, string roleId, HttpContext context, IdentityService service)
+    {
+        var user = await service.GetUserAsync(ParseId(userId), context.RequestAborted).ConfigureAwait(false);
+        var role = await service.GetRoleAsync(ParseId(roleId), context.RequestAborted).ConfigureAwait(false);
+        await service.AssignAsync(user, role, context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(user);
+        return Results.Ok(await ShowUserAsync(user, service, context).ConfigureAwait(false));
+    }
+
+    private static async Task<IResult> UnassignRoleAsync(string userId, string roleId, HttpContext context, IdentityService service)
+    {
+        var user = await service.GetUserAsync(ParseId(userId), context.RequestAborted).ConfigureAwait(false);
+        var role = await service.GetRoleAsync(ParseId(roleId), context.RequestAborted).ConfigureAwait(false);
+        await service.UnassignAsync(user, role, context.RequestAborted).ConfigureAwait(false);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> CreateRoleAsync(HttpContext context, IdentityService service)
+    {
+        var request = await context.Request.ReadFromJsonAsync<CreateRole>(context.RequestAborted).ConfigureAwait(false)
+            ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+        var role = await service.CreateRoleAsync(request, context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(role);
+        return Results.Created($"/api/v1/roles/{role.Id}", await ShowRoleAsync(role, service, context).ConfigureAwait(false));
+    }
+
+    private static async Task<IResult> GetRoleAsync(string roleId, HttpContext context, IdentityService service)
+    {
+        var role = await service.GetRoleAsync(ParseId(roleId), context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(role);
+        return Results.Ok(await ShowRoleAsync(role, service, context).ConfigureAwait(false));
+    }
+
+    private static async Task<IResult> UpdateRoleAsync(string roleId, HttpContext context, IdentityService service)
+    {
+        var role = await service.GetRoleAsync(ParseId(roleId), context.RequestAborted).ConfigureAwait(false);
+        context.Request.CheckIfMatch(role);
+        var patch = await ReadPatchAsync(context).ConfigureAwait(false);
+        await service.UpdateRoleAsync(role, new UpdateRole { Name = Text(patch, "name"), Description = Text(patch, "description") }, context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(role);
+        return Results.Ok(await ShowRoleAsync(role, service, context).ConfigureAwait(false));
+    }
+
+    private static async Task<IResult> DeleteRoleAsync(string roleId, HttpContext context, IdentityService service)
+    {
+        var role = await service.GetRoleAsync(ParseId(roleId), context.RequestAborted).ConfigureAwait(false);
+        await service.DeleteRoleAsync(role, context.RequestAborted).ConfigureAwait(false);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> GrantAsync(string roleId, HttpContext context, IdentityService service, IPermissionCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        var role = await service.GetRoleAsync(ParseId(roleId), context.RequestAborted).ConfigureAwait(false);
+        var request = await context.Request.ReadFromJsonAsync<GrantPermissions>(context.RequestAborted).ConfigureAwait(false)
+            ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+        await service.GrantAsync(role, request, context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(role);
+        return Results.Ok(await ShowRoleAsync(role, service, context).ConfigureAwait(false));
+    }
+
+    private static async Task<IResult> RevokeAsync(string roleId, string permission, HttpContext context, IdentityService service)
+    {
+        var role = await service.GetRoleAsync(ParseId(roleId), context.RequestAborted).ConfigureAwait(false);
+        await service.RevokeAsync(role, Uri.UnescapeDataString(permission), context.RequestAborted).ConfigureAwait(false);
+        return Results.NoContent();
+    }
+
+    private static IResult ListPermissions(IPermissionCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        var items = catalog.Permissions.Where(static p => p.Scope == PermissionScope.Tenant).OrderBy(static p => p.Name, StringComparer.Ordinal).Select(static p => new PermissionResponse(p.Name, p.Parent, p.Module)).ToList();
+        return Results.Json(new PermissionListResponse(items));
+    }
+
+    private static async Task<IResult> ListUsersAsync(HttpContext context, IdentityService service, ListCursorCodec codec)
+    {
+        var request = ListQueryParser.Parse(context.Request, UserSpec);
+        var sort = request.Sort[0];
+        if (request.Sort.Count > 1 || sort.Property != "createdAt" || !sort.Descending)
+        {
+            throw new EolentValidationException([ValidationItem.InvalidParameter("sort")]);
+        }
+
+        var names = request.Equal.TryGetValue("status", out var values) ? values.Select(static v => Convert.ToString(v, CultureInfo.InvariantCulture)).ToList() : [];
+        var statuses = new List<PrincipalStatus>();
+        foreach (var name in names)
+        {
+            statuses.Add(Enum.TryParse<PrincipalStatus>(name, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
+                ? parsed
+                : throw new EolentValidationException([ValidationItem.InvalidParameter("filter[status]")]));
+        }
+
+        PrincipalStatus? status = statuses.Distinct().Count() == 1 ? statuses[0] : null;
+        var after = DecodePosition(codec, UserCursor, request);
+        int? total = request.IncludeTotal ? await service.CountUsersAsync(status, request.Search, context.RequestAborted).ConfigureAwait(false) : null;
+        var page = await service.ListUsersAsync(request.Limit, after, status, request.Search, context.RequestAborted).ConfigureAwait(false);
+        var roles = await service.RoleIdsOfAsync([.. page.Items.Select(static u => u.Id)], context.RequestAborted).ConfigureAwait(false);
+        var next = page.HasMore ? EncodePosition(codec, UserCursor, request, page.Items[^1].CreatedAt, page.Items[^1].Id) : null;
+        return Results.Json(new UserListResponse([.. page.Items.Select(u => Show(u, roles.GetValueOrDefault(u.Id) ?? []))], next, total));
+    }
+
+    private static async Task<IResult> ListRolesAsync(HttpContext context, IdentityService service, ListCursorCodec codec)
+    {
+        var request = ListQueryParser.Parse(context.Request, RoleSpec);
+        var sort = request.Sort[0];
+        if (request.Sort.Count > 1 || sort.Property != "createdAt" || !sort.Descending)
+        {
+            throw new EolentValidationException([ValidationItem.InvalidParameter("sort")]);
+        }
+
+        var after = DecodePosition(codec, RoleCursor, request);
+        int? total = request.IncludeTotal ? await service.CountRolesAsync(context.RequestAborted).ConfigureAwait(false) : null;
+        var page = await service.ListRolesAsync(request.Limit, after, context.RequestAborted).ConfigureAwait(false);
+        var permissions = await service.PermissionsOfAsync([.. page.Items], context.RequestAborted).ConfigureAwait(false);
+        var next = page.HasMore ? EncodePosition(codec, RoleCursor, request, page.Items[^1].CreatedAt, page.Items[^1].Id) : null;
+        return Results.Json(new RoleListResponse([.. page.Items.Select(r => Show(r, permissions[r.Id]))], next, total));
+    }
+
+    private static IdentityPosition? DecodePosition(ListCursorCodec codec, string purpose, ListRequest request)
+    {
+        if (request.Cursor is null)
+        {
+            return null;
+        }
+
+        var position = codec.Decode(purpose, request, request.Cursor);
+        return position is null || position.Count != 2 || !Guid.TryParse(position[1], out var id)
+            || !DateTimeOffset.TryParse(position[0], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var created)
+            ? throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")])
+            : new IdentityPosition(created, id);
+    }
+
+    private static string EncodePosition(ListCursorCodec codec, string purpose, ListRequest request, DateTimeOffset createdAt, Guid id)
+        => codec.Encode(purpose, request, [createdAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture), id.ToString()]);
+
+    private static async Task<JsonElement> ReadPatchAsync(HttpContext context)
+    {
+        var patch = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+        return patch.ValueKind == JsonValueKind.Object ? patch : throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+    }
+
+    // JSON Merge Patch: a property that is absent is left alone; a value that is not text is invalid (it becomes the empty text, which the validators refuse where text is required).
+    private static string? Text(JsonElement patch, string name)
+        => patch.TryGetProperty(name, out var value) ? (value.ValueKind == JsonValueKind.String ? value.GetString() : string.Empty) : null;
+
+    // An id that is not a UUID names nothing: the same 404.
+    private static Guid ParseId(string text) => Guid.TryParse(text, out var id) ? id : throw EolentException.NotFound();
+}

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Identity.Application</RootNamespace>
+    <Description>Use cases of the Identity module.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <ProjectReference Include="..\..\Eolent.Tenants\Eolent.Tenants.Contracts\Eolent.Tenants.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Identity.Contracts\Eolent.Identity.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Identity.Domain\Eolent.Identity.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

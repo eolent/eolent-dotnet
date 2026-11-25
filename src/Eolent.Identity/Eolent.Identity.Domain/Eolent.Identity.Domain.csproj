@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Identity.Domain</RootNamespace>
+    <Description>The entities of the Identity module.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,159 @@
+using System;
+using Eolent.Kernel.Audit;
+using Eolent.Kernel.Domain;
+using Eolent.Kernel.Tenants;
+
+namespace Eolent.Identity.Domain;
+
+/// <summary>Where a principal stands (see the plan: invited, active, disabled).</summary>
+public enum PrincipalStatus
+{
+    /// <summary>Invited by an administrator; has not signed in yet, so it has no subject of the identity provider.</summary>
+    Invited,
+
+    /// <summary>Can sign in.</summary>
+    Active,
+
+    /// <summary>Locked out: its token gets no caller.</summary>
+    Disabled,
+}
+
+/// <summary>What kind of principal a row is. Only users exist now; the column is there for the agents of a later item.</summary>
+public static class PrincipalKinds
+{
+    /// <summary>A person.</summary>
+    public const string User = "user";
+}
+
+/// <summary>How a principal came to exist.</summary>
+public static class PrincipalSources
+{
+    /// <summary>An administrator invited it (or the first administrator of a tenant).</summary>
+    public const string Invited = "invited";
+
+    /// <summary>It signed in for the first time and the tenant allows auto-provisioning.</summary>
+    public const string AutoProvisioned = "autoProvisioned";
+
+    /// <summary>Registered by the development seed.</summary>
+    public const string Seed = "seed";
+}
+
+/// <summary>
+/// A person known to Eolent: the id the kernel sees as <c>sub</c>, the actor in audit entries and events, and the key of grants. The identity provider authenticates the person; this row says who they are inside
+/// Eolent, and whether they may sign in. Tenant-scoped, versioned.
+/// </summary>
+public sealed class Principal : ITenantScoped, IVersioned
+{
+    /// <summary>The Eolent principal id, a UUIDv7. Immutable.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary>The tenant the row belongs to; the data layer stamps it.</summary>
+    public Guid TenantId { get; set; }
+
+    /// <summary>The kind of principal (<see cref="PrincipalKinds"/>).</summary>
+    public string Kind { get; set; } = PrincipalKinds.User;
+
+    /// <summary>The issuer of the identity provider's token; null while only invited.</summary>
+    public string? Issuer { get; set; }
+
+    /// <summary>The subject of the identity provider's token; null while only invited.</summary>
+    public string? Subject { get; set; }
+
+    /// <summary>The e-mail address, lower case; unique per tenant. Sensitive.</summary>
+    public string Email { get; set; } = string.Empty;
+
+    /// <summary>A display name; not authoritative.</summary>
+    public string? DisplayName { get; set; }
+
+    /// <summary>Invited, active or disabled.</summary>
+    public PrincipalStatus Status { get; set; } = PrincipalStatus.Invited;
+
+    /// <summary>How the row came to exist (<see cref="PrincipalSources"/>).</summary>
+    public string Source { get; set; } = PrincipalSources.Invited;
+
+    /// <summary>When the principal was last seen signing in (written at most once an hour).</summary>
+    [AuditIgnore]
+    public DateTimeOffset? LastSeenAt { get; set; }
+
+    /// <summary>When the row was created.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>The concurrency token and the version the API shows.</summary>
+    [AuditIgnore]
+    public string Version { get; set; } = string.Empty;
+
+    /// <summary>Bookkeeping that changes with every change.</summary>
+    [AuditIgnore]
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>A named set of permissions of a tenant. The administrator role is a system role: its permissions are computed at check time, it cannot be edited or deleted.</summary>
+public sealed class Role : ITenantScoped, IVersioned
+{
+    /// <summary>The identifier, a UUIDv7.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary>The tenant the row belongs to.</summary>
+    public Guid TenantId { get; set; }
+
+    /// <summary>The name as entered.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The name in lower case: what the unique index of the tenant compares, so the same name in another case is the same name on every database.</summary>
+    public string NormalizedName { get; set; } = string.Empty;
+
+    /// <summary>What the role is for.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>True for the built-in tenant administrator role (one per tenant).</summary>
+    public bool IsAdministrator { get; set; }
+
+    /// <summary>When the row was created.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>The concurrency token and the version the API shows.</summary>
+    [AuditIgnore]
+    public string Version { get; set; } = string.Empty;
+
+    /// <summary>Bookkeeping that changes with every change.</summary>
+    [AuditIgnore]
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>One permission granted to a role: a recorded decision (a group grant is expanded by the client into one of these per permission).</summary>
+public sealed class RoleGrant : ITenantScoped
+{
+    /// <summary>The identifier, a UUIDv7.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary>The tenant the row belongs to.</summary>
+    public Guid TenantId { get; set; }
+
+    /// <summary>The role.</summary>
+    public Guid RoleId { get; set; }
+
+    /// <summary>The permission name, declared by an installed module with tenant scope.</summary>
+    public string Permission { get; set; } = string.Empty;
+
+    /// <summary>When it was granted.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>A principal holds a role.</summary>
+public sealed class RoleAssignment : ITenantScoped
+{
+    /// <summary>The identifier, a UUIDv7.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary>The tenant the row belongs to.</summary>
+    public Guid TenantId { get; set; }
+
+    /// <summary>The principal.</summary>
+    public Guid PrincipalId { get; set; }
+
+    /// <summary>The role.</summary>
+    public Guid RoleId { get; set; }
+
+    /// <summary>When it was assigned.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+}

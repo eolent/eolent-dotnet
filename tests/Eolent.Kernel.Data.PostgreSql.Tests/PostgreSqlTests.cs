@@ -123,6 +123,14 @@ public sealed class PostgreSqlPartiesTests(PostgreSqlFixture fixture) : Eolent.P
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>What the database enforces for the identity module on a real PostgreSql: the unique e-mail and role name per tenant, the binding to the identity provider, grants and assignments, the effective grants.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlIdentityTests(PostgreSqlFixture fixture) : Eolent.Identity.DataContract.IdentityDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
 /// <summary>What the database enforces for the tenants module on a real PostgreSql: the unique slug, the released slug, paging and filters, no tenant context needed.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]

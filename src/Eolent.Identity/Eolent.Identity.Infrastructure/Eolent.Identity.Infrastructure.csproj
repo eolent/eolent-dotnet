@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Identity.Infrastructure</RootNamespace>
+    <Description>The Identity module's store over EF Core: its tables.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <ProjectReference Include="..\Eolent.Identity.Application\Eolent.Identity.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Identity.Contracts\Eolent.Identity.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Identity.Domain\Eolent.Identity.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -160,6 +160,11 @@ CI generates a module in this repository from the template and builds and tests 
 - A slug a rename gave up is held for a cooldown (`409 Tenants.Tenants.SlugTaken` for another tenant) so no instance with a warm cache can still map it to the old tenant. The first administrator's e-mail waits in `tenants_pending_administrators` until the identity module takes it, at most 24 hours, and never enters an event.
 - Step 1 (this module without the directory): hosts keep their `ITenantDirectory` and `TenantsStandInModule` until step 2 replaces them.
 
+### The identity module (D14a)
+
+- `Eolent.Identity` is the third platform module (five layers, package `Eolent.Identity`, depends on `tenants` through its Contracts): `Principal`, `Role`, `RoleGrant`, `RoleAssignment`, 16 operations and `GET /api/v1/me/access` (map them with `app.MapEolentIdentity()`; add `modules.AddModule(new TenantsModule()).AddModule(new IdentityModule())`). It does not authenticate anybody: an external identity provider does, and a later step (I-2) maps its tokens to principals. It registers `IdentityGrantStore` as the `IGrantStore`, so a host that has it registers no other. See `src/Eolent.Identity/AGENTS.md` and `docs/plans/identity-module.md`.
+- A new tenant gets its administrator role and its first administrator from the subscriber of `tenants.tenant.created`, through `ITenantAdministratorHandover`. `Identity:Seed` registers principals with grants for development and tests, and **a Production host refuses to start with it** or with `Identity:Issuers`.
+
 ### Settings (D9b)
 
 - `ISettings` reads and writes the settings the installed manifests declare. The scope in the manifest decides which levels exist: `global` only the global level, `tenant` tenant then global, `user` user, tenant, then global; the first level with a value wins, then the manifest default, then `false`/`0`/empty. A name no module declares throws, and so does asking for the wrong type. `SetAsync` validates level (400 `/level`), the owner a level needs (400 `/tenantId`) and the value type; a stored value of the wrong type is ignored on read so a bad row never breaks a request. `GetAtLevelAsync` shows what one level holds with no fallback.

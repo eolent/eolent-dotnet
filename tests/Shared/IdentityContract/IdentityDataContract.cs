@@ -1,0 +1,227 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Eolent.Identity.Application;
+using Eolent.Identity.Domain;
+using Eolent.Identity.Infrastructure;
+using Eolent.Kernel.Data;
+using Eolent.Kernel.Data.Contract;
+using Eolent.Kernel.Tenants;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eolent.Identity.DataContract;
+
+/// <summary>
+/// What the database itself enforces for the identity module, run on each real provider: the unique e-mail address and role name per tenant, the unique binding to the identity provider (two invited principals
+/// never collide), the unique grant and assignment, tenant isolation, and the store's queries translating.
+/// </summary>
+public abstract class IdentityDataContract
+{
+    private static readonly Guid TenantA = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
+    private static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
+
+    /// <summary>Configures the provider for the database called <paramref name="database"/>, creating the database and its schema when the provider needs it.</summary>
+    protected abstract void UseProvider(DbContextOptionsBuilder builder, string database);
+
+    private sealed class IdentityContext(DbContextOptions<IdentityContext> options, ITenantContext tenant, IEnumerable<IModuleModel> models)
+        : EolentDbContext(options, tenant, null, models);
+
+    private IdentityContext Context(string database)
+    {
+        var builder = new DbContextOptionsBuilder<IdentityContext>();
+        UseProvider(builder, database);
+        return new IdentityContext(builder.Options, new AmbientTenantContext(), [new IdentityModel()]);
+    }
+
+    private static Principal NewPrincipal(string email, string? issuer = null, string? subject = null, PrincipalStatus status = PrincipalStatus.Invited)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new Principal { Id = Guid.CreateVersion7(), Email = email, Issuer = issuer, Subject = subject, Status = status, CreatedAt = now, UpdatedAt = now };
+    }
+
+    private static Role NewRole(string name, bool administrator = false)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new Role { Id = Guid.CreateVersion7(), Name = name, NormalizedName = name.ToLowerInvariant(), IsAdministrator = administrator, CreatedAt = now, UpdatedAt = now };
+    }
+
+    [Fact]
+    public async Task An_email_address_is_unique_per_tenant_and_another_tenant_may_use_it()
+    {
+        var database = Guid.NewGuid().ToString();
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(NewPrincipal("a@x.example"));
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(NewPrincipal("a@x.example"));
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            db.Add(NewPrincipal("a@x.example"));
+            await db.SaveChangesAsync();
+        }
+    }
+
+    [Fact]
+    public async Task The_binding_to_the_identity_provider_is_unique_once_it_exists_and_two_invited_principals_never_collide()
+    {
+        var database = Guid.NewGuid().ToString();
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(NewPrincipal("one@x.example"));
+            db.Add(NewPrincipal("two@x.example"));
+            db.Add(NewPrincipal("bound@x.example", "https://idp", "42", PrincipalStatus.Active));
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            db.Add(NewPrincipal("same-person@y.example", "https://idp", "42", PrincipalStatus.Active));
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(NewPrincipal("three@x.example"));
+            await db.SaveChangesAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_role_name_is_unique_per_tenant_whatever_its_case_and_grants_and_assignments_are_unique()
+    {
+        var database = Guid.NewGuid().ToString();
+        var role = NewRole("Sales");
+        var principal = NewPrincipal("p@x.example");
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(role);
+            db.Add(principal);
+            db.Add(new RoleGrant { Id = Guid.CreateVersion7(), RoleId = role.Id, Permission = "Identity.Users.Read", CreatedAt = DateTimeOffset.UtcNow });
+            db.Add(new RoleAssignment { Id = Guid.CreateVersion7(), PrincipalId = principal.Id, RoleId = role.Id, CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(NewRole("SALES"));
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(new RoleGrant { Id = Guid.CreateVersion7(), RoleId = role.Id, Permission = "Identity.Users.Read", CreatedAt = DateTimeOffset.UtcNow });
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(new RoleAssignment { Id = Guid.CreateVersion7(), PrincipalId = principal.Id, RoleId = role.Id, CreatedAt = DateTimeOffset.UtcNow });
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            db.Add(NewRole("sales"));
+            await db.SaveChangesAsync();
+        }
+    }
+
+    [Fact]
+    public async Task The_effective_grants_are_the_roles_of_an_active_principal_and_nothing_for_an_invited_or_disabled_one_and_stay_in_the_tenant()
+    {
+        var database = Guid.NewGuid().ToString();
+        var admin = NewRole("Tenant administrator", administrator: true);
+        var sales = NewRole("Sales");
+        var boss = NewPrincipal("boss@x.example", "https://idp", "1", PrincipalStatus.Active);
+        var seller = NewPrincipal("seller@x.example", "https://idp", "2", PrincipalStatus.Active);
+        var off = NewPrincipal("off@x.example", "https://idp", "3", PrincipalStatus.Disabled);
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.AddRange(admin, sales, boss, seller, off);
+            db.Add(new RoleGrant { Id = Guid.CreateVersion7(), RoleId = sales.Id, Permission = "Identity.Users.Read", CreatedAt = DateTimeOffset.UtcNow });
+            db.Add(new RoleGrant { Id = Guid.CreateVersion7(), RoleId = sales.Id, Permission = "Identity.Roles.Read", CreatedAt = DateTimeOffset.UtcNow });
+            db.AddRange(
+                new RoleAssignment { Id = Guid.CreateVersion7(), PrincipalId = boss.Id, RoleId = admin.Id, CreatedAt = DateTimeOffset.UtcNow },
+                new RoleAssignment { Id = Guid.CreateVersion7(), PrincipalId = seller.Id, RoleId = sales.Id, CreatedAt = DateTimeOffset.UtcNow },
+                new RoleAssignment { Id = Guid.CreateVersion7(), PrincipalId = off.Id, RoleId = sales.Id, CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            var store = new EfIdentityStore(db);
+            Assert.True((await store.GetEffectiveGrantsAsync(boss.Id, default)).IsTenantAdministrator);
+            var seen = await store.GetEffectiveGrantsAsync(seller.Id, default);
+            Assert.False(seen.IsTenantAdministrator);
+            Assert.Equal(["Identity.Roles.Read", "Identity.Users.Read"], seen.Permissions.Order(StringComparer.Ordinal));
+            Assert.Empty((await store.GetEffectiveGrantsAsync(off.Id, default)).Permissions);
+            Assert.Equal(1, await store.CountEnabledHoldersOfRoleAsync(sales.Id, default));
+            Assert.Equal(2, await store.CountAssignmentsOfRoleAsync(sales.Id, default));
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            var elsewhere = await new EfIdentityStore(db).GetEffectiveGrantsAsync(boss.Id, default);
+            Assert.False(elsewhere.IsTenantAdministrator);
+            Assert.Empty(elsewhere.Permissions);
+        }
+    }
+
+    [Fact]
+    public async Task Paging_filtering_and_searching_users_translate_on_the_provider_and_ignore_case()
+    {
+        var database = Guid.NewGuid().ToString();
+        var start = DateTimeOffset.UtcNow;
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            for (var i = 0; i < 5; i++)
+            {
+                var principal = NewPrincipal($"user{i}@x.example", status: i == 1 ? PrincipalStatus.Disabled : PrincipalStatus.Invited);
+                principal.DisplayName = $"Person {i}";
+                principal.CreatedAt = start.AddMinutes(i);
+                db.Add(principal);
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            var store = new EfIdentityStore(db);
+            var first = await store.ListPrincipalsAsync(2, null, null, null, default);
+            Assert.Equal(["user4@x.example", "user3@x.example"], first.Items.Select(static p => p.Email));
+            Assert.True(first.HasMore);
+            var last = first.Items[^1];
+            var second = await store.ListPrincipalsAsync(2, new IdentityPosition(last.CreatedAt, last.Id), null, null, default);
+            Assert.Equal(["user2@x.example", "user1@x.example"], second.Items.Select(static p => p.Email));
+            Assert.Equal(["user1@x.example"], (await store.ListPrincipalsAsync(10, null, PrincipalStatus.Disabled, null, default)).Items.Select(static p => p.Email));
+            Assert.Equal(["user3@x.example"], (await store.ListPrincipalsAsync(10, null, null, "PERSON 3", default)).Items.Select(static p => p.Email));
+            Assert.Equal(["user3@x.example"], (await store.ListPrincipalsAsync(10, null, null, "USER3@", default)).Items.Select(static p => p.Email));
+            Assert.Equal((5, 1), (await store.CountPrincipalsAsync(null, null, default), await store.CountPrincipalsAsync(PrincipalStatus.Disabled, null, default)));
+        }
+    }
+}

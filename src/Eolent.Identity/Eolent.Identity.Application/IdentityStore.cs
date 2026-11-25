@@ -1,0 +1,106 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Identity.Domain;
+
+namespace Eolent.Identity.Application;
+
+/// <summary>The position after which the next page starts.</summary>
+/// <param name="CreatedAt">When the last item was created.</param>
+/// <param name="Id">Its identifier, which breaks ties between items of the same instant.</param>
+public sealed record IdentityPosition(DateTimeOffset CreatedAt, Guid Id);
+
+/// <summary>A page of principals, newest first.</summary>
+/// <param name="Items">The items of the page.</param>
+/// <param name="HasMore">Whether more items follow.</param>
+public sealed record PrincipalPage(IReadOnlyList<Principal> Items, bool HasMore);
+
+/// <summary>A page of roles, newest first.</summary>
+/// <param name="Items">The items of the page.</param>
+/// <param name="HasMore">Whether more items follow.</param>
+public sealed record RolePage(IReadOnlyList<Role> Items, bool HasMore);
+
+/// <summary>What a principal may do in the current tenant, as the stores hold it.</summary>
+/// <param name="IsTenantAdministrator">The principal holds the administrator role.</param>
+/// <param name="Permissions">The permissions of its other roles.</param>
+public sealed record EffectiveGrants(bool IsTenantAdministrator, IReadOnlySet<string> Permissions);
+
+/// <summary>The persistence the use cases need. The Infrastructure layer implements it; the application layer knows nothing of the database. Everything is confined to the current tenant.</summary>
+public interface IIdentityStore
+{
+    /// <summary>One tracked principal of the current tenant, or null.</summary>
+    Task<Principal?> GetPrincipalAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>The principals with these ids, not tracked.</summary>
+    Task<IReadOnlyList<Principal>> GetPrincipalsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>The principal with this e-mail address (lower case), tracked, or null.</summary>
+    Task<Principal?> FindPrincipalByEmailAsync(string email, CancellationToken cancellationToken);
+
+    /// <summary>A page of principals, newest first, filtered by status and by text (e-mail or display name, ignoring case).</summary>
+    Task<PrincipalPage> ListPrincipalsAsync(int limit, IdentityPosition? after, PrincipalStatus? status, string? text, CancellationToken cancellationToken);
+
+    /// <summary>How many principals match the filters of <see cref="ListPrincipalsAsync"/>.</summary>
+    Task<int> CountPrincipalsAsync(PrincipalStatus? status, string? text, CancellationToken cancellationToken);
+
+    /// <summary>Starts tracking a new principal.</summary>
+    void AddPrincipal(Principal principal);
+
+    /// <summary>One tracked role of the current tenant, or null.</summary>
+    Task<Role?> GetRoleAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>The roles with these ids, not tracked.</summary>
+    Task<IReadOnlyList<Role>> GetRolesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>The role with this lower-case name, tracked, or null.</summary>
+    Task<Role?> FindRoleByNameAsync(string normalizedName, CancellationToken cancellationToken);
+
+    /// <summary>The built-in administrator role of the tenant, tracked, or null.</summary>
+    Task<Role?> GetAdministratorRoleAsync(CancellationToken cancellationToken);
+
+    /// <summary>A page of roles, newest first.</summary>
+    Task<RolePage> ListRolesAsync(int limit, IdentityPosition? after, CancellationToken cancellationToken);
+
+    /// <summary>How many roles the tenant has.</summary>
+    Task<int> CountRolesAsync(CancellationToken cancellationToken);
+
+    /// <summary>Starts tracking a new role.</summary>
+    void AddRole(Role role);
+
+    /// <summary>Removes a role.</summary>
+    void RemoveRole(Role role);
+
+    /// <summary>The grants of a role, tracked.</summary>
+    Task<IReadOnlyList<RoleGrant>> GetGrantsAsync(Guid roleId, CancellationToken cancellationToken);
+
+    /// <summary>The grants of these roles, not tracked.</summary>
+    Task<IReadOnlyList<RoleGrant>> GetGrantsOfRolesAsync(IReadOnlyCollection<Guid> roleIds, CancellationToken cancellationToken);
+
+    /// <summary>Starts tracking a new grant.</summary>
+    void AddGrant(RoleGrant grant);
+
+    /// <summary>Removes a grant.</summary>
+    void RemoveGrant(RoleGrant grant);
+
+    /// <summary>The assignments of a principal, tracked.</summary>
+    Task<IReadOnlyList<RoleAssignment>> GetAssignmentsOfPrincipalAsync(Guid principalId, CancellationToken cancellationToken);
+
+    /// <summary>The assignments of these principals, not tracked.</summary>
+    Task<IReadOnlyList<RoleAssignment>> GetAssignmentsOfPrincipalsAsync(IReadOnlyCollection<Guid> principalIds, CancellationToken cancellationToken);
+
+    /// <summary>How many principals hold the role.</summary>
+    Task<int> CountAssignmentsOfRoleAsync(Guid roleId, CancellationToken cancellationToken);
+
+    /// <summary>How many principals that are not disabled hold the role.</summary>
+    Task<int> CountEnabledHoldersOfRoleAsync(Guid roleId, CancellationToken cancellationToken);
+
+    /// <summary>Starts tracking a new assignment.</summary>
+    void AddAssignment(RoleAssignment assignment);
+
+    /// <summary>Removes an assignment.</summary>
+    void RemoveAssignment(RoleAssignment assignment);
+
+    /// <summary>What an active principal may do in the current tenant: the administrator flag and the permissions of its roles. Empty for a principal that is not active.</summary>
+    Task<EffectiveGrants> GetEffectiveGrantsAsync(Guid principalId, CancellationToken cancellationToken);
+}
