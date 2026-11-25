@@ -22,7 +22,7 @@ using Microsoft.Extensions.DependencyInjection;
 var builder = WebApplication.CreateBuilder(args);
 var issuer = new TestTokenIssuer();
 var connection = builder.Configuration["EOLENT_SAMPLE_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_erp";
-builder.Configuration["Parties:TombstoneSecret"] ??= "sample-secret-of-this-installation";
+// The installation secret of the legacy-key hashes (Parties:TombstoneSecret) has no default: set it in the environment (Parties__TombstoneSecret) or the host fails when a record with a legacy id is erased.
 
 builder.Services.AddEolent(modules =>
 {
@@ -68,9 +68,15 @@ if (args.FirstOrDefault(static a => a.StartsWith("--manifests=", StringCompariso
     return ManifestTool.Run(mode["--manifests=".Length..], app);
 }
 
-// The sample creates its tables from the model; a real application owns migrations (docs/data-layer.md).
-await using (var scope = app.Services.CreateAsyncScope())
+// The sample creates its tables from the model, and only when asked to (EOLENT_SAMPLE_CREATE_SCHEMA=1): a real application owns migrations (docs/data-layer.md), and a connection string that points at a real
+// database must not get tables from a sample by accident.
+if (Environment.GetEnvironmentVariable("EOLENT_SAMPLE_CREATE_SCHEMA") != "1")
 {
+    Console.Error.WriteLine("EOLENT_SAMPLE_CREATE_SCHEMA is not 1: the schema is not created, it must exist already.");
+}
+else
+{
+    await using var scope = app.Services.CreateAsyncScope();
     var context = scope.ServiceProvider.GetRequiredService<ErpContext>();
     for (var attempt = 1; ; attempt++)
     {

@@ -142,6 +142,8 @@ jobs:
       - name: Start the host
         run: |
           EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_erp" \
+          EOLENT_SAMPLE_CREATE_SCHEMA=1 \
+          Parties__TombstoneSecret="ci-secret-of-this-run-only" \
           ASPNETCORE_URLS=http://localhost:8080 \
           nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/erp.log" 2>&1 &
           pid=$!
