@@ -20,6 +20,9 @@ public sealed class TenantDirectory : ITenantDirectory, ITenantCacheInvalidator
     /// <summary>How long an unknown tenant is remembered.</summary>
     public static readonly TimeSpan MissDuration = TimeSpan.FromSeconds(2);
 
+    /// <summary>The most entries kept: past it the expired ones are swept, and when they are not enough the cache is emptied, so a stream of distinct unknown slugs cannot grow it without bound.</summary>
+    public const int MaxEntries = 10_000;
+
     private readonly IServiceScopeFactory _scopes;
     private readonly TenantsOptions _options;
     private readonly TimeProvider _time;
@@ -82,6 +85,11 @@ public sealed class TenantDirectory : ITenantDirectory, ITenantCacheInvalidator
         if (_options.DirectoryCacheDuration > TimeSpan.Zero && Interlocked.Read(ref _generation) == generation)
         {
             var expires = now + (found is null ? MissDuration : _options.DirectoryCacheDuration);
+            if (_entries.Count >= MaxEntries)
+            {
+                Sweep(now);
+            }
+
             _entries[key] = new Entry(found, expires);
             if (found is not null)
             {
@@ -93,4 +101,24 @@ public sealed class TenantDirectory : ITenantDirectory, ITenantCacheInvalidator
 
         return found;
     }
+
+    // Drops the entries that have expired; when that is not enough (every entry is fresh) everything goes, which only costs a read each. Entries are never evicted otherwise.
+    private void Sweep(DateTimeOffset now)
+    {
+        foreach (var pair in _entries)
+        {
+            if (pair.Value.ExpiresAt <= now)
+            {
+                _entries.TryRemove(pair.Key, out _);
+            }
+        }
+
+        if (_entries.Count >= MaxEntries)
+        {
+            _entries.Clear();
+        }
+    }
+
+    /// <summary>How many entries are cached (a probe for tests and diagnostics).</summary>
+    public int Count => _entries.Count;
 }

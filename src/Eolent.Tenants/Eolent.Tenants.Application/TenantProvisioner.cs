@@ -16,6 +16,11 @@ public enum ProvisionOutcome
     Existed,
 }
 
+/// <summary>What <see cref="TenantProvisioner.EnsureAsync"/> did, and the id of the tenant that is there now.</summary>
+/// <param name="Outcome">Created or existed.</param>
+/// <param name="TenantId">The tenant's id (the operator needs it to name the tenant of its administrators).</param>
+public sealed record Provisioned(ProvisionOutcome Outcome, Guid TenantId);
+
 /// <summary>
 /// Makes sure a tenant exists, for the code that has no operator: the bootstrap of a new installation, and samples and tests that need tenants with fixed ids. It creates through the same use case as the API,
 /// so the event is published and the rules (slug, reserved labels, cooldown) apply. It is idempotent: a tenant with this slug that has the same id (or when no id is given) is left alone.
@@ -38,20 +43,20 @@ public sealed class TenantProvisioner
     /// Ensures a tenant with this slug (and this id, when given) exists. A tenant with the slug but another id, or with the id but another slug, is a conflict and throws <see cref="InvalidOperationException"/>:
     /// the configuration names a tenant that cannot be created. A race with another instance that creates the same tenant ends as <see cref="ProvisionOutcome.Existed"/>.
     /// </summary>
-    public async Task<ProvisionOutcome> EnsureAsync(Guid? id, string slug, string name, string? administratorEmail, CancellationToken cancellationToken)
+    public async Task<Provisioned> EnsureAsync(Guid? id, string slug, string name, string? administratorEmail, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(slug);
         ArgumentNullException.ThrowIfNull(name);
-        if (await ExistsAsync(id, slug, cancellationToken).ConfigureAwait(false))
+        if (await FindAsync(id, slug, cancellationToken).ConfigureAwait(false) is { } existing)
         {
-            return ProvisionOutcome.Existed;
+            return new Provisioned(ProvisionOutcome.Existed, existing);
         }
 
         var administrator = string.IsNullOrWhiteSpace(administratorEmail) ? null : new AdministratorRequest(administratorEmail);
         try
         {
-            await _service.CreateAsync(new CreateTenant(slug, name, administrator), id, cancellationToken).ConfigureAwait(false);
-            return ProvisionOutcome.Created;
+            var created = await _service.CreateAsync(new CreateTenant(slug, name, administrator), id, cancellationToken).ConfigureAwait(false);
+            return new Provisioned(ProvisionOutcome.Created, created.Id);
         }
         catch (Exception failure) when (failure is UniqueViolationException || (failure is EolentException { Code: TenantService.SlugTaken }))
         {
@@ -66,14 +71,17 @@ public sealed class TenantProvisioner
     /// <summary>
     /// After a <see cref="TenantRaceException"/>: true when a tenant with this slug (and this id, when given) exists now, which means another instance created the very tenant that was wanted. Call it in a fresh scope.
     /// </summary>
-    public async Task<bool> ExistsAsync(Guid? id, string slug, CancellationToken cancellationToken)
+    public async Task<bool> ExistsAsync(Guid? id, string slug, CancellationToken cancellationToken) => await FindAsync(id, slug, cancellationToken).ConfigureAwait(false) is not null;
+
+    /// <summary>The id of the tenant with this slug (and this id, when given), or null; a tenant with the slug but another id, or with the id but another slug, is an <see cref="InvalidOperationException"/>.</summary>
+    public async Task<Guid?> FindAsync(Guid? id, string slug, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(slug);
         var bySlug = await _store.FindBySlugAsync(slug, cancellationToken).ConfigureAwait(false);
         if (bySlug is not null)
         {
             return id is null || bySlug.Id == id
-                ? true
+                ? bySlug.Id
                 : throw new InvalidOperationException($"A tenant with the slug \"{slug}\" exists with another id ({bySlug.Id}) than the configured {id}.");
         }
 
@@ -82,7 +90,7 @@ public sealed class TenantProvisioner
             throw new InvalidOperationException($"A tenant with the id {wanted} exists with another slug (\"{byId.Slug}\") than the configured \"{slug}\".");
         }
 
-        return false;
+        return null;
     }
 }
 

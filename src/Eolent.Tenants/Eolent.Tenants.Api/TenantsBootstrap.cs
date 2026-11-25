@@ -64,19 +64,16 @@ public sealed partial class TenantsBootstrap : IHostedService
         try
         {
             await using var scope = _scopes.CreateAsyncScope();
-            var outcome = await scope.ServiceProvider.GetRequiredService<TenantProvisioner>().EnsureAsync(bootstrap.Id, bootstrap.Slug, bootstrap.Name, bootstrap.AdministratorEmail, cancellationToken).ConfigureAwait(false);
-            LogOutcome(_logger, bootstrap.Slug, outcome);
+            var result = await scope.ServiceProvider.GetRequiredService<TenantProvisioner>().EnsureAsync(bootstrap.Id, bootstrap.Slug, bootstrap.Name, bootstrap.AdministratorEmail, cancellationToken).ConfigureAwait(false);
+            LogOutcome(_logger, bootstrap.Slug, result.TenantId, result.Outcome);
         }
         catch (TenantRaceException)
         {
             // Another instance won the race: success only when the tenant that exists now is the one configured (a fresh scope re-reads; the failed one is spoiled).
             await using var again = _scopes.CreateAsyncScope();
-            if (!await again.ServiceProvider.GetRequiredService<TenantProvisioner>().ExistsAsync(bootstrap.Id, bootstrap.Slug, cancellationToken).ConfigureAwait(false))
-            {
-                throw new InvalidOperationException($"Tenants:Bootstrap could not create the tenant \"{bootstrap.Slug}\": the slug is taken or reserved. Check Tenants:Bootstrap:Slug.");
-            }
-
-            LogOutcome(_logger, bootstrap.Slug, ProvisionOutcome.Existed);
+            var winner = await again.ServiceProvider.GetRequiredService<TenantProvisioner>().FindAsync(bootstrap.Id, bootstrap.Slug, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"Tenants:Bootstrap could not create the tenant \"{bootstrap.Slug}\": the slug is taken or reserved. Check Tenants:Bootstrap:Slug.");
+            LogOutcome(_logger, bootstrap.Slug, winner, ProvisionOutcome.Existed);
         }
         catch (Exception failure) when (failure is Eolent.Kernel.Errors.EolentException or InvalidOperationException)
         {
@@ -87,6 +84,7 @@ public sealed partial class TenantsBootstrap : IHostedService
     /// <inheritdoc />
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Tenants:Bootstrap: the tenant {Slug} is there ({Outcome}).")]
-    private static partial void LogOutcome(ILogger logger, string slug, ProvisionOutcome outcome);
+    // The id is logged because the configured administrators and host operators of a host name the tenant by it; the administrator's address is not.
+    [LoggerMessage(Level = LogLevel.Information, Message = "Tenants:Bootstrap: the tenant {Slug} is there with the id {TenantId} ({Outcome}).")]
+    private static partial void LogOutcome(ILogger logger, string slug, Guid tenantId, ProvisionOutcome outcome);
 }

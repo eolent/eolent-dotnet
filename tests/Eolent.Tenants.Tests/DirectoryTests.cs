@@ -170,4 +170,20 @@ public sealed class DirectoryTests
         s.Store.FailWith = null;
         Assert.NotNull(await s.Directory.FindByIdAsync(tenant.Id, default));
     }
+
+    [Fact]
+    public async Task A_stream_of_distinct_unknown_slugs_cannot_grow_the_cache_without_bound()
+    {
+        var s = Create();
+        for (var i = 0; i < TenantDirectory.MaxEntries + 500; i++)
+        {
+            await s.Directory.FindBySlugAsync("unknown-" + i, default);
+            Assert.True(s.Directory.Count <= TenantDirectory.MaxEntries);
+        }
+
+        // Entries that expired are swept first, so fresh ones survive a sweep when there are enough expired ones.
+        s.Clock.Now = s.Clock.Now.AddSeconds(3);
+        await s.Directory.FindBySlugAsync("after-the-sweep", default);
+        Assert.True(s.Directory.Count < TenantDirectory.MaxEntries);
+    }
 }

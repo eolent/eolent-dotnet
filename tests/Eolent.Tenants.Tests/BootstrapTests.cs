@@ -182,9 +182,9 @@ public sealed class BootstrapTests
         using var provider = services.BuildServiceProvider();
         var provisioner = provider.GetRequiredService<TenantProvisioner>();
 
-        Assert.Equal(ProvisionOutcome.Created, await provisioner.EnsureAsync(FixedId, "alpha", "Alpha", null, default));
-        Assert.Equal(ProvisionOutcome.Existed, await provisioner.EnsureAsync(FixedId, "alpha", "Alpha", null, default));
-        Assert.Equal(ProvisionOutcome.Existed, await provisioner.EnsureAsync(null, "alpha", "Alpha", null, default));
+        Assert.Equal(new Provisioned(ProvisionOutcome.Created, FixedId), await provisioner.EnsureAsync(FixedId, "alpha", "Alpha", null, default));
+        Assert.Equal(new Provisioned(ProvisionOutcome.Existed, FixedId), await provisioner.EnsureAsync(FixedId, "alpha", "Alpha", null, default));
+        Assert.Equal(new Provisioned(ProvisionOutcome.Existed, FixedId), await provisioner.EnsureAsync(null, "alpha", "Alpha", null, default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => provisioner.EnsureAsync(Guid.CreateVersion7(), "alpha", "Alpha", null, default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => provisioner.EnsureAsync(FixedId, "other", "Other", null, default));
         Assert.Single(s.Store.Rows.Concat(store.Rows).DistinctBy(static t => t.Id));
