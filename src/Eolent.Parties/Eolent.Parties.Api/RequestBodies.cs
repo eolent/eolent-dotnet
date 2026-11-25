@@ -28,6 +28,6 @@ internal static class RequestBodies
     /// <summary>The body as <typeparamref name="T"/> with the application's JSON options; an empty or null body is malformed.</summary>
     public static T Typed<T>(HttpContext context, byte[] body)
         where T : class
-        => JsonSerializer.Deserialize<T>(body, context.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions)
+        => (body.Length == 0 ? null : JsonSerializer.Deserialize<T>(body, context.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions))
             ?? throw new Eolent.Kernel.Errors.EolentValidationException([new Eolent.Kernel.Errors.ValidationItem("Eolent.Validation.Malformed")]);
 }
