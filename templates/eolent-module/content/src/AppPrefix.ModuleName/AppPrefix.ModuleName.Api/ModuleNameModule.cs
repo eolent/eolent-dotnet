@@ -19,7 +19,7 @@ public sealed class ModuleNameModule : EolentModule
     public override void ConfigureServices(IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, ModuleNameModel>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, EntityNameModel>());
         services.TryAddScoped<IEntityNameStore, EfEntityNameStore>();
         services.TryAddScoped<EntityNameService>();
 

@@ -10,8 +10,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AppPrefix.ModuleName.Infrastructure;
 
-/// <summary>The tables of the module. The application's migrations create them from the combined model (modules ship no migrations).</summary>
-public sealed class ModuleNameModel : IModuleModel
+/// <summary>The table of the entity. The application's migrations create them from the combined model (modules ship no migrations).</summary>
+public sealed class EntityNameModel : IModuleModel
 {
     /// <inheritdoc />
     public void Configure(ModelBuilder modelBuilder)

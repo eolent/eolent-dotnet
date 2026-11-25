@@ -24,7 +24,7 @@ public sealed class EntityNameStoreTests
         : EolentDbContext(options, tenant, null, models);
 
     private static TestContext Create(string database)
-        => new(new DbContextOptionsBuilder<TestContext>().UseInMemoryDatabase(database).Options, new AmbientTenantContext(), [new ModuleNameModel()]);
+        => new(new DbContextOptionsBuilder<TestContext>().UseInMemoryDatabase(database).Options, new AmbientTenantContext(), [new EntityNameModel()]);
 
     private static async Task AddAsync(string database, Guid tenant, string name, DateTimeOffset at)
     {
