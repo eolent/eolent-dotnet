@@ -15,4 +15,5 @@ public sealed record ReportStep(string Action, string Target, string Status, str
 /// <param name="DryRun">Whether nothing was changed.</param>
 /// <param name="Steps">The steps in order.</param>
 /// <param name="Error">The reason for a failure, with what to do next.</param>
-public sealed record Report(string Command, bool Ok, bool DryRun, IReadOnlyList<ReportStep> Steps, string? Error);
+/// <param name="Next">What the user does next (a command line), when the command leaves something to do.</param>
+public sealed record Report(string Command, bool Ok, bool DryRun, IReadOnlyList<ReportStep> Steps, string? Error, IReadOnlyList<string>? Next = null);

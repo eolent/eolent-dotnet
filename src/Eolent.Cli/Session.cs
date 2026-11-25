@@ -49,6 +49,72 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
         return false;
     }
 
+    /// <summary>
+    /// Runs a command line with extra environment variables. A non-zero exit whose output contains <paramref name="expected"/> counts as done: the manifest test of a module fails by design when it has rewritten
+    /// <c>module.json</c>, and that is what the caller asked for.
+    /// </summary>
+    public async Task<bool> RunExpectingAsync(string folder, string file, IReadOnlyDictionary<string, string> environment, string expected, params string[] arguments)
+    {
+        var line = string.Join(' ', environment.Select(static e => e.Key + "=" + e.Value)) + " " + file + " " + string.Join(' ', arguments.Select(static a => a.Contains(' ', StringComparison.Ordinal) ? "\"" + a + "\"" : a));
+        if (DryRun)
+        {
+            _steps.Add(new ReportStep("run", line, "planned"));
+            return true;
+        }
+
+        var (exit, output) = await runner.RunAsync(file, arguments, folder, environment).ConfigureAwait(false);
+        if (exit == 0 || output.Contains(expected, StringComparison.Ordinal))
+        {
+            _steps.Add(new ReportStep("run", line, "done"));
+            return true;
+        }
+
+        _steps.Add(new ReportStep("run", line, "failed", output));
+        Fail($"`{line}` failed (exit code {exit}).");
+        return false;
+    }
+
+    /// <summary>The outcome of writing a new file.</summary>
+    public enum FileOutcome
+    {
+        /// <summary>The file was written (or would be, in a dry run).</summary>
+        Created,
+
+        /// <summary>The file exists with the same text.</summary>
+        Same,
+
+        /// <summary>The file exists with other text; nothing was written.</summary>
+        Differs,
+    }
+
+    /// <summary>Whether a file exists with other text than <paramref name="text"/>.</summary>
+    public static bool Differs(string path, string text) => File.Exists(path) && File.ReadAllText(path) != text;
+
+    /// <summary>Writes a file that does not exist yet; one that exists is never overwritten.</summary>
+    public FileOutcome WriteFile(string path, string text)
+    {
+        if (File.Exists(path))
+        {
+            if (File.ReadAllText(path) == text)
+            {
+                Skip("create", path, "already so");
+                return FileOutcome.Same;
+            }
+
+            _steps.Add(new ReportStep("create", path, "failed", "the file exists with another text"));
+            return FileOutcome.Differs;
+        }
+
+        if (!DryRun)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+        }
+
+        _steps.Add(new ReportStep("create", path, DryRun ? "planned" : "done"));
+        return FileOutcome.Created;
+    }
+
     /// <summary>Changes a file with a function from the old text to the new; no change means the step was already done.</summary>
     public bool Edit(string path, string description, Func<string, string> change)
     {
@@ -80,5 +146,7 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
         return true;
     }
 
-    public Report ToReport(string command) => new(command, !Failed, DryRun, _steps, Error);
+    public List<string> Next { get; } = [];
+
+    public Report ToReport(string command) => new(command, !Failed, DryRun, _steps, Error, Next.Count == 0 ? null : Next);
 }

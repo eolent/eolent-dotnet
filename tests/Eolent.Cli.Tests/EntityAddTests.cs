@@ -1,0 +1,214 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+
+namespace Eolent.Cli.Tests;
+
+/// <summary><c>eolent entity add</c>: a module made from the template (its Api files, taken from the template of the repository) gets a second entity.</summary>
+public sealed class EntityAddTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-entity-" + Guid.NewGuid().ToString("N"));
+    private readonly Recorder _runner = new();
+    private readonly StringWriter _output = new();
+
+    public EntityAddTests()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "Acme.slnx"), "<Solution />");
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        Directory.CreateDirectory(Path.Combine(module, "Acme.Billing.Domain"));
+        var api = Path.Combine(module, "Acme.Billing.Api");
+        Directory.CreateDirectory(api);
+        foreach (var (from, to) in new[] { ("ModuleNameModule.cs", "BillingModule.cs"), ("ModuleNameEndpoints.cs", "BillingEndpoints.cs"), ("module.json", "module.json") })
+        {
+            File.WriteAllText(Path.Combine(api, to), Template(from));
+        }
+    }
+
+    public void Dispose() => Directory.Delete(_root, true);
+
+    private static string Template(string file)
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var path = Path.Combine(directory.FullName, "templates", "eolent-module", "content", "src", "AppPrefix.ModuleName", "AppPrefix.ModuleName.Api", file);
+            if (File.Exists(path))
+            {
+                return File.ReadAllText(path)
+                    .Replace("AppPrefix", "Acme", StringComparison.Ordinal).Replace("ModuleName", "Billing", StringComparison.Ordinal)
+                    .Replace("EntityName", "Invoice", StringComparison.Ordinal).Replace("EntityPlural", "Invoices", StringComparison.Ordinal)
+                    .Replace("entityname", "invoice", StringComparison.Ordinal).Replace("entityplural", "invoices", StringComparison.Ordinal)
+                    .Replace("modulekey", "billing", StringComparison.Ordinal);
+            }
+        }
+
+        throw new FileNotFoundException(file);
+    }
+
+    private Task<int> RunAsync(params string[] words) => new CliApp(_runner, _output).RunAsync(words, _root);
+
+    private string Api(string file) => Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", file);
+
+    [Fact]
+    public async Task An_entity_gets_its_files_its_registration_its_mapping_and_its_manifest_entries()
+    {
+        var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "limit:decimal:precision=18,2", "--field", "active:bool");
+        Assert.Equal(0, code);
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        foreach (var file in new[] { "Acme.Billing.Domain/Customer.cs", "Acme.Billing.Application/CustomerRules.cs", "Acme.Billing.Application/CustomerStore.cs", "Acme.Billing.Application/CustomerService.cs", "Acme.Billing.Contracts/CustomerLookup.cs", "Acme.Billing.Infrastructure/CustomerStore.cs", "Acme.Billing.Api/CustomerEndpoints.cs" })
+        {
+            Assert.True(File.Exists(Path.Combine(module, file)), file);
+        }
+
+        Assert.Contains("public decimal? Limit { get; set; }", File.ReadAllText(Path.Combine(module, "Acme.Billing.Domain", "Customer.cs")), StringComparison.Ordinal);
+        Assert.Contains("HasPrecision(18, 2)", File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "CustomerStore.cs")), StringComparison.Ordinal);
+        Assert.Contains("RequirePermission(\"Billing.Customers.Create\")", File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs")), StringComparison.Ordinal);
+        Assert.Contains("IModuleModel, CustomerModel>", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
+        Assert.Contains("endpoints.MapCustomerOperations();", File.ReadAllText(Api("BillingEndpoints.cs")), StringComparison.Ordinal);
+        var manifest = JsonDocument.Parse(File.ReadAllText(Api("module.json"))).RootElement;
+        Assert.Contains(manifest.GetProperty("permissions").EnumerateArray(), static p => p.GetProperty("name").GetString() == "Billing.Customers.Update");
+        Assert.Contains(manifest.GetProperty("entities").EnumerateArray(), static e => e.GetProperty("name").GetString() == "Customer");
+        Assert.Contains("Next: eolent migrations add AddCustomer", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Running_it_again_changes_nothing_and_reports_every_step_as_skipped()
+    {
+        await RunAsync("entity", "add", "Customer", "--module", "Billing");
+        var before = Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).ToDictionary(static f => f, File.ReadAllText);
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--json"));
+        var report = JsonDocument.Parse(_output.ToString()).RootElement;
+        Assert.True(report.GetProperty("ok").GetBoolean());
+        Assert.All(report.GetProperty("steps").EnumerateArray(), static s => Assert.Equal("skipped", s.GetProperty("status").GetString()));
+        Assert.Equal(before, Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).ToDictionary(static f => f, File.ReadAllText));
+    }
+
+    [Fact]
+    public async Task A_dry_run_writes_nothing_and_lists_the_steps()
+    {
+        var before = Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).Count();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--dry-run", "--json"));
+        Assert.Equal(before, Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).Count());
+        var report = JsonDocument.Parse(_output.ToString()).RootElement;
+        Assert.True(report.GetProperty("dryRun").GetBoolean());
+        Assert.Contains(report.GetProperty("steps").EnumerateArray(), static s => s.GetProperty("status").GetString() == "planned");
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task A_half_done_run_is_completed_and_a_file_with_another_text_is_refused_before_anything_is_written()
+    {
+        await RunAsync("entity", "add", "Customer", "--module", "Billing");
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        File.Delete(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing"));
+        Assert.True(File.Exists(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs")));
+
+        File.AppendAllText(Path.Combine(module, "Acme.Billing.Domain", "Customer.cs"), "// changed by hand\n");
+        File.Delete(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing"));
+        Assert.Contains("another definition", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs")));
+    }
+
+    [Theory]
+    [InlineData("name")]
+    [InlineData("name:blob")]
+    [InlineData("id:string")]
+    [InlineData("count:int:200")]
+    [InlineData("a:string:required:required")]
+    [InlineData("amount:decimal:precision=40,2")]
+    [InlineData("name:string:0")]
+    public async Task A_field_that_is_wrong_is_a_command_line_error(string field)
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", field));
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task Duplicate_fields_a_missing_text_field_and_an_unknown_module_are_command_line_errors()
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "a:string", "--field", "A:int"));
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "count:int"));
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "customer:string"));
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Nope"));
+        Assert.Equal(2, await RunAsync("entity", "add", "customer", "--module", "Billing"));
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer"));
+    }
+
+    [Fact]
+    public async Task The_manifest_is_rewritten_by_the_tests_then_built_and_checked_and_the_expected_failure_of_the_first_run_is_not_an_error()
+    {
+        var tests = Path.Combine(_root, "tests", "Acme.Billing.Tests");
+        Directory.CreateDirectory(tests);
+        File.WriteAllText(Path.Combine(tests, "Acme.Billing.Tests.csproj"), "<Project />");
+        _runner.Results.Enqueue((1, "Assert.Fail: module.json was rewritten from the code. Build and run the tests again to check it."));
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing"));
+        Assert.Equal(3, _runner.Commands.Count);
+        Assert.StartsWith("EOLENT_UPDATE_MANIFESTS=1 dotnet test ", _runner.Commands[0], StringComparison.Ordinal);
+        Assert.StartsWith("dotnet build ", _runner.Commands[1], StringComparison.Ordinal);
+        Assert.EndsWith("--no-build", _runner.Commands[2], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failure_of_the_first_run_that_is_not_the_rewrite_and_a_failure_of_the_last_run_fail_the_command()
+    {
+        var tests = Path.Combine(_root, "tests", "Acme.Billing.Tests");
+        Directory.CreateDirectory(tests);
+        File.WriteAllText(Path.Combine(tests, "Acme.Billing.Tests.csproj"), "<Project />");
+        _runner.Results.Enqueue((1, "error CS1002: ; expected"));
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing"));
+        Assert.Single(_runner.Commands);
+
+        _runner.Commands.Clear();
+        _runner.Results.Enqueue((0, string.Empty));
+        _runner.Results.Enqueue((0, string.Empty));
+        _runner.Results.Enqueue((1, "Failed: 1 test"));
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing"));
+        Assert.Equal(3, _runner.Commands.Count);
+        Assert.DoesNotContain("Next:", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_manifest_edit_keeps_the_text_and_adds_nothing_the_second_time()
+    {
+        var once = ModuleWiring.AddToManifest(Template("module.json"), "Billing", "Customer", "Customers");
+        Assert.Equal(once, ModuleWiring.AddToManifest(once, "Billing", "Customer", "Customers"));
+        Assert.EndsWith("\n", once, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => ModuleWiring.AddToManifest("[]", "Billing", "Customer", "Customers"));
+    }
+
+    [Fact]
+    public void A_module_class_or_endpoints_file_that_is_not_the_templates_is_refused_with_what_to_add_by_hand()
+    {
+        Assert.Throws<InvalidOperationException>(() => ModuleWiring.AddRegistration("class X { }", "Customer"));
+        Assert.Throws<InvalidOperationException>(() => ModuleWiring.AddEndpointMapping("class X { }", "Customer", "Billing"));
+    }
+
+    private sealed class Recorder : IProcessRunner
+    {
+        public List<string> Commands { get; } = [];
+
+        public Queue<(int, string)> Results { get; } = new();
+
+        private (int, string) Next() => Results.Count > 0 ? Results.Dequeue() : (0, string.Empty);
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory)
+        {
+            Commands.Add(file + " " + string.Join(' ', arguments));
+            return Task.FromResult(Next());
+        }
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)
+        {
+            Commands.Add(string.Join(' ', environment.Select(static e => e.Key + "=" + e.Value)) + " " + file + " " + string.Join(' ', arguments));
+            return Task.FromResult(Next());
+        }
+    }
+}

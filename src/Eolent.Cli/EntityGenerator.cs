@@ -1,0 +1,945 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+
+namespace Eolent.Cli;
+
+/// <summary>
+/// The files of one entity of a module, as text. The shape is that of the <c>eolent-module</c> template (the CI job <c>template</c> adds an entity to a generated module, builds it and runs its tests,
+/// so the two cannot drift apart); what the template cannot do, a list of fields, is done here.
+/// </summary>
+internal static class EntityGenerator
+{
+    /// <summary>The files, as paths relative to the module's folder (<c>src/Prefix.Module</c>) or, for tests, to the solution (<c>tests/...</c>), with their text.</summary>
+    public static IReadOnlyList<(string Path, string Text)> Files(string prefix, string module, EntityDefinition entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        var ns = prefix + "." + module;
+        string Fill(string template) => Replace(template, prefix, module, entity);
+        return
+        [
+            ($"{ns}.Domain/{entity.Name}.cs", Fill(DomainFile(entity))),
+            ($"{ns}.Application/{entity.Name}Rules.cs", Fill(RulesFile(entity))),
+            ($"{ns}.Application/{entity.Name}Store.cs", Fill(StoreInterfaceFile(entity))),
+            ($"{ns}.Application/{entity.Name}Service.cs", Fill(ServiceFile(entity))),
+            ($"{ns}.Contracts/{entity.Name}Lookup.cs", Fill(LookupFile)),
+            ($"{ns}.Infrastructure/{entity.Name}Store.cs", Fill(InfrastructureFile(entity))),
+            ($"{ns}.Api/{entity.Name}Endpoints.cs", Fill(EndpointsFile(entity))),
+            ($"../../tests/{ns}.Tests/{entity.Name}ServiceTests.cs", Fill(ServiceTestsFile(entity))),
+            ($"../../tests/{ns}.Tests/{entity.Name}StoreTests.cs", Fill(StoreTestsFile(entity))),
+        ];
+    }
+
+    private static string Replace(string template, string prefix, string module, EntityDefinition entity)
+        => template
+            .Replace("@Ns@", prefix + "." + module, StringComparison.Ordinal)
+            .Replace("@Module@", module, StringComparison.Ordinal)
+            .Replace("@modulekey@", module.ToLowerInvariant(), StringComparison.Ordinal)
+            .Replace("@Plural@", entity.Plural, StringComparison.Ordinal)
+            .Replace("@plural@", entity.Plural.ToLowerInvariant(), StringComparison.Ordinal)
+            .Replace("@entity@", entity.Name.ToLowerInvariant(), StringComparison.Ordinal)
+            .Replace("@Display@", entity.Display.Name, StringComparison.Ordinal)
+            .Replace("@Entity@", entity.Name, StringComparison.Ordinal);
+
+    private static string Lines(IEnumerable<EntityField> fields, Func<EntityField, string> line, string indent, string separator = "\n")
+        => string.Join(separator, fields.Select(f => indent + line(f)));
+
+    private static string DomainFile(EntityDefinition entity)
+    {
+        var props = Lines(entity.Fields, static f => $"/// <summary>The {f.Wire}.</summary>\n    public {f.PropertyType} {f.Name} {{ get; set; }}{(f is { Type: FieldType.String, Required: true } ? " = string.Empty;" : string.Empty)}\n", "    ", "\n");
+        return $$"""
+            using System;
+            using Eolent.Kernel.Audit;
+            using Eolent.Kernel.Domain;
+            using Eolent.Kernel.Tenants;
+
+            namespace @Ns@.Domain;
+
+            /// <summary>The @Entity@ of the @Module@ module. It is tenant-scoped, so the data layer isolates its rows by tenant, and versioned, so a change must say which version it is based on.</summary>
+            public sealed class @Entity@ : ITenantScoped, IVersioned
+            {
+                /// <summary>The identifier, a UUIDv7 from <c>IIdGenerator</c>.</summary>
+                public Guid Id { get; set; }
+
+                /// <summary>The tenant the row belongs to; the data layer stamps it and never lets it change.</summary>
+                public Guid TenantId { get; set; }
+
+            {{props.ToString().TrimEnd('\n')}}
+
+                /// <summary>When the row was created.</summary>
+                public DateTimeOffset CreatedAt { get; set; }
+
+                /// <summary>The concurrency token and the version the API shows; the data layer sets it on every change. Not audited: it changes with every change.</summary>
+                [AuditIgnore]
+                public string Version { get; set; } = string.Empty;
+
+                /// <summary>Bookkeeping that changes with every change: kept out of the change sets of the audit entries.</summary>
+                [AuditIgnore]
+                public DateTimeOffset UpdatedAt { get; set; }
+            }
+
+            """;
+    }
+
+    private static string DecimalMax(EntityField f) => "1" + new string('0', f.Precision - f.Scale) + "m";
+
+    private static string RulesFile(EntityDefinition entity)
+    {
+        var createParams = string.Join(", ", entity.Fields.Select(static f => $"{f.CreateType} {f.Name}"));
+        var paramDocs = Lines(entity.Fields, static f => $"/// <param name=\"{f.Name}\">The {f.Wire}.</param>", string.Empty);
+        var changeProps = Lines(entity.Fields, static f => $"/// <summary>The new {f.Wire}, or null to leave it alone (to clear it, send null: it is then in <see cref=\"Cleared\"/>).</summary>\n    public {f.ChangeType} {f.Name} {{ get; init; }}\n", "    ");
+        var consts = Lines(entity.Fields.Where(static f => f.Type == FieldType.String), static f => $"/// <summary>The longest {f.Wire}.</summary>\n    public const int {f.Name}Length = {f.Length.ToString(CultureInfo.InvariantCulture)};\n", "    ")
+            + (entity.Fields.Any(static f => f.Type == FieldType.Decimal) ? "\n" : string.Empty) + Lines(entity.Fields.Where(static f => f.Type == FieldType.Decimal), static f => $"/// <summary>The decimal {f.Wire} is below this (the column has {f.Precision.ToString(CultureInfo.InvariantCulture)} digits, {f.Scale.ToString(CultureInfo.InvariantCulture)} after the point).</summary>\n    public const decimal {f.Name}Max = {DecimalMax(f)};\n", "    ");
+        var create = new StringBuilder();
+        var update = new StringBuilder();
+        foreach (var f in entity.Fields)
+        {
+            switch (f.Type)
+            {
+                case FieldType.String:
+                    create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}){(f.Required ? ".NotEmpty()" : string.Empty)}.MaximumLength({f.Name}Length);\n");
+                    update.Append(f.Required
+                        ? $"        When(static e => e.{f.Name} is not null, () => RuleFor(static e => e.{f.Name}!).NotEmpty().MaximumLength(Create@Entity@Validator.{f.Name}Length));\n"
+                        : $"        RuleFor(static e => e.{f.Name}).MaximumLength(Create@Entity@Validator.{f.Name}Length);\n");
+                    break;
+                case FieldType.Decimal:
+                    create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}){(f.Required ? ".NotNull()" : string.Empty)}.Must(static v => v is null || Math.Abs(v.Value) < {f.Name}Max);\n");
+                    update.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).Must(static v => v is null || Math.Abs(v.Value) < Create@Entity@Validator.{f.Name}Max);\n");
+                    break;
+                case FieldType.Guid when f.Required:
+                    create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).NotNull().NotEqual(Guid.Empty);\n");
+                    update.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).NotEqual(Guid.Empty);\n");
+                    break;
+                default:
+                    if (f.Required)
+                    {
+                        create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).NotNull();\n");
+                    }
+
+                    break;
+            }
+        }
+
+        return $$"""
+            using System;
+            using FluentValidation;
+
+            namespace @Ns@.Application;
+
+            /// <summary>What a client sends to create one @Entity@.</summary>
+            {{paramDocs.TrimEnd('\n')}}
+            public sealed record Create@Entity@({{createParams}});
+
+            /// <summary>What a client sends to change one @Entity@: a JSON Merge Patch, so an absent property is left alone.</summary>
+            public sealed class Update@Entity@
+            {
+            {{changeProps.TrimEnd('\n')}}
+
+                /// <summary>The wire names of the properties that were sent as null: they clear an optional field.</summary>
+                [System.Text.Json.Serialization.JsonIgnore]
+                public System.Collections.Generic.IReadOnlySet<string> Cleared { get; init; } = new System.Collections.Generic.HashSet<string>();
+            }
+
+            /// <summary>The rules of a new @Entity@. They live here, in one place, and the bridge turns a failure into the validation error of the error format.</summary>
+            public sealed class Create@Entity@Validator : AbstractValidator<Create@Entity@>
+            {
+            {{consts.TrimEnd('\n')}}
+
+                /// <summary>Creates the validator.</summary>
+                public Create@Entity@Validator()
+                {
+            {{create.ToString().TrimEnd('\n')}}
+                }
+            }
+
+            /// <summary>The same rules for a change.</summary>
+            public sealed class Update@Entity@Validator : AbstractValidator<Update@Entity@>
+            {
+                /// <summary>Creates the validator.</summary>
+                public Update@Entity@Validator()
+                {
+            {{update.ToString().TrimEnd('\n')}}
+                }
+            }
+
+            """;
+    }
+
+    private static string StoreInterfaceFile(EntityDefinition entity) => """
+        using System;
+        using System.Collections.Generic;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using @Ns@.Domain;
+
+        namespace @Ns@.Application;
+
+        /// <summary>The position after which the next page starts: the last item of the previous page.</summary>
+        /// <param name="CreatedAt">When the last item was created.</param>
+        /// <param name="Id">Its identifier, which breaks ties between items of the same instant.</param>
+        public sealed record @Entity@Position(DateTimeOffset CreatedAt, Guid Id);
+
+        /// <summary>A page of a list, newest first.</summary>
+        /// <param name="Items">The items of the page, at most the limit.</param>
+        /// <param name="HasMore">Whether more items follow the last one.</param>
+        public sealed record @Entity@Page(IReadOnlyList<@Entity@> Items, bool HasMore);
+
+        /// <summary>The persistence the use cases need. The Infrastructure layer implements it; the application layer knows nothing of the database.</summary>
+        public interface I@Entity@Store
+        {
+            /// <summary>One tracked @Entity@ of the current tenant, or null.</summary>
+            Task<@Entity@?> GetAsync(Guid id, CancellationToken cancellationToken);
+
+            /// <summary>The rows with these ids.</summary>
+            Task<IReadOnlyList<@Entity@>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+            /// <summary>The rows whose @Display@ contains the text, at most <paramref name="limit"/>.</summary>
+            Task<IReadOnlyList<@Entity@>> SearchAsync(string text, int limit, CancellationToken cancellationToken);
+
+            /// <summary>A page of the current tenant's rows, newest first, after <paramref name="after"/> when given.</summary>
+            Task<@Entity@Page> ListAsync(int limit, @Entity@Position? after, CancellationToken cancellationToken);
+
+            /// <summary>How many rows the current tenant has: the total of a list that was asked for it.</summary>
+            Task<int> CountAsync(CancellationToken cancellationToken);
+
+            /// <summary>Starts tracking a new row; the unit of work saves it.</summary>
+            void Add(@Entity@ entity);
+        }
+
+        """;
+
+    private static string ServiceFile(EntityDefinition entity)
+    {
+        var assign = string.Join(", ", entity.Fields.Select(static f => $"{f.Name} = request.{f.Name}{(f.Required && f.IsValue ? "!.Value" : string.Empty)}"));
+        var requiredClears = Lines(entity.Fields.Where(static f => f.Required), static f => $"if (change.Cleared.Contains(\"{f.Wire}\"))\n        {{\n            throw new EolentValidationException([ValidationItem.Required(\"/{f.Wire}\")]);\n        }}\n", "        ");
+        var changes = new StringBuilder();
+        foreach (var f in entity.Fields)
+        {
+            var value = f.IsValue && f.Required ? $"change.{f.Name}.Value" : $"change.{f.Name}";
+            changes.Append(CultureInfo.InvariantCulture, $"        if (change.{f.Name} is not null)\n        {{\n            entity.{f.Name} = {value};\n            changed = true;\n        }}\n\n");
+            if (!f.Required)
+            {
+                changes.Append(CultureInfo.InvariantCulture, $"        if (change.Cleared.Contains(\"{f.Wire}\"))\n        {{\n            entity.{f.Name} = null;\n            changed = true;\n        }}\n\n");
+            }
+        }
+
+        var info = entity.Display.Required ? "entity.@Display@" : "entity.@Display@ ?? string.Empty";
+        return $$"""
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Eolent.Kernel.Errors;
+            using Eolent.Kernel.Identifiers;
+            using Eolent.Kernel.Persistence;
+            using Eolent.Kernel.Validation;
+            using @Ns@.Contracts;
+            using @Ns@.Domain;
+
+            namespace @Ns@.Application;
+
+            /// <summary>The use cases of @Entity@. A use case validates, changes the entity and commits through the unit of work; the Api layer only translates HTTP.</summary>
+            public sealed class @Entity@Service : I@Entity@Lookup
+            {
+                private readonly I@Entity@Store _store;
+                private readonly IUnitOfWork _unit;
+                private readonly IIdGenerator _ids;
+                private readonly TimeProvider _time;
+
+                /// <summary>Creates the service.</summary>
+                public @Entity@Service(I@Entity@Store store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time)
+                {
+                    ArgumentNullException.ThrowIfNull(store);
+                    ArgumentNullException.ThrowIfNull(unit);
+                    ArgumentNullException.ThrowIfNull(ids);
+                    ArgumentNullException.ThrowIfNull(time);
+                    _store = store;
+                    _unit = unit;
+                    _ids = ids;
+                    _time = time;
+                }
+
+                /// <summary>Creates a @Entity@.</summary>
+                public async Task<@Entity@> CreateAsync(Create@Entity@ request, CancellationToken cancellationToken)
+                {
+                    ArgumentNullException.ThrowIfNull(request);
+                    new Create@Entity@Validator().Validate(request).ThrowIfInvalid();
+                    var now = _time.GetUtcNow();
+                    var entity = new @Entity@ { Id = _ids.NewId(), {{assign}}, CreatedAt = now, UpdatedAt = now };
+                    _store.Add(entity);
+                    await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    return entity;
+                }
+
+                /// <summary>One @Entity@ of the current tenant; <see cref="EolentException.NotFound"/> when there is none (an id of another tenant is the same 404).</summary>
+                public async Task<@Entity@> GetRequiredAsync(Guid id, CancellationToken cancellationToken)
+                    => await _store.GetAsync(id, cancellationToken).ConfigureAwait(false) ?? throw EolentException.NotFound();
+
+                /// <summary>Applies a change to a loaded @Entity@ and saves it. The caller has already checked the precondition of the version.</summary>
+                public async Task UpdateAsync(@Entity@ entity, Update@Entity@ change, CancellationToken cancellationToken)
+                {
+                    ArgumentNullException.ThrowIfNull(entity);
+                    ArgumentNullException.ThrowIfNull(change);
+                    new Update@Entity@Validator().Validate(change).ThrowIfInvalid();
+            {{requiredClears.TrimEnd('\n')}}
+                    var changed = false;
+            {{changes.ToString().TrimEnd('\n')}}
+
+                    if (changed)
+                    {
+                        entity.UpdatedAt = _time.GetUtcNow();
+                    }
+
+                    await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                /// <summary>How many rows the current tenant has.</summary>
+                public Task<int> CountAsync(CancellationToken cancellationToken) => _store.CountAsync(cancellationToken);
+
+                /// <summary>A page of the list.</summary>
+                public Task<@Entity@Page> ListAsync(int limit, @Entity@Position? after, CancellationToken cancellationToken)
+                    => _store.ListAsync(limit, after, cancellationToken);
+
+                /// <inheritdoc />
+                public async Task<@Entity@Info?> GetAsync(Guid id, CancellationToken cancellationToken)
+                {
+                    var entity = await _store.GetAsync(id, cancellationToken).ConfigureAwait(false);
+                    return entity is null ? null : Info(entity);
+                }
+
+                /// <inheritdoc />
+                public async Task<IReadOnlyList<@Entity@Info>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+                {
+                    ArgumentNullException.ThrowIfNull(ids);
+                    ArgumentOutOfRangeException.ThrowIfGreaterThan(ids.Count, I@Entity@Lookup.MaxItems);
+                    var found = await _store.GetManyAsync(ids, cancellationToken).ConfigureAwait(false);
+                    return [.. found.Select(Info)];
+                }
+
+                /// <inheritdoc />
+                public async Task<IReadOnlyList<@Entity@Info>> SearchAsync(string text, int limit, CancellationToken cancellationToken)
+                {
+                    ArgumentNullException.ThrowIfNull(text);
+                    ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+                    ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, I@Entity@Lookup.MaxItems);
+                    var found = await _store.SearchAsync(text, limit, cancellationToken).ConfigureAwait(false);
+                    return [.. found.Select(Info)];
+                }
+
+                private static @Entity@Info Info(@Entity@ entity) => new(entity.Id, {{info}});
+            }
+
+            """;
+    }
+
+    private const string LookupFile = """
+        using System;
+        using System.Collections.Generic;
+        using System.Threading;
+        using System.Threading.Tasks;
+
+        namespace @Ns@.Contracts;
+
+        /// <summary>What another module learns about a @Entity@: the facts it may keep a copy of in an issued document (ADR 0009, rule 4).</summary>
+        /// <param name="Id">The identifier.</param>
+        /// <param name="Name">What names the row (its @Display@).</param>
+        public sealed record @Entity@Info(Guid Id, string Name);
+
+        /// <summary>
+        /// The lookups other modules use instead of reading this module's tables (ADR 0009, rule 2): get by id, get many by ids, search. A module that stores an id of this module declares it under
+        /// <c>dependencies</c> in its manifest. The lookup returns only what the current tenant owns.
+        /// </summary>
+        public interface I@Entity@Lookup
+        {
+            /// <summary>The most ids <see cref="GetManyAsync"/> accepts and the most items <see cref="SearchAsync"/> returns: a larger request is refused, so no caller hands the database an unbounded query.</summary>
+            public const int MaxItems = 200;
+
+            /// <summary>One row by id, or null when the current tenant has none.</summary>
+            Task<@Entity@Info?> GetAsync(Guid id, CancellationToken cancellationToken);
+
+            /// <summary>The rows with these ids (at most <see cref="MaxItems"/> ids); an id the current tenant does not own is left out.</summary>
+            Task<IReadOnlyList<@Entity@Info>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+            /// <summary>The rows whose @Display@ contains the text, at most <paramref name="limit"/> (1 to <see cref="MaxItems"/>).</summary>
+            Task<IReadOnlyList<@Entity@Info>> SearchAsync(string text, int limit, CancellationToken cancellationToken);
+        }
+
+        """;
+
+    private static string InfrastructureFile(EntityDefinition entity)
+    {
+        var props = new StringBuilder();
+        foreach (var f in entity.Fields)
+        {
+            props.Append(CultureInfo.InvariantCulture, $"            entity.Property(static e => e.{f.Name})");
+            if (f.Type == FieldType.String)
+            {
+                props.Append(CultureInfo.InvariantCulture, $".HasMaxLength(Create@Entity@Validator.{f.Name}Length)");
+            }
+
+            if (f.Type == FieldType.Decimal)
+            {
+                props.Append(CultureInfo.InvariantCulture, $".HasPrecision({f.Precision.ToString(CultureInfo.InvariantCulture)}, {f.Scale.ToString(CultureInfo.InvariantCulture)})");
+            }
+
+            if (f.Required && f.Type == FieldType.String)
+            {
+                props.Append(".IsRequired()");
+            }
+
+            props.Append(";\n");
+        }
+
+        var search = entity.Display.Required ? "e.@Display@.Contains(text)" : "e.@Display@ != null && e.@Display@.Contains(text)";
+        return $$"""
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Eolent.Kernel.Data;
+            using @Ns@.Application;
+            using @Ns@.Domain;
+            using Microsoft.EntityFrameworkCore;
+
+            namespace @Ns@.Infrastructure;
+
+            /// <summary>The table of the @Entity@. The application's migrations create it from the combined model (modules ship no migrations).</summary>
+            public sealed class @Entity@Model : IModuleModel
+            {
+                /// <inheritdoc />
+                public void Configure(ModelBuilder modelBuilder)
+                {
+                    ArgumentNullException.ThrowIfNull(modelBuilder);
+                    modelBuilder.Entity<@Entity@>(entity =>
+                    {
+                        entity.ToTable("@modulekey@_@plural@");
+                        entity.HasKey(static e => e.Id);
+                        entity.Property(static e => e.Id).ValueGeneratedNever();
+            {{props.ToString().TrimEnd('\n')}}
+                        entity.HasIndex(static e => new { e.TenantId, e.@Display@ });
+                        entity.HasIndex(static e => new { e.TenantId, e.CreatedAt });
+                    });
+                }
+            }
+
+            /// <summary>Reads and adds rows through the application's context: the tenant filter of the data layer decides what exists.</summary>
+            public sealed class Ef@Entity@Store : I@Entity@Store
+            {
+                private readonly EolentDbContext _context;
+
+                /// <summary>Creates the store; it lives as long as the request.</summary>
+                public Ef@Entity@Store(EolentDbContext context)
+                {
+                    ArgumentNullException.ThrowIfNull(context);
+                    _context = context;
+                }
+
+                /// <inheritdoc />
+                public Task<@Entity@?> GetAsync(Guid id, CancellationToken cancellationToken)
+                    => _context.Set<@Entity@>().SingleOrDefaultAsync(e => e.Id == id, cancellationToken);
+
+                /// <inheritdoc />
+                public async Task<IReadOnlyList<@Entity@>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+                {
+                    ArgumentNullException.ThrowIfNull(ids);
+                    var wanted = ids.ToList();
+                    return await _context.Set<@Entity@>().AsNoTracking().Where(e => wanted.Contains(e.Id)).ToListAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                /// <inheritdoc />
+                public async Task<IReadOnlyList<@Entity@>> SearchAsync(string text, int limit, CancellationToken cancellationToken)
+                {
+                    ArgumentNullException.ThrowIfNull(text);
+                    return await _context.Set<@Entity@>().AsNoTracking()
+                        .Where(e => {{search}})
+                        .OrderBy(static e => e.@Display@).ThenBy(static e => e.Id)
+                        .Take(limit)
+                        .ToListAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                /// <inheritdoc />
+                public async Task<@Entity@Page> ListAsync(int limit, @Entity@Position? after, CancellationToken cancellationToken)
+                {
+                    // Keyset paging: stable under inserts, no offset to skip. The id breaks ties between items of the same instant.
+                    IQueryable<@Entity@> items = _context.Set<@Entity@>().AsNoTracking();
+                    if (after is not null)
+                    {
+                        var (at, id) = (after.CreatedAt, after.Id);
+                        items = items.Where(e => e.CreatedAt < at || (e.CreatedAt == at && e.Id.CompareTo(id) < 0));
+                    }
+
+                    var rows = await items.OrderByDescending(static e => e.CreatedAt).ThenByDescending(static e => e.Id)
+                        .Take(limit + 1)
+                        .ToListAsync(cancellationToken).ConfigureAwait(false);
+                    return new @Entity@Page(rows.Take(limit).ToList(), rows.Count > limit);
+                }
+
+                /// <inheritdoc />
+                public Task<int> CountAsync(CancellationToken cancellationToken) => _context.Set<@Entity@>().CountAsync(cancellationToken);
+
+                /// <inheritdoc />
+                public void Add(@Entity@ entity)
+                {
+                    ArgumentNullException.ThrowIfNull(entity);
+                    _context.Set<@Entity@>().Add(entity);
+                }
+            }
+
+            """;
+    }
+
+    private static string EndpointsFile(EntityDefinition entity)
+    {
+        var responseParams = string.Join(", ", entity.Fields.Select(static f => $"{f.PropertyType} {f.Name}"));
+        var show = string.Join(", ", entity.Fields.Select(static f => $"entity.{f.Name}"));
+        var reads = string.Join(",\n", entity.Fields.Select(static f => f.Type == FieldType.String
+            ? $"            {f.Name} = ReadText(patch, \"{f.Wire}\", cleared)"
+            : $"            {f.Name} = ReadValue<{f.Clr}>(patch, \"{f.Wire}\", cleared)"));
+        return $$"""
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Text.Json;
+            using System.Text.Json.Serialization;
+            using System.Threading.Tasks;
+            using Eolent.Kernel.AspNetCore;
+            using Eolent.Kernel.Errors;
+            using Eolent.Kernel.Manifests;
+            using @Ns@.Application;
+            using @Ns@.Domain;
+            using Microsoft.AspNetCore.Builder;
+            using Microsoft.AspNetCore.Http;
+            using Microsoft.AspNetCore.Routing;
+
+            namespace @Ns@.Api;
+
+            /// <summary>A @Entity@ as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4); <c>version</c> is the concurrency token.</summary>
+            public sealed record @Entity@Response(Guid Id, {{responseParams}}, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+
+            /// <summary>The envelope of a list (spec/api-conventions.md section 5).</summary>
+            public sealed record @Entity@ListResponse(IReadOnlyList<@Entity@Response> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
+
+            /// <summary>The operations of the @Entity@. Each is declared once, with <c>EolentOperation</c>: the OpenAPI description and the manifest <c>operations</c> are generated from these declarations.</summary>
+            public static class @Entity@Endpoints
+            {
+                private const string Module = @Module@Endpoints.Module;
+
+                private const string CursorPurpose = "@modulekey@-@plural@";
+
+                private static readonly ListQuerySpec Spec = new()
+                {
+                    Sortable = ["createdAt"],
+                    DefaultSort = new ListSort("createdAt", Descending: true),
+                };
+
+                /// <summary>Maps the operations of the @Entity@.</summary>
+                public static IEndpointRouteBuilder Map@Entity@Operations(this IEndpointRouteBuilder endpoints)
+                {
+                    ArgumentNullException.ThrowIfNull(endpoints);
+                    endpoints.MapGet("/api/v1/@plural@", (Func<HttpContext, @Entity@Service, ListCursorCodec, Task<IResult>>)ListAsync)
+                        .RequirePermission("@Module@.@Plural@.Read")
+                        .EolentOperation(Module, "@modulekey@@Plural@List", Tenancy.TenantScoped, "@Entity@", "The @Plural@ of the current tenant.")
+                        .EolentList(Spec)
+                        .Produces<@Entity@ListResponse>(StatusCodes.Status200OK);
+                    endpoints.MapPost("/api/v1/@plural@", (Func<HttpContext, @Entity@Service, Task<IResult>>)CreateAsync)
+                        .RequirePermission("@Module@.@Plural@.Create")
+                        .EolentOperation(Module, "@modulekey@@Plural@Create", Tenancy.TenantScoped, "@Entity@", "Create a @Entity@.")
+                        .Idempotent()
+                        .Accepts<Create@Entity@>("application/json")
+                        .EmitsETag()
+                        .Produces<@Entity@Response>(StatusCodes.Status201Created);
+                    endpoints.MapGet("/api/v1/@plural@/{@entity@Id}", (Func<string, HttpContext, @Entity@Service, Task<IResult>>)GetAsync)
+                        .RequirePermission("@Module@.@Plural@.Read")
+                        .EolentOperation(Module, "@modulekey@@Plural@Get", Tenancy.TenantScoped, "@Entity@", "One @Entity@ of the current tenant.")
+                        .EmitsETag()
+                        .Produces<@Entity@Response>(StatusCodes.Status200OK);
+                    endpoints.MapPatch("/api/v1/@plural@/{@entity@Id}", (Func<string, HttpContext, @Entity@Service, Task<IResult>>)UpdateAsync)
+                        .RequirePermission("@Module@.@Plural@.Update")
+                        .EolentOperation(Module, "@modulekey@@Plural@Update", Tenancy.TenantScoped, "@Entity@", "Change a @Entity@ (JSON Merge Patch).")
+                        .Accepts<Update@Entity@>("application/merge-patch+json", "application/json")
+                        .RequiresIfMatch()
+                        .EmitsETag()
+                        .Produces<@Entity@Response>(StatusCodes.Status200OK);
+                    return endpoints;
+                }
+
+                private static @Entity@Response Show(@Entity@ entity) => new(entity.Id, {{show}}, entity.Version, entity.CreatedAt, entity.UpdatedAt);
+
+                private static async Task<IResult> CreateAsync(HttpContext context, @Entity@Service service)
+                {
+                    // A body that is not JSON is a Malformed validation error (the problem-details middleware); a body that is JSON but not valid is the validator's.
+                    var request = await context.Request.ReadFromJsonAsync<Create@Entity@>(context.RequestAborted).ConfigureAwait(false)
+                        ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+                    var entity = await service.CreateAsync(request, context.RequestAborted).ConfigureAwait(false);
+                    context.Response.SetETag(entity);
+                    return Results.Created($"/api/v1/@plural@/{entity.Id}", Show(entity));
+                }
+
+                private static async Task<IResult> GetAsync(string @entity@Id, HttpContext context, @Entity@Service service)
+                {
+                    var entity = await service.GetRequiredAsync(ParseId(@entity@Id), context.RequestAborted).ConfigureAwait(false);
+                    context.Response.SetETag(entity);
+                    return Results.Ok(Show(entity));
+                }
+
+                private static async Task<IResult> UpdateAsync(string @entity@Id, HttpContext context, @Entity@Service service)
+                {
+                    var entity = await service.GetRequiredAsync(ParseId(@entity@Id), context.RequestAborted).ConfigureAwait(false);
+
+                    // The precondition comes before the body is looked at: a stale or missing If-Match is 412 or 428 whatever the body says.
+                    context.Request.CheckIfMatch(entity);
+
+                    var patch = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+                    if (patch.ValueKind != JsonValueKind.Object)
+                    {
+                        throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+                    }
+
+                    // JSON Merge Patch: a property that is absent is left alone, null clears an optional field, a value of the wrong type is invalid.
+                    var cleared = new HashSet<string>();
+                    var change = new Update@Entity@
+                    {
+            {{reads.TrimEnd('\n')}}
+            ,
+                        Cleared = cleared,
+                    };
+                    await service.UpdateAsync(entity, change, context.RequestAborted).ConfigureAwait(false);
+                    context.Response.SetETag(entity);
+                    return Results.Ok(Show(entity));
+                }
+
+                private static string? ReadText(JsonElement patch, string name, HashSet<string> cleared)
+                {
+                    if (!patch.TryGetProperty(name, out var value))
+                    {
+                        return null;
+                    }
+
+                    if (value.ValueKind == JsonValueKind.Null)
+                    {
+                        cleared.Add(name);
+                        return null;
+                    }
+
+                    return value.ValueKind == JsonValueKind.String ? value.GetString() : throw new EolentValidationException([ValidationItem.Invalid("/" + name)]);
+                }
+
+                private static T? ReadValue<T>(JsonElement patch, string name, HashSet<string> cleared)
+                    where T : struct
+                {
+                    if (!patch.TryGetProperty(name, out var value))
+                    {
+                        return null;
+                    }
+
+                    if (value.ValueKind == JsonValueKind.Null)
+                    {
+                        cleared.Add(name);
+                        return null;
+                    }
+
+                    try
+                    {
+                        return value.Deserialize<T>();
+                    }
+                    catch (JsonException)
+                    {
+                        throw new EolentValidationException([ValidationItem.Invalid("/" + name)]);
+                    }
+                }
+
+                private static async Task<IResult> ListAsync(HttpContext context, @Entity@Service service, ListCursorCodec codec)
+                {
+                    var request = ListQueryParser.Parse(context.Request, Spec);
+                    var sort = request.Sort[0];
+                    if (request.Sort.Count > 1 || sort.Property != "createdAt" || !sort.Descending)
+                    {
+                        // Newest first only; add the sorts the entity needs here and in Spec.
+                        throw new EolentValidationException([ValidationItem.InvalidParameter("sort")]);
+                    }
+
+                    @Entity@Position? after = null;
+                    if (request.Cursor is not null)
+                    {
+                        var position = codec.Decode(CursorPurpose, request, request.Cursor);
+                        if (position is null || position.Count != 2 || !Guid.TryParse(position[1], out var id)
+                            || !DateTimeOffset.TryParse(position[0], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var created))
+                        {
+                            throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
+                        }
+
+                        after = new @Entity@Position(created, id);
+                    }
+
+                    int? total = request.IncludeTotal ? await service.CountAsync(context.RequestAborted).ConfigureAwait(false) : null;
+                    var page = await service.ListAsync(request.Limit, after, context.RequestAborted).ConfigureAwait(false);
+                    string? next = null;
+                    if (page.HasMore)
+                    {
+                        var last = page.Items[^1];
+                        next = codec.Encode(CursorPurpose, request, [last.CreatedAt.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), last.Id.ToString()]);
+                    }
+
+                    return Results.Json(new @Entity@ListResponse([.. page.Items.Select(Show)], next, total));
+                }
+
+                // An id that is not a UUID names nothing, like an id of another tenant: the same 404.
+                private static Guid ParseId(string text) => Guid.TryParse(text, out var id) ? id : throw EolentException.NotFound();
+            }
+
+            """;
+    }
+
+    private static string ServiceTestsFile(EntityDefinition entity)
+    {
+        var sample = string.Join(", ", entity.Fields.Select(static f => f.Sample));
+        var display = entity.Display;
+        var optional = entity.Fields.FirstOrDefault(static f => !f.Required);
+        var required = entity.Fields.FirstOrDefault(static f => f.Required);
+        var extra = new StringBuilder();
+        if (optional is not null)
+        {
+            extra.Append(CultureInfo.InvariantCulture, $$"""
+
+                [Fact]
+                public async Task An_optional_field_is_cleared_by_null_and_a_required_one_cannot_be()
+                {
+                    var (service, _, _) = Create();
+                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
+                    await service.UpdateAsync(created, new Update@Entity@ { Cleared = new HashSet<string> { "{{optional.Wire}}" } }, CancellationToken.None);
+                    Assert.Null(created.{{optional.Name}});
+            """);
+            if (required is not null)
+            {
+                extra.Append(CultureInfo.InvariantCulture, $$"""
+
+                    await Assert.ThrowsAsync<EolentValidationException>(() => service.UpdateAsync(created, new Update@Entity@ { Cleared = new HashSet<string> { "{{required.Wire}}" } }, CancellationToken.None));
+            """);
+            }
+
+            extra.Append("\n    }\n");
+        }
+
+        var invalid = display.Required
+            ? "    [Theory]\n    [InlineData(\"\")]\n    [InlineData(\"   \")]\n    public async Task A_@Display@_that_is_empty_is_refused_and_nothing_is_stored(string text)\n    {\n        var (service, store, unit) = Create();\n        await Assert.ThrowsAsync<EolentValidationException>(() => service.CreateAsync(Valid() with { @Display@ = text }, CancellationToken.None));\n        Assert.Empty(store.Rows);\n        Assert.Equal(0, unit.Commits);\n    }\n"
+            : string.Empty;
+        var search = display.Required ? "r.@Display@.Contains(text, StringComparison.Ordinal)" : "r.@Display@ is not null && r.@Display@.Contains(text, StringComparison.Ordinal)";
+        return $$"""
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Eolent.Kernel.Errors;
+            using Eolent.Kernel.Identifiers;
+            using Eolent.Kernel.Persistence;
+            using @Ns@.Application;
+            using @Ns@.Contracts;
+            using @Ns@.Domain;
+
+            namespace @Ns@.Tests;
+
+            /// <summary>The use cases of the @Entity@, with the store replaced by a list in memory: the rules are tested without a database.</summary>
+            public sealed class @Entity@ServiceTests
+            {
+                private sealed class MemoryStore : I@Entity@Store
+                {
+                    public List<@Entity@> Rows { get; } = [];
+
+                    public Task<@Entity@?> GetAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(Rows.SingleOrDefault(r => r.Id == id));
+
+                    public Task<IReadOnlyList<@Entity@>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+                        => Task.FromResult<IReadOnlyList<@Entity@>>([.. Rows.Where(r => ids.Contains(r.Id))]);
+
+                    public Task<IReadOnlyList<@Entity@>> SearchAsync(string text, int limit, CancellationToken cancellationToken)
+                        => Task.FromResult<IReadOnlyList<@Entity@>>([.. Rows.Where(r => {{search}}).Take(limit)]);
+
+                    public Task<@Entity@Page> ListAsync(int limit, @Entity@Position? after, CancellationToken cancellationToken)
+                        => Task.FromResult(new @Entity@Page([.. Rows.OrderByDescending(static r => r.CreatedAt).Take(limit)], Rows.Count > limit));
+
+                    public Task<int> CountAsync(CancellationToken cancellationToken) => Task.FromResult(Rows.Count);
+
+                    public void Add(@Entity@ entity) => Rows.Add(entity);
+                }
+
+                private sealed class CountingUnit : IUnitOfWork
+                {
+                    public int Commits { get; private set; }
+
+                    public Task CommitAsync(CancellationToken cancellationToken)
+                    {
+                        Commits++;
+                        return Task.CompletedTask;
+                    }
+                }
+
+                private sealed class Ids : IIdGenerator
+                {
+                    public Guid NewId() => Guid.CreateVersion7();
+                }
+
+                private static Create@Entity@ Valid() => new({{sample}});
+
+                private static (@Entity@Service Service, MemoryStore Store, CountingUnit Unit) Create()
+                {
+                    var store = new MemoryStore();
+                    var unit = new CountingUnit();
+                    return (new @Entity@Service(store, unit, new Ids(), TimeProvider.System), store, unit);
+                }
+
+                [Fact]
+                public async Task A_new_@entity@_is_stored_and_committed_once()
+                {
+                    var (service, store, unit) = Create();
+                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
+                    Assert.Equal(created.Id, Assert.Single(store.Rows).Id);
+                    Assert.Equal(1, unit.Commits);
+                }
+
+            {{invalid.TrimEnd('\n')}}
+
+                [Fact]
+                public async Task A_change_without_a_property_leaves_the_@entity@_alone()
+                {
+                    var (service, _, unit) = Create();
+                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
+                    await service.UpdateAsync(created, new Update@Entity@(), CancellationToken.None);
+                    Assert.Equal({{display.Sample}}, created.@Display@);
+                    Assert.Equal(2, unit.Commits);
+                }
+
+                [Fact]
+                public async Task A_change_with_a_value_changes_the_@entity@()
+                {
+                    var (service, _, _) = Create();
+                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
+                    await service.UpdateAsync(created, new Update@Entity@ { @Display@ = {{display.OtherSample}}}, CancellationToken.None);
+                    Assert.Equal({{display.OtherSample}}, created.@Display@);
+                }
+            {{extra.ToString().TrimEnd('\n')}}
+
+                [Fact]
+                public async Task A_@entity@_that_does_not_exist_is_not_found()
+                {
+                    var (service, _, _) = Create();
+                    await Assert.ThrowsAsync<EolentException>(() => service.GetRequiredAsync(Guid.NewGuid(), CancellationToken.None));
+                }
+
+                [Fact]
+                public async Task The_lookup_for_other_modules_finds_by_id_and_by_many_ids()
+                {
+                    var (service, _, _) = Create();
+                    var first = await service.CreateAsync(Valid(), CancellationToken.None);
+                    var second = await service.CreateAsync(Valid(), CancellationToken.None);
+                    Assert.Equal(first.Id, (await service.GetAsync(first.Id, CancellationToken.None))?.Id);
+                    Assert.Null(await service.GetAsync(Guid.NewGuid(), CancellationToken.None));
+                    Assert.Equal(2, (await service.GetManyAsync([first.Id, second.Id, Guid.NewGuid()], CancellationToken.None)).Count);
+                }
+
+                [Fact]
+                public async Task The_total_counts_every_row_of_the_tenant()
+                {
+                    var (service, _, _) = Create();
+                    await service.CreateAsync(Valid(), CancellationToken.None);
+                    await service.CreateAsync(Valid(), CancellationToken.None);
+                    Assert.Equal(2, await service.CountAsync(CancellationToken.None));
+                }
+
+                [Fact]
+                public async Task The_lookup_refuses_an_unbounded_request()
+                {
+                    var (service, _, _) = Create();
+                    var tooMany = Enumerable.Range(0, I@Entity@Lookup.MaxItems + 1).Select(static _ => Guid.NewGuid()).ToList();
+                    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.GetManyAsync(tooMany, CancellationToken.None));
+                    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.SearchAsync("a", I@Entity@Lookup.MaxItems + 1, CancellationToken.None));
+                    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.SearchAsync("a", 0, CancellationToken.None));
+                }
+            }
+
+            """;
+    }
+
+    private static string StoreTestsFile(EntityDefinition entity) => """
+        using System;
+        using System.Collections.Generic;
+        using System.Linq;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Eolent.Kernel.Data;
+        using Eolent.Kernel.Tenants;
+        using @Ns@.Application;
+        using @Ns@.Domain;
+        using @Ns@.Infrastructure;
+        using Microsoft.EntityFrameworkCore;
+
+        namespace @Ns@.Tests;
+
+        /// <summary>The store over the data layer, on the in-memory provider: tenant isolation and keyset paging. What the database itself enforces is tested on a real database in the repository's data tests.</summary>
+        public sealed class @Entity@StoreTests
+        {
+            private static readonly Guid TenantA = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
+            private static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
+
+            private sealed class TestContext(DbContextOptions<TestContext> options, ITenantContext tenant, IEnumerable<IModuleModel> models)
+                : EolentDbContext(options, tenant, null, models);
+
+            private static TestContext Create(string database)
+                => new(new DbContextOptionsBuilder<TestContext>().UseInMemoryDatabase(database).Options, new AmbientTenantContext(), [new @Entity@Model()]);
+
+            private static async Task AddAsync(string database, Guid tenant, string text, DateTimeOffset at)
+            {
+                using var scope = AmbientTenantContext.Use(tenant);
+                await using var context = Create(database);
+                var store = new Ef@Entity@Store(context);
+                store.Add(new @Entity@ { Id = Guid.CreateVersion7(), @Display@ = text, CreatedAt = at, UpdatedAt = at });
+                await context.SaveChangesAsync();
+            }
+
+            [Fact]
+            public async Task A_tenant_sees_only_its_own_rows_and_the_data_layer_stamps_the_tenant_and_the_version()
+            {
+                var database = Guid.NewGuid().ToString();
+                var now = DateTimeOffset.UtcNow;
+                await AddAsync(database, TenantA, "Alpha", now);
+                await AddAsync(database, TenantB, "Beta", now);
+
+                using var scope = AmbientTenantContext.Use(TenantA);
+                await using var context = Create(database);
+                var found = Assert.Single(await new Ef@Entity@Store(context).SearchAsync(string.Empty, 10, CancellationToken.None));
+                Assert.Equal("Alpha", found.@Display@);
+                Assert.Equal(TenantA, found.TenantId);
+                Assert.False(string.IsNullOrEmpty(found.Version));
+                Assert.Null(await new Ef@Entity@Store(context).GetAsync(Guid.NewGuid(), CancellationToken.None));
+            }
+
+            [Fact]
+            public async Task A_list_is_newest_first_and_a_position_continues_after_the_last_item()
+            {
+                var database = Guid.NewGuid().ToString();
+                var start = DateTimeOffset.UtcNow;
+                for (var i = 0; i < 5; i++)
+                {
+                    await AddAsync(database, TenantA, $"Item {i}", start.AddMinutes(i));
+                }
+
+                using var scope = AmbientTenantContext.Use(TenantA);
+                await using var context = Create(database);
+                var store = new Ef@Entity@Store(context);
+                var first = await store.ListAsync(2, null, CancellationToken.None);
+                Assert.Equal(["Item 4", "Item 3"], first.Items.Select(static e => e.@Display@));
+                Assert.True(first.HasMore);
+                var last = first.Items[^1];
+                var second = await store.ListAsync(2, new @Entity@Position(last.CreatedAt, last.Id), CancellationToken.None);
+                Assert.Equal(["Item 2", "Item 1"], second.Items.Select(static e => e.@Display@));
+                var third = await store.ListAsync(2, new @Entity@Position(second.Items[^1].CreatedAt, second.Items[^1].Id), CancellationToken.None);
+                Assert.Equal(["Item 0"], third.Items.Select(static e => e.@Display@));
+                Assert.False(third.HasMore);
+            }
+        }
+
+        """;
+}

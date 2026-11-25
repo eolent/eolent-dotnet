@@ -79,6 +79,18 @@ jobs:
         run: |
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
+      # The generator of `eolent entity add` against the template (plan C2): a second entity with every field type is added to the generated module, which must still build and pass its own tests (the command runs
+      # them itself: it rewrites the manifest operations, builds and tests), the architecture tests and the report must say it worked.
+      - name: Add an entity with every field type and test the module
+        run: |
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Order --module Probe --prefix Eolent --plural Orders --json \
+            --field title:string:required --field note:string:300 --field qty:int:required --field big:long --field amount:decimal:precision=18,2 \
+            --field paid:bool --field day:date --field at:datetime --field ref:guid | tee entity-add.json
+          grep -q '"ok": true' entity-add.json
+          grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 8
+          dotnet build -c Release
+          dotnet test tests/Eolent.Probe.Tests --no-build -c Release
+          dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
 
   # The Eolent.Architecture package seen from outside (plan item P0): installed into a made-up application with its own prefix, a banned namespace fails the build and the rules library finds a bad reference.
   architecture-package:
