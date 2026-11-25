@@ -350,9 +350,21 @@ public static class IdentityEndpoints
         return patch.ValueKind == JsonValueKind.Object ? patch : throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
     }
 
-    // JSON Merge Patch: a property that is absent is left alone; a value that is not text is invalid (it becomes the empty text, which the validators refuse where text is required).
+    // JSON Merge Patch: a property that is absent is left alone; null clears the property (the empty text, which the validators refuse where text is required); a value that is neither text nor null is malformed.
     private static string? Text(JsonElement patch, string name)
-        => patch.TryGetProperty(name, out var value) ? (value.ValueKind == JsonValueKind.String ? value.GetString() : string.Empty) : null;
+    {
+        if (!patch.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Null => string.Empty,
+            _ => throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed", name)]),
+        };
+    }
 
     // An id that is not a UUID names nothing: the same 404.
     private static Guid ParseId(string text) => Guid.TryParse(text, out var id) ? id : throw EolentException.NotFound();
