@@ -247,6 +247,21 @@ public sealed class HttpTests : IDisposable
     }
 
     [Fact]
+    public async Task A_patch_value_that_is_neither_text_nor_null_is_refused_and_null_clears_the_field()
+    {
+        var admin = _host.Client(IdentityHost.Admin);
+        var (id, etag) = await InviteAsync(admin, "patch@alpha.example");
+        var url = $"/api/v1/users/{id}";
+        var named = await admin.SendAsync(Request(HttpMethod.Patch, url, new { displayName = "Named" }, etag, contentType: "application/merge-patch+json"));
+        Assert.Equal("Named", (await OkAsync(named)).GetProperty("displayName").GetString());
+        var current = named.Headers.ETag!.Tag;
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.SendAsync(Request(HttpMethod.Patch, url, new { displayName = 42 }, current, contentType: "application/merge-patch+json"))).StatusCode);
+        Assert.Equal("Named", (await OkAsync(await admin.GetAsync(url))).GetProperty("displayName").GetString());
+        var cleared = await admin.SendAsync(Request(HttpMethod.Patch, url, new { displayName = (string?)null }, current, contentType: "application/merge-patch+json"));
+        Assert.Equal(JsonValueKind.Null, (await OkAsync(cleared)).GetProperty("displayName").ValueKind);
+    }
+
+    [Fact]
     public async Task A_filter_with_several_statuses_keeps_the_users_of_any_of_them()
     {
         var admin = _host.Client(IdentityHost.Admin);
