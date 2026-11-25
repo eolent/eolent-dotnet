@@ -116,6 +116,8 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
                 // A repeated attempt starts from nothing: what the failed one tracked, claimed and published is gone with its rollback.
                 _context.ChangeTracker.Clear();
                 ResetAfterRollback();
+                // The failed commit took the idempotency claims out of the store and their rows were rolled back with it: the attempt that succeeds must save them.
+                _idempotency?.RestoreTakenClaims();
             }
 
             var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);

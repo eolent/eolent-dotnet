@@ -19,6 +19,7 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
     private readonly TContext _context;
     private readonly TimeProvider _time;
     private readonly List<IdempotencyRow> _claims = [];
+    private readonly List<IdempotencyRow> _taken = [];
     private readonly HashSet<(string Subject, string Key)> _committed = [];
 
     /// <summary>Creates the store.</summary>
@@ -119,7 +120,15 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
         foreach (var claim in claims)
         {
             _committed.Add((claim.Subject, claim.Key));
+            _taken.Remove(claim);
         }
+    }
+
+    /// <summary>Puts back the claims that a failed commit took and rolled back, for a repeated attempt of a serialisable use case: the attempt that succeeds must save them.</summary>
+    internal void RestoreTakenClaims()
+    {
+        _claims.AddRange(_taken);
+        _taken.Clear();
     }
 
     /// <summary>
@@ -130,6 +139,7 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
     {
         var claims = _claims.ToList();
         _claims.Clear();
+        _taken.AddRange(claims);
         var now = _time.GetUtcNow();
         foreach (var claim in claims)
         {

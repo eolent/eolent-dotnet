@@ -38,3 +38,9 @@ PostgreSQL and SQL Server are the tier 1 databases (the [architecture](https://g
 - **Time**: all instants are `DateTimeOffset` in UTC (`timestamptz` and `datetimeoffset`).
 - **Strings**: text columns have explicit lengths where the framework creates them (`eolent_outbox.Type`); compare strings with the database's collation in mind: SQL Server is case-insensitive by default, PostgreSQL is case-sensitive.
 - **Raw SQL** is not portable and does not get the tenant filter (see above).
+
+## Serialisable use cases, unique violations and events after numbering
+
+- `IUnitOfWork.ExecuteSerializableAsync(work)` runs a whole use case in a serialisable transaction inside the execution strategy; a lost conflict repeats `work` from a clean change tracker (and restores the idempotency claims the failed commit took). The repeat is the provider's retry of transient failures: it is on by default and off with `retryOnTransientFailure: false`.
+- **Breaking for code that catches `DbUpdateException` for a duplicate key:** a unique index violation (PostgreSQL 23505, SQL Server 2601 and 2627) now raises `Eolent.Kernel.Persistence.UniqueViolationException` (`ConstraintName`, the original exception as `InnerException`) from `SaveChanges*` of an `EolentDbContext` and from the unit of work. The kernel does not reference EF Core, so the type does not derive from `DbUpdateException`; change `catch (DbUpdateException)` that means "duplicate" to `catch (UniqueViolationException)` (or catch both where a check or foreign key violation is also meant). Other constraint violations stay `DbUpdateException`.
+- `IOutbox.PublishAfterNumbering(type, () => data, subject)` records an event whose data is built after the numbers of the save are taken and saved in the same transaction; the tenant and actor are those of the code that recorded it.

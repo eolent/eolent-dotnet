@@ -21,7 +21,7 @@ public interface IUnitOfWork
     /// <summary>
     /// Runs a whole use case (its reads, its checks and its commits) in one <b>serialisable</b> transaction, for rules that span rows and that no database constraint can express (overlapping periods,
     /// namesakes, loops in a tree). A serialisation conflict or a deadlock repeats <paramref name="work"/> from the start with a clean change tracker, so load the entities inside it, and record the events inside it too: a repeat forgets the events recorded before and during the failed attempt, including any recorded before the call.
-    /// A store with no transactions (tests) just runs <paramref name="work"/>.
+    /// A store with no transactions (tests) just runs <paramref name="work"/>. The repeat is the data layer's retry of transient failures: with the provider's retry turned off (<c>retryOnTransientFailure: false</c>) the work runs once and a lost conflict reaches the caller as the provider's error.
     /// </summary>
     /// <typeparam name="T">What the use case answers.</typeparam>
     /// <param name="work">The use case; it may commit more than once.</param>
