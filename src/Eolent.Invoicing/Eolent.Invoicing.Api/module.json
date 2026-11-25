@@ -149,6 +149,11 @@
       "sensitiveProperties": [
         "invoicingEmail"
       ]
+    },
+    {
+      "name": "PrintLink",
+      "description": "The print link of a confirmed invoice: a one-minute, single-use credential for the printable page. Only the hash of the secret is stored; the row has no tenant filter because the request that opens it has no tenant of its own.",
+      "tenancy": "none"
     }
   ],
   "operations": [
@@ -342,6 +347,15 @@
       "entity": "Invoice"
     },
     {
+      "operationId": "invoicingInvoicesPrintLinkCreate",
+      "method": "POST",
+      "path": "/api/v1/invoices/{invoiceId}/print-link",
+      "description": "A print link: a URL on this API that opens the printable page of a confirmed invoice once, within one minute, without any other credential. A draft is not printed: 409.",
+      "permission": "Invoicing.Invoices.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Invoice"
+    },
+    {
       "operationId": "invoicingPriceListsList",
       "method": "GET",
       "path": "/api/v1/price-lists",
@@ -439,6 +453,13 @@
       "permission": "Invoicing.Catalog.Manage",
       "tenancy": "tenantScoped",
       "entity": "PriceList"
+    },
+    {
+      "operationId": "invoicingPrintLinksOpen",
+      "method": "GET",
+      "path": "/api/v1/print/{token}",
+      "description": "The printable invoice of a print link, as an HTML page with a strict Content-Security-Policy. The link is the only credential; it is consumed by the first request, and a repeat, an expired or an unknown link is 410.",
+      "tenancy": "none"
     },
     {
       "operationId": "invoicingProductsList",

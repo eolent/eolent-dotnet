@@ -98,6 +98,35 @@ public abstract class InvoicingDataContract
     }
 
     [Fact]
+    [Trait("requirement", "I12c")]
+    public async Task Of_many_requests_for_one_print_link_at_once_exactly_one_consumes_it_and_none_needs_a_tenant()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        string token;
+        Guid invoiceId;
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            var (seller, rate) = await SetUpAsync(host);
+            invoiceId = (await ConfirmOneAsync(host, seller, rate, new DateOnly(2026, 11, 24))).Id;
+            await using var scope = host.CreateAsyncScope();
+            var invoice = await scope.ServiceProvider.GetRequiredService<InvoiceService>().GetRequiredAsync(invoiceId, CancellationToken.None);
+            token = (await scope.ServiceProvider.GetRequiredService<PrintLinkService>().CreateAsync(invoice, CancellationToken.None)).Token;
+        }
+
+        // The requests of a browser tab have no tenant at all.
+        var opened = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
+        {
+            using var none = AmbientTenantContext.Use(null);
+            await using var scope = host.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<PrintLinkService>().OpenAsync(token, CancellationToken.None);
+        }));
+
+        var winner = Assert.Single(opened, static i => i is not null);
+        Assert.Equal(invoiceId, winner!.Id);
+        Assert.NotEmpty(winner.Lines);
+    }
+
+    [Fact]
     [Trait("requirement", "K2")]
     public async Task The_confirmed_event_is_saved_with_the_invoice_and_carries_its_document_number()
     {

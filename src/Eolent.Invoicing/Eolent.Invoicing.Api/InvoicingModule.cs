@@ -22,6 +22,8 @@ public sealed class InvoicingModule : EolentModule
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, InvoicingModel>());
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<IInvoiceStore, EfInvoiceStore>();
+        services.TryAddScoped<IPrintLinkStore, EfPrintLinkStore>();
+        services.TryAddScoped<PrintLinkService>();
         services.TryAddScoped<ISellerStore, EfSellerStore>();
         services.TryAddScoped<ITaxRateStore, EfTaxRateStore>();
         services.TryAddScoped<InvoiceService>();

@@ -57,6 +57,9 @@ public sealed class InvoicingHost : IAsyncDisposable
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Logging.AddProvider(new Capture(Errors));
+        // The host keeps the request path out of its logs (a print link is in it, PRD I12d): the framework's request logging is at Warning, and everything the application logs is captured here.
+        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+        builder.Logging.AddProvider(new CaptureAll(Logs));
         builder.Configuration["Parties:TombstoneSecret"] = "test-secret-of-the-installation";
         builder.Services.AddEolent(modules => modules.AddModule(new PartiesModule()).AddModule(new InvoicingModule()));
         builder.Services.AddEolentTenancy();
@@ -89,6 +92,34 @@ public sealed class InvoicingHost : IAsyncDisposable
 
     public List<string> Errors { get; } = [];
 
+    /// <summary>Every line the application and the framework (from Warning on) logged, as text.</summary>
+    public List<string> Logs { get; } = [];
+
+    private sealed class CaptureAll(List<string> lines) : Microsoft.Extensions.Logging.ILoggerProvider
+    {
+        public Microsoft.Extensions.Logging.ILogger CreateLogger(string categoryName) => new Sink(lines, categoryName);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Sink(List<string> lines, string category) : Microsoft.Extensions.Logging.ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+            public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                lock (lines)
+                {
+                    lines.Add($"{category}: {formatter(state, exception)} {exception}");
+                }
+            }
+        }
+    }
+
     public IServiceProvider Services => _app.Services;
 
     private sealed class Capture(List<string> errors) : Microsoft.Extensions.Logging.ILoggerProvider
@@ -109,6 +140,32 @@ public sealed class InvoicingHost : IAsyncDisposable
             public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
                 => errors.Add(exception?.ToString() ?? formatter(state, exception));
         }
+    }
+
+    /// <summary>A client with no credential at all, like a browser tab that opens a print link.</summary>
+    public HttpClient Anonymous() => _app.GetTestClient();
+
+    /// <summary>Makes every print link expired, as if a minute had passed.</summary>
+    public async Task ExpireAllPrintLinksAsync()
+    {
+        await using var scope = _app.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<Context>();
+        foreach (var link in await context.Set<Eolent.Invoicing.Domain.PrintLink>().ToListAsync())
+        {
+            link.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+        }
+
+        await context.SaveChangesAsync();
+    }
+
+    /// <summary>The outbox rows and the print link rows as text, to look for what must not be there.</summary>
+    public async Task<string> OutboxAndRowsAsText()
+    {
+        await using var scope = _app.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<Context>();
+        var outbox = string.Join("\n", (await context.Outbox.AsNoTracking().ToListAsync()).Select(static r => r.Json));
+        var links = string.Join("\n", (await context.Set<Eolent.Invoicing.Domain.PrintLink>().AsNoTracking().ToListAsync()).Select(static l => Convert.ToBase64String(l.TokenHash)));
+        return outbox + "\n" + links;
     }
 
     public HttpClient Client(Guid subject, Guid? tenant = null)
