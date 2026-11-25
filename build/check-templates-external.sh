@@ -67,4 +67,8 @@ test -f src/Acme.Billing/Acme.Billing.Domain/packages.lock.json || { echo "no lo
 echo "5. The host checks the manifest operations against the endpoints."
 dotnet run --project src/Acme.Host -c Release --no-build -- --manifests=check 2>&1 | tail -3
 
+echo "6. The development-time MCP server of the packaged tool answers over stdio, and the template registers it."
+test -f .mcp.json && grep -q '"mcp"' .mcp.json || { echo "The application has no .mcp.json for eolent mcp."; exit 1; }
+python3 "$root/build/mcp-smoke.py" "$eolent" "$PWD"
+
 echo "The templates work for an application of your own."
