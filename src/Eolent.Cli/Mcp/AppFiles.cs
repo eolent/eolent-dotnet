@@ -15,7 +15,10 @@ namespace Eolent.Cli.Mcp;
 internal sealed record ModuleInfo(string Folder, string Prefix, string Module, JsonObject? Manifest)
 {
     /// <summary>The manifest <c>name</c> (the key other modules use), or the folder's module name.</summary>
-    public string Key => Manifest?["name"]?.GetValue<string>() ?? Module;
+    public string Key => Text(Manifest?["name"]) ?? Module;
+
+    /// <summary>The text of a JSON node, or null when it is not a text (a manifest that is wrong in one place must not stop the read tools).</summary>
+    public static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 }
 
 /// <summary>What the read tools may look at: the modules and manifests of the application the server was started in. Nothing outside <c>src/*/*.Api/module.json</c> and the module guides is read here.</summary>

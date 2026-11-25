@@ -292,6 +292,59 @@ public sealed class McpTests : IDisposable
         Assert.Contains("Server=a;Database=b", text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Host=x;Password=\"p;ss\";Port=1")]
+    [InlineData("{\"output\": \"Host=x;Password=\\\"p;ss\\\";Port=1\"}")]
+    [InlineData("Host=x;Password='p;ss';Port=1")]
+    public void A_quoted_password_with_a_semicolon_is_replaced_whole(string text)
+    {
+        var redacted = Redactor.Redact(text);
+        Assert.DoesNotContain("ss", redacted.Replace("Password", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("Port=1", redacted, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_manifest_with_a_name_that_is_not_text_does_not_stop_the_read_tools()
+    {
+        var other = Path.Combine(_root, "src", "Acme.Broken");
+        Directory.CreateDirectory(Path.Combine(other, "Acme.Broken.Domain"));
+        Directory.CreateDirectory(Path.Combine(other, "Acme.Broken.Api"));
+        File.WriteAllText(Path.Combine(other, "Acme.Broken.Api", "module.json"), "{ \"name\": 5, \"operations\": [ { \"entity\": 1, \"permission\": {} } ] }");
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            Assert.Equal(2, Json(await client.CallToolAsync("list_modules"))!["modules"]!.AsArray().Count);
+            Assert.NotEqual(true, (await client.CallToolAsync("get_manifest", new Dictionary<string, object?> { ["module"] = "Billing" })).IsError);
+            Assert.Equal(4, Json(await client.CallToolAsync("list_operations", new Dictionary<string, object?> { ["entity"] = "Invoice" }))!["operations"]!.AsArray().Count);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public void A_link_in_an_llms_file_through_a_symbolic_link_to_a_folder_outside_the_root_is_not_followed()
+    {
+        var outside = Path.Combine(Path.GetTempPath(), "eolent-outside-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "secret.md"), "# Secret\n\nthe launch codes\n");
+        try
+        {
+            var app = Path.Combine(_root, "linked");
+            Directory.CreateDirectory(Path.Combine(app, "docs"));
+            Directory.CreateSymbolicLink(Path.Combine(app, "docs", "out"), outside);
+            File.WriteAllText(Path.Combine(app, "llms.txt"), "- [x](docs/out/secret.md)\n");
+            var index = new DocIndex(app, null);
+            Assert.Empty(index.Search("launch codes", 5)["results"]!.AsArray());
+            Assert.Null(index.Read("docs/out/secret.md", null));
+        }
+        finally
+        {
+            Directory.Delete(outside, true);
+        }
+    }
+
     private sealed class Recorder : IProcessRunner
     {
         public List<string> Commands { get; } = [];

@@ -120,7 +120,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             ["name"] = m.Key,
             ["version"] = m.Manifest?["version"]?.DeepClone(),
             ["displayName"] = m.Manifest?["displayName"]?.DeepClone(),
-            ["entities"] = new JsonArray([.. (m.Manifest?["entities"] as JsonArray ?? []).Select(static e => (JsonNode?)(e?["name"]?.DeepClone()))]),
+            ["entities"] = new JsonArray([.. (m.Manifest?["entities"] as JsonArray ?? []).Select(static e => (JsonNode?)(e is JsonObject entity ? entity["name"]?.DeepClone() : null))]),
             ["dependencies"] = m.Manifest?["dependencies"]?.DeepClone(),
             ["hasManifest"] = m.Manifest is not null,
         }).ToArray<JsonNode?>();
@@ -145,8 +145,8 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         {
             foreach (var operation in (m.Manifest?["operations"] as JsonArray ?? []).OfType<JsonObject>())
             {
-                if ((entity is null || string.Equals(operation["entity"]?.GetValue<string>(), entity, StringComparison.OrdinalIgnoreCase))
-                    && (permission is null || string.Equals(operation["permission"]?.GetValue<string>(), permission, StringComparison.Ordinal)))
+                if ((entity is null || string.Equals(ModuleInfo.Text(operation["entity"]), entity, StringComparison.OrdinalIgnoreCase))
+                    && (permission is null || string.Equals(ModuleInfo.Text(operation["permission"]), permission, StringComparison.Ordinal)))
                 {
                     var row = (JsonObject)operation.DeepClone();
                     row["module"] = m.Key;
