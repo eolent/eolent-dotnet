@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Tenants.Infrastructure</RootNamespace>
+    <Description>The Tenants module's store over EF Core: its tables.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <ProjectReference Include="..\Eolent.Tenants.Application\Eolent.Tenants.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Tenants.Contracts\Eolent.Tenants.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Tenants.Domain\Eolent.Tenants.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

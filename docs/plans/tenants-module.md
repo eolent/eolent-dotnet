@@ -46,9 +46,9 @@ All operations are `tenancy: none` and need host permissions. A host principal c
 
 | Operation | Method and path | Permission | Notes |
 |---|---|---|---|
-| `tenantsTenantsList` | `GET /api/v1/tenants` | `Tenants.Tenants.Read` | `EolentList` (paging, `q` on slug and name, `filter[status]`, sort by `name`, `slug`, `createdAt`) |
+| `tenantsTenantsList` | `GET /api/v1/tenants` | `Tenants.Tenants.Read` | `EolentList` (keyset paging newest first, `q` on slug and name compared without regard to case and paged like the list, `filter[status]`; other sorts are not built in step 1) |
 | `tenantsTenantsGet` | `GET /api/v1/tenants/{tenantId}` | `Tenants.Tenants.Read` | `EmitsETag` |
-| `tenantsTenantsCreate` | `POST /api/v1/tenants` | `Tenants.Tenants.Create` | `Idempotent`. Body: `slug`, `name`, optional `administrator: { email }`. `201` with `Location` |
+| `tenantsTenantsCreate` | `POST /api/v1/tenants` | `Tenants.Tenants.Create` | Not `Idempotent` (built step 1: the platform's idempotency store is tenant-scoped and these operations have no tenant; the unique slug makes a repeat a 409). Body: `slug`, `name`, optional `administrator: { email }`. `201` with `Location` |
 | `tenantsTenantsUpdate` | `PATCH /api/v1/tenants/{tenantId}` | `Tenants.Tenants.Update` | Merge patch of `name` and `slug`, `RequiresIfMatch`. Changing the slug changes the host name that selects the tenant; a slug that is taken, reserved or still in its cooldown (below) is refused; the old slug becomes available after the cooldown (a redirect from an old slug is not built, question 3) |
 | `tenantsTenantsSuspend` | `POST /api/v1/tenants/{tenantId}/actions/suspend` | `Tenants.Tenants.Suspend` | Idempotent by state: suspending a suspended tenant is `200` with no change and no event |
 | `tenantsTenantsReactivate` | `POST /api/v1/tenants/{tenantId}/actions/reactivate` | `Tenants.Tenants.Suspend` | Same |
@@ -111,7 +111,7 @@ The module is a template-conformant module: `AGENTS.md` and `llms.txt` of its ow
 
 ## Tests that prove it
 
-- Use cases: slug rules (length, characters, hyphens at the ends, reserved labels), a taken slug, create then get and list, rename, slug change frees the old one, suspend and reactivate are idempotent and publish one event each, `If-Match` mismatch is `412`, create with an `Idempotency-Key` twice returns the same tenant.
+- Use cases: slug rules (length, characters, hyphens at the ends, reserved labels), a taken slug, create then get and list, rename, the old slug is held for the cooldown and then freed, suspend and reactivate are idempotent and publish one event each, `If-Match` mismatch is `412`, a repeated create of a slug is a `409`.
 - Data (both databases): the unique index; the race of two creates yields one tenant and one `409`.
 - HTTP: a host operator with the permissions can do every operation with no tenant; one without gets `403 Eolent.Forbidden`; a tenant principal gets `403`; a suspended tenant: its user gets `403 Eolent.TenantSuspended` on a tenant-scoped operation and a host operator with `Tenants.Tenants.Switch` still acts within it (the existing kernel behaviour, exercised end to end with the real directory); the directory sees a suspension within the cache duration (a test with a short duration).
 - Cache: `DirectoryCacheDuration` of 0 sees a suspension on the very next request.

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Tenants</RootNamespace>
+    <Description>The Eolent Tenants module: install this package and add TenantsModule.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Tenants.Api\Eolent.Tenants.Api.csproj" />
+    <ProjectReference Include="..\Eolent.Tenants.Application\Eolent.Tenants.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Tenants.Contracts\Eolent.Tenants.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Tenants.Domain\Eolent.Tenants.Domain.csproj" />
+    <ProjectReference Include="..\Eolent.Tenants.Infrastructure\Eolent.Tenants.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

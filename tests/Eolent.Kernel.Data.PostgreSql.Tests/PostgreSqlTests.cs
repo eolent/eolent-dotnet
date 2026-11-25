@@ -123,6 +123,14 @@ public sealed class PostgreSqlPartiesTests(PostgreSqlFixture fixture) : Eolent.P
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>What the database enforces for the tenants module on a real PostgreSql: the unique slug, the released slug, paging and filters, no tenant context needed.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlTenantsTests(PostgreSqlFixture fixture) : Eolent.Tenants.DataContract.TenantsDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
 /// <summary>What the database does for the Invoicing module on a real PostgreSQL: gap-free numbers from the platform's sequence, unique numbers, the shape of a confirmed invoice.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
