@@ -1,0 +1,146 @@
+# Plan: the identity module (D14a)
+
+Status: proposed 2026-11-25. Item D14a of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1, decisions Q3 and Q10): persisted principals, roles and grants, the admin API, and sign-in through an **external** identity provider. It needs the tenants module first (`docs/plans/tenants-module.md`, D15).
+
+## Why
+
+The kernel already checks permissions (D9a) against an `IGrantStore` and reads the caller from the token claims `sub`, `tenant_id`, `principal_type` and `on_behalf_of`. Everything behind those two seams is a stand-in: `InMemoryGrantStore`, or grants read from configuration in the `eolent-saas` template. Nobody can create a role, grant a permission, invite a person or see who may do what in a running application. This is the largest single gap between Eolent and "log in, add users, give them rights" in a framework like Django.
+
+## The decision this plan builds on
+
+Q3 (David, 2026-11-25): **D14a with an external provider.** The embedded OpenIddict login (D14b, ADR 0005 option C) is not on the path to the Internal Alpha. Q10: the reference provider is ZITADEL, started from the compose file of item GL4a, run as a separate service; the module itself knows only standard OIDC/JWT and has no ZITADEL package dependency. A different provider (Keycloak, Entra ID) works if it can issue the claims below.
+
+So the identity module does **not** store passwords, run a login page or issue tokens. The provider authenticates people; Eolent keeps who they are *inside Eolent* (a principal record), what they may do (roles and grants) and which tenant they belong to.
+
+## What the module owns
+
+| Concept | Entity | Scope |
+|---|---|---|
+| A person (later: an agent, a host operator) known to Eolent | `Principal` | tenant-scoped (a user), or host-level (a host operator) |
+| A named set of permissions of a tenant | `Role`, `RoleGrant` | tenant-scoped |
+| Who holds which role in a tenant | `RoleAssignment` | tenant-scoped |
+| A named set of host permissions | `HostRole`, `HostRoleGrant` | host-level (`tenancy: none`) |
+| Who holds which host role | `HostRoleAssignment` | host-level |
+| The pending invitation of a person | the `Principal` row with status `invited` | tenant-scoped |
+
+Separate entities for host roles keep the tenant query filter simple (a tenant-scoped entity can never hold a host permission, because there is no column that could) and match the permission contract: host roles "exist outside every tenant".
+
+### `Principal`
+
+| Property | Rule |
+|---|---|
+| `Id` | UUIDv7, the **Eolent principal id**: it is the `sub` the kernel sees, the actor id in audit entries and events, and the key of grants. Immutable |
+| `TenantId` | The tenant of a user (set by the data layer); the table is `tenancy: tenantScoped` for users. Host operators are rows of a second entity, `HostOperator`, `tenancy: none` (same reason as above) |
+| `Kind` | `user` now; `agent` is reserved in the column and the grant store already works for it (agents are built by D24) |
+| `Issuer`, `Subject` | The pair that the provider's token carries (`iss`, `sub`); unique together. Null while the principal is only `invited` |
+| `Email` | Sensitive (redacted in the audit log). Unique per tenant, case-insensitive (stored lower case) |
+| `DisplayName` | From the token `name` claim or entered at invitation. Not authoritative |
+| `Status` | `invited`, `active`, `disabled` |
+| `LastSeenAt` | Updated at most once per hour per principal (a cheap write, not on every request) |
+
+`HostOperator` has the same properties without `TenantId`/`Email` uniqueness per tenant (unique globally).
+
+## How a token becomes a caller (the heart of the module)
+
+The kernel reads `sub` as a UUID. The provider's `sub` is not one (ZITADEL: a number). A claims transformation (`IClaimsTransformation`, registered by `AddEolentIdentity()`, runs after the JWT is validated and before `UseEolentAuthenticationCheck`) turns the validated token into the claims the kernel expects:
+
+1. Find the principal by `(iss, sub)`. If found and `active`: replace `sub` by the Eolent principal id (the original is kept as `idp_sub`) and continue.
+2. If not found and the token carries the tenant claim: look for an `invited` principal in that tenant with the token's `email` when `email_verified` is `true`; if there is one, bind it (set `Issuer`, `Subject`, status `active`) and continue as in 1. A token whose email is not verified never binds an invitation.
+3. If still not found and `Identity:AutoProvision` is on (default **off**; the sample and the stranger-test compose turn it on for development): create an `active` user with no roles in that tenant. It can sign in and see its own empty access, nothing more. Rate limiting follows the denied-entries limiter pattern of the audit module.
+4. If the principal is `disabled`, the caller is unauthenticated (`401 Eolent.Unauthenticated`): the claims transformation produces no `sub`, so the kernel's existing "authenticated check" answers it.
+5. A token with **no** tenant claim is a host principal candidate: look up `HostOperator` by `(iss, sub)`. Unknown: no `sub` (401). Known: `sub` is the host operator id and no tenant claim.
+
+**The tenant claim** (`tenant_id`, a UUID) is trusted: the provider must set it, and it must name an existing tenant. The compose file of GL4a maps an organisation of ZITADEL to a tenant by an action that adds the claim from organisation metadata; the identity module checks only that the tenant exists (the kernel does that as well, `Eolent.Unauthenticated` for a claim naming no tenant, `spec/tenancy.md` section 5). The claim names are options (`IdentityOptions.TenantClaim`, `SubjectClaim`, `EmailClaim`, `EmailVerifiedClaim`, `NameClaim`) so a provider that names them otherwise works; the defaults are the standard ones and `tenant_id`.
+
+**Issuers whose `sub` already is the principal id** (the repository's test token issuer, `Eolent.Kernel.Testing`, and the hub's conformance tokens) are listed under `Identity:Issuers` with `SubjectIsPrincipalId: true`; for them the transformation does nothing, and the grants of those principals come from the grant store as before. Without this the conformance run of the sample host would need a registered principal per fixture token.
+
+Lookups are cached for 30 seconds per `(iss, sub)` (a disabled principal is therefore locked out within 30 seconds, inside the 60 the permission contract allows for grant changes), and the cache is dropped on the same process when the principal changes.
+
+## Grants
+
+`IdentityGrantStore : IGrantStore` answers `GetGrantsAsync(principalId, tenantId)`:
+
+- For a tenant principal: the union of the grants of its roles in the tenant, plus `IsTenantAdministrator` when it holds the built-in administrator role. The kernel's checker turns that flag into "every tenant-scope permission that the installed modules declare" at check time (spec/permissions.md section 2), so a permission added by an upgrade reaches administrators with no grant row.
+- For a host operator (`tenantId` null): the union of the grants of its host roles. A host operator that has acted within a tenant (switched) is a tenant check of the kernel, which already handles it.
+- The kernel caches the result for 30 seconds; nothing here adds a second cache.
+
+Rules enforced when grants are written (these are the module's validation, each a test):
+
+- A permission must be declared by an installed module; otherwise `400 Eolent.Validation` with `Eolent.Validation.UnknownValue` on `/permission`.
+- A permission of scope `host` cannot be put into a tenant role (`UnknownValue`, spec/permissions.md section 2). A permission of scope `tenant` cannot be put into a host role.
+- A group grant in the interface is expanded by the **client** into one grant per permission; the API takes the single permissions. The API also offers `POST /api/v1/roles/{roleId}/grants` with a list, so one request grants a group (atomic).
+- The built-in tenant administrator role: a system role created for each tenant (on the event `tenants.tenant.created`, and for tenants that exist when the module is first installed, by an idempotent step at startup); its grants cannot be edited, it cannot be deleted or renamed, it is assigned to users only (never to an agent), and **the last administrator cannot be removed or disabled** (`409 Identity.Roles.LastAdministrator`).
+- A role name is unique within the tenant (case-insensitive); `409 Identity.Roles.NameTaken`.
+
+## Operations
+
+All tenant-scoped unless marked. Permissions are declared by this module, tenant scope (the host ones are marked).
+
+| Operation | Path | Permission |
+|---|---|---|
+| `identityMeAccessGet` | `GET /api/v1/me/access` | authenticated only (takes over `MapEolentAccess`; response unchanged) |
+| `identityUsersList`, `Get` | `GET /api/v1/users`, `/{userId}` | `Identity.Users.Read` (list: paging, `q` on email and name, `filter[status]`) |
+| `identityUsersInvite` | `POST /api/v1/users` | `Identity.Users.Invite` (body: `email`, `displayName?`, `roleIds?`; `Idempotent`; `409 Identity.Users.EmailTaken`) |
+| `identityUsersUpdate` | `PATCH /api/v1/users/{userId}` | `Identity.Users.Update` (`displayName`; `If-Match`) |
+| `identityUsersDisable`, `Enable` | `POST /api/v1/users/{userId}/actions/disable`, `/enable` | `Identity.Users.Disable` |
+| `identityRolesList`, `Get`, `Create`, `Update`, `Delete` | `/api/v1/roles` | `Identity.Roles.Read`, `.Create`, `.Update`, `.Delete` |
+| `identityRoleGrantsList`, `Add`, `Remove` | `/api/v1/roles/{roleId}/grants` | `Identity.Roles.Read`, `Identity.Roles.Grant` |
+| `identityRoleAssignmentsList`, `Add`, `Remove` | `/api/v1/users/{userId}/roles` | `Identity.Users.Read`, `Identity.Users.AssignRoles` |
+| `identityPermissionsList` | `GET /api/v1/permissions` | `Identity.Roles.Read` (the catalogue the role editor needs: every declared permission of tenant scope with its parent and display name; read from the manifests, no entity) |
+| `identityHostOperatorsList`, `Get`, `Create`, `Disable`, `Enable` | `/api/v1/host/operators` | **host** `Identity.HostOperators.Manage` (tenancy `none`) |
+| `identityHostRolesList`, `Create`, `Update`, `Delete`, grants, assignments | `/api/v1/host/roles` | **host** `Identity.HostRoles.Manage` |
+| `identityTenantAdministratorInvite` | `POST /api/v1/tenants/{tenantId}/administrators` | **host** `Identity.HostOperators.Manage` (tenancy `none`; a host operator invites the first administrator of a tenant when the create request had none, or another one later; it acts in that tenant without the switch permission, because it only creates an invitation) |
+
+Delete of a role that is assigned is refused (`409 Identity.Roles.InUse`); deleting a user is not offered (disable it; erasure of a person is a Parties/privacy concern, not built here, question 4).
+
+A host principal is a caller with no tenant, so it needs no `Tenants.Tenants.Switch` for the `/host/*` operations. The conformance rules about host principals stay true: they never pass a tenant permission.
+
+## Events
+
+`identity.user.invited`, `identity.user.activated` (first sign-in), `identity.user.disabled`, `identity.user.enabled`, `identity.role.created`, `identity.role.deleted`, `identity.role.grants-changed`, `identity.role.assigned`, `identity.role.unassigned`. The data carries ids and role names, never an email (the manifest marks `Email` sensitive and the platform refuses it). The module **subscribes** to `tenants.tenant.created` (a Contracts type of the tenants module, ADR 0009): it creates the administrator role of that tenant and, when the event has `administratorEmail`, the invitation with the administrator role. The handler is idempotent (a redelivery changes nothing) and sets the tenant context from the event data, because the tenants entity is `tenancy: none`.
+
+## Bootstrapping a new installation (`createsuperuser`)
+
+A new installation has no host operator, so nobody can invite anybody. `Identity:Bootstrap:HostOperators` is a list of `{ issuer, subject, displayName }` (the identifiers the provider will send for the first operator). At startup, when the `HostOperator` table is empty, the module creates them and a built-in **host administrator** system role that holds every host permission that the installed modules declare (computed at check time like the tenant administrator, not stored; undeletable, the last holder cannot be removed). The compose file of GL4a prepares one operator and prints its `sub`. The CLI later gets `eolent identity create-host-operator` (not in this plan).
+
+## Security notes
+
+- The module never sees or stores a password or a provider secret; there is no endpoint that logs in.
+- Tokens are validated by the host's JWT bearer setup (authority, audience, signature, expiry) before the module sees them; the module trusts only `iss`, `sub`, `email` (when `email_verified`), `name` and the tenant claim from a **validated** token.
+- Binding an invitation needs a verified email: an attacker who controls an unverified email at the provider cannot take over an invitation.
+- Auto-provisioning is off by default; with it on a stranger with a valid token of the right tenant gets a user without any role.
+- Disabling a user takes effect within 30 seconds; a role change within the kernel's 30 seconds.
+- All changes are audited (entities `Principal`, `Role`, `RoleGrant`, `RoleAssignment`, host ones are `auditing: true`), so "who granted what" is in the audit log.
+
+## Layers and files
+
+`src/Eolent.Identity/` with `.Domain` (`Principal`, `Role`, `RoleGrant`, `RoleAssignment`, `HostOperator`, `HostRole`, `HostRoleGrant`, `HostRoleAssignment`, the rules about the administrator role), `.Contracts` (`IPrincipalLookup` for modules that need a user's display name by id, the event types), `.Application` (`PrincipalService`, `RoleService`, `HostService`, stores, validators, `IdentityOptions`, `PrincipalResolver` that the claims transformation calls), `.Infrastructure` (the model, EF stores, `IdentityGrantStore`), `.Api` (`IdentityModule`, endpoints, `IdentityClaimsTransformation`, `module.json`, `i18n`, event schemas), package `Eolent.Identity`. Tests in `tests/Eolent.Identity.Tests`. The module depends on `tenants` (manifest `dependencies`, Contracts only).
+
+## Order of work (one pull request each, merged on green before the next)
+
+1. **I-1 Roles and grants** (needs D15 merged): the tenant-scoped entities `Role`, `RoleGrant`, `RoleAssignment` and the system administrator role, `IdentityGrantStore`, the roles, grants, assignments and permissions-catalogue operations, `me/access`, the subscriber of `tenants.tenant.created`, the host wiring switch (the sample hosts use `IdentityGrantStore`; the configured grants are kept for `SubjectIsPrincipalId` tests that still use the in-memory store). For this step principals are the existing fixture sub ids: a `Principal` row is created by the invitation step in I-2, so I-1 assigns roles to principal ids that may not exist yet in the registry and **refuses** an assignment to an unknown principal (`UnknownValue`) except in the built-in test mode.
+2. **I-2 The principal registry**: `Principal`, invitation, activation, disable and enable, the claims transformation, the `Issuers` options, the users operations, the first administrator invitation from the event.
+3. **I-3 Host side**: `HostOperator`, host roles and assignments, the bootstrap, the `/host/*` operations, the invitation of a tenant administrator by a host operator.
+4. **I-4 Hosts and conformance**: the `eolent-saas` template and the samples wired to the module (JWT options for the reference provider documented, `AutoProvision` for development), the template CI jobs green, a documented ZITADEL claims mapping handed to GL4a, and a conformance run of the sample host where tenant A and B users are registered principals.
+
+## Tests that prove it
+
+- Grants: exact match, union of roles, administrator set computed at check time (a permission added by a module that is installed later reaches an administrator and not an ordinary role), a host permission refused in a tenant role, a tenant permission refused in a host role, permissions of tenant A not applying in tenant B, removing a grant effective within the cache duration (a test with a short duration), unknown permission refused, group grant atomic.
+- Administrator rules: cannot edit or delete the system role, cannot assign it to an agent principal, last administrator cannot be removed, disabled or demoted.
+- The claims transformation, as unit tests on a table of cases: known principal, an unknown principal with auto-provisioning off, with it on, an invitation bound by a verified email, an unverified email that must not bind, a disabled principal (401), no tenant claim and a known host operator, no tenant claim and an unknown subject, a tenant claim naming no tenant, `SubjectIsPrincipalId` pass-through, custom claim names.
+- HTTP end to end with the test token issuer and the real stores on the in-memory provider, plus the database contracts on PostgreSQL and SQL Server for the unique indexes (`(Issuer, Subject)`, email per tenant, role name per tenant, one assignment per principal and role).
+- The manifests are valid, operations equal the code, the OpenAPI description passes the hub's checks, architecture tests pass with no exception.
+- The hub's conformance suite against the sample host, with real registered principals (I-4).
+
+## Open questions (each says what the build does meanwhile)
+
+| # | Question | What the build does meanwhile |
+|---|---|---|
+| 1 | Auto-provisioning default | Off; the development compose turns it on |
+| 2 | An invitation binds by verified email only; the provider must mark emails verified (ZITADEL does when its email check is done) | As stated |
+| 3 | Host operators: should a host operator be a tenant-less principal registered in Eolent, or may the provider mark them by a claim (for example an organisation) and need no row? | A row (explicit, auditable) |
+| 4 | Erasure of a person (disable only here) | Disable only; the link to the Parties erasure design is later |
+| 5 | `agent` principals and their explicit grants (D24) | The column and the grant store work for them; no API in this plan |
+| 6 | Two-factor, password policy and sessions belong to the provider (the hub example manifest has `Identity.TwoFactor` and `Identity.Password.MinimumLength`) | Not declared by this module; the hub example is for the embedded login (D14b). The module's manifest is a different file; the hub example stays as the D14b illustration, and a note is added to it in a small hub pull request |
+| 7 | Should the identity module serve the provider's user list (sync) instead of just-in-time creation? | Just-in-time and invitation only |
+| 8 | The first administrator appears eventually after tenant creation (see the tenants plan, question 6) | As there |
