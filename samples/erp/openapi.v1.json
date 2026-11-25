@@ -3151,6 +3151,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "asOf",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A day (2026-01-31) for the tree in force on it, or all for the whole history; absent means today."
           }
         ],
         "responses": {
