@@ -29,6 +29,9 @@ public static class IdentityEvents
     /// <summary>A user was invited.</summary>
     public const string UserInvited = "identity.user.invited";
 
+    /// <summary>A user signed in for the first time and was bound to its invitation (or created by auto-provisioning).</summary>
+    public const string UserActivated = "identity.user.activated";
+
     /// <summary>A user was disabled.</summary>
     public const string UserDisabled = "identity.user.disabled";
 

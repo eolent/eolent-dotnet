@@ -35,6 +35,9 @@ public interface IIdentityStore
     /// <summary>The principals with these ids, not tracked.</summary>
     Task<IReadOnlyList<Principal>> GetPrincipalsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
+    /// <summary>The principal bound to this issuer and subject of the identity provider, tracked, or null.</summary>
+    Task<Principal?> FindPrincipalBySubjectAsync(string issuer, string subject, CancellationToken cancellationToken);
+
     /// <summary>The principal with this e-mail address (lower case), tracked, or null.</summary>
     Task<Principal?> FindPrincipalByEmailAsync(string email, CancellationToken cancellationToken);
 
@@ -46,6 +49,9 @@ public interface IIdentityStore
 
     /// <summary>Starts tracking a new principal.</summary>
     void AddPrincipal(Principal principal);
+
+    /// <summary>Removes a principal (an invitation that was merged into another principal).</summary>
+    void RemovePrincipal(Principal principal);
 
     /// <summary>One tracked role of the current tenant, or null.</summary>
     Task<Role?> GetRoleAsync(Guid id, CancellationToken cancellationToken);

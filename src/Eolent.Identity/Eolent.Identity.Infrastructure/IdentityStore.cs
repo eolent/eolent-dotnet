@@ -89,6 +89,10 @@ public sealed class EfIdentityStore : IIdentityStore
     }
 
     /// <inheritdoc />
+    public Task<Principal?> FindPrincipalBySubjectAsync(string issuer, string subject, CancellationToken cancellationToken)
+        => _context.Set<Principal>().SingleOrDefaultAsync(e => e.Issuer == issuer && e.Subject == subject, cancellationToken);
+
+    /// <inheritdoc />
     public Task<Principal?> FindPrincipalByEmailAsync(string email, CancellationToken cancellationToken) => _context.Set<Principal>().SingleOrDefaultAsync(e => e.Email == email, cancellationToken);
 
     /// <inheritdoc />
@@ -113,6 +117,13 @@ public sealed class EfIdentityStore : IIdentityStore
     {
         ArgumentNullException.ThrowIfNull(principal);
         _context.Set<Principal>().Add(principal);
+    }
+
+    /// <inheritdoc />
+    public void RemovePrincipal(Principal principal)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        _context.Set<Principal>().Remove(principal);
     }
 
     /// <inheritdoc />

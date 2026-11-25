@@ -6,6 +6,7 @@ using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Outbox;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -38,6 +39,13 @@ public sealed class IdentityModule : EolentModule
         // The grants of the permission checker come from the roles of this module. A registration made after AddEolent wins over this one: a host with this module registers none.
         services.Replace(ServiceDescriptor.Scoped<IGrantStore, IdentityGrantStore>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IEventSubscriber, TenantCreatedSubscriber>());
+
+        // Sign-in: the token of the identity provider becomes a caller of the kernel (the claims transformation), remembered per instance for a short time.
+        services.TryAddSingleton<PrincipalCache>();
+        services.Replace(ServiceDescriptor.Singleton<IPrincipalCache>(static provider => provider.GetRequiredService<PrincipalCache>()));
+        services.TryAddSingleton<AutoProvisionLimiter>();
+        services.TryAddScoped<SignInResolver>();
+        services.Replace(ServiceDescriptor.Transient<IClaimsTransformation, IdentitySignInTransformation>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, IdentityStartup>());
     }
 }

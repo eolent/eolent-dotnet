@@ -103,6 +103,16 @@ public sealed class TestTokenIssuer : IDisposable
             claims[EolentClaims.OnBehalfOf] = user.ToString();
         }
 
+        return IssueClaims(claims, lifetime);
+    }
+
+    /// <summary>
+    /// A token that carries exactly <paramref name="claims"/>, for a test of how a host maps the token of an external identity provider (a subject that is not a UUID, an e-mail address, a name). The issuer and
+    /// audience are those of every token of this issuer.
+    /// </summary>
+    public string IssueClaims(IReadOnlyDictionary<string, object> claims, TimeSpan? lifetime = null)
+    {
+        ArgumentNullException.ThrowIfNull(claims);
         var now = DateTime.UtcNow;
         var expires = now + (lifetime ?? TimeSpan.FromHours(1));
 
@@ -115,7 +125,7 @@ public sealed class TestTokenIssuer : IDisposable
             IssuedAt = start,
             NotBefore = start,
             Expires = expires,
-            Claims = claims,
+            Claims = new Dictionary<string, object>(claims),
             SigningCredentials = new SigningCredentials(new RsaSecurityKey(_key) { KeyId = "eolent-test-key" }, SecurityAlgorithms.RsaSha256),
         });
     }

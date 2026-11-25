@@ -40,9 +40,10 @@ public sealed class IdentityService : IPrincipalLookup
     private readonly TimeProvider _time;
     private readonly IOutbox _outbox;
     private readonly IPermissionCatalog _catalog;
+    private readonly IPrincipalCache _cache;
 
     /// <summary>Creates the service.</summary>
-    public IdentityService(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog)
+    public IdentityService(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(unit);
@@ -50,12 +51,14 @@ public sealed class IdentityService : IPrincipalLookup
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(outbox);
         ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(cache);
         _store = store;
         _unit = unit;
         _ids = ids;
         _time = time;
         _outbox = outbox;
         _catalog = catalog;
+        _cache = cache;
     }
 
     // ----- users
@@ -139,6 +142,7 @@ public sealed class IdentityService : IPrincipalLookup
         user.UpdatedAt = _time.GetUtcNow();
         _outbox.Publish(IdentityEvents.UserDisabled, new UserEventData(user.Id), user.Id.ToString());
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        _cache.Invalidate(user.Id);
     }
 
     /// <summary>Enables a disabled user: active when it has signed in before, invited otherwise. Enabling an enabled user changes nothing.</summary>
@@ -154,6 +158,7 @@ public sealed class IdentityService : IPrincipalLookup
         user.UpdatedAt = _time.GetUtcNow();
         _outbox.Publish(IdentityEvents.UserEnabled, new UserEventData(user.Id), user.Id.ToString());
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        _cache.Invalidate(user.Id);
     }
 
     /// <inheritdoc />
