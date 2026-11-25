@@ -42,10 +42,28 @@ jobs:
           fi
       - run: dotnet tool restore
       - run: dotnet restore --locked-mode
-      - run: dotnet build --no-restore -c Release
+      # The documents of the hub travel in the command line tool (eolent mcp, search_docs): the checkout's commit is written next to them, so a package says which documents it holds.
+      - name: The commit of the hub that this release documents
+        id: hub
+        run: |
+          ref=$(tr -d '[:space:]' < build/hub-ref.txt)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "build/hub-ref.txt must hold the 40 character commit of eolent/eolent whose documents this release carries."; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: eolent/eolent
+          ref: ${{ steps.hub.outputs.ref }}
+          path: hub
+      - name: The commit of the hub documents
+        run: git -C hub rev-parse HEAD | sed 's/^/eolent\/eolent@/' > hub/SOURCE.txt
+      - run: dotnet build --no-restore -c Release -p:EolentHubPath="$GITHUB_WORKSPACE/hub"
       - name: Tests (the data tests run in the CI workflow, which must be green on this commit)
         run: dotnet test --no-build -c Release --filter "Category!=Database"
       - run: dotnet pack --no-build -c Release -o artifacts
+      - name: The command line tool carries the documents of the hub
+        run: |
+          unzip -l artifacts/Eolent.Cli.*.nupkg | grep -q 'tools/net10.0/any/docs/docs/module-author-guide.md' || { echo "The tool package has no snapshot of the hub documents."; exit 1; }
+          unzip -l artifacts/Eolent.Cli.*.nupkg | grep -q 'tools/net10.0/any/docs/SOURCE.txt' || { echo "The snapshot does not say which commit it is."; exit 1; }
       - name: Check the packages (metadata, readme, icon, licence, symbols, version)
         run: python3 build/check-packages.py artifacts "${{ steps.version.outputs.version }}"
       - name: Software bill of materials (CycloneDX)

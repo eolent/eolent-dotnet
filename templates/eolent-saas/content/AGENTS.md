@@ -13,6 +13,10 @@ src/AppPrefix.<Module>/           one folder per module, five layer projects eac
 tests/AppPrefix.Architecture.Tests/   the architecture rules applied to this solution
 ```
 
+## The `eolent` command line and its MCP server
+
+`eolent module add`, `eolent entity add` and `eolent migrations add` (all with `--dry-run` and `--json`) do the scaffolding; do not copy files by hand. `.mcp.json` registers `eolent mcp`, the development-time MCP server, for agent clients that read it: tools to list the modules and manifests, search the documents, and run those commands. `eolent mcp --allow-database` also offers the tool that applies migrations; it is off by default.
+
 ## Add a module
 
 ```bash

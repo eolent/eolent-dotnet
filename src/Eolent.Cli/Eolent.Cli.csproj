@@ -15,6 +15,13 @@
     <PackageReference Include="ModelContextProtocol" />
   </ItemGroup>
 
+  <!-- The release workflow builds with EolentHubPath set to a checkout of the hub (eolent/eolent): its documents travel in the tool, under docs/, so that search_docs answers from the version that is installed. -->
+  <ItemGroup Condition="'$(EolentHubPath)' != ''">
+    <None Include="$(EolentHubPath)/docs/**/*.md" Link="docs/docs/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(EolentHubPath)/spec/*.md" Link="docs/spec/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(EolentHubPath)/SOURCE.txt" Link="docs/SOURCE.txt" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(EolentHubPath)/SOURCE.txt')" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Eolent.Cli.Tests" />
   </ItemGroup>
