@@ -193,6 +193,58 @@ public sealed class SignInTests : IDisposable
     }
 
     [Fact]
+    public async Task One_person_can_belong_to_two_tenants_with_a_principal_in_each()
+    {
+        await InTenantAsync(async service =>
+        {
+            await service.InviteAdministratorAsync("both@alpha.example", CancellationToken.None);
+            return 0;
+        });
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            using var tenant = AmbientTenantContext.Use(ConformanceFixture.TenantB);
+            await scope.ServiceProvider.GetRequiredService<IdentityService>().InviteAdministratorAsync("both@beta.example", CancellationToken.None);
+        }
+
+        // The same subject at the provider signs in to tenant A with one address and to tenant B with another: two principals, two ids.
+        Assert.Equal(HttpStatusCode.OK, await AccessAsync(Token("9000020", "both@alpha.example", true)));
+        Assert.Equal(HttpStatusCode.OK, await AccessAsync(Token("9000020", "both@beta.example", true, tenant: ConformanceFixture.TenantB)));
+        var inA = (await FindAsync("both@alpha.example"))!;
+        Assert.Equal((PrincipalStatus.Active, "9000020"), (inA.Status, inA.Subject));
+    }
+
+    [Fact]
+    public async Task An_address_that_the_provider_did_not_verify_is_not_stored_and_cannot_block_the_real_owner()
+    {
+        using var open = new SignInTests(autoProvision: true);
+        Assert.Equal(HttpStatusCode.OK, await open.AccessAsync(Token("9000021", "owner@alpha.example", false)));
+
+        // The address was not taken: an administrator can still invite it, and its owner binds the invitation after verifying it.
+        await open.InTenantAsync(async service =>
+        {
+            await service.InviteAdministratorAsync("owner@alpha.example", CancellationToken.None);
+            return 0;
+        });
+        Assert.Equal(HttpStatusCode.OK, await open.AccessAsync(Token("9000022", "owner@alpha.example", true)));
+        var owner = (await open.FindAsync("owner@alpha.example"))!;
+        Assert.Equal((PrincipalStatus.Active, "9000022"), (owner.Status, owner.Subject));
+        Assert.NotNull(await open.FindAsync("9000021@no-email.invalid"));
+    }
+
+    [Fact]
+    public async Task A_marker_claim_in_the_token_does_not_skip_the_mapping()
+    {
+        var claims = Token("9000023", "forged@alpha.example", true);
+        claims["eolent_principal_mapped"] = "true";
+
+        // A subject that is a UUID, with the marker: it must not be taken as an Eolent principal id.
+        var forged = Token(IdentityHost.Admin.ToString(), "forged@alpha.example", true);
+        forged["eolent_principal_mapped"] = "true";
+        Assert.Equal(HttpStatusCode.Unauthorized, await AccessAsync(claims));
+        Assert.Equal(HttpStatusCode.Unauthorized, await AccessAsync(forged));
+    }
+
+    [Fact]
     public async Task A_person_of_one_tenant_does_not_get_a_principal_of_another()
     {
         await InTenantAsync(async service =>

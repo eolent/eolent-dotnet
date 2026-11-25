@@ -167,11 +167,11 @@ public class SignInResolver
             return SignInResult.Refused;
         }
 
-        // A person without a usable address gets a placeholder one that cannot collide with a real address (".invalid" is reserved).
-        var address = email ?? (signIn.Subject.ToLowerInvariant() + "@no-email.invalid");
+        // Only a verified address is a real one. An address the provider did not verify would take it from the person it belongs to (an administrator could not invite it, and its owner could not bind it later), so
+        // such a person, like one with no address, gets a placeholder that cannot collide with a real address (".invalid" is reserved). A verified address that somebody else holds: no way in.
+        var address = email is not null && signIn.EmailVerified ? email : signIn.Subject.ToLowerInvariant() + "@no-email.invalid";
         if (await _store.FindPrincipalByEmailAsync(address, cancellationToken).ConfigureAwait(false) is not null)
         {
-            // An address that belongs to somebody else and that the provider did not verify: no way in (and no unique violation to repeat).
             return SignInResult.Refused;
         }
 

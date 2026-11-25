@@ -23,8 +23,8 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
     /// <summary>The claim that keeps the provider's own subject.</summary>
     public const string ProviderSubject = "idp_sub";
 
-    /// <summary>The claim that marks a principal as mapped already (the transformation can run more than once per request).</summary>
-    public const string Mapped = "eolent_principal_mapped";
+    // The identities this transformation produced. A claim in the token could not say "already mapped" (the provider can put any claim into a token), so the mark lives here, on the server, and cannot be forged.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClaimsIdentity, object> Produced = [];
 
     private readonly IServiceScopeFactory _scopes;
     private readonly IdentityOptions _options;
@@ -45,7 +45,7 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
     public async Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
     {
         ArgumentNullException.ThrowIfNull(principal);
-        if (principal.Identity?.IsAuthenticated != true || principal.HasClaim(static c => c.Type == Mapped))
+        if (principal.Identity?.IsAuthenticated != true || principal.Identities.Any(static i => Produced.TryGetValue(i, out _)))
         {
             return principal;
         }
@@ -107,7 +107,7 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
     {
         var identities = principal.Identities.Select(identity =>
         {
-            var claims = identity.Claims.Where(static c => c.Type is not ("sub" or ProviderSubject or Mapped)).ToList();
+            var claims = identity.Claims.Where(static c => c.Type is not ("sub" or ProviderSubject)).ToList();
             if (principalId is { } id)
             {
                 claims.Add(new Claim("sub", id.ToString("D", CultureInfo.InvariantCulture)));
@@ -117,9 +117,10 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
                 }
             }
 
-            claims.Add(new Claim(Mapped, "true"));
-            return new ClaimsIdentity(claims, identity.AuthenticationType, identity.NameClaimType, identity.RoleClaimType);
-        });
+            var produced = new ClaimsIdentity(claims, identity.AuthenticationType, identity.NameClaimType, identity.RoleClaimType);
+            Produced.Add(produced, produced);
+            return produced;
+        }).ToList();
         return new ClaimsPrincipal(identities);
     }
 }
