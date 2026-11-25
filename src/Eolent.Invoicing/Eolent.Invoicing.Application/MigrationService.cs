@@ -159,7 +159,24 @@ public sealed class MigrationService : IInvoicingMigration
             _invoices.AddVatRow(added);
         }
 
-        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // The provider's duplicate-key exception is not visible here; the re-read below decides whether it was that.
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+#pragma warning restore CA1031
+        {
+            // Two loads of the same old invoice at the same time: the unique index on the legacy id let one commit win. The loser answers with the winner's invoice (the loading is idempotent);
+            // any other failure finds no invoice with this legacy id and goes on as it was.
+            if (await _invoices.FindByLegacyIdAsync(legacyId, cancellationToken).ConfigureAwait(false) is { } winner && winner != loadedInvoice.Id)
+            {
+                return winner;
+            }
+
+            throw;
+        }
+
         return loadedInvoice.Id;
     }
 
@@ -205,6 +222,12 @@ public sealed class MigrationService : IInvoicingMigration
             {
                 Compare("vat:" + row.RatePercent.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), stored.Vat, row.Vat);
             }
+        }
+
+        // A stored row of a rate the recomputation does not produce (a stray or wrong row in the old data) is a difference too: the recomputed VAT of that rate is nothing.
+        foreach (var stray in invoice.VatRows.Where(r => totals.Rows.All(t => t.RatePercent != r.RatePercent)))
+        {
+            Compare("vat:" + stray.RatePercent.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), stray.Vat, 0m);
         }
 
         return found;

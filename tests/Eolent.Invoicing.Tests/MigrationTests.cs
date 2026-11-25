@@ -6,6 +6,7 @@ using Eolent.Invoicing.Application;
 using Eolent.Invoicing.Contracts;
 using Eolent.Invoicing.Domain;
 using Eolent.Kernel.Errors;
+using Eolent.Kernel.Persistence;
 
 namespace Eolent.Invoicing.Tests;
 
@@ -92,6 +93,50 @@ public sealed class MigrationTests
         Assert.All(differences, d => Assert.Equal("20260011", d.DocumentNumber));
         Assert.Contains(differences, static d => d.Field == "grandTotal" && d.Stored == 150m && d.Recomputed == 121m);
         Assert.Contains(differences, static d => d.Field == "vat:21" && d.Stored == 50m && d.Recomputed == 21m);
+    }
+
+    [Fact]
+    [Trait("requirement", "G3")]
+    public async Task A_stored_vat_row_of_a_rate_the_recomputation_does_not_produce_is_listed()
+    {
+        var f = new ServiceTests.Fixture();
+        var service = Service(f);
+        await service.ImportInvoiceAsync(Legacy(f, "erp:stray", "20260020") with { VatRows = [new LegacyVatRow(21m, 100m, 21m, 100m, 21m), new LegacyVatRow(12m, 0m, 7m, 0m, 7m)] }, CancellationToken.None);
+        var differences = await service.FindDifferencesAsync(100, null, CancellationToken.None);
+        var stray = Assert.Single(differences);
+        Assert.Equal(("vat:12", 7m, 0m), (stray.Field, stray.Stored, stray.Recomputed));
+    }
+
+    // The unique index on the legacy id lets one of two loads at the same time win; the other commit fails and answers with the winner's invoice.
+    private sealed class LosingUnit(ServiceTests.Invoices invoices, Invoice winner) : IUnitOfWork
+    {
+        public Task CommitAsync(CancellationToken cancellationToken)
+        {
+            invoices.Rows.Clear();
+            invoices.Rows.Add(winner);
+            throw new InvalidOperationException("duplicate key");
+        }
+    }
+
+    private sealed class FailingUnit : IUnitOfWork
+    {
+        public Task CommitAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("disk full");
+    }
+
+    [Fact]
+    [Trait("requirement", "G2")]
+    public async Task Two_loads_of_the_same_invoice_at_the_same_time_answer_with_the_one_that_won()
+    {
+        var f = new ServiceTests.Fixture();
+        var first = await Service(f).ImportInvoiceAsync(Legacy(f), CancellationToken.None);
+        var winner = f.Invoices.Rows.Single();
+        f.Invoices.Rows.Clear();
+        var loser = new MigrationService(f.Invoices, f.SellerStore, f.RateStore, f.Companies, new Guard(true), new LosingUnit(f.Invoices, winner), new ServiceTests.Ids(), new ServiceTests.Clock());
+        Assert.Equal(first, await loser.ImportInvoiceAsync(Legacy(f), CancellationToken.None));
+        // A failure that is not a duplicate (no invoice with this legacy id appears) stays a failure.
+        f.Invoices.Rows.Clear();
+        var other = new MigrationService(f.Invoices, f.SellerStore, f.RateStore, f.Companies, new Guard(true), new FailingUnit(), new ServiceTests.Ids(), new ServiceTests.Clock());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => other.ImportInvoiceAsync(Legacy(f, "erp:ok", "20260030"), CancellationToken.None));
     }
 
     [Theory]
