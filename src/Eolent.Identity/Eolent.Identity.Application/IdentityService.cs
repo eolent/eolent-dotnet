@@ -98,11 +98,11 @@ public sealed class IdentityService : IPrincipalLookup
     }
 
     /// <summary>A page of users.</summary>
-    public Task<PrincipalPage> ListUsersAsync(int limit, IdentityPosition? after, PrincipalStatus? status, string? text, CancellationToken cancellationToken)
-        => _store.ListPrincipalsAsync(limit, after, status, text, cancellationToken);
+    public Task<PrincipalPage> ListUsersAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken)
+        => _store.ListPrincipalsAsync(limit, after, statuses, text, cancellationToken);
 
     /// <summary>How many users match.</summary>
-    public Task<int> CountUsersAsync(PrincipalStatus? status, string? text, CancellationToken cancellationToken) => _store.CountPrincipalsAsync(status, text, cancellationToken);
+    public Task<int> CountUsersAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken) => _store.CountPrincipalsAsync(statuses, text, cancellationToken);
 
     /// <summary>Changes a user's display name. The caller has checked the version.</summary>
     public async Task UpdateUserAsync(Principal user, UpdateUser change, CancellationToken cancellationToken)
@@ -130,10 +130,9 @@ public sealed class IdentityService : IPrincipalLookup
         }
 
         var admin = await _store.GetAdministratorRoleAsync(cancellationToken).ConfigureAwait(false);
-        if (admin is not null && (await _store.GetAssignmentsOfPrincipalAsync(user.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == admin.Id)
-            && await _store.CountEnabledHoldersOfRoleAsync(admin.Id, cancellationToken).ConfigureAwait(false) <= 1)
+        if (admin is not null && (await _store.GetAssignmentsOfPrincipalAsync(user.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == admin.Id))
         {
-            throw EolentException.Of(LastAdministrator, 409);
+            await EnsureAnotherAdministratorAsync(user, admin, cancellationToken).ConfigureAwait(false);
         }
 
         user.Status = PrincipalStatus.Disabled;
@@ -351,9 +350,9 @@ public sealed class IdentityService : IPrincipalLookup
             return;
         }
 
-        if (role.IsAdministrator && user.Status != PrincipalStatus.Disabled && await _store.CountEnabledHoldersOfRoleAsync(role.Id, cancellationToken).ConfigureAwait(false) <= 1)
+        if (role.IsAdministrator && user.Status != PrincipalStatus.Disabled)
         {
-            throw EolentException.Of(LastAdministrator, 409);
+            await EnsureAnotherAdministratorAsync(user, role, cancellationToken).ConfigureAwait(false);
         }
 
         _store.RemoveAssignment(assignment);
@@ -460,6 +459,20 @@ public sealed class IdentityService : IPrincipalLookup
         }
 
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // The tenant must keep an administrator that can act. Invited administrators (who have never signed in) hold the role but cannot use it, so they do not stand in for an active one: while the tenant has an active
+    // administrator, removing the last active one is refused whoever else is invited; and the tenant never ends up with no administrator at all.
+    private async Task EnsureAnotherAdministratorAsync(Principal leaving, Role admin, CancellationToken cancellationToken)
+    {
+        var active = await _store.CountActiveHoldersOfRoleAsync(admin.Id, cancellationToken).ConfigureAwait(false);
+        var holders = await _store.CountEnabledHoldersOfRoleAsync(admin.Id, cancellationToken).ConfigureAwait(false);
+        var activeAfter = active - (leaving.Status == PrincipalStatus.Active ? 1 : 0);
+        var holdersAfter = holders - (leaving.Status != PrincipalStatus.Disabled ? 1 : 0);
+        if ((active > 0 && activeAfter == 0) || holdersAfter == 0)
+        {
+            throw EolentException.Of(LastAdministrator, 409);
+        }
     }
 
     private void AddAssignment(Guid principalId, Role role, DateTimeOffset now)

@@ -25,7 +25,7 @@ public sealed class TenantCreatedTests : IDisposable
             await using var scope = _host.Services.CreateAsyncScope();
             using var tenant = AmbientTenantContext.Use(tenantId);
             var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
-            var users = (await service.ListUsersAsync(10, null, null, null, CancellationToken.None)).Items;
+            var users = (await service.ListUsersAsync(10, null, [], null, CancellationToken.None)).Items;
             if (users.Count > 0)
             {
                 var roleIds = (await service.RoleIdsOfAsync([users[0].Id], CancellationToken.None)).GetValueOrDefault(users[0].Id) ?? [];
@@ -74,7 +74,7 @@ public sealed class TenantCreatedTests : IDisposable
             var roles = (await scope.ServiceProvider.GetRequiredService<IdentityService>().ListRolesAsync(10, null, CancellationToken.None)).Items;
             if (roles.Any(static r => r.IsAdministrator))
             {
-                Assert.Empty((await scope.ServiceProvider.GetRequiredService<IdentityService>().ListUsersAsync(10, null, null, null, CancellationToken.None)).Items);
+                Assert.Empty((await scope.ServiceProvider.GetRequiredService<IdentityService>().ListUsersAsync(10, null, [], null, CancellationToken.None)).Items);
                 return;
             }
 

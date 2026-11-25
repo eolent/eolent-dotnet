@@ -156,13 +156,6 @@
   ],
   "operations": [
     {
-      "operationId": "identityMeAccessGet",
-      "method": "GET",
-      "path": "/api/v1/me/access",
-      "description": "What the current caller may do in the current tenant: the permissions and the features.",
-      "tenancy": "tenantScoped"
-    },
-    {
       "operationId": "identityPermissionsList",
       "method": "GET",
       "path": "/api/v1/permissions",

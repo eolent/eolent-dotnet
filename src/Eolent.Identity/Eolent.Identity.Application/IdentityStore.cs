@@ -38,11 +38,11 @@ public interface IIdentityStore
     /// <summary>The principal with this e-mail address (lower case), tracked, or null.</summary>
     Task<Principal?> FindPrincipalByEmailAsync(string email, CancellationToken cancellationToken);
 
-    /// <summary>A page of principals, newest first, filtered by status and by text (e-mail or display name, ignoring case).</summary>
-    Task<PrincipalPage> ListPrincipalsAsync(int limit, IdentityPosition? after, PrincipalStatus? status, string? text, CancellationToken cancellationToken);
+    /// <summary>A page of principals, newest first, filtered by status (any of <paramref name="statuses"/>; none given means every status) and by text (e-mail or display name, ignoring case).</summary>
+    Task<PrincipalPage> ListPrincipalsAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken);
 
     /// <summary>How many principals match the filters of <see cref="ListPrincipalsAsync"/>.</summary>
-    Task<int> CountPrincipalsAsync(PrincipalStatus? status, string? text, CancellationToken cancellationToken);
+    Task<int> CountPrincipalsAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken);
 
     /// <summary>Starts tracking a new principal.</summary>
     void AddPrincipal(Principal principal);
@@ -92,8 +92,11 @@ public interface IIdentityStore
     /// <summary>How many principals hold the role.</summary>
     Task<int> CountAssignmentsOfRoleAsync(Guid roleId, CancellationToken cancellationToken);
 
-    /// <summary>How many principals that are not disabled hold the role.</summary>
+    /// <summary>How many principals that are not disabled (invited or active) hold the role.</summary>
     Task<int> CountEnabledHoldersOfRoleAsync(Guid roleId, CancellationToken cancellationToken);
+
+    /// <summary>How many active principals (those that can sign in) hold the role.</summary>
+    Task<int> CountActiveHoldersOfRoleAsync(Guid roleId, CancellationToken cancellationToken);
 
     /// <summary>Starts tracking a new assignment.</summary>
     void AddAssignment(RoleAssignment assignment);

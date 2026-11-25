@@ -191,9 +191,17 @@ public sealed class HttpTests : IDisposable
         Assert.Contains("Identity.Roles.LastAdministrator", await last.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync($"/api/v1/users/{IdentityHost.Admin}/actions/disable", null)).StatusCode);
 
-        // With a second administrator the first can step down.
-        var (second, _) = await InviteAsync(admin, "second@alpha.example");
-        await OkAsync(await admin.PutAsync($"/api/v1/users/{second}/roles/{id}", null));
+        // An invited administrator has never signed in, so it does not stand in for the active one: the last active administrator still cannot step down.
+        var (invited, _) = await InviteAsync(admin, "second@alpha.example");
+        await OkAsync(await admin.PutAsync($"/api/v1/users/{invited}/roles/{id}", null));
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.DeleteAsync($"/api/v1/users/{IdentityHost.Admin}/roles/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync($"/api/v1/users/{IdentityHost.Admin}/actions/disable", null)).StatusCode);
+
+        // The invited one can be taken from, because the active one stays.
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/v1/users/{invited}/roles/{id}")).StatusCode);
+
+        // With a second ACTIVE administrator the first can step down.
+        await OkAsync(await admin.PutAsync($"/api/v1/users/{IdentityHost.Reader}/roles/{id}", null));
         Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/v1/users/{IdentityHost.Admin}/roles/{id}")).StatusCode);
     }
 
@@ -236,6 +244,19 @@ public sealed class HttpTests : IDisposable
 
         // A user that never signed in goes back to invited, not to active.
         Assert.Equal("invited", (await OkAsync(await admin.PostAsync($"/api/v1/users/{id}/actions/enable", null))).GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task A_filter_with_several_statuses_keeps_the_users_of_any_of_them()
+    {
+        var admin = _host.Client(IdentityHost.Admin);
+        await InviteAsync(admin, "pending@alpha.example");
+        await OkAsync(await admin.PostAsync($"/api/v1/users/{IdentityHost.Nobody}/actions/disable", null));
+        var emails = async (string query) => (await OkAsync(await admin.GetAsync("/api/v1/users" + query))).GetProperty("items").EnumerateArray().Select(static u => u.GetProperty("email").GetString()!).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(["nobody@alpha.example", "pending@alpha.example"], await emails("?filter[status]=invited,disabled"));
+        Assert.Equal(["admin@alpha.example", "pending@alpha.example"], await emails("?filter[status]=active,invited").ContinueWith(static t => t.Result.Where(static e => e is "admin@alpha.example" or "pending@alpha.example").ToList()));
+        Assert.Equal(["nobody@alpha.example"], await emails("?filter[status]=disabled"));
+        Assert.Equal(4, (await emails(string.Empty)).Count);
     }
 
     [Fact]

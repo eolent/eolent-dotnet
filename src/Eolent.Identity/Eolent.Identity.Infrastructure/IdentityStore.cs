@@ -92,9 +92,9 @@ public sealed class EfIdentityStore : IIdentityStore
     public Task<Principal?> FindPrincipalByEmailAsync(string email, CancellationToken cancellationToken) => _context.Set<Principal>().SingleOrDefaultAsync(e => e.Email == email, cancellationToken);
 
     /// <inheritdoc />
-    public async Task<PrincipalPage> ListPrincipalsAsync(int limit, IdentityPosition? after, PrincipalStatus? status, string? text, CancellationToken cancellationToken)
+    public async Task<PrincipalPage> ListPrincipalsAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken)
     {
-        var items = FilterPrincipals(status, text);
+        var items = FilterPrincipals(statuses, text);
         if (after is not null)
         {
             var (at, id) = (after.CreatedAt, after.Id);
@@ -106,7 +106,7 @@ public sealed class EfIdentityStore : IIdentityStore
     }
 
     /// <inheritdoc />
-    public Task<int> CountPrincipalsAsync(PrincipalStatus? status, string? text, CancellationToken cancellationToken) => FilterPrincipals(status, text).CountAsync(cancellationToken);
+    public Task<int> CountPrincipalsAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken) => FilterPrincipals(statuses, text).CountAsync(cancellationToken);
 
     /// <inheritdoc />
     public void AddPrincipal(Principal principal)
@@ -212,6 +212,13 @@ public sealed class EfIdentityStore : IIdentityStore
             select assignment.Id).CountAsync(cancellationToken);
 
     /// <inheritdoc />
+    public Task<int> CountActiveHoldersOfRoleAsync(Guid roleId, CancellationToken cancellationToken)
+        => (from assignment in _context.Set<RoleAssignment>()
+            join principal in _context.Set<Principal>() on assignment.PrincipalId equals principal.Id
+            where assignment.RoleId == roleId && principal.Status == PrincipalStatus.Active
+            select assignment.Id).CountAsync(cancellationToken);
+
+    /// <inheritdoc />
     public void AddAssignment(RoleAssignment assignment)
     {
         ArgumentNullException.ThrowIfNull(assignment);
@@ -246,12 +253,13 @@ public sealed class EfIdentityStore : IIdentityStore
     }
 
     // The status filter and the text search: the e-mail (lower case) and the display name, both compared in lower case, so PostgreSQL (case-sensitive) and SQL Server agree.
-    private IQueryable<Principal> FilterPrincipals(PrincipalStatus? status, string? text)
+    private IQueryable<Principal> FilterPrincipals(IReadOnlyCollection<PrincipalStatus> statuses, string? text)
     {
         IQueryable<Principal> items = _context.Set<Principal>().AsNoTracking();
-        if (status is { } wanted)
+        if (statuses.Count > 0)
         {
-            items = items.Where(e => e.Status == wanted);
+            var wanted = statuses.ToList();
+            items = items.Where(e => wanted.Contains(e.Status));
         }
 
         if (!string.IsNullOrWhiteSpace(text))

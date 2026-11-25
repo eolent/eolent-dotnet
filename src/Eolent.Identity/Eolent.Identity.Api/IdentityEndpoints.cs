@@ -58,12 +58,10 @@ public static class IdentityEndpoints
         DefaultSort = new ListSort("createdAt", Descending: true),
     };
 
-    /// <summary>Maps the operations of the module, and <c>GET /api/v1/me/access</c>.</summary>
+    /// <summary>Maps the operations of the module. <c>GET /api/v1/me/access</c> is still served by the tenants module (see the module's AGENTS.md): the hosts move to this module in step I-4.</summary>
     public static IEndpointRouteBuilder MapEolentIdentity(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
-        endpoints.MapEolentAccess(Module);
-
         endpoints.MapGet("/api/v1/users", (Func<HttpContext, IdentityService, ListCursorCodec, Task<IResult>>)ListUsersAsync)
             .RequirePermission("Identity.Users.Read")
             .EolentOperation(Module, "identityUsersList", Tenancy.TenantScoped, "Principal", "The users of the current tenant, newest first; filter[status]=invited, active or disabled; q searches e-mail address and display name.")
@@ -306,10 +304,10 @@ public static class IdentityEndpoints
                 : throw new EolentValidationException([ValidationItem.InvalidParameter("filter[status]")]));
         }
 
-        PrincipalStatus? status = statuses.Distinct().Count() == 1 ? statuses[0] : null;
+        statuses = [.. statuses.Distinct()];
         var after = DecodePosition(codec, UserCursor, request);
-        int? total = request.IncludeTotal ? await service.CountUsersAsync(status, request.Search, context.RequestAborted).ConfigureAwait(false) : null;
-        var page = await service.ListUsersAsync(request.Limit, after, status, request.Search, context.RequestAborted).ConfigureAwait(false);
+        int? total = request.IncludeTotal ? await service.CountUsersAsync(statuses, request.Search, context.RequestAborted).ConfigureAwait(false) : null;
+        var page = await service.ListUsersAsync(request.Limit, after, statuses, request.Search, context.RequestAborted).ConfigureAwait(false);
         var roles = await service.RoleIdsOfAsync([.. page.Items.Select(static u => u.Id)], context.RequestAborted).ConfigureAwait(false);
         var next = page.HasMore ? EncodePosition(codec, UserCursor, request, page.Items[^1].CreatedAt, page.Items[^1].Id) : null;
         return Results.Json(new UserListResponse([.. page.Items.Select(u => Show(u, roles.GetValueOrDefault(u.Id) ?? []))], next, total));

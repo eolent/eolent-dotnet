@@ -177,6 +177,8 @@ public abstract class IdentityDataContract
             Assert.Equal(["Identity.Roles.Read", "Identity.Users.Read"], seen.Permissions.Order(StringComparer.Ordinal));
             Assert.Empty((await store.GetEffectiveGrantsAsync(off.Id, default)).Permissions);
             Assert.Equal(1, await store.CountEnabledHoldersOfRoleAsync(sales.Id, default));
+            Assert.Equal(1, await store.CountActiveHoldersOfRoleAsync(sales.Id, default));
+            Assert.Equal(2, (await store.ListPrincipalsAsync(10, null, [PrincipalStatus.Active, PrincipalStatus.Disabled], null, default)).Items.Count(static p => p.Email is "seller@x.example" or "off@x.example"));
             Assert.Equal(2, await store.CountAssignmentsOfRoleAsync(sales.Id, default));
         }
 
@@ -212,16 +214,16 @@ public abstract class IdentityDataContract
         {
             await using var db = Context(database);
             var store = new EfIdentityStore(db);
-            var first = await store.ListPrincipalsAsync(2, null, null, null, default);
+            var first = await store.ListPrincipalsAsync(2, null, [], null, default);
             Assert.Equal(["user4@x.example", "user3@x.example"], first.Items.Select(static p => p.Email));
             Assert.True(first.HasMore);
             var last = first.Items[^1];
-            var second = await store.ListPrincipalsAsync(2, new IdentityPosition(last.CreatedAt, last.Id), null, null, default);
+            var second = await store.ListPrincipalsAsync(2, new IdentityPosition(last.CreatedAt, last.Id), [], null, default);
             Assert.Equal(["user2@x.example", "user1@x.example"], second.Items.Select(static p => p.Email));
-            Assert.Equal(["user1@x.example"], (await store.ListPrincipalsAsync(10, null, PrincipalStatus.Disabled, null, default)).Items.Select(static p => p.Email));
-            Assert.Equal(["user3@x.example"], (await store.ListPrincipalsAsync(10, null, null, "PERSON 3", default)).Items.Select(static p => p.Email));
-            Assert.Equal(["user3@x.example"], (await store.ListPrincipalsAsync(10, null, null, "USER3@", default)).Items.Select(static p => p.Email));
-            Assert.Equal((5, 1), (await store.CountPrincipalsAsync(null, null, default), await store.CountPrincipalsAsync(PrincipalStatus.Disabled, null, default)));
+            Assert.Equal(["user1@x.example"], (await store.ListPrincipalsAsync(10, null, [PrincipalStatus.Disabled], null, default)).Items.Select(static p => p.Email));
+            Assert.Equal(["user3@x.example"], (await store.ListPrincipalsAsync(10, null, [], "PERSON 3", default)).Items.Select(static p => p.Email));
+            Assert.Equal(["user3@x.example"], (await store.ListPrincipalsAsync(10, null, [], "USER3@", default)).Items.Select(static p => p.Email));
+            Assert.Equal((5, 1), (await store.CountPrincipalsAsync([], null, default), await store.CountPrincipalsAsync([PrincipalStatus.Disabled], null, default)));
         }
     }
 }
