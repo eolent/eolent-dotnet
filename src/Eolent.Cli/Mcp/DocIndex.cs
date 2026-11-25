@@ -1,0 +1,226 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Eolent.Cli.Mcp;
+
+/// <summary>The documents the server can search and read: Markdown and text files only, found under the application root and in the packaged snapshot of the Eolent documents.</summary>
+internal sealed partial class DocIndex
+{
+    private static readonly HashSet<string> Skipped = new(StringComparer.OrdinalIgnoreCase) { "bin", "obj", "node_modules", ".git", ".nuget", ".vs", ".idea", "packages" };
+    private static readonly HashSet<string> Allowed = new(StringComparer.OrdinalIgnoreCase) { ".md", ".txt" };
+    private const long MaxBytes = 1_000_000;
+
+    private readonly Dictionary<string, string> _documents = new(StringComparer.Ordinal);
+    private readonly List<Section> _sections = [];
+    private readonly bool _hasSnapshot;
+    private readonly double _average;
+    private readonly Dictionary<string, int> _frequency = new(StringComparer.Ordinal);
+
+    private sealed record Section(string Path, string Heading, string Body, Dictionary<string, int> Terms, int Length);
+
+    [GeneratedRegex(@"[\p{L}\p{Nd}]+")]
+    private static partial Regex Word();
+
+    [GeneratedRegex(@"\]\(([^)#\s]+)(?:#[^)]*)?\)")]
+    private static partial Regex Link();
+
+    /// <summary>Indexes the documents under <paramref name="appRoot"/> (may be null) and the snapshot folder (may be null).</summary>
+    public DocIndex(string? appRoot, string? snapshot)
+    {
+        if (appRoot is not null)
+        {
+            foreach (var path in Walk(appRoot).Where(static p => IsGuide(Path.GetFileName(p))))
+            {
+                Add(Path.GetRelativePath(appRoot, path).Replace('\\', '/'), path);
+                if (string.Equals(Path.GetFileName(path), "llms.txt", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var link in LinkedFiles(path, appRoot))
+                    {
+                        Add(Path.GetRelativePath(appRoot, link).Replace('\\', '/'), link);
+                    }
+                }
+            }
+        }
+
+        if (snapshot is not null && Directory.Exists(snapshot))
+        {
+            _hasSnapshot = true;
+            foreach (var path in Walk(snapshot))
+            {
+                Add("eolent-docs/" + Path.GetRelativePath(snapshot, path).Replace('\\', '/'), path);
+            }
+        }
+
+        foreach (var section in _sections)
+        {
+            foreach (var term in section.Terms.Keys)
+            {
+                _frequency[term] = _frequency.GetValueOrDefault(term) + 1;
+            }
+        }
+
+        _average = _sections.Count == 0 ? 1 : _sections.Average(static s => s.Length);
+    }
+
+    private static bool IsGuide(string name)
+        => name.Equals("AGENTS.md", StringComparison.OrdinalIgnoreCase) || name.Equals("llms.txt", StringComparison.OrdinalIgnoreCase) || name.Equals("README.md", StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<string> Walk(string folder)
+    {
+        var options = new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (var file in Directory.EnumerateFiles(folder, "*", options))
+        {
+            if (Allowed.Contains(Path.GetExtension(file)))
+            {
+                yield return file;
+            }
+        }
+
+        foreach (var directory in Directory.EnumerateDirectories(folder, "*", options).Where(d => !Skipped.Contains(Path.GetFileName(d))))
+        {
+            foreach (var file in Walk(directory))
+            {
+                yield return file;
+            }
+        }
+    }
+
+    // A link in an llms.txt is followed only when it names a .md or .txt file inside the application root.
+    private static IEnumerable<string> LinkedFiles(string llms, string appRoot)
+    {
+        var root = Path.GetFullPath(appRoot) + Path.DirectorySeparatorChar;
+        foreach (Match match in Link().Matches(File.ReadAllText(llms)))
+        {
+            var target = match.Groups[1].Value;
+            if (target.Contains("://", StringComparison.Ordinal) || Uri.TryCreate(target, UriKind.Absolute, out _))
+            {
+                continue;
+            }
+
+            var full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(llms)!, target));
+            if (full.StartsWith(root, StringComparison.Ordinal) && Allowed.Contains(Path.GetExtension(full)) && File.Exists(full) && new FileInfo(full).LinkTarget is null)
+            {
+                yield return full;
+            }
+        }
+    }
+
+    private void Add(string path, string file)
+    {
+        if (_documents.ContainsKey(path) || new FileInfo(file).Length > MaxBytes)
+        {
+            return;
+        }
+
+        var text = File.ReadAllText(file);
+        _documents[path] = text;
+        var heading = Path.GetFileName(path);
+        var body = new List<string>();
+        void Flush()
+        {
+            var joined = string.Join('\n', body).Trim();
+            if (joined.Length > 0 || heading.Length > 0)
+            {
+                var terms = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (Match word in Word().Matches(joined))
+                {
+                    terms[word.Value.ToLowerInvariant()] = terms.GetValueOrDefault(word.Value.ToLowerInvariant()) + 1;
+                }
+
+                // The heading counts three times: a section about a thing outranks one that mentions it.
+                foreach (Match word in Word().Matches(heading))
+                {
+                    terms[word.Value.ToLowerInvariant()] = terms.GetValueOrDefault(word.Value.ToLowerInvariant()) + 3;
+                }
+
+                _sections.Add(new Section(path, heading, joined, terms, Math.Max(1, terms.Values.Sum())));
+            }
+
+            body.Clear();
+        }
+
+        foreach (var line in text.ReplaceLineEndings("\n").Split('\n'))
+        {
+            if (line.StartsWith('#') && line.TrimStart('#').StartsWith(' '))
+            {
+                Flush();
+                heading = line.TrimStart('#').Trim();
+            }
+            else
+            {
+                body.Add(line);
+            }
+        }
+
+        Flush();
+    }
+
+    /// <summary>Ranked sections for the words of the query (BM25, the heading weighted above the body).</summary>
+    public JsonObject Search(string query, int limit)
+    {
+        var terms = Word().Matches(query).Select(static m => m.Value.ToLowerInvariant()).Distinct().ToList();
+        var scored = new List<(Section Section, double Score)>();
+        const double K1 = 1.4;
+        const double B = 0.75;
+        foreach (var section in _sections)
+        {
+            var score = 0.0;
+            foreach (var term in terms)
+            {
+                if (!section.Terms.TryGetValue(term, out var tf))
+                {
+                    continue;
+                }
+
+                var df = _frequency.GetValueOrDefault(term);
+                var idf = Math.Log(1 + ((_sections.Count - df + 0.5) / (df + 0.5)));
+                score += idf * (tf * (K1 + 1)) / (tf + (K1 * (1 - B + (B * section.Length / _average))));
+            }
+
+            if (score > 0)
+            {
+                scored.Add((section, score));
+            }
+        }
+
+        var results = scored.OrderByDescending(static s => s.Score).ThenBy(static s => s.Section.Path, StringComparer.Ordinal).Take(limit)
+            .Select(s => (JsonNode?)new JsonObject { ["path"] = s.Section.Path, ["heading"] = s.Section.Heading, ["snippet"] = Snippet(s.Section.Body, terms) }).ToArray();
+        var answer = new JsonObject { ["results"] = new JsonArray(results) };
+        if (!_hasSnapshot)
+        {
+            answer["note"] = "This build has no snapshot of the Eolent documents; only the documents of the application are searched.";
+        }
+
+        return answer;
+    }
+
+    private static string Snippet(string body, List<string> terms)
+    {
+        var lower = body.ToLowerInvariant();
+        var at = terms.Select(t => lower.IndexOf(t, StringComparison.Ordinal)).Where(static i => i >= 0).DefaultIfEmpty(0).Min();
+        var start = Math.Max(0, at - 60);
+        var length = Math.Min(240, body.Length - start);
+        return body.Substring(start, length).ReplaceLineEndings(" ").Trim();
+    }
+
+    /// <summary>The whole document or one section, for a path that the index holds; null otherwise.</summary>
+    public string? Read(string path, string? heading)
+    {
+        if (!_documents.TryGetValue(path, out var text))
+        {
+            return null;
+        }
+
+        if (heading is null)
+        {
+            return text;
+        }
+
+        var section = _sections.FirstOrDefault(s => s.Path == path && string.Equals(s.Heading, heading, StringComparison.Ordinal));
+        return section is null ? null : section.Heading + "\n\n" + section.Body;
+    }
+}

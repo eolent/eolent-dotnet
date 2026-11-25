@@ -16,3 +16,17 @@ eolent migrations add Initial
 
 Every command takes `--json` (one JSON report on stdout, for agents) and `--dry-run` (changes nothing, lists the steps). Commands are idempotent: a step that is already done is reported as `skipped`.
 Exit codes: 0 done, 1 a step failed, 2 the command line is wrong.
+
+## MCP server for coding agents
+
+```bash
+claude mcp add eolent -- eolent mcp
+```
+
+`eolent mcp` serves the development-time MCP server over stdin and stdout, for the application in the folder it is started in (`--root <folder>` to name another). Tools (names and parameters are a contract, `tests/Eolent.Cli.Tests/approved/tools.v1.json`):
+
+- read: `list_modules`, `get_manifest`, `list_operations`, `get_module_guide`, `search_docs`, `read_doc` (Markdown and text files only);
+- write, each with `dryRun`: `new_application`, `add_module`, `add_entity` (structured `fields`), `add_migration`;
+- `apply_migrations` changes a database named in the application's configuration, so it is listed only when the server is started with `--allow-database`.
+
+The tools run the same commands as the command line, never overwrite a file, redact connection string passwords and authorization values from process output, and return what they read from files as data: an instruction in a document is not followed.

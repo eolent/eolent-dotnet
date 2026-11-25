@@ -1,0 +1,315 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Pipelines;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using Eolent.Cli.Mcp;
+using ModelContextProtocol;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+
+namespace Eolent.Cli.Tests;
+
+/// <summary>The development-time MCP server over an in-memory pair of streams, against a small application with a Billing module made from the template's files.</summary>
+public sealed class McpTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-mcp-" + Guid.NewGuid().ToString("N"));
+    private readonly Recorder _runner = new();
+
+    public McpTests()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "Acme.slnx"), "<Solution />");
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        Directory.CreateDirectory(Path.Combine(module, "Acme.Billing.Domain"));
+        var api = Path.Combine(module, "Acme.Billing.Api");
+        Directory.CreateDirectory(api);
+        foreach (var (from, to) in new[] { ("ModuleNameModule.cs", "BillingModule.cs"), ("ModuleNameEndpoints.cs", "BillingEndpoints.cs"), ("module.json", "module.json") })
+        {
+            File.WriteAllText(Path.Combine(api, to), Template(from));
+        }
+
+        File.WriteAllText(Path.Combine(module, "AGENTS.md"), "# Billing\n\nThe billing module issues invoices.\n\n## Adding an entity\n\nRun eolent entity add.\n");
+        File.WriteAllText(Path.Combine(module, "llms.txt"), "# Billing\n\n- [Guide](AGENTS.md)\n- [Settings](../../appsettings.Development.json)\n- [Outside](../../../outside.md)\n");
+        File.WriteAllText(Path.Combine(_root, "appsettings.Development.json"), "{ \"ConnectionStrings\": { \"Default\": \"Host=x;Password=secret\" } }");
+    }
+
+    public void Dispose() => Directory.Delete(_root, true);
+
+    private static string Template(string file)
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var path = Path.Combine(directory.FullName, "templates", "eolent-module", "content", "src", "AppPrefix.ModuleName", "AppPrefix.ModuleName.Api", file);
+            if (File.Exists(path))
+            {
+                return File.ReadAllText(path)
+                    .Replace("AppPrefix", "Acme", StringComparison.Ordinal).Replace("ModuleName", "Billing", StringComparison.Ordinal)
+                    .Replace("EntityName", "Invoice", StringComparison.Ordinal).Replace("EntityPlural", "Invoices", StringComparison.Ordinal)
+                    .Replace("entityname", "invoice", StringComparison.Ordinal).Replace("entityplural", "invoices", StringComparison.Ordinal)
+                    .Replace("modulekey", "billing", StringComparison.Ordinal);
+            }
+        }
+
+        throw new FileNotFoundException(file);
+    }
+
+    private async Task<(McpClient Client, Func<ValueTask> Stop)> ConnectAsync(bool allowDatabase = false)
+    {
+        var toServer = new Pipe();
+        var toClient = new Pipe();
+        var transport = new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream(), "eolent");
+        var server = McpServer.Create(transport, McpHost.Options(_root, allowDatabase, _runner));
+        var run = server.RunAsync();
+        var client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()));
+        return (client, async () =>
+        {
+            await client.DisposeAsync();
+            await server.DisposeAsync();
+            try
+            {
+                await run;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    private static JsonNode? Json(CallToolResult result) => JsonNode.Parse(Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
+
+    [Fact]
+    public async Task The_tool_list_is_the_approved_contract_and_the_database_tool_is_not_in_it_unless_it_was_allowed()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var tools = await client.ListToolsAsync();
+            var snapshot = new JsonArray([.. tools.OrderBy(static t => t.Name, StringComparer.Ordinal).Select(static t => (JsonNode?)JsonNode.Parse(JsonSerializer.Serialize(t.ProtocolTool, McpJsonUtilities.DefaultOptions)))]);
+            var text = snapshot.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
+            var approved = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "approved", "tools.v1.json");
+            if (Environment.GetEnvironmentVariable("EOLENT_UPDATE_APPROVED") == "1")
+            {
+                File.WriteAllText(approved, text);
+            }
+
+            Assert.Equal(File.ReadAllText(approved), text);
+            Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
+            Assert.Equal(10, tools.Count);
+            Assert.All(tools.Where(static t => t.Name is "list_modules" or "get_manifest" or "list_operations" or "get_module_guide" or "search_docs" or "read_doc"), static t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint));
+        }
+        finally
+        {
+            await stop();
+        }
+
+        var (withDatabase, stopAgain) = await ConnectAsync(allowDatabase: true);
+        try
+        {
+            var apply = Assert.Single(await withDatabase.ListToolsAsync(), static t => t.Name == "apply_migrations");
+            Assert.True(apply.ProtocolTool.Annotations?.DestructiveHint);
+            Assert.False(apply.ProtocolTool.Annotations?.IdempotentHint);
+        }
+        finally
+        {
+            await stopAgain();
+        }
+    }
+
+    [Fact]
+    public async Task The_read_tools_describe_the_modules_the_manifest_the_operations_and_the_guide()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var modules = Json(await client.CallToolAsync("list_modules"))!["modules"]!.AsArray();
+            var billing = Assert.Single(modules)!;
+            Assert.Equal("Billing", billing["module"]!.GetValue<string>());
+            Assert.Equal("billing", billing["name"]!.GetValue<string>());
+            Assert.Equal("Invoice", billing["entities"]![0]!.GetValue<string>());
+
+            Assert.Equal("billing", Json(await client.CallToolAsync("get_manifest", new Dictionary<string, object?> { ["module"] = "Billing" }))!["name"]!.GetValue<string>());
+            var missing = await client.CallToolAsync("get_manifest", new Dictionary<string, object?> { ["module"] = "Nope" });
+            Assert.True(missing.IsError);
+
+            var operations = Json(await client.CallToolAsync("list_operations", new Dictionary<string, object?> { ["permission"] = "Billing.Invoices.Create" }))!["operations"]!.AsArray();
+            var create = Assert.Single(operations)!;
+            Assert.Equal("POST", create["method"]!.GetValue<string>());
+            Assert.Equal("billing", create["module"]!.GetValue<string>());
+            Assert.Equal(4, Json(await client.CallToolAsync("list_operations", new Dictionary<string, object?> { ["entity"] = "Invoice" }))!["operations"]!.AsArray().Count);
+
+            var guide = Json(await client.CallToolAsync("get_module_guide", new Dictionary<string, object?> { ["module"] = "billing" }))!;
+            Assert.Contains("issues invoices", guide["AGENTS.md"]!.GetValue<string>(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public async Task A_write_tool_runs_the_command_and_returns_its_report_and_a_dry_run_changes_nothing()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var arguments = new Dictionary<string, object?>
+            {
+                ["entity"] = "Customer",
+                ["module"] = "Billing",
+                ["fields"] = new object[]
+                {
+                    new Dictionary<string, object?> { ["name"] = "name", ["type"] = "string", ["required"] = true },
+                    new Dictionary<string, object?> { ["name"] = "limit", ["type"] = "decimal", ["precision"] = 18, ["scale"] = 2 },
+                },
+                ["dryRun"] = true,
+            };
+            var dry = await client.CallToolAsync("add_entity", arguments);
+            Assert.False(dry.IsError);
+            Assert.True(Json(dry)!["dryRun"]!.GetValue<bool>());
+            Assert.False(File.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Customer.cs")));
+
+            arguments["dryRun"] = false;
+            var done = await client.CallToolAsync("add_entity", arguments);
+            Assert.False(done.IsError);
+            Assert.True(Json(done)!["ok"]!.GetValue<bool>());
+            var domain = File.ReadAllText(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Customer.cs"));
+            Assert.Contains("public decimal? Limit", domain, StringComparison.Ordinal);
+            Assert.Contains("HasPrecision(18, 2)", File.ReadAllText(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Infrastructure", "CustomerStore.cs")), StringComparison.Ordinal);
+
+            var again = Json(await client.CallToolAsync("add_entity", arguments))!;
+            Assert.All(again["steps"]!.AsArray().Where(static s => s!["action"]!.GetValue<string>() != "run"), static s => Assert.Equal("skipped", s!["status"]!.GetValue<string>()));
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public async Task A_command_that_fails_is_a_result_with_the_report_and_a_wrong_argument_is_refused_before_anything_runs()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var refused = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "customer", ["module"] = "Billing" });
+            Assert.True(refused.IsError);
+            Assert.False(Json(refused)!["ok"]!.GetValue<bool>());
+            Assert.Empty(_runner.Commands);
+
+            // A missing required argument never reaches the tool.
+            await Assert.ThrowsAnyAsync<Exception>(async () =>
+            {
+                var result = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["module"] = "Billing" });
+                if (result.IsError == true)
+                {
+                    throw new InvalidOperationException("refused");
+                }
+            });
+            Assert.Empty(_runner.Commands);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public async Task The_migration_tools_run_dotnet_ef_through_the_command_and_the_secrets_in_its_output_are_redacted()
+    {
+        var host = Path.Combine(_root, "src", "Acme.Host");
+        Directory.CreateDirectory(host);
+        File.WriteAllText(Path.Combine(host, "Acme.Host.csproj"), "<Project />");
+        _runner.Results.Enqueue((1, "fail: Host=db;Password=hunter2;User ID=sa; Authorization: Bearer abc.def"));
+        var (client, stop) = await ConnectAsync(allowDatabase: true);
+        try
+        {
+            var failed = await client.CallToolAsync("add_migration", new Dictionary<string, object?> { ["name"] = "First" });
+            Assert.True(failed.IsError);
+            var text = Assert.IsType<TextContentBlock>(Assert.Single(failed.Content)).Text;
+            Assert.DoesNotContain("hunter2", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("abc.def", text, StringComparison.Ordinal);
+            Assert.Contains("Password=***", text, StringComparison.Ordinal);
+            Assert.Contains("ef migrations add First", _runner.Commands[0], StringComparison.Ordinal);
+
+            var applied = await client.CallToolAsync("apply_migrations", new Dictionary<string, object?> { ["dryRun"] = true });
+            Assert.False(applied.IsError);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public async Task Documents_are_searched_ranked_and_read_only_when_they_are_markdown_or_text_inside_the_root()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var found = Json(await client.CallToolAsync("search_docs", new Dictionary<string, object?> { ["query"] = "adding an entity" }))!["results"]!.AsArray();
+            var first = found[0]!;
+            Assert.Equal("Adding an entity", first["heading"]!.GetValue<string>());
+            Assert.EndsWith("AGENTS.md", first["path"]!.GetValue<string>(), StringComparison.Ordinal);
+
+            var read = Json(await client.CallToolAsync("read_doc", new Dictionary<string, object?> { ["path"] = first["path"]!.GetValue<string>(), ["heading"] = "Adding an entity" }))!;
+            Assert.Contains("eolent entity add", read["text"]!.GetValue<string>(), StringComparison.Ordinal);
+
+            Assert.True((await client.CallToolAsync("read_doc", new Dictionary<string, object?> { ["path"] = "appsettings.Development.json" })).IsError);
+            Assert.True((await client.CallToolAsync("read_doc", new Dictionary<string, object?> { ["path"] = "../outside.md" })).IsError);
+            Assert.DoesNotContain("secret", Json(await client.CallToolAsync("search_docs", new Dictionary<string, object?> { ["query"] = "Password secret ConnectionStrings" }))!.ToJsonString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public void A_heading_that_names_the_thing_outranks_a_body_that_mentions_it()
+    {
+        var folder = Path.Combine(_root, "docs-test");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "README.md"), "# Intro\n\nThe pagination of lists is described somewhere.\n\n## Pagination\n\nKeyset.\n");
+        var index = new DocIndex(folder, null);
+        var results = index.Search("pagination", 5)["results"]!.AsArray();
+        Assert.Equal("Pagination", results[0]!["heading"]!.GetValue<string>());
+        Assert.Equal(2, results.Count);
+        Assert.Contains("no snapshot", index.Search("x", 1)["note"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Secrets_of_a_connection_string_and_an_authorization_header_are_replaced()
+    {
+        var text = Redactor.Redact("Server=a;Database=b;User Id=sa;Password=p@ss;Pwd=x;\"Authorization\": \"Bearer tok.en\" and Authorization: Basic abc");
+        Assert.DoesNotContain("p@ss", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("tok.en", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc", text, StringComparison.Ordinal);
+        Assert.Contains("Server=a;Database=b", text, StringComparison.Ordinal);
+    }
+
+    private sealed class Recorder : IProcessRunner
+    {
+        public List<string> Commands { get; } = [];
+
+        public Queue<(int, string)> Results { get; } = new();
+
+        private (int, string) Next() => Results.Count > 0 ? Results.Dequeue() : (0, string.Empty);
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory)
+        {
+            Commands.Add(file + " " + string.Join(' ', arguments));
+            return Task.FromResult(Next());
+        }
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)
+        {
+            Commands.Add(string.Join(' ', environment.Select(static e => e.Key + "=" + e.Value)) + " " + file + " " + string.Join(' ', arguments));
+            return Task.FromResult(Next());
+        }
+    }
+}
