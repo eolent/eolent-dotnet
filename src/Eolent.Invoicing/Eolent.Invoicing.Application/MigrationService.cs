@@ -181,18 +181,19 @@ public sealed class MigrationService : IInvoicingMigration
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<MigrationDifference>> FindDifferencesAsync(int limit, Guid? after, CancellationToken cancellationToken)
+    public async Task<MigrationDifferencePage> FindDifferencesAsync(int limit, Guid? after, CancellationToken cancellationToken)
     {
         await _guard.RequireAsync(cancellationToken).ConfigureAwait(false);
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, IInvoiceLookup.MaxItems);
         var differences = new List<MigrationDifference>();
-        foreach (var invoice in await _invoices.ListLegacyAsync(limit, after, cancellationToken).ConfigureAwait(false))
+        var scanned = await _invoices.ListLegacyAsync(limit, after, cancellationToken).ConfigureAwait(false);
+        foreach (var invoice in scanned)
         {
             differences.AddRange(Differences(invoice));
         }
 
-        return differences;
+        return new MigrationDifferencePage(differences, scanned.Count >= limit ? scanned[^1].Id : null);
     }
 
     /// <summary>The differences between the stored figures of an invoice and the recomputation by the rules of PRD I3, larger than one smallest unit (PRD G3).</summary>
@@ -214,14 +215,7 @@ public sealed class MigrationService : IInvoicingMigration
         foreach (var row in totals.Rows)
         {
             var stored = invoice.VatRows.FirstOrDefault(r => r.RatePercent == row.RatePercent);
-            if (stored is null)
-            {
-                found.Add(new MigrationDifference(invoice.Id, invoice.DocumentNumber ?? string.Empty, "vatRows", 0m, row.Vat));
-            }
-            else
-            {
-                Compare("vat:" + row.RatePercent.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), stored.Vat, row.Vat);
-            }
+            Compare("vat:" + row.RatePercent.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), stored?.Vat ?? 0m, row.Vat);
         }
 
         // A stored row of a rate the recomputation does not produce (a stray or wrong row in the old data) is a difference too: the recomputed VAT of that rate is nothing.

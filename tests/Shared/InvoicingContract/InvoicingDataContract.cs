@@ -376,7 +376,7 @@ public abstract class InvoicingDataContract
         {
             var migration = scope.ServiceProvider.GetRequiredService<IInvoicingMigration>();
             Assert.Equal(first, await migration.ResolveInvoiceAsync("erp:1", CancellationToken.None));
-            var differences = await migration.FindDifferencesAsync(10, null, CancellationToken.None);
+            var differences = (await migration.FindDifferencesAsync(10, null, CancellationToken.None)).Items;
             Assert.All(differences, static d => Assert.Equal("20260043", d.DocumentNumber));
             Assert.NotEmpty(differences);
             await Assert.ThrowsAsync<EolentValidationException>(() => migration.ImportInvoiceAsync(Old("erp:3", "20260042", 121m), CancellationToken.None));

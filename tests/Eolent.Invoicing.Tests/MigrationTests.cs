@@ -89,10 +89,44 @@ public sealed class MigrationTests
 
         // An invoice whose stored VAT is plainly wrong (a hand-made change in the old data) is listed.
         await service.ImportInvoiceAsync(Legacy(f, "erp:bad", "20260011", 100m, 21m, 150m, 50m), CancellationToken.None);
-        var differences = await service.FindDifferencesAsync(100, null, CancellationToken.None);
+        var differences = (await service.FindDifferencesAsync(100, null, CancellationToken.None)).Items;
         Assert.All(differences, d => Assert.Equal("20260011", d.DocumentNumber));
         Assert.Contains(differences, static d => d.Field == "grandTotal" && d.Stored == 150m && d.Recomputed == 121m);
         Assert.Contains(differences, static d => d.Field == "vat:21" && d.Stored == 50m && d.Recomputed == 21m);
+    }
+
+    [Fact]
+    [Trait("requirement", "G3")]
+    public async Task The_scan_names_where_to_continue_so_a_page_without_differences_is_not_the_end()
+    {
+        var f = new ServiceTests.Fixture();
+        var service = Service(f);
+        await service.ImportInvoiceAsync(Legacy(f, "erp:a", "20260040"), CancellationToken.None);
+        await service.ImportInvoiceAsync(Legacy(f, "erp:b", "20260041"), CancellationToken.None);
+        await service.ImportInvoiceAsync(Legacy(f, "erp:c", "20260042", 100m, 21m, 150m, 50m), CancellationToken.None);
+        var seen = new System.Collections.Generic.List<string>();
+        Guid? after = null;
+        var pages = 0;
+        do
+        {
+            var page = await service.FindDifferencesAsync(1, after, CancellationToken.None);
+            seen.AddRange(page.Items.Select(static d => d.DocumentNumber));
+            after = page.NextAfter;
+            pages++;
+        }
+        while (after is not null && pages < 10);
+        Assert.Equal(("20260042", 4), (seen.First(), pages));
+        Assert.Null((await service.FindDifferencesAsync(10, null, CancellationToken.None)).NextAfter);
+    }
+
+    [Fact]
+    [Trait("requirement", "G3")]
+    public async Task A_rate_with_no_stored_row_and_no_vat_is_not_a_difference()
+    {
+        var f = new ServiceTests.Fixture();
+        var service = Service(f);
+        await service.ImportInvoiceAsync(Legacy(f, "erp:z", "20260050", 100m, 0m) with { VatRows = [] }, CancellationToken.None);
+        Assert.Empty((await service.FindDifferencesAsync(10, null, CancellationToken.None)).Items);
     }
 
     [Fact]
@@ -102,7 +136,7 @@ public sealed class MigrationTests
         var f = new ServiceTests.Fixture();
         var service = Service(f);
         await service.ImportInvoiceAsync(Legacy(f, "erp:stray", "20260020") with { VatRows = [new LegacyVatRow(21m, 100m, 21m, 100m, 21m), new LegacyVatRow(12m, 0m, 7m, 0m, 7m)] }, CancellationToken.None);
-        var differences = await service.FindDifferencesAsync(100, null, CancellationToken.None);
+        var differences = (await service.FindDifferencesAsync(100, null, CancellationToken.None)).Items;
         var stray = Assert.Single(differences);
         Assert.Equal(("vat:12", 7m, 0m), (stray.Field, stray.Stored, stray.Recomputed));
     }

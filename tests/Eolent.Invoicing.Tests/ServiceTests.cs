@@ -43,7 +43,7 @@ public sealed class ServiceTests
         public Task<bool> DocumentNumberExistsAsync(Guid sellerId, string documentNumber, CancellationToken cancellationToken) => Task.FromResult(Rows.Any(r => r.SellerId == sellerId && r.DocumentNumber == documentNumber));
 
         public Task<IReadOnlyList<Invoice>> ListLegacyAsync(int limit, Guid? after, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<Invoice>>([.. Rows.Where(r => r.LegacyNumber).OrderBy(static r => r.Id).Take(limit)]);
+            => Task.FromResult<IReadOnlyList<Invoice>>([.. Rows.Where(r => r.LegacyNumber && (after is not { } last || r.Id.CompareTo(last) > 0)).OrderBy(static r => r.Id).Take(limit)]);
 
         public void Add(Invoice invoice) => Rows.Add(invoice);
 

@@ -64,10 +64,15 @@ public sealed record LegacyInvoice(
 /// <summary>An invoice whose stored figures differ from the recomputation by the rules of PRD I3 by more than one smallest unit (PRD G3).</summary>
 /// <param name="InvoiceId">The invoice.</param>
 /// <param name="DocumentNumber">Its document number.</param>
-/// <param name="Field">What differs: <c>totalLines</c>, <c>grandTotal</c>, <c>vat:&lt;rate&gt;</c> or <c>vatRows</c>.</param>
+/// <param name="Field">What differs: <c>totalLines</c>, <c>grandTotal</c>, or <c>vat:&lt;rate&gt;</c> (a rate with no stored row has a stored VAT of nothing).</param>
 /// <param name="Stored">The stored figure.</param>
 /// <param name="Recomputed">The recomputed figure.</param>
 public sealed record MigrationDifference(Guid InvoiceId, string DocumentNumber, string Field, decimal Stored, decimal Recomputed);
+
+/// <summary>One page of the check: the differences of the invoices scanned, and where the next page starts.</summary>
+/// <param name="Items">The differences found in this page (an invoice without any is not listed, so the list can be empty while more pages follow).</param>
+/// <param name="NextAfter">The last invoice scanned when the page was full: pass it as <c>after</c> to continue; null when the scan reached the end.</param>
+public sealed record MigrationDifferencePage(IReadOnlyList<MigrationDifference> Items, Guid? NextAfter);
 
 /// <summary>
 /// The migration-only side of the module (PRD G1 to G4). Every call needs the host permission <c>Invoicing.Migration.Resolve</c>, which no tenant role can hold. It is not reachable over HTTP.
@@ -80,6 +85,9 @@ public interface IInvoicingMigration
     /// <summary>The loaded invoice that has this legacy identifier, or null.</summary>
     Task<Guid?> ResolveInvoiceAsync(string legacyId, CancellationToken cancellationToken);
 
-    /// <summary>The loaded invoices whose stored figures differ from the recomputation by more than one smallest unit, at most <paramref name="limit"/> invoices from <paramref name="after"/> (the last id of the previous page).</summary>
-    Task<IReadOnlyList<MigrationDifference>> FindDifferencesAsync(int limit, Guid? after, CancellationToken cancellationToken);
+    /// <summary>
+    /// The differences of the loaded invoices whose stored figures differ from the recomputation by more than one smallest unit: <paramref name="limit"/> invoices are scanned from <paramref name="after"/>.
+    /// The page names where to continue (<see cref="MigrationDifferencePage.NextAfter"/>), so a page without differences is not the end.
+    /// </summary>
+    Task<MigrationDifferencePage> FindDifferencesAsync(int limit, Guid? after, CancellationToken cancellationToken);
 }
