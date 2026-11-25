@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Eolent.Kernel.Errors;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.AspNetCore;
@@ -61,7 +62,7 @@ public sealed partial class ProblemDetailsMiddleware
             case EolentException known:
                 if (known.Status >= 500)
                 {
-                    LogUnexpected(exception, context.Request.Method, context.Request.Path.ToString());
+                    LogUnexpected(exception, context.Request.Method, LoggedPath(context));
                 }
 
                 return ProblemSpec.From(known);
@@ -78,10 +79,14 @@ public sealed partial class ProblemDetailsMiddleware
                 return ProblemSpec.ForStatus(inner.StatusCode);
             default:
                 // Nothing of the exception reaches the client: the trace id is the handle (spec/error-format.md section 6).
-                LogUnexpected(exception, context.Request.Method, context.Request.Path.ToString());
+                LogUnexpected(exception, context.Request.Method, LoggedPath(context));
                 return new ProblemSpec("Eolent.Internal", 500);
         }
     }
+
+    // The route template (`/api/v1/print/{token}`), never the path of the request: a path can hold a credential (a print link) or an identifier, and the trace id is the handle for the rest.
+    private static string LoggedPath(HttpContext context)
+        => context.GetEndpoint() is RouteEndpoint { RoutePattern.RawText: { Length: > 0 } template } ? template : "(no route)";
 
     private static bool HasBody(HttpRequest request) => request.ContentLength > 0 || request.Headers.TransferEncoding.Count > 0;
 

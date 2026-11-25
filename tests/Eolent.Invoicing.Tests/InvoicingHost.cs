@@ -106,6 +106,8 @@ public sealed class InvoicingHost : IAsyncDisposable
         var database = Guid.NewGuid().ToString();
         builder.Services.AddEolentData<Context>((_, options) => options.UseInMemoryDatabase(database));
         builder.Services.AddEolentOutbox();
+        // A store that fails on request, to see what a failure while opening a print link logs.
+        builder.Services.AddScoped<Eolent.Invoicing.Application.IPrintLinkStore>(provider => new BreakablePrintLinks(new Eolent.Invoicing.Infrastructure.EfPrintLinkStore(provider.GetRequiredService<Context>()), this));
         builder.Services.AddEolentTestAuthentication(_issuer);
         _app = builder.Build();
         _app.UseEolentProblemDetails();
@@ -120,6 +122,21 @@ public sealed class InvoicingHost : IAsyncDisposable
     }
 
     public List<string> Errors { get; } = [];
+
+    /// <summary>When true the print link store fails on every read, like a dropped database connection.</summary>
+    public bool BreakPrintLinkReads { get; set; }
+
+    private sealed class BreakablePrintLinks(Eolent.Invoicing.Application.IPrintLinkStore inner, InvoicingHost host) : Eolent.Invoicing.Application.IPrintLinkStore
+    {
+        public void Add(Eolent.Invoicing.Domain.PrintLink link) => inner.Add(link);
+
+        public Task<Eolent.Invoicing.Domain.PrintLink?> FindByHashAsync(byte[] tokenHash, CancellationToken cancellationToken)
+            => host.BreakPrintLinkReads ? throw new TimeoutException("the database did not answer") : inner.FindByHashAsync(tokenHash, cancellationToken);
+
+        public Task<bool> TryConsumeAsync(Guid id, DateTimeOffset now, CancellationToken cancellationToken) => inner.TryConsumeAsync(id, now, cancellationToken);
+
+        public Task PurgeAsync(DateTimeOffset before, CancellationToken cancellationToken) => inner.PurgeAsync(before, cancellationToken);
+    }
 
     /// <summary>Every line the application and the framework (from Warning on) logged, as text.</summary>
     public List<string> Logs { get; } = [];

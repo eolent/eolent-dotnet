@@ -379,6 +379,28 @@ public sealed class HttpTests : IDisposable
     }
 
     [Fact]
+    [Trait("requirement", "I12d")]
+    public async Task A_failure_while_opening_a_link_is_logged_with_the_route_and_never_with_the_link()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var world = await SetUpAsync(client);
+        var (id, _) = await ConfirmedAsync(client, world);
+        var url = (await InvoicingHost.ReadAsync(await ExpectAsync(await client.PostAsync($"/api/v1/invoices/{id}/print-link", null), HttpStatusCode.Created))).GetProperty("url").GetString()!;
+        var token = Token(url);
+
+        _host.BreakPrintLinkReads = true;
+        var answer = await _host.Anonymous().GetAsync(new Uri(url).AbsolutePath);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, answer.StatusCode);
+        Assert.Contains(_host.Errors, static line => line.Contains("/api/v1/print/{token}", StringComparison.Ordinal));
+        Assert.DoesNotContain(_host.Errors, line => line.Contains(token, StringComparison.Ordinal));
+        lock (_host.Logs)
+        {
+            Assert.DoesNotContain(_host.Logs, line => line.Contains(token, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
     [Trait("requirement", "I12c")]
     public async Task Of_two_requests_for_the_same_link_at_once_exactly_one_gets_the_page()
     {
