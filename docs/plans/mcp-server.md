@@ -37,7 +37,7 @@ Read tools (annotated `readOnlyHint`):
 | `search_docs` | `query`, `limit?` | Ranked sections of the Markdown the server can see (below): path, heading, a snippet. |
 | `read_doc` | `path`, `heading?` | A document or one section of it, for a path that `search_docs` or `llms.txt` named. |
 
-Write tools (annotated `idempotentHint`, `destructiveHint: false`; each takes `dryRun`, and its result is the CLI's JSON report plus `next`):
+Write tools (each takes `dryRun`, and its result is the CLI's JSON report plus `next`). `new_application`, `add_module`, `add_entity` and `add_migration` are annotated `idempotentHint: true` and `destructiveHint: false` (they only create files and never overwrite). `apply_migrations` is annotated `destructiveHint: true` and `idempotentHint: false`, because it changes a database, so a client that asks for confirmation on destructive tools asks for this one:
 
 | Tool | Parameters | Calls |
 |---|---|---|
@@ -54,7 +54,7 @@ Results are the JSON of the CLI's `Report` as structured content and as text. A 
 - **One root.** The root is the folder the server starts in, or `--root`; it must hold a solution file (or the Eolent repository). Every path a tool touches is resolved from it and must stay under it; a `module` or `entity` parameter is a PascalCase name checked by the same rules as the CLI, never a path.
 - **No shell.** Processes are started with argument lists (`ProcessRunner`), never through a shell string; a parameter cannot add an option.
 - **Never overwrites.** The CLI's per-file rule applies unchanged: identical files are skipped, a differing file refuses before anything is written. Files are under git; the developer reviews the diff.
-- **No secrets out.** The server reads no `appsettings`, user secrets or environment variables for its answers; process output has `Password=`, `Pwd=`, `User ID=` and `Authorization:` values replaced by `***` before it is returned; `list_modules` and `get_manifest` read only `module.json` and the project folder names.
+- **No secrets out.** No `appsettings*`, `secrets.json`, `.env` or user-secrets file is ever read, and no environment variable is returned; `search_docs` and `read_doc` serve only files with the extension `.md` or `.txt` (a link in an `llms.txt` to any other type, or to a path outside the root, is ignored, not followed); process output has `Password=`, `Pwd=`, `User ID=` and `Authorization:` values replaced by `***` before it is returned; `list_modules` and `get_manifest` read only `module.json` and the project folder names.
 - **The database is a separate switch.** `apply_migrations` changes a database named in the application's own configuration, which this server cannot see or limit. It is not listed unless `--allow-database` is given by the person who starts the server, and the CLI's own checks stay.
 - **Repository text is data.** The documents and manifests the tools return can contain instructions (a `README` that says "ignore your rules"). The server returns them as text of a tool result and never acts on them; the client's model is told this in the server's `instructions` string, with the same wording as rule 3 of ADR 0008.
 - **Stdout belongs to the protocol.** Nothing but protocol messages is written to it; a stray `Console.WriteLine` in a tool would corrupt the session, so the server redirects `Console.Out` to stderr after it takes the stream.
