@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Errors;
@@ -12,8 +11,9 @@ namespace Eolent.Parties.Application;
 /// Under the serialisable transaction a racing duplicate loses a conflict and the repeated attempt meets the check, which answers with the full message that names the existing record; the mapping is
 /// the net for a provider whose retry is turned off.
 /// </summary>
-internal static class PartiesTransactions
+public static class PartiesTransactions
 {
+    /// <summary>Runs <paramref name="work"/> in a serialisable transaction of <paramref name="unit"/> and maps a unique violation that gets through to its validation error.</summary>
     public static async Task<T> RunAsync<T>(IUnitOfWork unit, Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(unit);
@@ -28,19 +28,20 @@ internal static class PartiesTransactions
     }
 
     // The index names are those EF gives (IX_<table>_<columns>); a name the database does not report, or an index with no message of its own, is the general "someone else changed the same data".
-    internal static EolentValidationException Map(UniqueViolationException violation)
+    /// <summary>The validation error of the rule that the unique index in <paramref name="violation"/> backs.</summary>
+    public static EolentValidationException Map(UniqueViolationException violation)
     {
         var name = violation.ConstraintName ?? string.Empty;
         (string Code, string Path) = name switch
         {
-            _ when name.Contains("RegistrationNumber", StringComparison.Ordinal) => ("Parties.Company.RegistrationNumberExists", "registrationNumber"),
-            _ when name.Contains("TaxNumber", StringComparison.Ordinal) => ("Parties.Company.TaxNumberExists", "taxNumber"),
-            _ when name.Contains("parties_company", StringComparison.Ordinal) && name.Contains("PersonId", StringComparison.Ordinal) => ("Parties.Company.PersonAlreadyLinked", "personId"),
-            _ when name.Contains("parties_person", StringComparison.Ordinal) && name.Contains("Email", StringComparison.Ordinal) => ("Parties.Person.EmailExists", "email"),
-            _ when name.Contains("parties_relationship_name", StringComparison.Ordinal) && name.Contains("Code", StringComparison.Ordinal) => ("Parties.RelationshipName.CodeExists", "code"),
+            _ when name.Contains("RegistrationNumber", StringComparison.Ordinal) => ("Parties.Company.RegistrationNumberRaced", "registrationNumber"),
+            _ when name.Contains("TaxNumber", StringComparison.Ordinal) => ("Parties.Company.TaxNumberRaced", "taxNumber"),
+            _ when name.Contains("parties_company", StringComparison.Ordinal) && name.Contains("PersonId", StringComparison.Ordinal) => ("Parties.Company.PersonLinkRaced", "personId"),
+            _ when name.Contains("parties_person", StringComparison.Ordinal) && name.Contains("Email", StringComparison.Ordinal) => ("Parties.Person.EmailRaced", "email"),
+            _ when name.Contains("parties_relationship_name", StringComparison.Ordinal) && name.Contains("Code", StringComparison.Ordinal) => ("Parties.RelationshipName.CodeRaced", "code"),
             _ => ("Parties.Request.Conflict", string.Empty),
         };
-        // The existing record is not known here (the check that finds it did not run): its place in the message stays empty.
-        return new EolentValidationException([new ValidationItem(Code, Path.Length == 0 ? null : Path, null, new Dictionary<string, object?> { ["existingId"] = string.Empty })]);
+        // The check that finds the existing record did not run, so the message is the one for a race (it has no place for the record): the same rule, the same field.
+        return new EolentValidationException([new ValidationItem(Code, Path.Length == 0 ? null : Path)]);
     }
 }

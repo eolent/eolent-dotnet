@@ -419,6 +419,33 @@ public abstract class PartiesDataContract
         }
     }
 
+    [Fact]
+    [Trait("requirement", "X4")]
+    public async Task Every_unique_index_that_has_a_message_maps_to_its_own_code_by_the_name_the_database_reports()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var now = DateTimeOffset.UtcNow;
+        await using (var db = Context(database))
+        {
+            db.AddRange(NewCompany("One", "12345678", "CZ12345678", "CZ"), NewPerson("Jan", "Nowak", "jan@example.com"), new RelationshipName { Id = Guid.CreateVersion7(), Code = "owner", CreatedAt = now, UpdatedAt = now });
+            await db.SaveChangesAsync();
+        }
+
+        async Task<string> CodeAsync(Action<PartiesContext> add)
+        {
+            await using var db = Context(database);
+            add(db);
+            var error = await Assert.ThrowsAsync<Eolent.Kernel.Persistence.UniqueViolationException>(() => db.SaveChangesAsync());
+            return Assert.Single(PartiesTransactions.Map(error).Items).Code;
+        }
+
+        Assert.Equal("Parties.Company.RegistrationNumberRaced", await CodeAsync(db => db.Add(NewCompany("Two", "12345678", null, "CZ"))));
+        Assert.Equal("Parties.Company.TaxNumberRaced", await CodeAsync(db => db.Add(NewCompany("Three", null, "CZ12345678", "CZ"))));
+        Assert.Equal("Parties.Person.EmailRaced", await CodeAsync(db => db.Add(NewPerson("Eva", "Svoboda", "jan@example.com"))));
+        Assert.Equal("Parties.RelationshipName.CodeRaced", await CodeAsync(db => db.Add(new RelationshipName { Id = Guid.CreateVersion7(), Code = "owner", CreatedAt = now, UpdatedAt = now })));
+    }
+
     private sealed class NewIds : Eolent.Kernel.Identifiers.IIdGenerator
     {
         public Guid NewId() => Guid.CreateVersion7();

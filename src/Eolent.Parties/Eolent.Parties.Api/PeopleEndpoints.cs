@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -128,12 +127,12 @@ internal static class PeopleEndpoints
 
     private static async Task<IResult> UpdateAsync(string personId, HttpContext context, PersonService service)
     {
-        var body = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+        var body = await RequestBodies.ReadAsync(context).ConfigureAwait(false);
         var person = await service.InSerializableAsync(async token =>
         {
             var loaded = await service.GetRequiredAsync(ParseId(personId), token).ConfigureAwait(false);
             context.Request.CheckIfMatch(loaded);
-            await service.UpdateAsync(loaded, MergePatch.Read(body, PersonDraft.PatchNames, PersonDraft.PatchBooleans), token).ConfigureAwait(false);
+            await service.UpdateAsync(loaded, MergePatch.Read(RequestBodies.Json(body), PersonDraft.PatchNames, PersonDraft.PatchBooleans), token).ConfigureAwait(false);
             return loaded;
         }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(person);

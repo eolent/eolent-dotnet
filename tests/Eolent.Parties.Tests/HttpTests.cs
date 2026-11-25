@@ -73,6 +73,29 @@ public sealed class HttpTests : IDisposable
     }
 
     [Fact]
+    [Trait("requirement", "X1")]
+    public async Task The_precondition_is_answered_before_a_body_that_is_not_json()
+    {
+        var client = _host.Client(PartiesHost.Admin);
+        var (id, etag) = await CreateCompanyAsync(client);
+        var url = $"/api/v1/companies/{id}";
+        foreach (var path in new[] { url, url + "/addresses/" + Guid.NewGuid() })
+        {
+            var stale = new HttpRequestMessage(HttpMethod.Patch, path) { Content = new StringContent("not json", System.Text.Encoding.UTF8, "application/merge-patch+json") };
+            stale.Headers.TryAddWithoutValidation("If-Match", "\"stale\"");
+            Assert.Equal(HttpStatusCode.PreconditionFailed, (await client.SendAsync(stale)).StatusCode);
+            var missing = new HttpRequestMessage(HttpMethod.Patch, path) { Content = new StringContent("not json", System.Text.Encoding.UTF8, "application/merge-patch+json") };
+            Assert.Equal(HttpStatusCode.PreconditionRequired, (await client.SendAsync(missing)).StatusCode);
+        }
+
+        var add = new HttpRequestMessage(HttpMethod.Post, url + "/addresses") { Content = new StringContent("not json", System.Text.Encoding.UTF8, "application/json") };
+        add.Headers.TryAddWithoutValidation("If-Match", "\"stale\"");
+        add.Headers.TryAddWithoutValidation("Idempotency-Key", "k-order");
+        Assert.Equal(HttpStatusCode.PreconditionFailed, (await client.SendAsync(add)).StatusCode);
+        Assert.NotEmpty(etag);
+    }
+
+    [Fact]
     [Trait("requirement", "X2")]
     public async Task Creating_with_the_same_idempotency_key_twice_makes_one_company()
     {

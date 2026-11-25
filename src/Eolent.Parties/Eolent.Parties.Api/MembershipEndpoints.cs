@@ -274,12 +274,12 @@ internal static class MembershipEndpoints
 
     private static async Task<IResult> UpdateAsync(string membershipId, HttpContext context, MembershipService service, TimeProvider time)
     {
-        var body = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+        var body = await RequestBodies.ReadAsync(context).ConfigureAwait(false);
         var membership = await service.InSerializableAsync(async token =>
         {
             var loaded = await service.GetRequiredAsync(ParseId(membershipId), token).ConfigureAwait(false);
             context.Request.CheckIfMatch(loaded);
-            await service.UpdateAsync(loaded, MergePatch.Read(body, MembershipDraft.PatchNames), token).ConfigureAwait(false);
+            await service.UpdateAsync(loaded, MergePatch.Read(RequestBodies.Json(body), MembershipDraft.PatchNames), token).ConfigureAwait(false);
             return loaded;
         }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(membership);
@@ -288,13 +288,12 @@ internal static class MembershipEndpoints
 
     private static async Task<IResult> EndAsync(string membershipId, HttpContext context, MembershipService service, TimeProvider time)
     {
-        var request = await context.Request.ReadFromJsonAsync<EndMembership>(context.RequestAborted).ConfigureAwait(false)
-            ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+        var body = await RequestBodies.ReadAsync(context).ConfigureAwait(false);
         var membership = await service.InSerializableAsync(async token =>
         {
             var loaded = await service.GetRequiredAsync(ParseId(membershipId), token).ConfigureAwait(false);
             context.Request.CheckIfMatch(loaded);
-            await service.EndAsync(loaded, request, token).ConfigureAwait(false);
+            await service.EndAsync(loaded, RequestBodies.Typed<EndMembership>(context, body), token).ConfigureAwait(false);
             return loaded;
         }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(membership);
