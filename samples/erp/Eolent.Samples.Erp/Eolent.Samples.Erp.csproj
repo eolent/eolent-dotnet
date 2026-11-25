@@ -6,7 +6,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="modules\tenants.module.json" LogicalName="modules/tenants.module.json" />
   </ItemGroup>
 
   <ItemGroup>
@@ -17,6 +16,7 @@
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.Testing\Eolent.Kernel.Testing.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Localization\Eolent.Localization\Eolent.Localization.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Tenants\Eolent.Tenants\Eolent.Tenants.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Parties\Eolent.Parties\Eolent.Parties.csproj" />
   </ItemGroup>
 

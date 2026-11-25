@@ -27,13 +27,3 @@ internal sealed class WidgetsModule : EolentModule
     {
     }
 }
-
-/// <summary>A stand-in for the tenants module (D15): it only declares the permission to act within a tenant.</summary>
-internal sealed class TenantsStandInModule : EolentModule
-{
-    public override ModuleManifest LoadManifest(ManifestOptions options) => SampleManifests.Load("modules/tenants.module.json", options);
-
-    public override void ConfigureServices(IServiceCollection services)
-    {
-    }
-}

@@ -9,11 +9,11 @@ using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.PostgreSql;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
-using Eolent.Kernel.Tenants;
 using Eolent.Kernel.Testing;
 using Eolent.Localization.Api;
 using Eolent.Parties.Api;
 using Eolent.Samples.Erp;
+using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -27,14 +27,13 @@ var connection = builder.Configuration["EOLENT_SAMPLE_CONNECTION"] ?? "Host=loca
 
 builder.Services.AddEolent(modules =>
 {
-    modules.AddModule(new TenantsStandInModule());
+    modules.AddModule(new TenantsModule());
     modules.AddModule(new AuditModule());
     modules.AddModule(new LocalizationModule());
     modules.AddModule(new PartiesModule());
     modules.AddModule(new InvoicingModule());
 });
 builder.Services.AddEolentTenancy();
-builder.Services.AddSingleton<ITenantDirectory, Development.FixtureTenants>();
 builder.Services.AddEolentAuthorization();
 builder.Services.AddSingleton<IGrantStore>(Development.Grants());
 builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
@@ -59,7 +58,7 @@ app.UseAuthentication();
 app.UseEolentAuthenticationCheck();
 app.UseEolentTenancy();
 app.UseEolentAuthorization();
-app.MapEolentAccess("tenants");
+app.MapEolentTenants();
 app.MapEolentLocalization();
 app.MapEolentAudit();
 app.MapEolentParties();
@@ -97,6 +96,7 @@ else
     }
 }
 
+await Development.EnsureTenantsAsync(app.Services);
 Development.WriteTokens(issuer);
 
 await app.RunAsync();

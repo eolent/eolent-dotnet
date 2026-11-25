@@ -6,14 +6,16 @@ Guidance for AI coding agents (and humans) working on this module. Read the repo
 
 Tenant management for the host operator of a deployment: the `Tenant` entity (id, slug, name, status), the operations to list, read, create, rename, change the slug of, suspend and reactivate a tenant, four events, and the lookups other modules use. It is **host-level**: its entities have manifest tenancy `none` and its operations need host permissions (`Tenants.Tenants.*`, scope `host`) and no tenant. The design, the decisions and the open questions are in [docs/plans/tenants-module.md](../../docs/plans/tenants-module.md); the contract it implements is the hub's `spec/tenancy.md`.
 
-Built in this step: the entity, the use cases, the operations, the events, the slug cooldown, the pending first administrator and its hand-over (`ITenantAdministratorHandover`). **Not yet:** the database-backed `ITenantDirectory` with its cache, the bootstrap tenant and the replacement of the stand-ins in the template and samples (next step of the plan).
+Built: the entity, the use cases, the operations, the events, the slug cooldown, the pending first administrator and its hand-over (`ITenantAdministratorHandover`), the database-backed `ITenantDirectory` (`TenantDirectory`, with its cache and its invalidation), the bootstrap of the first tenant (`Tenants:Bootstrap`) and `TenantProvisioner` for samples and tests. `MapEolentTenants()` also serves `GET /api/v1/me/access` (operation `tenantsMeAccessGet`) until the identity module takes it over.
 
 Decisions of the build (to confirm):
 
 - **No `Idempotency-Key` on create.** The platform's idempotency store is tenant-scoped and these operations have no tenant (a request fails with a tenant-required error). The unique slug makes a repeated create a `409 Tenants.Tenants.SlugTaken`. Idempotency for host-level operations is a platform follow-up.
 - **A slug in its cooldown is `409 Tenants.Tenants.SlugTaken`, a reserved or malformed slug is `400` validation** on `/slug`.
 - **The administrator's e-mail** is stored in `tenants_pending_administrators` and read through `ITenantAdministratorHandover`; it is never in an event or the outbox. A row older than `Tenants:PendingAdministratorLifetime` (24 hours) is deleted by the next create that names an administrator.
-- **Settings** (section `Tenants`): `DirectoryCacheDuration` (default 10 s, 0 to 60 s), `SlugReuseCooldown` (default `max(60 s, cache + 30 s)`), `PendingAdministratorLifetime`. A wrong value stops the startup.
+- **Settings** (section `Tenants`): `DirectoryCacheDuration` (default 10 s, 0 to 60 s; another instance sees a suspension within it, 0 reads every time), `SlugReuseCooldown` (default `max(60 s, cache + 30 s)`), `PendingAdministratorLifetime`, and `Bootstrap` (`Enabled`, `Slug`, `Name`, `AdministratorEmail`, `Id`). A wrong value stops the startup.
+- **The directory replaces a registered one** (`services.Replace`): a host that registers its own `ITenantDirectory` *after* `AddEolent` wins, so a host with this module registers none. Tenants are never cached negatively for more than 2 seconds, and a change made by this process drops the entries of the old and the new slug and bumps a generation, so a read that began before the change cannot put its stale result back.
+- **Bootstrap** runs as a hosted service at startup, after the application's migrations, and does nothing unless enabled and the table is empty; it needs `Tenants:Bootstrap:AdministratorEmail`; a conflict with a tenant that is not the configured one, a missing table or a reserved slug stops the startup with the setting named. Samples and tests that need tenants with fixed ids call `TenantProvisioner.EnsureAsync`.
 
 ## Layout
 

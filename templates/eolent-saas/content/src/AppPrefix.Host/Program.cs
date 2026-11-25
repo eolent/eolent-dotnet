@@ -8,30 +8,29 @@ using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.PostgreSql;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
-using Eolent.Kernel.Tenants;
 using Eolent.Localization.Api;
+using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
-// A starting host: tenancy, permissions, audit with its read API, localization and the OpenAPI description, with an empty list of your own modules.
-// Authentication validates the tokens of your identity provider (Authentication:Authority and :Audience in the configuration). The tenants and the administrators come from the configuration
-// until the tenants and identity modules are available; the stores for settings and features are in memory.
+// A starting host: tenants, tenancy, permissions, audit with its read API, localization and the OpenAPI description, with an empty list of your own modules.
+// Authentication validates the tokens of your identity provider (Authentication:Authority and :Audience in the configuration). The tenants are in the database (the tenants module; set Tenants:Bootstrap for the
+// first one), the administrators and host operators come from the configuration until the identity module is available; the stores for settings and features are in memory.
 var builder = WebApplication.CreateBuilder(args);
 var connection = builder.Configuration["APP_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=app_dev";
 
 builder.Services.AddEolent(modules =>
 {
-    modules.AddModule(new TenantsStandInModule());
+    modules.AddModule(new TenantsModule());
     modules.AddModule(new AuditModule());
     modules.AddModule(new LocalizationModule());
 
     // Your modules go here, one line each: modules.AddModule(new BillingModule());
 });
 builder.Services.AddEolentTenancy();
-builder.Services.AddSingleton<ITenantDirectory, ConfiguredTenantDirectory>();
 builder.Services.AddEolentAuthorization();
 builder.Services.AddEolentPermissionTenantSwitch();
 builder.Services.AddSingleton<IGrantStore>(ConfiguredGrants.Build(builder.Configuration));
@@ -58,7 +57,7 @@ app.UseAuthentication();
 app.UseEolentAuthenticationCheck();
 app.UseEolentTenancy();
 app.UseEolentAuthorization();
-app.MapEolentAccess("tenants");
+app.MapEolentTenants();
 app.MapEolentLocalization();
 app.MapEolentAudit();
 

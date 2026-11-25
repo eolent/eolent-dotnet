@@ -158,7 +158,7 @@ CI generates a module in this repository from the template and builds and tests 
 
 - `Eolent.Tenants` is the second platform module (five layers, package `Eolent.Tenants`): the host-level `Tenant` entity (manifest tenancy `none`, host permissions `Tenants.Tenants.*`), six operations under `/api/v1/tenants` (list with `q` and `filter[status]`, get, create, change by merge patch with `If-Match`, `actions/suspend`, `actions/reactivate`), four events (`tenants.tenant.created|updated|suspended|reactivated`, no personal data), `ITenantLookup` and `ITenantAdministratorHandover` in its Contracts. Add it with `modules.AddModule(new TenantsModule())` and map `app.MapEolentTenants()`; settings are in the configuration section `Tenants`. See `src/Eolent.Tenants/AGENTS.md` and `docs/plans/tenants-module.md`.
 - A slug a rename gave up is held for a cooldown (`409 Tenants.Tenants.SlugTaken` for another tenant) so no instance with a warm cache can still map it to the old tenant. The first administrator's e-mail waits in `tenants_pending_administrators` until the identity module takes it, at most 24 hours, and never enters an event.
-- Step 1 (this module without the directory): hosts keep their `ITenantDirectory` and `TenantsStandInModule` until step 2 replaces them.
+- The module brings the database-backed `ITenantDirectory` (cached, replaces a registered one), the bootstrap of the first tenant (`Tenants:Bootstrap`, a hosted service that runs after the migrations) and `TenantProvisioner`; it also serves `GET /api/v1/me/access` (`tenantsMeAccessGet`) until the identity module exists. The `eolent-saas` template and the two samples use it: no stand-in module and no configured directory are left.
 
 ### The identity module (D14a)
 
