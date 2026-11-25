@@ -136,6 +136,36 @@ public sealed class OutboxTests
     }
 
     [Fact]
+    public void An_event_built_after_numbering_keeps_the_context_of_the_code_that_recorded_it()
+    {
+        using var f = new Fixture();
+        using var scope = f.Provider.CreateScope();
+        var outbox = scope.ServiceProvider.GetRequiredService<IOutbox>();
+        outbox.PublishAfterNumbering("identity.user.created", () => new { UserId = Guid.NewGuid() }, "s");
+        var deferred = Assert.Single(outbox.Deferred);
+        Assert.Empty(outbox.Pending);
+
+        // The ambient context changes before the save runs; the event keeps the tenant of the recording.
+        using var other = AmbientEventContext.Use(new EventContext(Guid.NewGuid(), ActorType.System, null));
+        var envelope = deferred.Build();
+
+        Assert.Equal((Tenant, deferred.Id), (envelope.TenantId, envelope.Id));
+        outbox.Clear();
+        Assert.Empty(outbox.Deferred);
+    }
+
+    [Fact]
+    public async Task A_unit_of_work_that_cannot_build_events_after_numbering_refuses_them()
+    {
+        using var f = new Fixture();
+        using var scope = f.Provider.CreateScope();
+        var uow = f.NewUnitOfWork(scope);
+        scope.ServiceProvider.GetRequiredService<IOutbox>().PublishAfterNumbering("identity.user.created", () => new { UserId = Guid.NewGuid() }, "s");
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => uow.CommitAsync(CancellationToken.None));
+    }
+
+    [Fact]
     public async Task A_failed_commit_saves_no_event_and_leaves_nothing_pending()
     {
         using var f = new Fixture();

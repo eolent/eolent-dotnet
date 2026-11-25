@@ -23,15 +23,33 @@ public interface IOutbox
     EventEnvelope Publish<TData>(string type, TData data, string? subject = null)
         where TData : notnull;
 
+    /// <summary>The events whose data is built after the numbers of the save are taken (<see cref="PublishAfterNumbering{TData}"/>).</summary>
+    IReadOnlyList<DeferredEvent> Deferred => [];
+
+    /// <summary>
+    /// Records an event whose <paramref name="data"/> depends on a value the save computes (a document number from a gap-free series). The data is built after the numbers are taken and before the
+    /// commit, and the event is saved in the same transaction as the change: there is no moment in which the change is committed and the event is lost.
+    /// </summary>
+    void PublishAfterNumbering<TData>(string type, Func<TData> data, string? subject = null)
+        where TData : notnull
+        => throw new NotSupportedException("This outbox cannot record an event built after numbering.");
+
     /// <summary>Forgets the pending events: the unit of work was saved or abandoned.</summary>
     void Clear();
 }
+
+/// <summary>An event recorded with <see cref="IOutbox.PublishAfterNumbering{TData}"/>: its id is known now, its envelope is built later.</summary>
+/// <param name="Id">The event id.</param>
+/// <param name="Type">The event type.</param>
+/// <param name="Build">Builds the envelope; the data layer calls it once the numbers exist.</param>
+public sealed record DeferredEvent(Guid Id, string Type, Func<EventEnvelope> Build);
 
 /// <summary>The default <see cref="IOutbox"/>, one per unit of work (scoped).</summary>
 public sealed class OutboxCollector : IOutbox
 {
     private readonly EventEnvelopeFactory _factory;
     private readonly List<EventEnvelope> _pending = [];
+    private readonly List<DeferredEvent> _deferred = [];
 
     /// <summary>Creates the collector.</summary>
     public OutboxCollector(EventEnvelopeFactory factory)
@@ -60,7 +78,25 @@ public sealed class OutboxCollector : IOutbox
     }
 
     /// <inheritdoc />
-    public void Clear() => _pending.Clear();
+    public IReadOnlyList<DeferredEvent> Deferred => _deferred;
+
+    /// <inheritdoc />
+    public void PublishAfterNumbering<TData>(string type, Func<TData> data, string? subject = null)
+        where TData : notnull
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        var id = Guid.CreateVersion7();
+        // The context is captured now: the tenant, actor and trace of the event are those of the code that recorded it, whatever the ambient context is when the save runs.
+        var context = _factory.CurrentContext;
+        _deferred.Add(new DeferredEvent(id, type, () => _factory.CreateWithId(type, data(), subject, id, context)));
+    }
+
+    /// <inheritdoc />
+    public void Clear()
+    {
+        _pending.Clear();
+        _deferred.Clear();
+    }
 }
 
 /// <summary>An event waiting for delivery, as the store keeps it.</summary>

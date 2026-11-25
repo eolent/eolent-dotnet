@@ -130,3 +130,27 @@ public sealed class PostgreSqlInvoicingTests(PostgreSqlFixture fixture) : Eolent
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
+
+/// <summary>The Serializable contract on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlSerializableTests(PostgreSqlFixture fixture) : SerializableContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
+/// <summary>The UniqueViolation contract on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlUniqueViolationTests(PostgreSqlFixture fixture) : UniqueViolationContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
+/// <summary>The AfterNumbering contract on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlAfterNumberingTests(PostgreSqlFixture fixture) : AfterNumberingContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}

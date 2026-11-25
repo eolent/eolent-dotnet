@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Eolent.Audit.Application;
 using Eolent.Audit.Domain;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace Eolent.Audit.Infrastructure;
@@ -80,7 +81,7 @@ public sealed class EfAuditStore : IAuditStore
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             return true;
         }
-        catch (DbUpdateException)
+        catch (Exception exception) when (exception is DbUpdateException or UniqueViolationException)
         {
             // Two deliveries of the same event may have raced: the other one wrote the entry. Any other failure (another tenant's entry with this id, a database error) is refused.
             _context.Entry(entry).State = EntityState.Detached;

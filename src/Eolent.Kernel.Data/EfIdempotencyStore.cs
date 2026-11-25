@@ -19,6 +19,7 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
     private readonly TContext _context;
     private readonly TimeProvider _time;
     private readonly List<IdempotencyRow> _claims = [];
+    private readonly List<IdempotencyRow> _taken = [];
     private readonly HashSet<(string Subject, string Key)> _committed = [];
 
     /// <summary>Creates the store.</summary>
@@ -122,6 +123,22 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
         }
     }
 
+    /// <summary>Puts back the claims that a failed commit took and rolled back, for a repeated attempt of a serialisable use case: the attempt that succeeds must save them.</summary>
+    internal void RestoreTakenClaims()
+    {
+        foreach (var claim in _taken)
+        {
+            // A claim saved by an earlier commit of the same attempt was rolled back with the transaction: it is not committed any more.
+            _committed.Remove((claim.Subject, claim.Key));
+        }
+
+        _claims.AddRange(_taken);
+        _taken.Clear();
+    }
+
+    /// <summary>The serialisable use case committed: the claims it took are final and a later repeat must not put them back.</summary>
+    internal void ForgetTakenClaims() => _taken.Clear();
+
     /// <summary>
     /// The claims to save with the next commit; the unit of work adds them to the context and calls this once per commit. A row of the same key that has expired is removed in the same save,
     /// so that an old key can be used again and the unique index does not refuse the new claim.
@@ -130,6 +147,7 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
     {
         var claims = _claims.ToList();
         _claims.Clear();
+        _taken.AddRange(claims);
         var now = _time.GetUtcNow();
         foreach (var claim in claims)
         {

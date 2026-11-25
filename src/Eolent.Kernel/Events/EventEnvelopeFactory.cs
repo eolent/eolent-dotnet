@@ -60,6 +60,14 @@ public sealed class EventEnvelopeFactory
         return Create(type, JsonSerializer.SerializeToElement(data, DataOptions), subject);
     }
 
+    /// <summary>Creates the envelope of <paramref name="type"/> with <paramref name="data"/> serialised as camelCase JSON, with the event id chosen by the caller and, when given, the context of the caller instead of the ambient one.</summary>
+    public EventEnvelope CreateWithId<TData>(string type, TData data, string? subject, Guid id, EventContext? context = null)
+        where TData : notnull
+        => Create(type, JsonSerializer.SerializeToElement(data, DataOptions), subject, id, context);
+
+    /// <summary>The context events are stamped with right now (the ambient one).</summary>
+    public EventContext CurrentContext => _context.Current;
+
     /// <summary>Creates the envelope of <paramref name="type"/> with <paramref name="data"/>, a JSON object.</summary>
     /// <exception cref="InvalidOperationException">The event would not conform to the specification; the message says why.</exception>
     public EventEnvelope Create(string type, JsonElement data, string? subject = null) => Create(type, data, subject, null);

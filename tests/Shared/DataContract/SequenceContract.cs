@@ -258,7 +258,7 @@ public abstract class SequenceContract
             var duplicate = new Ticket { Id = taken };
             duplicate.Request("gapless");
             db.Tickets.Add(duplicate);
-            await Assert.ThrowsAnyAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
         }
 
         Assert.Equal(2, await SaveTicketAsync(database, TenantA, "gapless"));

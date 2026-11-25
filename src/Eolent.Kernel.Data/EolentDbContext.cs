@@ -83,6 +83,17 @@ public abstract class EolentDbContext : DbContext
         configurationBuilder.Conventions.Add(static _ => new VersionModelConvention());
     }
 
+    // Work that needs the numbers of the save (an event whose data carries a document number): run once the counters are taken and before the rows are written, in the same transaction.
+    internal List<Action> AfterNumbering { get; } = [];
+
+    private void RunAfterNumbering()
+    {
+        foreach (var hook in AfterNumbering)
+        {
+            hook();
+        }
+    }
+
     /// <inheritdoc />
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -98,11 +109,20 @@ public abstract class EolentDbContext : DbContext
 
         try
         {
+            RunAfterNumbering();
             return base.SaveChanges(acceptAllChangesOnSuccess);
         }
         catch (RetryLimitExceededException exception)
         {
             throw Unavailable(exception);
+        }
+        catch (DbUpdateException exception) when (UniqueViolations.Read(exception) is { } violation)
+        {
+            throw violation;
+        }
+        finally
+        {
+            AfterNumbering.Clear();
         }
     }
 
@@ -121,13 +141,26 @@ public abstract class EolentDbContext : DbContext
         try
         {
             var numbered = NumberRequests();
-            return numbered.Count == 0
-                ? await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false)
-                : await SaveNumberedAsync(numbered, acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+            if (numbered.Count == 0)
+            {
+                RunAfterNumbering();
+                return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+            }
+
+            return await SaveNumberedAsync(numbered, acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
         }
         catch (RetryLimitExceededException exception)
         {
             throw Unavailable(exception);
+        }
+        catch (DbUpdateException exception) when (UniqueViolations.Read(exception) is { } violation)
+        {
+            // Another request got there first: a typed error, so the application can answer with the message of its own check.
+            throw violation;
+        }
+        finally
+        {
+            AfterNumbering.Clear();
         }
     }
 
@@ -143,6 +176,7 @@ public abstract class EolentDbContext : DbContext
         {
             // The caller has a transaction of its own (and, with a retrying strategy, runs inside an execution strategy it owns): the counters are taken and the entities saved in it, and the caller commits or rolls back.
             await AssignNumbersAsync(requests, tenant, cancellationToken).ConfigureAwait(false);
+            RunAfterNumbering();
             return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
         }
 
@@ -150,6 +184,7 @@ public abstract class EolentDbContext : DbContext
         {
             // No transactions here (tests only): the counter is a tracked change saved with the entity.
             await AssignNumbersAsync(requests, tenant, cancellationToken).ConfigureAwait(false);
+            RunAfterNumbering();
             return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
         }
 
@@ -166,6 +201,7 @@ public abstract class EolentDbContext : DbContext
             await using (transaction.ConfigureAwait(false))
             {
                 await AssignNumbersAsync(requests, tenant, cancellationToken).ConfigureAwait(false);
+                RunAfterNumbering();
                 // The changes are accepted only after the commit succeeded: if the commit fails and the strategy repeats the attempt, the tracker still holds what has to be written again.
                 var saved = await base.SaveChangesAsync(false, cancellationToken).ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

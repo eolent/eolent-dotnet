@@ -71,3 +71,13 @@ public sealed class LateEntity : ITenantScoped
 
     public Guid TenantId { get; set; }
 }
+
+/// <summary>Has a code that is unique per tenant: the contract of the typed unique violation.</summary>
+public sealed class Account : ITenantScoped
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid TenantId { get; set; }
+
+    public string Code { get; set; } = string.Empty;
+}
