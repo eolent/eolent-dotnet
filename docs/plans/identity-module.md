@@ -51,6 +51,22 @@ The kernel reads `sub` as a UUID. The provider's `sub` is not one (ZITADEL: a nu
 4. If the principal is `disabled`, the caller is unauthenticated (`401 Eolent.Unauthenticated`): the claims transformation produces no `sub`, so the kernel's existing "authenticated check" answers it.
 5. A token with **no** tenant claim is a host principal candidate: look up `HostOperator` by `(iss, sub)`. Unknown: no `sub` (401). Known and `active`: `sub` is the host operator id and there is no tenant claim. Known but `disabled`: no `sub` (401), the same as step 4; a host operator disabled by another operator loses access within the cache bound below.
 
+**What each sign-in path does in each state** (the tests are written from this table; a row with no state is a path that finds no principal):
+
+| State of the principal found by `(iss, sub)` | Result |
+|---|---|
+| none, tenant claim present, an `invited` principal with the verified email exists | bind it (set issuer and subject, `active`), publish `identity.user.activated`, continue as `active` |
+| none, tenant claim present, email absent or not verified, auto-provision off | no `sub`: `401` |
+| none, tenant claim present, auto-provision on, under the limit | create `active` user with no roles, continue |
+| none, tenant claim present, auto-provision on, over the limit | no `sub`: `401`, warning logged |
+| none, no tenant claim, no host operator with `(iss, sub)` | no `sub`: `401` |
+| `invited` (found by email, never by `(iss, sub)`) | only the binding row above can move it to `active` |
+| `active` user | `sub` replaced by the Eolent id, continue |
+| `disabled` user | no `sub`: `401` |
+| `active` host operator, no tenant claim | `sub` replaced by the host operator id, continue |
+| `disabled` host operator | no `sub`: `401` |
+| `active` user but the tenant claim names another tenant than the principal's | no `sub`: `401` (a person never changes tenant through a token) |
+
 **The tenant claim** (`tenant_id`, a UUID) is trusted: the provider must set it, and it must name an existing tenant. The compose file of GL4a maps an organisation of ZITADEL to a tenant by an action that adds the claim from organisation metadata; the identity module checks only that the tenant exists (the kernel does that as well, `Eolent.Unauthenticated` for a claim naming no tenant, `spec/tenancy.md` section 5). The claim names are options (`IdentityOptions.TenantClaim`, `SubjectClaim`, `EmailClaim`, `EmailVerifiedClaim`, `NameClaim`) so a provider that names them otherwise works; the defaults are the standard ones and `tenant_id`.
 
 **Issuers whose `sub` already is the principal id** (the repository's test token issuer, `Eolent.Kernel.Testing`, and the hub's conformance tokens) are listed under `Identity:Issuers` with `SubjectIsPrincipalId: true`; for them the transformation does nothing, and the grants of those principals come from the grant store as before. Without this the conformance run of the sample host would need a registered principal per fixture token.
@@ -112,7 +128,7 @@ A new installation has no host operator, so nobody can invite anybody. The step 
 - Tokens are validated by the host's JWT bearer setup (authority, audience, signature, expiry) before the module sees them; the module trusts only `iss`, `sub`, `email` (when `email_verified`), `name` and the tenant claim from a **validated** token.
 - Binding an invitation needs a verified email: an attacker who controls an unverified email at the provider cannot take over an invitation.
 - Auto-provisioning is off by default; with it on a stranger with a valid token of the right tenant gets a user without any role.
-- Disabling a user takes effect within 30 seconds; a role change within the kernel's 30 seconds.
+- A disabled user or host operator is locked out **within 60 seconds at the latest**: up to 30 seconds for another instance's principal lookup cache, plus up to 30 for the kernel's grant cache (the process that made the change drops its own entry at once). A role change takes effect within the kernel's 30 seconds. Both are inside the 60 seconds of spec/permissions.md section 2.
 - All changes are audited (entities `Principal`, `Role`, `RoleGrant`, `RoleAssignment`, host ones are `auditing: true`), so "who granted what" is in the audit log.
 
 ## Layers and files
