@@ -111,7 +111,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         var attempt = 0;
         return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            if (attempt++ > 0)
+            if (attempt++ > 0 || HasFailed)
             {
                 // A repeated attempt starts from nothing: what the failed one tracked, claimed and published is gone with its rollback.
                 _context.ChangeTracker.Clear();

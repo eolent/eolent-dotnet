@@ -17,15 +17,25 @@ public static class PartiesTransactions
     public static async Task<T> RunAsync<T>(IUnitOfWork unit, Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(unit);
-        try
+        // PostgreSQL reports a racing duplicate as a unique violation even in a serialisable transaction (the conflict is found when the index is touched, before the serialisation check): the work is run again,
+        // and its own check now finds the winner and answers with the full message. A violation that survives the repeats is mapped to the message for a race.
+        for (var attempt = 1; ; attempt++)
         {
-            return await unit.ExecuteSerializableAsync(work, cancellationToken).ConfigureAwait(false);
-        }
-        catch (UniqueViolationException violation)
-        {
-            throw Map(violation);
+            try
+            {
+                return await unit.ExecuteSerializableAsync(work, cancellationToken).ConfigureAwait(false);
+            }
+            catch (UniqueViolationException violation)
+            {
+                if (attempt >= Attempts)
+                {
+                    throw Map(violation);
+                }
+            }
         }
     }
+
+    private const int Attempts = 3;
 
     // The index names are those EF gives (IX_<table>_<columns>); a name the database does not report, or an index with no message of its own, is the general "someone else changed the same data".
     /// <summary>The validation error of the rule that the unique index in <paramref name="violation"/> backs.</summary>
