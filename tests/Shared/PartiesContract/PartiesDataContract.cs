@@ -419,6 +419,93 @@ public abstract class PartiesDataContract
         }
     }
 
+    private sealed class NewIds : Eolent.Kernel.Identifiers.IIdGenerator
+    {
+        public Guid NewId() => Guid.CreateVersion7();
+    }
+
+    private static Eolent.Kernel.Data.EfUnitOfWork<PartiesContext> RealUnit(PartiesContext db)
+        => new(db, new Eolent.Kernel.Domain.DomainEventDispatcher(Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(new Microsoft.Extensions.DependencyInjection.ServiceCollection())), new Quiet(), TimeProvider.System);
+
+    [Fact]
+    [Trait("requirement", "X3")]
+    public async Task Memberships_that_overlap_are_created_by_one_request_only_when_requests_race()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var now = DateTimeOffset.UtcNow;
+        var acme = NewCompany("Acme");
+        var jan = NewPerson("Jan", "Nowak");
+        var role = new RelationshipName { Id = Guid.CreateVersion7(), Code = "employee", CreatedAt = now, UpdatedAt = now };
+        await using (var db = Context(database))
+        {
+            db.AddRange(acme, jan, role);
+            await db.SaveChangesAsync();
+        }
+
+        async Task<Exception?> TryAsync()
+        {
+            await using var db = Context(database);
+            var unit = RealUnit(db);
+            var names = new RelationshipNameService(new EfRelationshipNameStore(db), unit, new NewIds(), TimeProvider.System);
+            var service = new MembershipService(new EfMembershipStore(db), new EfCompanyStore(db), new EfPersonStore(db), new EfRelationshipNameStore(db), names, unit, new NewIds(), TimeProvider.System, new Quiet());
+            try
+            {
+                await service.CreateAsync(new CreateMembership(acme.Id, jan.Id, role.Id, new DateOnly(2026, 1, 1)), CancellationToken.None);
+                return null;
+            }
+            catch (Exception exception)
+            {
+                return exception;
+            }
+        }
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => TryAsync()));
+
+        Assert.Single(results, static r => r is null);
+        Assert.All(results.Where(static r => r is not null), r => Assert.True(
+            r is Eolent.Kernel.Errors.EolentValidationException v && v.Items.Any(i => i.Code == "Parties.Membership.Overlaps") || r is Eolent.Kernel.Errors.EolentUnavailableException,
+            $"unexpected: {r}"));
+        await using var check = Context(database);
+        Assert.Equal(1, await check.Set<Membership>().CountAsync());
+    }
+
+    [Fact]
+    [Trait("requirement", "X4")]
+    public async Task Companies_created_with_the_same_registration_number_at_once_answer_all_but_one_with_the_validation_error()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        await using (var init = Context(database))
+        {
+            await init.Database.EnsureCreatedAsync();
+        }
+
+        async Task<Exception?> TryAsync()
+        {
+            await using var db = Context(database);
+            var service = new CompanyService(new EfCompanyStore(db), RealUnit(db), new NewIds(), TimeProvider.System, new Quiet(), new EfPersonStore(db));
+            try
+            {
+                await service.CreateAsync(new CreateCompany("Acme", CompanyKinds.LegalEntity, "12345678", null, "CZ"), CancellationToken.None);
+                return null;
+            }
+            catch (Exception exception)
+            {
+                return exception;
+            }
+        }
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => TryAsync()));
+
+        Assert.Single(results, static r => r is null);
+        Assert.All(results.Where(static r => r is not null), r => Assert.True(
+            r is Eolent.Kernel.Errors.EolentValidationException v && v.Items.Any(i => i.Code == "Parties.Company.RegistrationNumberExists") || r is Eolent.Kernel.Errors.EolentUnavailableException,
+            $"unexpected: {r}"));
+        await using var check = Context(database);
+        Assert.Equal(1, await check.Set<Company>().CountAsync());
+    }
+
     private sealed class SaveUnit(DbContext context) : Eolent.Kernel.Persistence.IUnitOfWork
     {
         public Task CommitAsync(CancellationToken cancellationToken) => context.SaveChangesAsync(cancellationToken);

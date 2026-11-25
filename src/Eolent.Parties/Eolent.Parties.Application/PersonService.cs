@@ -60,7 +60,14 @@ public sealed class PersonService : IPersonLookup
     }
 
     /// <summary>Creates a person.</summary>
-    public async Task<Person> CreateAsync(CreatePerson request, CancellationToken cancellationToken)
+    public Task<Person> CreateAsync(CreatePerson request, CancellationToken cancellationToken)
+        => InSerializableAsync(token => CreateCoreAsync(request, token), cancellationToken);
+
+    /// <summary>Runs <paramref name="work"/> (its reads, checks and commit) in a serialisable transaction: the rules over rows hold when requests race (PRD X3), and a unique index that still refuses is answered like its check (PRD X4).</summary>
+    public Task<T> InSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+        => PartiesTransactions.RunAsync(_unit, work, cancellationToken);
+
+    private async Task<Person> CreateCoreAsync(CreatePerson request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         var draft = PersonDraft.From(request);

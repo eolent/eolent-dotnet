@@ -128,11 +128,14 @@ internal static class PeopleEndpoints
 
     private static async Task<IResult> UpdateAsync(string personId, HttpContext context, PersonService service)
     {
-        var person = await service.GetRequiredAsync(ParseId(personId), context.RequestAborted).ConfigureAwait(false);
-        context.Request.CheckIfMatch(person);
         var body = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
-        var patch = MergePatch.Read(body, PersonDraft.PatchNames, PersonDraft.PatchBooleans);
-        await service.UpdateAsync(person, patch, context.RequestAborted).ConfigureAwait(false);
+        var person = await service.InSerializableAsync(async token =>
+        {
+            var loaded = await service.GetRequiredAsync(ParseId(personId), token).ConfigureAwait(false);
+            context.Request.CheckIfMatch(loaded);
+            await service.UpdateAsync(loaded, MergePatch.Read(body, PersonDraft.PatchNames, PersonDraft.PatchBooleans), token).ConfigureAwait(false);
+            return loaded;
+        }, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(person);
         return Results.Ok(Show(person, await service.FindLinkedCompanyAsync(person.Id, context.RequestAborted).ConfigureAwait(false)));
     }

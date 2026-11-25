@@ -23,5 +23,6 @@
   "Parties.Membership.HasCurrentSubordinates.Detail": "The membership still has subordinates after this day: {subordinateIds}. Point them at another manager or end them first.",
   "Parties.Legacy.InUse.Detail": "This legacy identifier belongs to another record: {existingId}.",
   "Parties.Legacy.RecordErased.Detail": "The record was erased and takes no legacy identifier.",
-  "Parties.Legacy.Erased.Detail": "A record with this legacy identifier was erased and is not loaded again."
+  "Parties.Legacy.Erased.Detail": "A record with this legacy identifier was erased and is not loaded again.",
+  "Parties.Request.Conflict.Detail": "Another request changed the same data at the same moment; repeat the request."
 }
