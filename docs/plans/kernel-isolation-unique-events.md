@@ -23,7 +23,7 @@ Status: proposed 2026-11-25. Decided by David on 2026-11-25 (open questions 9, 1
 
 ### 2. `UniqueViolationException` (question 9)
 
-- `EolentDbContext.SaveChanges*` maps a unique violation to `Eolent.Kernel.Persistence.UniqueViolationException` with `ConstraintName` when the database names it. Detection is by exception type name and by `SqlState 23505` (PostgreSQL) or `Number` 2601 and 2627 (SQL Server), through reflection, so the kernel keeps no reference to a provider.
+- `EolentDbContext.SaveChanges*` maps a unique violation to `Eolent.Kernel.Persistence.UniqueViolationException` with `ConstraintName` when the database names it. Detection walks the `InnerException` chain of the `DbUpdateException` (EF Core wraps the provider exception, and an execution strategy may wrap it again) and recognises it by type name and by `SqlState 23505` (PostgreSQL) or `Number` 2601 and 2627 (SQL Server), through reflection, so the kernel keeps no reference to a provider.
 - The idempotency claim handling in `EfUnitOfWork` accepts the new type next to `DbUpdateException`, so a lost claim still answers from the winner.
 - The platform does not choose an HTTP answer: the error grammar gives `409` to module codes only (`spec/error-format.md`). An uncaught violation stays an unexpected error with the cause in the log.
 - Parties maps it where the check runs first: a duplicate registration number or tax number gives the same validation error that names the existing company; other unique rules (primary address marker, name) give the validation error of their check. Invoicing maps the legacy-id race in the migration side the same way (today it re-reads after any commit failure; the typed error makes that precise).
