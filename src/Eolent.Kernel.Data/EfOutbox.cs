@@ -125,6 +125,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
             {
                 var result = await work(cancellationToken).ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                _idempotency?.ForgetTakenClaims();
                 return result;
             }
         }).ConfigureAwait(false);
