@@ -380,6 +380,16 @@ public sealed class EfInvoiceStore : IInvoiceStore
     }
 
     /// <inheritdoc />
+    public void Discard(Invoice invoice)
+    {
+        ArgumentNullException.ThrowIfNull(invoice);
+        foreach (var entry in _context.ChangeTracker.Entries().Where(e => e.State == EntityState.Added && (e.Entity == invoice || e.Entity is InvoiceLine { } l && l.InvoiceId == invoice.Id || e.Entity is InvoiceVatRow { } r && r.InvoiceId == invoice.Id)).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+    }
+
+    /// <inheritdoc />
     public void AddLine(InvoiceLine line)
     {
         ArgumentNullException.ThrowIfNull(line);

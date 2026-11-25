@@ -167,10 +167,12 @@ public sealed class MigrationTests
         f.Invoices.Rows.Clear();
         var loser = new MigrationService(f.Invoices, f.SellerStore, f.RateStore, f.Companies, new Guard(true), new LosingUnit(f.Invoices, winner), new ServiceTests.Ids(), new ServiceTests.Clock());
         Assert.Equal(first, await loser.ImportInvoiceAsync(Legacy(f), CancellationToken.None));
+        Assert.Single(f.Invoices.Discarded);
         // A failure that is not a duplicate (no invoice with this legacy id appears) stays a failure.
         f.Invoices.Rows.Clear();
         var other = new MigrationService(f.Invoices, f.SellerStore, f.RateStore, f.Companies, new Guard(true), new FailingUnit(), new ServiceTests.Ids(), new ServiceTests.Clock());
         await Assert.ThrowsAsync<InvalidOperationException>(() => other.ImportInvoiceAsync(Legacy(f, "erp:ok", "20260030"), CancellationToken.None));
+        Assert.Equal(2, f.Invoices.Discarded.Count);
     }
 
     [Theory]

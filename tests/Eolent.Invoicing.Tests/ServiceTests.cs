@@ -47,6 +47,10 @@ public sealed class ServiceTests
 
         public void Add(Invoice invoice) => Rows.Add(invoice);
 
+        public List<Guid> Discarded { get; } = [];
+
+        public void Discard(Invoice invoice) => Discarded.Add(invoice.Id);
+
         public void AddLine(InvoiceLine line)
         {
         }

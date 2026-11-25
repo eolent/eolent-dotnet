@@ -58,6 +58,9 @@ public interface IInvoiceStore
     /// <summary>Starts tracking a new invoice.</summary>
     void Add(Invoice invoice);
 
+    /// <summary>Forgets a new invoice that was not saved, with its lines and VAT rows, so that a later commit of the same unit of work does not try to save it again.</summary>
+    void Discard(Invoice invoice);
+
     /// <summary>Starts tracking a new line.</summary>
     void AddLine(InvoiceLine line);
 

@@ -169,6 +169,8 @@ public sealed class MigrationService : IInvoicingMigration
         {
             // Two loads of the same old invoice at the same time: the unique index on the legacy id let one commit win. The loser answers with the winner's invoice (the loading is idempotent);
             // any other failure finds no invoice with this legacy id and goes on as it was.
+            // Either way this invoice was not saved: forget it, so the next load in the same unit of work does not insert it again.
+            _invoices.Discard(loadedInvoice);
             if (await _invoices.FindByLegacyIdAsync(legacyId, cancellationToken).ConfigureAwait(false) is { } winner && winner != loadedInvoice.Id)
             {
                 return winner;
