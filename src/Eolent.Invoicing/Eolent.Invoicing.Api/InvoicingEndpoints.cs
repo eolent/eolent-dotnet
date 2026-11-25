@@ -523,7 +523,7 @@ public static class InvoicingEndpoints
 
     private static async Task<IResult> ListSellersAsync(HttpContext context, SellerService service)
     {
-        var all = string.Equals(context.Request.Query["includeDeactivated"], "true", StringComparison.Ordinal);
+        var all = bool.TryParse(context.Request.Query["includeDeactivated"], out var includeDeactivated) && includeDeactivated;
         return Results.Json(new SellerListResponse([.. (await service.ListAsync(all, context.RequestAborted).ConfigureAwait(false)).Select(Show)]));
     }
 
@@ -598,7 +598,7 @@ public static class InvoicingEndpoints
 
     private static async Task<IResult> ListRatesAsync(HttpContext context, TaxRateService service)
     {
-        var all = string.Equals(context.Request.Query["includeDeactivated"], "true", StringComparison.Ordinal);
+        var all = bool.TryParse(context.Request.Query["includeDeactivated"], out var includeDeactivated) && includeDeactivated;
         return Results.Json(new TaxRateListResponse([.. (await service.ListAsync(all, context.RequestAborted).ConfigureAwait(false)).Select(Show)]));
     }
 

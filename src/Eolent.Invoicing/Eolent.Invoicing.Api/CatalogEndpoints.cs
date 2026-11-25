@@ -194,7 +194,8 @@ internal static class CatalogEndpoints
     private static async Task<Patch> PatchAsync(HttpContext context, IReadOnlyCollection<string> names, IReadOnlyCollection<string>? numbers = null)
         => Patch.Read(await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false), names, null, numbers);
 
-    private static bool All(HttpContext context) => string.Equals(context.Request.Query["includeDeactivated"], "true", StringComparison.Ordinal);
+    // A boolean parameter, as the description says: true in any case (the list parameters parse the same way).
+    private static bool All(HttpContext context) => bool.TryParse(context.Request.Query["includeDeactivated"], out var includeDeactivated) && includeDeactivated;
 
     private static NamedResponse Show(Unit u) => new(u.Id, u.Name, u.Status, u.Version, u.CreatedAt, u.UpdatedAt);
 

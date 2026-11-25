@@ -188,7 +188,7 @@ internal static class MembershipEndpoints
 
     private static async Task<IResult> ListNamesAsync(HttpContext context, RelationshipNameService service)
     {
-        var all = string.Equals(context.Request.Query["includeDeactivated"], "true", StringComparison.Ordinal);
+        var all = bool.TryParse(context.Request.Query["includeDeactivated"], out var includeDeactivated) && includeDeactivated;
         var names = await service.ListAsync(all, context.RequestAborted).ConfigureAwait(false);
         return Results.Json(new RelationshipNameListResponse([.. names.Select(ShowName)]));
     }
