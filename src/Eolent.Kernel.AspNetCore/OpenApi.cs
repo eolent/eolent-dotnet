@@ -133,6 +133,29 @@ public static class OpenApiDocument
         return schema;
     }
 
+    /// <summary>The content of a request body by content type: the schema of the type for each, and for <c>application/merge-patch+json</c> (RFC 7396) with no required property, whatever the C# type of the body says; another content type of the same endpoint keeps the required properties.</summary>
+    internal static JsonObject BodyContentOf(IEnumerable<string> contentTypes, Type type)
+    {
+        var content = new JsonObject();
+        foreach (var contentType in contentTypes)
+        {
+            content[contentType] = new JsonObject { ["schema"] = BodySchemaOf(type, string.Equals(contentType, "application/merge-patch+json", StringComparison.OrdinalIgnoreCase)) };
+        }
+
+        return content;
+    }
+
+    private static JsonNode BodySchemaOf(Type type, bool mergePatch)
+    {
+        var schema = SchemaOf(type);
+        if (mergePatch && schema is JsonObject patch)
+        {
+            patch.Remove("required");
+        }
+
+        return schema;
+    }
+
     private static string PathOf(RoutePattern pattern)
         => string.Concat(pattern.PathSegments.Select(static segment => "/" + string.Concat(segment.Parts.Select(static part => part switch
         {
@@ -209,11 +232,7 @@ public static class OpenApiDocument
         // The body the endpoint accepts (Accepts<T>): required unless the endpoint says the body is optional.
         if (metadata.GetMetadata<IAcceptsMetadata>() is { RequestType: { } bodyType } accepts)
         {
-            var content = new JsonObject();
-            foreach (var contentType in accepts.ContentTypes)
-            {
-                content[contentType] = new JsonObject { ["schema"] = SchemaOf(bodyType) };
-            }
+            var content = BodyContentOf(accepts.ContentTypes, bodyType);
 
             description["requestBody"] = new JsonObject { ["required"] = !accepts.IsOptional, ["content"] = content };
         }
