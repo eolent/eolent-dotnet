@@ -48,6 +48,14 @@ public sealed class ManifestOperationsTests
 
         var problems = ManifestOperations.Check(operations, app.Services.GetRequiredService<IModuleCatalog>());
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
-        Assert.Equal(["modulekeyEntityPluralCreate", "modulekeyEntityPluralGet", "modulekeyEntityPluralList", "modulekeyEntityPluralUpdate"], operations.Select(static o => o.OperationId).Order(StringComparer.Ordinal));
+
+        // The operations of the first entity are pinned by name, so that renaming or removing one is a decision made in this test; an entity added later (`eolent entity add`) declares more, which is why
+        // the list is not compared for equality (the check above already compares the manifest with the declarations).
+        var ids = operations.Select(static o => o.OperationId).ToHashSet(StringComparer.Ordinal);
+        var pinned = new[] { "modulekeyEntityPluralCreate", "modulekeyEntityPluralGet", "modulekeyEntityPluralList", "modulekeyEntityPluralUpdate" };
+        foreach (var id in pinned)
+        {
+            Assert.Contains(id, ids);
+        }
     }
 }
