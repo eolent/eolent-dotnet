@@ -133,6 +133,18 @@ public static class OpenApiDocument
         return schema;
     }
 
+    /// <summary>The schema of a request body; for a JSON Merge Patch (RFC 7396) none of the properties is required, whatever the C# type of the body says.</summary>
+    internal static JsonNode BodySchemaOf(Type type, bool mergePatch)
+    {
+        var schema = SchemaOf(type);
+        if (mergePatch && schema is JsonObject patch)
+        {
+            patch.Remove("required");
+        }
+
+        return schema;
+    }
+
     private static string PathOf(RoutePattern pattern)
         => string.Concat(pattern.PathSegments.Select(static segment => "/" + string.Concat(segment.Parts.Select(static part => part switch
         {
@@ -210,9 +222,12 @@ public static class OpenApiDocument
         if (metadata.GetMetadata<IAcceptsMetadata>() is { RequestType: { } bodyType } accepts)
         {
             var content = new JsonObject();
+
+            // A JSON Merge Patch (RFC 7396) says what changes and leaves the rest alone: none of its properties is required, whatever the C# type of the body says.
+            var isMergePatch = accepts.ContentTypes.Contains("application/merge-patch+json", StringComparer.OrdinalIgnoreCase);
             foreach (var contentType in accepts.ContentTypes)
             {
-                content[contentType] = new JsonObject { ["schema"] = SchemaOf(bodyType) };
+                content[contentType] = new JsonObject { ["schema"] = BodySchemaOf(bodyType, isMergePatch) };
             }
 
             description["requestBody"] = new JsonObject { ["required"] = !accepts.IsOptional, ["content"] = content };
