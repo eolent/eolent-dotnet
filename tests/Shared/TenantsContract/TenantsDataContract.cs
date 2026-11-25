@@ -117,15 +117,20 @@ public abstract class TenantsDataContract
         await using (var db = Context(database))
         {
             var store = new EfTenantStore(db);
-            var first = await store.ListAsync(2, null, null, default);
+            var first = await store.ListAsync(2, null, null, null, default);
             Assert.Equal(["Item 4", "Item 3"], first.Items.Select(static t => t.Name));
             Assert.True(first.HasMore);
             var last = first.Items[^1];
-            var second = await store.ListAsync(2, new TenantPosition(last.CreatedAt, last.Id), null, default);
+            var second = await store.ListAsync(2, new TenantPosition(last.CreatedAt, last.Id), null, null, default);
             Assert.Equal(["Item 2", "Item 1"], second.Items.Select(static t => t.Name));
-            Assert.Equal(["Item 1"], (await store.ListAsync(10, null, TenantStatus.Suspended, default)).Items.Select(static t => t.Name));
-            Assert.Equal((5, 1), (await store.CountAsync(null, default), await store.CountAsync(TenantStatus.Suspended, default)));
-            Assert.Equal(["tenant-3"], (await store.SearchAsync("tenant-3", 10, null, default)).Select(static t => t.Slug));
+            Assert.Equal(["Item 1"], (await store.ListAsync(10, null, TenantStatus.Suspended, null, default)).Items.Select(static t => t.Name));
+            Assert.Equal((5, 1), (await store.CountAsync(null, null, default), await store.CountAsync(TenantStatus.Suspended, null, default)));
+            Assert.Equal(["tenant-3"], (await store.ListAsync(10, null, null, "tenant-3", default)).Items.Select(static t => t.Slug));
+
+            // The text is compared without regard to case on every database, in the name and in the slug.
+            Assert.Equal(["Item 3"], (await store.ListAsync(10, null, null, "ITEM 3", default)).Items.Select(static t => t.Name));
+            Assert.Equal(["Item 3"], (await store.ListAsync(10, null, null, "TENANT-3", default)).Items.Select(static t => t.Name));
+            Assert.Equal(1, await store.CountAsync(null, "item 3", default));
         }
     }
 }

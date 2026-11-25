@@ -29,14 +29,14 @@ public interface ITenantStore
     /// <summary>The tenant with this slug (lower case), or null.</summary>
     Task<Tenant?> FindBySlugAsync(string slug, CancellationToken cancellationToken);
 
-    /// <summary>The tenants whose slug or name contains the text, newest first, at most <paramref name="limit"/>, with the status filter.</summary>
-    Task<IReadOnlyList<Tenant>> SearchAsync(string text, int limit, TenantStatus? status, CancellationToken cancellationToken);
+    /// <summary>
+    /// A page of tenants, newest first, after <paramref name="after"/> when given; <paramref name="status"/> filters when given, and <paramref name="text"/> keeps the tenants whose slug or name contains it,
+    /// compared without regard to case on every database.
+    /// </summary>
+    Task<TenantPage> ListAsync(int limit, TenantPosition? after, TenantStatus? status, string? text, CancellationToken cancellationToken);
 
-    /// <summary>A page of tenants, newest first, after <paramref name="after"/> when given; <paramref name="status"/> filters when given.</summary>
-    Task<TenantPage> ListAsync(int limit, TenantPosition? after, TenantStatus? status, CancellationToken cancellationToken);
-
-    /// <summary>How many tenants have this status (all when null).</summary>
-    Task<int> CountAsync(TenantStatus? status, CancellationToken cancellationToken);
+    /// <summary>How many tenants match the filters of <see cref="ListAsync"/>.</summary>
+    Task<int> CountAsync(TenantStatus? status, string? text, CancellationToken cancellationToken);
 
     /// <summary>Starts tracking a new tenant; the unit of work saves it.</summary>
     void Add(Tenant tenant);

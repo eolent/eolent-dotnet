@@ -62,13 +62,13 @@ public sealed class TenantStoreTests
 
         await using var context = Create(database);
         var store = new EfTenantStore(context);
-        var first = await store.ListAsync(2, null, null, CancellationToken.None);
+        var first = await store.ListAsync(2, null, null, null, CancellationToken.None);
         Assert.Equal(["Item 4", "Item 3"], first.Items.Select(static e => e.Name));
         Assert.True(first.HasMore);
         var last = first.Items[^1];
-        var second = await store.ListAsync(2, new TenantPosition(last.CreatedAt, last.Id), null, CancellationToken.None);
+        var second = await store.ListAsync(2, new TenantPosition(last.CreatedAt, last.Id), null, null, CancellationToken.None);
         Assert.Equal(["Item 2", "Item 1"], second.Items.Select(static e => e.Name));
-        var third = await store.ListAsync(2, new TenantPosition(second.Items[^1].CreatedAt, second.Items[^1].Id), null, CancellationToken.None);
+        var third = await store.ListAsync(2, new TenantPosition(second.Items[^1].CreatedAt, second.Items[^1].Id), null, null, CancellationToken.None);
         Assert.Equal(["Item 0"], third.Items.Select(static e => e.Name));
         Assert.False(third.HasMore);
     }
@@ -84,11 +84,13 @@ public sealed class TenantStoreTests
 
         await using var context = Create(database);
         var store = new EfTenantStore(context);
-        Assert.Equal(["Globex", "Acme"], (await store.ListAsync(10, null, TenantStatus.Active, CancellationToken.None)).Items.Select(static e => e.Name));
-        Assert.Equal(["Acme Old"], (await store.ListAsync(10, null, TenantStatus.Suspended, CancellationToken.None)).Items.Select(static e => e.Name));
-        Assert.Equal((3, 1), (await store.CountAsync(null, CancellationToken.None), await store.CountAsync(TenantStatus.Suspended, CancellationToken.None)));
-        Assert.Equal(["Acme Old", "Acme"], (await store.SearchAsync("acme", 10, null, CancellationToken.None)).Select(static e => e.Name));
-        Assert.Equal(["Acme"], (await store.SearchAsync("acme", 10, TenantStatus.Active, CancellationToken.None)).Select(static e => e.Name));
+        Assert.Equal(["Globex", "Acme"], (await store.ListAsync(10, null, TenantStatus.Active, null, CancellationToken.None)).Items.Select(static e => e.Name));
+        Assert.Equal(["Acme Old"], (await store.ListAsync(10, null, TenantStatus.Suspended, null, CancellationToken.None)).Items.Select(static e => e.Name));
+        Assert.Equal((3, 1), (await store.CountAsync(null, null, CancellationToken.None), await store.CountAsync(TenantStatus.Suspended, null, CancellationToken.None)));
+        Assert.Equal(["Acme Old", "Acme"], (await store.ListAsync(10, null, null, "acme", CancellationToken.None)).Items.Select(static e => e.Name));
+        Assert.Equal(["Acme Old", "Acme"], (await store.ListAsync(10, null, null, "ACME", CancellationToken.None)).Items.Select(static e => e.Name));
+        Assert.Equal(["Acme"], (await store.ListAsync(10, null, TenantStatus.Active, "acme", CancellationToken.None)).Items.Select(static e => e.Name));
+        Assert.Equal(2, await store.CountAsync(null, "Acme", CancellationToken.None));
     }
 
     [Fact]

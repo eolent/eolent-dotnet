@@ -155,12 +155,6 @@ public static class TenantEndpoints
 
         TenantStatus? status = statuses.Distinct().Count() == 1 ? statuses[0] : null;
 
-        if (request.Search is { } text)
-        {
-            var found = await service.SearchAsync(text, request.Limit, status, context.RequestAborted).ConfigureAwait(false);
-            return Results.Json(new TenantListResponse([.. found.Select(Show)], null));
-        }
-
         TenantPosition? after = null;
         if (request.Cursor is not null)
         {
@@ -174,8 +168,8 @@ public static class TenantEndpoints
             after = new TenantPosition(created, id);
         }
 
-        int? total = request.IncludeTotal ? await service.CountAsync(status, context.RequestAborted).ConfigureAwait(false) : null;
-        var page = await service.ListAsync(request.Limit, after, status, context.RequestAborted).ConfigureAwait(false);
+        int? total = request.IncludeTotal ? await service.CountAsync(status, request.Search, context.RequestAborted).ConfigureAwait(false) : null;
+        var page = await service.ListAsync(request.Limit, after, status, request.Search, context.RequestAborted).ConfigureAwait(false);
         string? next = null;
         if (page.HasMore)
         {

@@ -60,6 +60,27 @@ public sealed class HttpTests : IDisposable
     }
 
     [Fact]
+    public async Task A_search_is_paged_like_the_list_ignores_case_and_carries_its_text_in_the_cursor()
+    {
+        var client = _host.Client(TenantsHost.Operator);
+        foreach (var slug in new[] { "acme-one", "acme-two", "acme-three", "globex" })
+        {
+            await CreateAsync(client, slug, slug.ToUpperInvariant());
+        }
+
+        var first = await TenantsHost.ReadAsync(await client.GetAsync("/api/v1/tenants?q=ACME&limit=2&includeTotal=true"));
+        Assert.Equal(2, first.GetProperty("items").GetArrayLength());
+        Assert.Equal(3, first.GetProperty("totalCount").GetInt32());
+        var cursor = first.GetProperty("nextCursor").GetString()!;
+        var second = await TenantsHost.ReadAsync(await client.GetAsync($"/api/v1/tenants?q=ACME&limit=2&cursor={Uri.EscapeDataString(cursor)}"));
+        Assert.Equal(1, second.GetProperty("items").GetArrayLength());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, second.GetProperty("nextCursor").ValueKind);
+
+        // A cursor belongs to the query that made it: another text is refused.
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/v1/tenants?q=globex&limit=2&cursor={Uri.EscapeDataString(cursor)}")).StatusCode);
+    }
+
+    [Fact]
     public async Task Only_a_caller_with_the_host_permission_may_use_an_operation()
     {
         var operatorClient = _host.Client(TenantsHost.Operator);
