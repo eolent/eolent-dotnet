@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Samples.Erp</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="modules\tenants.module.json" LogicalName="modules/tenants.module.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Eolent.Audit\Eolent.Audit\Eolent.Audit.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Invoicing\Eolent.Invoicing\Eolent.Invoicing.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Kernel.Data.PostgreSql\Eolent.Kernel.Data.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Kernel.Testing\Eolent.Kernel.Testing.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Localization\Eolent.Localization\Eolent.Localization.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Parties\Eolent.Parties\Eolent.Parties.csproj" />
+  </ItemGroup>
+
+</Project>

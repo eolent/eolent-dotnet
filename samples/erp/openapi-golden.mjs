@@ -1,0 +1,32 @@
+// Keeps the ERP sample host OpenAPI description in the repository as a golden file (samples/erp/openapi.v1.json), so a change of the API shows in the diff of the pull request that makes it, and the frontend
+// kit (eolent-react, @eolent/api-client) can take its copy from here.
+//
+//   node samples/erp/openapi-golden.mjs check    fails when the running sample's description differs from the golden file (CI)
+//   node samples/erp/openapi-golden.mjs update   rewrites the golden file from the running sample
+//
+// EOLENT_BASE_URL is the base URL of the running sample (default http://localhost:8080).
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+
+const golden = join(dirname(fileURLToPath(import.meta.url)), "openapi.v1.json");
+const base = (process.env.EOLENT_BASE_URL ?? "http://localhost:8080").replace(/\/+$/, "");
+const res = await fetch(`${base}/openapi/v1.json`);
+assert.equal(res.status, 200, `GET /openapi/v1.json returned ${res.status}`);
+const current = `${JSON.stringify(await res.json(), null, 2)}\n`;
+
+if (process.argv[2] === "update") {
+  writeFileSync(golden, current);
+  console.log("openapi.v1.json rewritten");
+} else if (process.argv[2] === "check") {
+  if (readFileSync(golden, "utf8") !== current) {
+    console.error("The OpenAPI description of the ERP sample differs from samples/erp/openapi.v1.json. Run: node samples/erp/openapi-golden.mjs update, and commit the file.");
+    process.exit(1);
+  }
+  console.log("The OpenAPI description matches the golden file.");
+} else {
+  console.error("Usage: node samples/erp/openapi-golden.mjs check|update");
+  process.exit(2);
+}
