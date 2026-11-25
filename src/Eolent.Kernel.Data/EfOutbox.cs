@@ -63,6 +63,56 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         => _context.ChangeTracker.Entries<IHasDomainEvents>().Select(static entry => entry.Entity).ToList();
 
     /// <inheritdoc />
+    protected override Task SaveAsync(IReadOnlyList<OutboxMessage> messages, IReadOnlyList<DeferredEvent> deferred, CancellationToken cancellationToken)
+    {
+        foreach (var message in deferred)
+        {
+            // The row is saved with the change; its data is built by the hook once the counters are taken, in the same save.
+            var now = Now;
+            var row = new OutboxRow { Id = message.Id, Type = message.Type, Json = "{}", CreatedAt = now, DueAt = now };
+            _context.Outbox.Add(row);
+            _context.AfterNumbering.Add(() =>
+            {
+                var envelope = message.Build();
+                row.Type = envelope.Type;
+                row.TenantId = envelope.TenantId;
+                row.Json = envelope.ToJson();
+            });
+        }
+
+        return SaveAsync(messages, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public override async Task<T> ExecuteSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        if (_context.Database.CurrentTransaction is not null || _context.Database.ProviderName?.Contains("InMemory", StringComparison.Ordinal) == true)
+        {
+            return await work(cancellationToken).ConfigureAwait(false);
+        }
+
+        var attempt = 0;
+        return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            if (attempt++ > 0)
+            {
+                // A repeated attempt starts from nothing: what the failed one tracked, claimed and published is gone with its rollback.
+                _context.ChangeTracker.Clear();
+                ResetAfterRollback();
+            }
+
+            var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
+            await using (transaction.ConfigureAwait(false))
+            {
+                var result = await work(cancellationToken).ConfigureAwait(false);
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                return result;
+            }
+        }).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     protected override async Task SaveAsync(IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken)
     {
         foreach (var message in messages)
@@ -95,7 +145,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
             // Somebody changed or deleted a versioned row after this request read it: the version the caller named is stale (spec/api-conventions.md section 7).
             throw EolentException.PreconditionFailed();
         }
-        catch (DbUpdateException exception) when (_idempotency is not null && claims.Count > 0)
+        catch (Exception exception) when ((exception is DbUpdateException || exception is UniqueViolationException) && _idempotency is not null && claims.Count > 0)
         {
             // A failed save with a claim in it: a unique violation of the key, or the delete of an expired row of the key that another request already replaced (a concurrency exception, zero rows affected).
             // If another request with the same key committed first, this request's work was not saved and the caller answers from the winner.

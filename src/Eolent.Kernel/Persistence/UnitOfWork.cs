@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Domain;
@@ -16,6 +17,48 @@ public interface IUnitOfWork
     /// or none of it: a failed commit publishes nothing, and the unit of work then refuses further commits.
     /// </summary>
     Task CommitAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Runs a whole use case (its reads, its checks and its commits) in one <b>serialisable</b> transaction, for rules that span rows and that no database constraint can express (overlapping periods,
+    /// namesakes, loops in a tree). A serialisation conflict or a deadlock repeats <paramref name="work"/> from the start with a clean change tracker, so load the entities inside it.
+    /// A store with no transactions (tests) just runs <paramref name="work"/>.
+    /// </summary>
+    /// <typeparam name="T">What the use case answers.</typeparam>
+    /// <param name="work">The use case; it may commit more than once.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    Task<T> ExecuteSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return work(cancellationToken);
+    }
+}
+
+/// <summary>
+/// A unique index rejected a save: another request got there first. The data layer raises it for PostgreSQL (23505) and SQL Server (2601, 2627). An application that has a good message for the rule catches it
+/// where its own check runs first and answers with that message; uncaught, it is an unexpected error.
+/// </summary>
+public sealed class UniqueViolationException : Exception
+{
+    /// <summary>Creates the exception.</summary>
+    public UniqueViolationException()
+        : base("A unique index rejected the save.")
+    {
+    }
+
+    /// <summary>Creates the exception with a message.</summary>
+    public UniqueViolationException(string message)
+        : base(message)
+    {
+    }
+
+    /// <summary>Creates the exception with the database error and the name of the index or constraint, when the database names it.</summary>
+    public UniqueViolationException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+
+    /// <summary>The unique index or constraint that rejected the save; null when the database did not say.</summary>
+    public string? ConstraintName { get; init; }
 }
 
 /// <summary>
@@ -55,6 +98,27 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     /// </summary>
     protected virtual IReadOnlyList<EventEnvelope> ChangeEvents() => [];
 
+    /// <summary>
+    /// Saves the tracked changes and writes <paramref name="messages"/> and the <paramref name="deferred"/> events to the outbox table in the same transaction. A deferred event is built after the numbers
+    /// of the save are taken and before the commit. A store that cannot do that refuses; the default refuses.
+    /// </summary>
+    protected virtual Task SaveAsync(IReadOnlyList<OutboxMessage> messages, IReadOnlyList<DeferredEvent> deferred, CancellationToken cancellationToken)
+        => deferred.Count == 0 ? SaveAsync(messages, cancellationToken) : throw new NotSupportedException("This unit of work cannot record an event built after numbering (IOutbox.PublishAfterNumbering).");
+
+    /// <summary>Forgets the failure of an attempt that was rolled back and is about to be repeated as a whole (<see cref="IUnitOfWork.ExecuteSerializableAsync{T}"/>).</summary>
+    protected void ResetAfterRollback()
+    {
+        _failed = false;
+        _outbox.Clear();
+    }
+
+    /// <inheritdoc />
+    public virtual Task<T> ExecuteSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return work(cancellationToken);
+    }
+
     /// <summary>The time messages are stamped with when written.</summary>
     protected DateTimeOffset Now => _time.GetUtcNow();
 
@@ -88,9 +152,10 @@ public abstract class UnitOfWorkBase : IUnitOfWork
                 messages.Add(OutboxMessage.For(envelope, Now));
             }
 
-            await SaveAsync(messages, cancellationToken).ConfigureAwait(false);
+            var deferred = _outbox.Deferred.ToList();
+            await SaveAsync(messages, deferred, cancellationToken).ConfigureAwait(false);
             _outbox.Clear();
-            if (messages.Count > 0)
+            if (messages.Count > 0 || deferred.Count > 0)
             {
                 _signal?.Notify();
             }
