@@ -45,7 +45,9 @@ public sealed class PersonServiceTests
 
         public Task<int> CountAsync(bool includeDeactivated, CancellationToken cancellationToken) => Task.FromResult(Rows.Count);
 
-        public Task<Guid?> FindLinkedCompanyAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+        public Func<Guid, Guid?>? Linked { get; set; }
+
+        public Task<Guid?> FindLinkedCompanyAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult(Linked?.Invoke(personId));
 
         public void Add(Person person) => Rows.Add(person);
 

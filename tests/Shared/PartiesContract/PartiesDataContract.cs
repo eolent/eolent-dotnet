@@ -417,4 +417,119 @@ public abstract class PartiesDataContract
             Assert.Equal(1, await store.CountAsync(new MembershipFilter(acme.Id, null, null, null), CancellationToken.None));
         }
     }
+
+    private sealed class SaveUnit(DbContext context) : Eolent.Kernel.Persistence.IUnitOfWork
+    {
+        public Task CommitAsync(CancellationToken cancellationToken) => context.SaveChangesAsync(cancellationToken);
+    }
+
+    private sealed class Quiet : Eolent.Kernel.Outbox.IOutbox
+    {
+        public IReadOnlyList<Eolent.Kernel.Events.EventEnvelope> Pending => [];
+
+        public void Add(Eolent.Kernel.Events.EventEnvelope envelope)
+        {
+        }
+
+        public Eolent.Kernel.Events.EventEnvelope Publish<TData>(string type, TData data, string? subject = null)
+            where TData : notnull => null!;
+
+        public void Clear()
+        {
+        }
+    }
+
+    private sealed class FixedHasher : ILegacyKeyHasher
+    {
+        public string Hash(string entityType, string legacyId) => entityType + ":" + legacyId.Length + ":" + legacyId.GetHashCode(StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("requirement", "D3")]
+    public async Task An_erased_company_frees_its_numbers_and_leaves_a_tombstone_that_the_migration_finds()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(TenantA);
+        var company = NewCompany("Acme", "12345678", "CZ12345678", "CZ");
+        company.LegacyId = "erp:1";
+        await using (var db = Context(database))
+        {
+            db.Add(company);
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            var companies = new EfCompanyStore(db);
+            var loaded = (await companies.GetAsync(company.Id, CancellationToken.None))!;
+            var service = new ErasureService(companies, new EfPersonStore(db), new EfErasureStore(db), new FixedHasher(), new SaveUnit(db), TimeProvider.System, new Quiet());
+            await service.EraseCompanyAsync(loaded, CancellationToken.None);
+        }
+
+        await using (var db = Context(database))
+        {
+            var erased = await db.Set<Company>().SingleAsync(c => c.Id == company.Id);
+            Assert.Null(erased.RegistrationNumber);
+            Assert.Null(erased.LegacyId);
+            Assert.NotNull(erased.ErasedAt);
+            var hash = new FixedHasher().Hash(LegacyEntityTypes.Company, "erp:1");
+            Assert.True(await new EfErasureStore(db).HasTombstoneAsync(LegacyEntityTypes.Company, hash, CancellationToken.None));
+            Assert.False(await new EfErasureStore(db).HasTombstoneAsync(LegacyEntityTypes.Person, hash, CancellationToken.None));
+
+            // The numbers are free again, and the legacy identifier too.
+            var again = NewCompany("Acme again", "12345678", "CZ12345678", "CZ");
+            again.LegacyId = "erp:1";
+            db.Add(again);
+            await db.SaveChangesAsync();
+        }
+    }
+
+    [Fact]
+    [Trait("requirement", "G1")]
+    public async Task A_legacy_identifier_is_unique_per_tenant_and_entity_and_found_and_set_through_the_store()
+    {
+        var database = Guid.NewGuid().ToString();
+        var person = NewPerson("Jan", "Nowak");
+        person.LegacyId = "erp:1";
+        var company = NewCompany("Acme");
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.AddRange(person, company);
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            var other = NewPerson("Jan", "Nowak");
+            other.LegacyId = "erp:1";
+            db.Add(other);
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using (var db = Context(database))
+            {
+                var store = new EfLegacyStore(db);
+                Assert.Equal(person.Id, await store.FindAsync(LegacyEntityTypes.Person, "erp:1", CancellationToken.None));
+                Assert.Null(await store.FindAsync(LegacyEntityTypes.Company, "erp:1", CancellationToken.None));
+                Assert.Equal(ILegacyStore.RecordMissing, await store.GetAsync(LegacyEntityTypes.Company, Guid.NewGuid(), CancellationToken.None));
+                Assert.Null(await store.GetAsync(LegacyEntityTypes.Company, company.Id, CancellationToken.None));
+                await store.SetAsync(LegacyEntityTypes.Company, company.Id, "erp:9", CancellationToken.None);
+                await db.SaveChangesAsync();
+            }
+
+            await using (var db = Context(database))
+            {
+                Assert.Equal(company.Id, await new EfLegacyStore(db).FindAsync(LegacyEntityTypes.Company, "erp:9", CancellationToken.None));
+                db.Add(NewPerson("Other", "Person"));
+                var twin = NewPerson("Twin", "Person");
+                twin.LegacyId = "erp:1";
+                db.Add(twin);
+                await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            }
+        }
+    }
 }
