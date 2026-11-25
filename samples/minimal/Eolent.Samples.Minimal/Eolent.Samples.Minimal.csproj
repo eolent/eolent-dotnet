@@ -7,7 +7,6 @@
 
   <ItemGroup>
     <EmbeddedResource Include="modules\widgets.module.json" LogicalName="modules/widgets.module.json" />
-    <EmbeddedResource Include="modules\tenants.module.json" LogicalName="modules/tenants.module.json" />
     <EmbeddedResource Include="i18n\**\*.json" LogicalName="i18n/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
@@ -19,6 +18,7 @@
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.Testing\Eolent.Kernel.Testing.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Localization\Eolent.Localization\Eolent.Localization.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Tenants\Eolent.Tenants\Eolent.Tenants.csproj" />
   </ItemGroup>
 
 </Project>

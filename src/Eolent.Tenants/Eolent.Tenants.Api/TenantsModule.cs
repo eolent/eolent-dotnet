@@ -7,6 +7,7 @@ using Eolent.Tenants.Contracts;
 using Eolent.Tenants.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace Eolent.Tenants.Api;
@@ -38,8 +39,15 @@ public sealed class TenantsModule : EolentModule
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, TenantsModel>());
         services.TryAddScoped<ITenantStore, EfTenantStore>();
         services.TryAddSingleton<IReservedSlugs, TenancyReservedSlugs>();
-        services.TryAddSingleton<ITenantCacheInvalidator, NoTenantCacheInvalidator>();
         services.TryAddScoped<TenantService>();
+        services.TryAddScoped<TenantProvisioner>();
+
+        // The directory replaces whatever ITenantDirectory a host registered before (a configured one, say), and is also what tells itself that a tenant changed. A registration made after AddEolent wins over this
+        // one: a host that has the module removes its own.
+        services.TryAddSingleton<TenantDirectory>();
+        services.Replace(ServiceDescriptor.Singleton<ITenantDirectory>(static provider => provider.GetRequiredService<TenantDirectory>()));
+        services.Replace(ServiceDescriptor.Singleton<ITenantCacheInvalidator>(static provider => provider.GetRequiredService<TenantDirectory>()));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TenantsBootstrap>());
 
         // Other modules use this one only through its Contracts project (ADR 0009).
         services.TryAddScoped<ITenantLookup>(static provider => provider.GetRequiredService<TenantService>());

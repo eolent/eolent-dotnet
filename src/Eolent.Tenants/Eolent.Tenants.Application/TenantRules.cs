@@ -73,6 +73,9 @@ public sealed class TenantsOptions
     /// <summary>How long the address of a first administrator waits for the identity module (default 24 hours).</summary>
     public TimeSpan PendingAdministratorLifetime { get; set; } = TimeSpan.FromHours(24);
 
+    /// <summary>The first tenant of a new installation (configuration section <c>Tenants:Bootstrap</c>).</summary>
+    public TenantsBootstrapOptions Bootstrap { get; set; } = new();
+
     /// <summary>The cooldown in force.</summary>
     public TimeSpan EffectiveSlugReuseCooldown => SlugReuseCooldown ?? Max(TimeSpan.FromSeconds(60), DirectoryCacheDuration + TimeSpan.FromSeconds(30));
 
@@ -95,8 +98,45 @@ public sealed class TenantsOptions
             problems.Add("Tenants:PendingAdministratorLifetime must be positive.");
         }
 
+        if (Bootstrap.Enabled)
+        {
+            if (!TenantSlugRules.IsValid(Bootstrap.Slug))
+            {
+                problems.Add("Tenants:Bootstrap:Slug must be a valid slug (lower case letters, digits and hyphens, 3 to 63 characters) when Tenants:Bootstrap:Enabled is true.");
+            }
+
+            if (string.IsNullOrWhiteSpace(Bootstrap.Name))
+            {
+                problems.Add("Tenants:Bootstrap:Name is required when Tenants:Bootstrap:Enabled is true.");
+            }
+
+            if (Bootstrap.Id == Guid.Empty)
+            {
+                problems.Add("Tenants:Bootstrap:Id must not be the empty GUID.");
+            }
+        }
+
         return problems;
     }
 
     private static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;
+}
+
+/// <summary>The first tenant of a new installation: created at startup when the tenants table is empty. Off unless <see cref="Enabled"/>.</summary>
+public sealed class TenantsBootstrapOptions
+{
+    /// <summary>Whether the bootstrap runs. Off by default; set it on the first start of an installation (the development settings of the templates turn it on).</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>The id of the tenant, when a deployment must keep a fixed one; a new UUIDv7 otherwise.</summary>
+    public Guid? Id { get; set; }
+
+    /// <summary>The slug of the tenant.</summary>
+    public string Slug { get; set; } = string.Empty;
+
+    /// <summary>The display name of the tenant.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The e-mail address of its first administrator; required when the table is empty.</summary>
+    public string? AdministratorEmail { get; set; }
 }

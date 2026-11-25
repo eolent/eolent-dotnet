@@ -52,13 +52,16 @@ public sealed class TenantService : ITenantLookup, ITenantAdministratorHandover
     }
 
     /// <summary>Creates a tenant. With an administrator, the address waits for the identity module (see <see cref="ITenantAdministratorHandover"/>).</summary>
-    public async Task<Tenant> CreateAsync(CreateTenant request, CancellationToken cancellationToken)
+    public Task<Tenant> CreateAsync(CreateTenant request, CancellationToken cancellationToken) => CreateAsync(request, null, cancellationToken);
+
+    /// <summary>Creates a tenant with the id <paramref name="id"/> (a deployment that must keep a fixed one: the bootstrap, the samples); a new UUIDv7 when null.</summary>
+    public async Task<Tenant> CreateAsync(CreateTenant request, Guid? id, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         new CreateTenantValidator().Validate(request).ThrowIfInvalid();
         var now = _time.GetUtcNow();
         await EnsureSlugAvailableAsync(request.Slug, null, now, cancellationToken).ConfigureAwait(false);
-        var tenant = new Tenant { Id = _ids.NewId(), Slug = request.Slug, Name = request.Name, Status = TenantStatus.Active, CreatedAt = now, UpdatedAt = now };
+        var tenant = new Tenant { Id = id ?? _ids.NewId(), Slug = request.Slug, Name = request.Name, Status = TenantStatus.Active, CreatedAt = now, UpdatedAt = now };
         _store.Add(tenant);
         if (request.Administrator is { } administrator)
         {
