@@ -86,7 +86,9 @@ public sealed class OutboxCollector : IOutbox
     {
         ArgumentNullException.ThrowIfNull(data);
         var id = Guid.CreateVersion7();
-        _deferred.Add(new DeferredEvent(id, type, () => _factory.CreateWithId(type, data(), subject, id)));
+        // The context is captured now: the tenant, actor and trace of the event are those of the code that recorded it, whatever the ambient context is when the save runs.
+        var context = _factory.CurrentContext;
+        _deferred.Add(new DeferredEvent(id, type, () => _factory.CreateWithId(type, data(), subject, id, context)));
     }
 
     /// <inheritdoc />

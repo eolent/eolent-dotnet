@@ -119,7 +119,7 @@ public abstract class AuditStoreContract
         widest.Json = longJson;
 
         await AppendAsync(database, TenantA, widest);
-        await Assert.ThrowsAnyAsync<DbUpdateException>(() => AppendAsync(database, TenantA, Entry(resourceId: new string('r', Eolent.Kernel.Audit.AuditLimits.ResourceId + 1))));
+        await Rejects.SaveAsync(() => AppendAsync(database, TenantA, Entry(resourceId: new string('r', Eolent.Kernel.Audit.AuditLimits.ResourceId + 1))));
 
         var stored = Assert.Single(await AllAsync(database, TenantA));
         Assert.Equal(longJson, stored.Json);

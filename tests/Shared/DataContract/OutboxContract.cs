@@ -180,7 +180,7 @@ public abstract class OutboxContract
         using var host = new Host(this, Guid.NewGuid().ToString());
         var id = await CreateInvoiceAsync(host, "A-1");
 
-        var failure = await Assert.ThrowsAsync<DbUpdateException>(() => CreateInvoiceAsync(host, "A-2", id));
+        var failure = await Rejects.SaveAsync(() => CreateInvoiceAsync(host, "A-2", id));
 
         // The failure is the database's own key violation, not a problem of the test set-up.
         Assert.NotNull(failure.InnerException);

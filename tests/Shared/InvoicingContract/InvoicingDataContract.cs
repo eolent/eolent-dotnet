@@ -1,3 +1,4 @@
+using Eolent.Kernel.Data.Contract;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -153,7 +154,7 @@ public abstract class InvoicingDataContract
             var context = scope.ServiceProvider.GetRequiredService<Context>();
             var loaded = await context.Set<Invoice>().SingleAsync(i => i.Id == second.Id);
             loaded.DocumentNumber = first.Number;
-            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+            await Rejects.SaveAsync(() => context.SaveChangesAsync());
         }
 
         using (AmbientTenantContext.Use(TenantB))
@@ -184,7 +185,7 @@ public abstract class InvoicingDataContract
             var context = scope.ServiceProvider.GetRequiredService<Context>();
             var draft = await context.Set<Invoice>().SingleAsync(i => i.Id == draftId);
             draft.DocumentNumber = "SNEAKY-1";
-            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+            await Rejects.SaveAsync(() => context.SaveChangesAsync());
         }
 
         await using (var scope = host.CreateAsyncScope())
@@ -192,7 +193,7 @@ public abstract class InvoicingDataContract
             var context = scope.ServiceProvider.GetRequiredService<Context>();
             var draft = await context.Set<Invoice>().SingleAsync(i => i.Id == draftId);
             draft.Status = InvoiceStatuses.Confirmed;
-            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+            await Rejects.SaveAsync(() => context.SaveChangesAsync());
         }
 
         await using (var scope = host.CreateAsyncScope())
@@ -200,7 +201,7 @@ public abstract class InvoicingDataContract
             var context = scope.ServiceProvider.GetRequiredService<Context>();
             var draft = await context.Set<Invoice>().SingleAsync(i => i.Id == draftId);
             draft.ConversionRate = 0m;
-            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+            await Rejects.SaveAsync(() => context.SaveChangesAsync());
         }
 
         Assert.NotEqual(Guid.Empty, rate);
@@ -236,7 +237,7 @@ public abstract class InvoicingDataContract
             var extra = new SellerBankAccount { Id = Guid.CreateVersion7(), SellerId = seller, Name = "Third", Iban = "CZ67" };
             extra.SetDefault(true);
             context.Add(extra);
-            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+            await Rejects.SaveAsync(() => context.SaveChangesAsync());
         }
 
         await using (var scope = host.CreateAsyncScope())
@@ -249,7 +250,7 @@ public abstract class InvoicingDataContract
             var invoice = await scope.ServiceProvider.GetRequiredService<InvoiceService>().CreateAsync(new CreateInvoice(seller, CustomerCompany, new DateOnly(2026, 11, 24)), CancellationToken.None);
             var loaded = await context.Set<Invoice>().SingleAsync(i => i.Id == invoice.Id);
             loaded.BankAccountId = otherAccount.Id;
-            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+            await Rejects.SaveAsync(() => context.SaveChangesAsync());
         }
     }
 
@@ -264,7 +265,7 @@ public abstract class InvoicingDataContract
             await using var scope = host.CreateAsyncScope();
             var context = scope.ServiceProvider.GetRequiredService<Context>();
             context.Add(new TaxRate { Id = Guid.CreateVersion7(), Name = "Standard", RatePercent = 10m });
-            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+            await Rejects.SaveAsync(() => context.SaveChangesAsync());
         }
 
         using (AmbientTenantContext.Use(TenantB))
@@ -302,7 +303,7 @@ public abstract class InvoicingDataContract
             var duplicate = new ProductPrice { Id = Guid.CreateVersion7(), PriceListId = list, ProductId = product, UnitPrice = 11m, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
             duplicate.SetCurrency(null);
             context.Add(duplicate);
-            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+            await Rejects.SaveAsync(() => context.SaveChangesAsync());
         }
 
         await using (var scope = host.CreateAsyncScope())
@@ -311,7 +312,7 @@ public abstract class InvoicingDataContract
             var negative = new ProductPrice { Id = Guid.CreateVersion7(), PriceListId = list, ProductId = product, UnitPrice = -1m, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
             negative.SetCurrency("GBP");
             context.Add(negative);
-            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+            await Rejects.SaveAsync(() => context.SaveChangesAsync());
         }
 
         await using (var scope = host.CreateAsyncScope())
@@ -319,7 +320,7 @@ public abstract class InvoicingDataContract
             var context = scope.ServiceProvider.GetRequiredService<Context>();
             var twin = await context.Set<Product>().SingleAsync(p => p.Id == product);
             context.Add(new Product { Id = Guid.CreateVersion7(), Name = "Other", Sku = twin.Sku, UnitId = twin.UnitId, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
-            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+            await Rejects.SaveAsync(() => context.SaveChangesAsync());
         }
 
         // A product without a SKU may repeat: several nulls are allowed.

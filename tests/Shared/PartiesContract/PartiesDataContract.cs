@@ -1,3 +1,4 @@
+using Eolent.Kernel.Data.Contract;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -73,11 +74,11 @@ public abstract class PartiesDataContract
         {
             await using var sameRegistration = Context(database);
             sameRegistration.Add(NewCompany("Duplicate", "12345678", null, "CZ"));
-            await Assert.ThrowsAsync<DbUpdateException>(() => sameRegistration.SaveChangesAsync());
+            await Rejects.SaveAsync(() => sameRegistration.SaveChangesAsync());
 
             await using var sameTax = Context(database);
             sameTax.Add(NewCompany("Duplicate tax", null, "CZ12345678", "CZ"));
-            await Assert.ThrowsAsync<DbUpdateException>(() => sameTax.SaveChangesAsync());
+            await Rejects.SaveAsync(() => sameTax.SaveChangesAsync());
         }
     }
 
@@ -103,7 +104,7 @@ public abstract class PartiesDataContract
         await using (var db = Context(database))
         {
             db.Add(NewAddress(company, true));
-            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
         }
 
         await using (var db = Context(database))
@@ -183,7 +184,7 @@ public abstract class PartiesDataContract
         {
             await using var db = Context(database);
             db.Add(NewPerson("Other", "Person", "jan@example.com"));
-            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
         }
     }
 
@@ -209,7 +210,7 @@ public abstract class PartiesDataContract
             two.Kind = CompanyKinds.NaturalPerson;
             two.PersonId = person.Id;
             db.Add(two);
-            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
         }
 
         await using (var db = Context(database))
@@ -217,7 +218,7 @@ public abstract class PartiesDataContract
             var three = NewCompany("Nobody");
             three.PersonId = Guid.NewGuid();
             db.Add(three);
-            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
         }
     }
 
@@ -242,7 +243,7 @@ public abstract class PartiesDataContract
         await using (var db = Context(database))
         {
             db.Add(new PersonDistinctPair { PersonAId = first.Id, PersonBId = second.Id, ConfirmedBy = Guid.NewGuid(), ConfirmedAt = DateTimeOffset.UtcNow });
-            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
         }
 
         await using (var db = Context(database))
@@ -339,7 +340,7 @@ public abstract class PartiesDataContract
         {
             await using var db = Context(database);
             db.Add(new RelationshipName { Id = Guid.CreateVersion7(), Code = "owner", CreatedAt = now, UpdatedAt = now });
-            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
         }
     }
 
@@ -370,13 +371,13 @@ public abstract class PartiesDataContract
         await using (var db = Context(database))
         {
             db.Add(NewMembership(acme.Id, eva.Id, role.Id, "2027-02-01", manager: foreign.Id));
-            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
         }
 
         await using (var db = Context(database))
         {
             db.Add(NewMembership(acme.Id, eva.Id, role.Id, "2026-02-01", "2026-01-01"));
-            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
         }
     }
 
@@ -528,7 +529,7 @@ public abstract class PartiesDataContract
                 var twin = NewPerson("Twin", "Person");
                 twin.LegacyId = "erp:1";
                 db.Add(twin);
-                await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+                await Rejects.SaveAsync(() => db.SaveChangesAsync());
             }
         }
     }
