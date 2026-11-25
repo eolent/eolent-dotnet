@@ -8,10 +8,10 @@ using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.PostgreSql;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
-using Eolent.Kernel.Tenants;
 using Eolent.Kernel.Testing;
 using Eolent.Localization.Api;
 using Eolent.Samples.Minimal;
+using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -23,13 +23,12 @@ var connection = builder.Configuration["EOLENT_SAMPLE_CONNECTION"] ?? "Host=loca
 
 builder.Services.AddEolent(modules =>
 {
-    modules.AddModule(new TenantsStandInModule());
+    modules.AddModule(new TenantsModule());
     modules.AddModule(new AuditModule());
     modules.AddModule(new LocalizationModule());
     modules.AddModule(new WidgetsModule());
 });
 builder.Services.AddEolentTenancy();
-builder.Services.AddSingleton<ITenantDirectory, Development.FixtureTenants>();
 // The kernel's default is OFF. The sample turns the option on only because the conformance fixtures have an operator who reads a tenant's data once it acts within it (its host-level role names tenant
 // permissions). WARNING: such a permission passes in EVERY tenant that operator switches into; do not copy this line unless you mean to give operators that reach.
 builder.Services.AddEolentAuthorization(options => options.HostPrincipalsMayHoldTenantPermissions = true);
@@ -52,7 +51,7 @@ app.UseAuthentication();
 app.UseEolentAuthenticationCheck();
 app.UseEolentTenancy();
 app.UseEolentAuthorization();
-app.MapEolentAccess(WidgetEndpoints.Module);
+app.MapEolentTenants();
 app.MapEolentLocalization();
 app.MapEolentAudit();
 app.MapEolentWidgets();
@@ -83,6 +82,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     }
 }
 
+await Development.EnsureTenantsAsync(app.Services);
 Development.WriteTokens(issuer);
 
 await app.RunAsync();

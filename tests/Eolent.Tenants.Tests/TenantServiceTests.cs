@@ -1,12 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Errors;
-using Eolent.Kernel.Events;
-using Eolent.Kernel.Identifiers;
-using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Eolent.Tenants.Application;
@@ -18,114 +14,6 @@ namespace Eolent.Tenants.Tests;
 /// <summary>The use cases, with the store replaced by lists in memory: the rules of the module are tested without a database.</summary>
 public sealed class TenantServiceTests
 {
-    private sealed class MemoryStore : ITenantStore
-    {
-        public List<Tenant> Rows { get; } = [];
-
-        public List<ReleasedSlug> Released { get; } = [];
-
-        public List<PendingAdministrator> Pending { get; } = [];
-
-        public Task<Tenant?> GetAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(Rows.SingleOrDefault(r => r.Id == id));
-
-        public Task<IReadOnlyList<Tenant>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<Tenant>>([.. Rows.Where(r => ids.Contains(r.Id))]);
-
-        public Task<Tenant?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult(Rows.SingleOrDefault(r => r.Slug == slug));
-
-        public Task<TenantPage> ListAsync(int limit, TenantPosition? after, TenantStatus? status, string? text, CancellationToken cancellationToken)
-        {
-            var rows = Filter(status, text).OrderByDescending(static r => r.CreatedAt).ToList();
-            return Task.FromResult(new TenantPage([.. rows.Take(limit)], rows.Count > limit));
-        }
-
-        public Task<int> CountAsync(TenantStatus? status, string? text, CancellationToken cancellationToken) => Task.FromResult(Filter(status, text).Count());
-
-        private IEnumerable<Tenant> Filter(TenantStatus? status, string? text)
-            => Rows.Where(r => (status is null || r.Status == status) && (string.IsNullOrWhiteSpace(text) || r.Slug.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase) || r.Name.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase)));
-
-        public void Add(Tenant tenant) => Rows.Add(tenant);
-
-        public Task<ReleasedSlug?> GetReleasedAsync(string slug, CancellationToken cancellationToken) => Task.FromResult(Released.SingleOrDefault(r => r.Slug == slug));
-
-        public void AddReleased(ReleasedSlug released) => Released.Add(released);
-
-        public void RemoveReleased(ReleasedSlug released) => Released.Remove(released);
-
-        public Task<PendingAdministrator?> GetPendingAdministratorAsync(Guid tenantId, CancellationToken cancellationToken) => Task.FromResult(Pending.SingleOrDefault(p => p.Id == tenantId));
-
-        public void AddPendingAdministrator(PendingAdministrator pending) => Pending.Add(pending);
-
-        public void RemovePendingAdministrator(PendingAdministrator pending) => Pending.Remove(pending);
-
-        public Task<IReadOnlyList<PendingAdministrator>> GetExpiredPendingAdministratorsAsync(DateTimeOffset before, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<PendingAdministrator>>([.. Pending.Where(p => p.CreatedAt < before)]);
-    }
-
-    private sealed class CountingUnit : IUnitOfWork
-    {
-        public int Commits { get; private set; }
-
-        public Exception? FailWith { get; set; }
-
-        public Task CommitAsync(CancellationToken cancellationToken)
-        {
-            if (FailWith is { } failure)
-            {
-                throw failure;
-            }
-
-            Commits++;
-            return Task.CompletedTask;
-        }
-
-        public Task<T> ExecuteSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken) => work(cancellationToken);
-    }
-
-    private sealed class RecordingOutbox : IOutbox
-    {
-        public List<(string Type, object Data)> Published { get; } = [];
-
-        public IReadOnlyList<EventEnvelope> Pending => [];
-
-        public void Add(EventEnvelope envelope)
-        {
-        }
-
-        public EventEnvelope Publish<TData>(string type, TData data, string? subject = null)
-            where TData : notnull
-        {
-            Published.Add((type, data));
-            return null!;
-        }
-
-        public void Clear() => Published.Clear();
-    }
-
-    private sealed class Ids : IIdGenerator
-    {
-        public Guid NewId() => Guid.CreateVersion7();
-    }
-
-    private sealed class Clock : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = new(2026, 11, 25, 12, 0, 0, TimeSpan.Zero);
-
-        public override DateTimeOffset GetUtcNow() => Now;
-    }
-
-    private sealed class Reserved(params string[] labels) : IReservedSlugs
-    {
-        public bool IsReserved(string slug) => labels.Contains(slug);
-    }
-
-    private sealed class Invalidations : ITenantCacheInvalidator
-    {
-        public List<(Guid Id, string[] Slugs)> Calls { get; } = [];
-
-        public void Invalidate(Guid tenantId, params string[] slugs) => Calls.Add((tenantId, slugs));
-    }
-
     private sealed record Setup(TenantService Service, MemoryStore Store, CountingUnit Unit, RecordingOutbox Outbox, Clock Clock, Invalidations Cache);
 
     private static Setup Create(TenantsOptions? options = null)

@@ -1,41 +1,29 @@
 using System;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using Eolent.Kernel.Authorization;
-using Eolent.Kernel.Tenants;
 using Microsoft.Extensions.Configuration;
 
 namespace AppPrefix.Host;
 
 /// <summary>
-/// The tenants of the host, read from the <c>Tenants</c> section of the configuration: a starting point until the tenants module provides the directory. Replace it with the module's directory
-/// (<see cref="ITenantDirectory"/>) when you have one.
-/// </summary>
-internal sealed class ConfiguredTenantDirectory(IConfiguration configuration) : ITenantDirectory
-{
-    private readonly TenantInfo[] _tenants =
-    [
-        .. configuration.GetSection("Tenants").GetChildren().Select(static section => new TenantInfo(ConfiguredGrants.ReadGuid(section, "Id"), ConfiguredGrants.ReadText(section, "Slug"), TenantStatus.Active)),
-    ];
-
-    public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(_tenants.FirstOrDefault(t => t.Id == id));
-
-    public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult(_tenants.FirstOrDefault(t => t.Slug == slug));
-}
-
-/// <summary>
-/// The grants of the host, built from the <c>Administrators</c> section of the configuration: each listed user (the <c>sub</c> of the token) is the administrator of the listed tenant and holds every tenant
-/// permission of the installed modules. Each entry has <c>Subject</c> (the user id as a GUID: the kernel keys users by GUID, so the token's <c>sub</c> must be one) and <c>TenantId</c> (a GUID). A starting point; the roles and grants of the identity module replace it.
+/// The grants of the host, built from the configuration: each user listed in <c>Administrators</c> (the <c>sub</c> of the token) is the administrator of the listed tenant and holds every tenant permission of
+/// the installed modules, and each subject listed in <c>HostOperators</c> may manage tenants (the permissions of the tenants module). Each entry has <c>Subject</c> (the user id as a GUID: the kernel keys users by GUID,
+/// so the token's <c>sub</c> must be one) and, for an administrator, <c>TenantId</c> (a GUID). A starting point; the roles and grants of the identity module replace it.
 /// </summary>
 internal static class ConfiguredGrants
 {
+    private static readonly string[] HostOperatorPermissions = ["Tenants.Tenants.Read", "Tenants.Tenants.Create", "Tenants.Tenants.Update", "Tenants.Tenants.Suspend", "Tenants.Tenants.Switch"];
+
     public static InMemoryGrantStore Build(IConfiguration configuration)
     {
         var store = new InMemoryGrantStore();
         foreach (var section in configuration.GetSection("Administrators").GetChildren())
         {
             store.Set(ReadGuid(section, "Subject"), ReadGuid(section, "TenantId"), true);
+        }
+
+        foreach (var section in configuration.GetSection("HostOperators").GetChildren())
+        {
+            store.Set(ReadGuid(section, "Subject"), null, false, HostOperatorPermissions);
         }
 
         return store;

@@ -17,6 +17,7 @@
     <PackageVersion Include="Eolent.Kernel.Data.PostgreSql" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Kernel.Validation" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Localization" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Tenants" Version="$(EolentVersion)" />
   </ItemGroup>
 
   <ItemGroup>

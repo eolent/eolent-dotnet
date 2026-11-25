@@ -41,13 +41,6 @@
   },
   "operations": [
     {
-      "operationId": "widgetsMeAccessGet",
-      "method": "GET",
-      "path": "/api/v1/me/access",
-      "description": "What the current caller may do in the current tenant: the permissions and the features.",
-      "tenancy": "tenantScoped"
-    },
-    {
       "operationId": "widgetsWidgetsList",
       "method": "GET",
       "path": "/api/v1/widgets",
