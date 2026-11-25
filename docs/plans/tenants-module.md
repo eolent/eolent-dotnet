@@ -1,0 +1,124 @@
+# Plan: the tenants module (D15)
+
+Status: proposed 2026-11-25. Item D15 of the implementation plan and part of blocker B1 of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1). It is built before the identity module (D14a, `docs/plans/identity-module.md`), which depends on it.
+
+## Why
+
+Today a tenant exists only as a line of configuration: the sample hosts and the `eolent-saas` template read tenants from `appsettings.json` through `ConfiguredTenantDirectory` and a `TenantsStandInModule` that only declares the host permissions. Nobody can create, rename or suspend a tenant of a running application. A developer who has followed the getting-started path ends at "edit the configuration and restart", which fails the stranger test of the go-live plan.
+
+The contract already exists (`spec/tenancy.md` section 1 and the example manifest `spec/examples/tenants.module.json` in the hub). This plan builds it.
+
+## Scope
+
+In scope:
+
+- The module `tenants` (package `Eolent.Tenants`, the five layers of ADR 0004): the `Tenant` entity, the operations to list, read, create, rename, change the slug of, suspend and reactivate a tenant, the events, the manifest and the host permissions.
+- The `ITenantDirectory` implementation over the database (used by tenant resolution), with a short cache.
+- The first tenant of a new installation (`Tenants:Bootstrap`), so a developer's first run has a tenant to log in to.
+- Replacing the stand-ins in `templates/eolent-saas`, `samples/erp` and `samples/minimal`.
+- Optionally, a first administrator for a new tenant, handed to the identity module through an event (see "The first administrator").
+
+Out of scope, with the owner:
+
+- Users, roles and who may call the operations: the identity module (D14a). Until it exists a host keeps its `IGrantStore` (configured or in memory) and gives the host operator the `Tenants.*` permissions.
+- Per-tenant settings and feature overrides: the settings and features module (D16). The plan item D15 mentions them; they are D16 because the kernel already has the `ISettingStore` and `IFeatureOverrideStore` seams and an admin screen for them (R9) is one module with its own permissions. Decision to confirm (question 1).
+- Deleting or erasing a tenant: not in 0.1. Suspension keeps the data. A deletion needs a retention and export story that is not designed (question 2).
+- Schema-per-tenant or database-per-tenant (D20, ADR 0006): the module stores one row per tenant in the shared database and does not care how the tenant's own data is isolated.
+
+## The entity
+
+`Tenant`, `tenancy: none` (the tenants module is a host-level module), audited, versioned (`IVersioned`, so the operations use `If-Match`), no soft delete.
+
+| Property | Type | Rule |
+|---|---|---|
+| `Id` | uuid | UUIDv7 from `IIdGenerator`. Immutable, never reused (a tenant is never deleted, so a row never goes away) |
+| `Slug` | string 3 to 63 | Lower case letters, digits and hyphens, not starting or ending with a hyphen (`spec/tenancy.md` section 1). Unique. Not one of `TenancyOptions.ReservedLabels` |
+| `Name` | string 1 to 200 | Display name |
+| `Status` | `active` or `suspended` | New tenants are `active` |
+| `SuspendedAt` | timestamp, nullable | Set by suspend, cleared by reactivate. Informational |
+| `CreatedAt`, `UpdatedAt`, `Version` | | As the other modules (`CreatedAt` immutable, `Version` set by the data layer, both ignored by the audit diff) |
+
+Table `tenants_tenants`, unique index on `Slug`. A race of two creates with one slug ends in the unique index; the data layer translates it (`UniqueViolationException`, platform since eolent-dotnet#46) and the use case answers `409 Tenants.Tenants.SlugTaken`, the code that the hub example already declares.
+
+## Operations
+
+All operations are `tenancy: none` and need host permissions. A host principal calls them with no tenant context (they are not acts within a tenant). Paths follow the API conventions.
+
+| Operation | Method and path | Permission | Notes |
+|---|---|---|---|
+| `tenantsTenantsList` | `GET /api/v1/tenants` | `Tenants.Tenants.Read` | `EolentList` (paging, `q` on slug and name, `filter[status]`, sort by `name`, `slug`, `createdAt`) |
+| `tenantsTenantsGet` | `GET /api/v1/tenants/{tenantId}` | `Tenants.Tenants.Read` | `EmitsETag` |
+| `tenantsTenantsCreate` | `POST /api/v1/tenants` | `Tenants.Tenants.Create` | `Idempotent`. Body: `slug`, `name`, optional `administrator: { email }`. `201` with `Location` |
+| `tenantsTenantsUpdate` | `PATCH /api/v1/tenants/{tenantId}` | `Tenants.Tenants.Update` | Merge patch of `name` and `slug`, `RequiresIfMatch`. Changing the slug changes the host name that selects the tenant, so the response says so in the problem when the slug is taken or reserved; the old slug is free at once (a redirect from an old slug is not built, question 3) |
+| `tenantsTenantsSuspend` | `POST /api/v1/tenants/{tenantId}/actions/suspend` | `Tenants.Tenants.Suspend` | Idempotent by state: suspending a suspended tenant is `200` with no change and no event |
+| `tenantsTenantsReactivate` | `POST /api/v1/tenants/{tenantId}/actions/reactivate` | `Tenants.Tenants.Suspend` | Same |
+
+Permissions (all `scope: host`): the example manifest's `Tenants.Tenants` (group) and `Tenants.Tenants.Switch` (parent `Tenants.Tenants`) stay as they are; the module adds `Tenants.Tenants.Read`, `.Create`, `.Update` and `.Suspend`, each with parent `Tenants.Tenants`. The group permission is not checked by an operation; it exists for the admin screen's grouping. The hub example manifest checks `Tenants.Tenants` on the list operation, which would contradict "exact match"; this plan changes the hub example to `Tenants.Tenants.Read` in a small hub pull request (dependency of the first implementation PR, question 4).
+
+Errors declared in the manifest: `Tenants.Tenants.SlugTaken` (409, argument `slug`), `Tenants.Tenants.SlugReserved` (400-style validation item on `/slug`, so it is a `Eolent.Validation` item, not a new status), `Tenants.Tenants.SlugInvalid` is the validator's `Eolent.Validation.Invalid` on `/slug`. A change of a tenant that does not exist is `404`, the standard code. There are no tenant-scoped errors because the tenant of the request is not involved.
+
+## Events
+
+Published through the outbox in the same transaction as the change (`IOutbox.Publish`), entity `Tenant` (so the envelope has no `tenantid`; the subject is the tenant id):
+
+| Event | When | Data |
+|---|---|---|
+| `tenants.tenant.created` | create | `tenantId`, `slug`, `name`, and, when the request had an administrator, `administratorEmail` |
+| `tenants.tenant.updated` | rename or slug change | `tenantId`, `slug`, `name` |
+| `tenants.tenant.suspended` | suspend | `tenantId` |
+| `tenants.tenant.reactivated` | reactivate | `tenantId` |
+
+`administratorEmail` is the only personal datum. It is not a property of the `Tenant` entity, so the event factory's refusal of redacted properties does not apply, and it stays in the outbox row of the event for as long as the outbox keeps delivered messages (the build checks how long and states it in the module's `AGENTS.md`). Question 5 asks whether that is acceptable or whether the hand-over should be by a Contracts interface.
+
+Each has a `dataSchema` under `events/` (JSON Schema, hub rules), checked by the manifest tests.
+
+## The directory
+
+`TenantDirectory : ITenantDirectory` reads `FindByIdAsync` and `FindBySlugAsync` from the store. Tenant resolution calls it on every request, so:
+
+- A cache entry per id and per slug, `TenantsOptions.DirectoryCacheDuration` (default 10 seconds, at most 60). Writes made by this process through the use cases drop the entries of the tenant at once; another instance sees a change within the duration. A suspension therefore takes effect on every instance within 10 seconds, which is inside what the permission contract allows for grant changes (60 seconds) and is stated in the module's `AGENTS.md`.
+- A miss is cached too, for 2 seconds, so a flood of requests naming an unknown slug does not reach the database each time (the answer for an unknown tenant is the same either way).
+- The store is read with `tenancy: none` data, so there is no query filter and no tenant is needed. The directory is registered by `AddTenantsModule()` with `TryAddSingleton`-style replacement of the default so the host does not register `ITenantDirectory` itself.
+
+Fail closed: if the store throws, resolution fails with a 503-class problem (the kernel's handling of an `ITenantDirectory` failure is checked by a test; today it is a 500, which the plan accepts and records as a platform follow-up if it turns out to leak a stack trace).
+
+## The first tenant (bootstrap)
+
+`Tenants:Bootstrap:Slug` and `Tenants:Bootstrap:Name` in the configuration. At startup in any environment (not only development), when the `tenants_tenants` table exists and holds no row, the module creates this tenant, with the id from `Tenants:Bootstrap:Id` when given (a deployment that must keep a fixed id, for example the hub's fixture ids) and a new UUIDv7 otherwise. The step is idempotent (a row with the slug or the id means nothing happens) and runs through the same use case as the API, so the event is published. It is the only way a tenant comes into existence without a host operator, and it exists so that the first run of the `eolent-saas` template has a tenant to sign in to. `Tenants:Bootstrap:AdministratorEmail` is passed on in the event like an API create. A host that does not configure it gets no bootstrap tenant.
+
+## The first administrator
+
+The permission contract says the first administrator is assigned when the tenant is created (`spec/permissions.md` section 2). The identity module owns users and roles and depends on this module, so this module cannot call it. The create operation takes an optional `administrator.email`; the event carries it; the identity module's subscriber creates the tenant's built-in administrator role and an invitation for that email in the new tenant (identity plan, step I-1). The creation of the tenant and the appearance of its administrator are therefore **eventually consistent** (delivery of the outbox, normally within a second). The caller of create gets no administrator id back. Decision to confirm (question 6).
+
+A host without the identity module ignores the field's effect: the event has no subscriber.
+
+## Layers and files
+
+`src/Eolent.Tenants/` with `.Domain` (`Tenant`, `TenantSlug` value rules), `.Contracts` (`ITenantLookup` for modules that need a tenant's name or slug: `FindAsync(tenantId)` returning a summary; the event types), `.Application` (`TenantService`, validators, `ITenantStore`, `TenantsOptions`, the cache), `.Infrastructure` (`TenantsModel : IModuleModel`, `EfTenantStore`), `.Api` (`TenantsModule`, `TenantEndpoints`, `module.json`, `i18n/en.json` and `cs.json`, `events/*.schema.json`), and the package `Eolent.Tenants`. Tests in `tests/Eolent.Tenants.Tests` (use cases against an in-memory store, manifest and OpenAPI checks, HTTP tests with the test token issuer), the data contract for the unique slug on PostgreSQL and SQL Server.
+
+The module is a template-conformant module: `AGENTS.md` and `llms.txt` of its own, `Eolent.sln` entries, lock files committed.
+
+## Order of work (each step is one pull request, merged on green before the next)
+
+1. **Skeleton and the entity** (this plan's first implementation PR): the five layer projects, `Tenant`, the store, the service (create, get, list, update, suspend, reactivate), validators, endpoints, manifest with operations generated by the repository's own update step, events with schemas, localization files, the unique-slug data contract. No host change yet. Requires the small hub change of question 4 (permission on the list operation) or a deliberate divergence noted in the manifest test.
+2. **Directory, bootstrap and the hosts**: `TenantDirectory` with the cache, `Tenants:Bootstrap`, `AddTenantsModule()`/`MapEolentTenants()`, the `eolent-saas` template and the two samples switched from the stand-in, `ConfiguredTenantDirectory` and `TenantsStandIn` removed, the template CI job (`template`, `templates-external`) green, the sample host's conformance run unchanged (the fixture tenants come from the bootstrap with fixed ids, plus a second one created at start-up by the sample).
+3. (Later, with the admin UI, R8) the tenants admin screens in `eolent-react`.
+
+## Tests that prove it
+
+- Use cases: slug rules (length, characters, hyphens at the ends, reserved labels), a taken slug, create then get and list, rename, slug change frees the old one, suspend and reactivate are idempotent and publish one event each, `If-Match` mismatch is `412`, create with an `Idempotency-Key` twice returns the same tenant.
+- Data (both databases): the unique index; the race of two creates yields one tenant and one `409`.
+- HTTP: a host operator with the permissions can do every operation with no tenant; one without gets `403 Eolent.Forbidden`; a tenant principal gets `403`; a suspended tenant: its user gets `403 Eolent.TenantSuspended` on a tenant-scoped operation and a host operator with `Tenants.Tenants.Switch` still acts within it (the existing kernel behaviour, exercised end to end with the real directory); the directory sees a suspension within the cache duration (a test with a short duration).
+- The manifest is valid, its `operations` equal the code (`--manifests=check`), the OpenAPI description passes the hub's conformance checks.
+- Architecture tests pass without an exception.
+
+## Open questions (each says what the build does meanwhile)
+
+| # | Question | What the build does meanwhile |
+|---|---|---|
+| 1 | Per-tenant settings and features are D16, not D15 | D16 owns them |
+| 2 | No tenant deletion in 0.1 | Suspension only |
+| 3 | A slug change breaks bookmarks of the old host name: keep a redirect for the old slug? | No redirect, the old slug is free at once |
+| 4 | The hub example manifest checks `Tenants.Tenants` on the list; the module needs a `.Read` child | Hub example changed in a small pull request first |
+| 5 | `administratorEmail` travels in the event until delivery | Accepted; revisit with a Contracts hand-over if audit objects |
+| 6 | The first administrator appears eventually, not in the create transaction | Accepted |
