@@ -405,11 +405,10 @@ public sealed class InvoiceService : IInvoiceLookup
         invoice.Status = InvoiceStatuses.Confirmed;
         invoice.ConfirmedAt = _time.GetUtcNow();
         invoice.UpdatedAt = invoice.ConfirmedAt.Value;
-        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
 
-        // The event is created after the commit has given the invoice its number, in a unit of work of its own: it carries the number (PRD K2). A lost event is possible if the process dies between the two
-        // commits, which the open question list of the build records; the outbox of the platform has no hook between "numbered" and "saved".
-        _outbox.Publish(Confirmed, new InvoiceConfirmedData(invoice.Id, invoice.SellerId, invoice.CustomerCompanyId, invoice.DocumentNumber!, invoice.GrandTotal.Value, invoice.Currency), invoice.Id.ToString());
+        // The event carries the document number (PRD K2), which exists only once the data layer has taken it inside the save: the event is built then and saved in the same transaction as the invoice, so
+        // there is no moment in which the invoice is confirmed and the event lost.
+        _outbox.PublishAfterNumbering(Confirmed, () => new InvoiceConfirmedData(invoice.Id, invoice.SellerId, invoice.CustomerCompanyId, invoice.DocumentNumber!, invoice.GrandTotal.Value, invoice.Currency), invoice.Id.ToString());
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 

@@ -142,7 +142,7 @@ public sealed class ServiceTests
     }
 
     // Plays the part of the data layer: a commit gives a number to the invoice that asks for one.
-    internal sealed class Unit(Invoices invoices, Sequences sequences) : IUnitOfWork
+    internal sealed class Unit(Invoices invoices, Sequences sequences, Events events) : IUnitOfWork
     {
         public int Commits { get; private set; }
 
@@ -154,6 +154,13 @@ public sealed class ServiceTests
                 invoice.AssignNumber(sequences.Take(invoice.NumberSequenceKey!));
             }
 
+            // The data layer builds the events that need the number after it is taken, in the same commit.
+            foreach (var (type, data) in events.Later)
+            {
+                events.Published.Add((type, data()));
+            }
+
+            events.Later.Clear();
             return Task.CompletedTask;
         }
     }
@@ -185,6 +192,12 @@ public sealed class ServiceTests
             return null!;
         }
 
+        public List<(string Type, Func<object> Data)> Later { get; } = [];
+
+        public void PublishAfterNumbering<TData>(string type, Func<TData> data, string? subject = null)
+            where TData : notnull
+            => Later.Add((type, () => data()));
+
         public void Clear() => Published.Clear();
     }
 
@@ -192,7 +205,7 @@ public sealed class ServiceTests
     {
         public Fixture()
         {
-            Unit = new Unit(Invoices, Sequences);
+            Unit = new Unit(Invoices, Sequences, Events);
             Catalog = new CatalogService(CatalogStore, Unit, new Ids(), new Clock());
             Invoicing = new InvoiceService(Invoices, SellerStore, RateStore, Companies, Sequences, Unit, new Ids(), new Clock(), Events, Catalog);
             SellerService = new SellerService(SellerStore, Companies, Unit, new Ids(), new Clock());

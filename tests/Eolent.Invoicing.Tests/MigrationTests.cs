@@ -148,8 +148,25 @@ public sealed class MigrationTests
         {
             invoices.Rows.Clear();
             invoices.Rows.Add(winner);
-            throw new InvalidOperationException("duplicate key");
+            throw new UniqueViolationException("duplicate key");
         }
+    }
+
+    private sealed class ViolatingUnit : IUnitOfWork
+    {
+        public Task CommitAsync(CancellationToken cancellationToken) => throw new UniqueViolationException("duplicate document number");
+    }
+
+    [Fact]
+    [Trait("requirement", "G2")]
+    public async Task A_violation_of_another_index_with_no_winner_for_the_legacy_id_is_rethrown_and_discards_the_invoice()
+    {
+        var f = new ServiceTests.Fixture();
+        var service = new MigrationService(f.Invoices, f.SellerStore, f.RateStore, f.Companies, new Guard(true), new ViolatingUnit(), new ServiceTests.Ids(), new ServiceTests.Clock());
+
+        await Assert.ThrowsAsync<UniqueViolationException>(() => service.ImportInvoiceAsync(Legacy(f), CancellationToken.None));
+
+        Assert.Single(f.Invoices.Discarded);
     }
 
     private sealed class FailingUnit : IUnitOfWork
