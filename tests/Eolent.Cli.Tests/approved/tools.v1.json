@@ -1,0 +1,387 @@
+[
+  {
+    "name": "add_entity",
+    "description": "Adds an entity to an existing module: files in every layer, registration, endpoints, permissions and manifest; then runs the module\u0027s tests so the manifest gets its operations. Does not create a migration.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "description": "The entity name, singular, starting with a capital letter.",
+          "type": "string"
+        },
+        "module": {
+          "description": "The module to add it to.",
+          "type": "string"
+        },
+        "fields": {
+          "description": "The fields. The first text field names a row in lookups; omit for one required text field called name.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "description": "The field name: letters and digits, starting with a letter.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "description": "One of string, int, long, decimal, bool, date, datetime, guid.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "required": {
+                "description": "True when a value is required (default false).",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "length": {
+                "description": "The longest text, for a string field (default 100).",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "precision": {
+                "description": "The number of digits of a decimal field (default 18).",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "scale": {
+                "description": "The number of digits after the decimal point, for a decimal field (default 4).",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ]
+          },
+          "default": null
+        },
+        "plural": {
+          "description": "The plural of the entity.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "prefix": {
+          "description": "The prefix of the module\u0027s projects, when two modules share a name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "dryRun": {
+          "description": "List the steps without doing them.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "entity",
+        "module"
+      ]
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "add_migration",
+    "description": "Creates an EF Core migration in the host project (needs dotnet-ef).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The migration name: letters and digits.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "postgresql (default) or sqlserver.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "dryRun": {
+          "description": "List the steps without doing them.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "add_module",
+    "description": "Creates a module with one entity from the eolent-module template and wires it into the host.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The module name.",
+          "type": "string"
+        },
+        "entity": {
+          "description": "The first entity, singular.",
+          "type": "string"
+        },
+        "plural": {
+          "description": "The plural of the entity.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "prefix": {
+          "description": "The first part of the project names (default: that of the host).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "dryRun": {
+          "description": "List the steps without doing them.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "name",
+        "entity"
+      ]
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "get_manifest",
+    "description": "The module.json of a module as written: permissions, entities, events and operations.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "description": "The module: its name in the folders (Billing) or in the manifest (billing).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module"
+      ]
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "get_module_guide",
+    "description": "The AGENTS.md and llms.txt of a module: its layout, how to add things, and the rules that are easy to break.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "description": "The module name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module"
+      ]
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "list_modules",
+    "description": "The modules of the application: folder, prefix, manifest name and version, entities and dependencies.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "list_operations",
+    "description": "The operations declared in the manifests, flat, with method, path, permission, tenancy and entity. Filter by module, entity or permission.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "description": "Only this module.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "entity": {
+          "description": "Only operations of this entity.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "permission": {
+          "description": "Only operations that need this permission.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "new_application",
+    "description": "Creates an application from the eolent-saas template in a new folder under the server\u0027s root. Needs: dotnet new install Eolent.Templates.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The application name: letters and digits, starting with a capital letter.",
+          "type": "string"
+        },
+        "eolentVersion": {
+          "description": "The Eolent package version to use.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "dryRun": {
+          "description": "List the steps without doing them.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "read_doc",
+    "description": "Reads a document, or one section of it, by the path that search_docs returned.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The path as search_docs gave it.",
+          "type": "string"
+        },
+        "heading": {
+          "description": "The heading of one section (as search_docs gave it), or omit for the whole document.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "search_docs",
+    "description": "Searches the Markdown and text documents the server can see (AGENTS.md, llms.txt, README.md of the application and, in a packaged tool, the Eolent documents of this version). Ranked sections with a snippet.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "Words to look for.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "The most results (1 to 20, default 5).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  }
+]

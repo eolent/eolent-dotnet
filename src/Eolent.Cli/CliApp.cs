@@ -27,6 +27,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
+        eolent mcp [--root <folder>] [--allow-database]
+            Serves the development-time MCP server over stdin and stdout (tools to list modules and manifests, search documents, and run the commands above). --allow-database adds the tool that applies migrations.
         Every command takes --json (one JSON report on stdout) and --dry-run (change nothing, list the steps).
         """;
 
@@ -54,6 +56,18 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             }
 
             return missing ? 2 : 0;
+        }
+
+        if (positional[0] == "mcp")
+        {
+            var unknown = args.Unknown(["root", "allow-database", "help"]);
+            if (unknown.Count > 0 || positional.Count != 1)
+            {
+                output.WriteLine("eolent mcp [--root <folder>] [--allow-database]: " + (unknown.Count > 0 ? "unknown option --" + unknown[0] : "no further words"));
+                return 2;
+            }
+
+            return await Mcp.McpHost.RunAsync(Path.GetFullPath(args.Get("root") ?? workingDirectory, workingDirectory), args.Flag("allow-database"), runner, default).ConfigureAwait(false);
         }
 
         var session = new Session(runner, workingDirectory, dryRun);
