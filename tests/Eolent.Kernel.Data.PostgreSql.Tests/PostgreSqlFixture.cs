@@ -40,7 +40,7 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
         // Migrations belong to the application; the tests build the schema from the model.
         var builder = new DbContextOptionsBuilder<BillingContext>();
         builder.UseEolentPostgreSql(new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = database }.ConnectionString);
-        using var context = new BillingContext(builder.Options, new AmbientTenantContext(), null, [new Eolent.Audit.Infrastructure.AuditModel(), new Eolent.Parties.Infrastructure.PartiesModel(), new Eolent.Invoicing.Infrastructure.InvoicingModel()]);
+        using var context = new BillingContext(builder.Options, new AmbientTenantContext(), null, [new Eolent.Audit.Infrastructure.AuditModel(), new Eolent.Parties.Infrastructure.PartiesModel(), new Eolent.Invoicing.Infrastructure.InvoicingModel(), new Eolent.Tenants.Infrastructure.TenantsModel()]);
         context.Database.EnsureCreated();
         return true;
     }

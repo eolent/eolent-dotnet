@@ -1,0 +1,14 @@
+# Eolent.Tenants
+
+> The Tenants module of Eolent: create, rename, suspend and reactivate the tenants of a deployment (host operators only), and the lookups other modules use to learn about a tenant.
+
+## Contract
+
+- [Manifest](Eolent.Tenants.Api/module.json): permissions, entities, events and operations
+- [Lookups and events for other modules](Eolent.Tenants.Contracts/Tenants.cs): `ITenantLookup`, `ITenantAdministratorHandover`, the event names and data
+
+## Docs
+
+- [Module guide](AGENTS.md): layout, how to add an entity, an operation, an event, and the rules that are easy to break
+- [Plan of the module](../../docs/plans/tenants-module.md): the design, the decisions and the open questions
+- Contract: the hub's `spec/tenancy.md` (sections 1, 2, 5) and `spec/permissions.md` (section 5)

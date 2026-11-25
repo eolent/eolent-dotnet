@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Tenants.Application</RootNamespace>
+    <Description>Use cases of the Tenants module.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <ProjectReference Include="..\Eolent.Tenants.Contracts\Eolent.Tenants.Contracts.csproj" />
+    <ProjectReference Include="..\Eolent.Tenants.Domain\Eolent.Tenants.Domain.csproj" />
+  </ItemGroup>
+
+</Project>
