@@ -297,6 +297,7 @@ public sealed class McpTests : IDisposable
     [InlineData("{\"output\": \"Host=x;Password=\\\"p;ss\\\";Port=1\"}")]
     [InlineData("Host=x;Password='p;ss';Port=1")]
     [InlineData("Host=x;Password=ab\\cdss\\ef;Port=1")]
+    [InlineData("Host=x;Password=ab'cdss;Port=1")]
     [InlineData("{\"output\": \"Host=x;Password=ab\\\\cdss\\\\ef;Port=1\"}")]
     public void A_quoted_password_with_a_semicolon_is_replaced_whole(string text)
     {
@@ -372,6 +373,29 @@ public sealed class McpTests : IDisposable
         finally
         {
             File.Delete(outside);
+        }
+    }
+
+    [Fact]
+    public async Task An_application_reached_through_a_link_is_read_as_usual()
+    {
+        var link = Path.Combine(Path.GetTempPath(), "eolent-link-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateSymbolicLink(link, _root);
+        try
+        {
+            var toServer = new Pipe();
+            var toClient = new Pipe();
+            var transport = new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream(), "eolent");
+            await using var server = McpServer.Create(transport, McpHost.Options(link, false, _runner));
+            _ = server.RunAsync();
+            await using var client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()));
+            var guide = Json(await client.CallToolAsync("get_module_guide", new Dictionary<string, object?> { ["module"] = "Billing" }))!;
+            Assert.Contains("issues invoices", guide["AGENTS.md"]!.GetValue<string>(), StringComparison.Ordinal);
+            Assert.Equal("billing", Json(await client.CallToolAsync("get_manifest", new Dictionary<string, object?> { ["module"] = "Billing" }))!["name"]!.GetValue<string>());
+        }
+        finally
+        {
+            Directory.Delete(link);
         }
     }
 

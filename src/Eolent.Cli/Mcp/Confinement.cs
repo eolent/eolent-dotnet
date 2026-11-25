@@ -16,7 +16,7 @@ internal static class Confinement
             return false;
         }
 
-        for (var current = info.Directory; current is not null && current.FullName.Length >= top.Length; current = current.Parent)
+        for (var current = info.Directory; current is not null && current.FullName.Length > top.Length; current = current.Parent)
         {
             if (current.LinkTarget is not null || current.Attributes.HasFlag(FileAttributes.ReparsePoint))
             {
