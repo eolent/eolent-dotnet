@@ -37,6 +37,7 @@ Separate entities for host roles keep the tenant query filter simple (a tenant-s
 | `Email` | Sensitive (redacted in the audit log). Unique per tenant, case-insensitive (stored lower case) |
 | `DisplayName` | From the token `name` claim or entered at invitation. Not authoritative |
 | `Status` | `invited`, `active`, `disabled` |
+| `Source` | `invited` or `autoProvisioned` (see the first-request rule) |
 | `LastSeenAt` | Updated at most once per hour per principal (a cheap write, not on every request) |
 
 `HostOperator` has the same properties without `TenantId`/`Email` uniqueness per tenant (unique globally).
@@ -50,6 +51,30 @@ The kernel reads `sub` as a UUID. The provider's `sub` is not one (ZITADEL: a nu
 3. If still not found and `Identity:AutoProvision` is on (default **off**; the sample and the stranger-test compose turn it on for development): create an `active` user with no roles in that tenant. It can sign in and see its own empty access, nothing more. Limit: at most `Identity:AutoProvisionLimitPerMinute` (default 60) new principals per tenant per minute, counted in memory per instance; beyond it the token is treated as unprovisioned (`401 Eolent.Unauthenticated`), a warning is logged and the limit is a test.
 4. If the principal is `disabled`, the caller is unauthenticated (`401 Eolent.Unauthenticated`): the claims transformation produces no `sub`, so the kernel's existing "authenticated check" answers it.
 5. A token with **no** tenant claim is a host principal candidate: look up `HostOperator` by `(iss, sub)`. Unknown: no `sub` (401). Known and `active`: `sub` is the host operator id and there is no tenant claim. Known but `disabled`: no `sub` (401), the same as step 4; a host operator disabled by another operator loses access within the cache bound below.
+
+**What each sign-in path does in each state** (the tests are written from this table; a row with no state is a path that finds no principal):
+
+| State of the principal found by `(iss, sub)` | Result |
+|---|---|
+| none, tenant claim present, an `invited` principal with the verified email exists | bind it (set issuer and subject, `active`), publish `identity.user.activated`, continue as `active` |
+| none, tenant claim present, email absent or not verified, auto-provision off | no `sub`: `401` |
+| none, tenant claim present, auto-provision on, under the limit | create `active` user with no roles, continue |
+| none, tenant claim present, auto-provision on, over the limit | no `sub`: `401`, warning logged |
+| none, no tenant claim, no host operator with `(iss, sub)` | no `sub`: `401` |
+| `invited` (found by email, never by `(iss, sub)`) | only the binding row above can move it to `active` |
+| `active` user | `sub` replaced by the Eolent id, continue |
+| `disabled` user | no `sub`: `401` |
+| `active` host operator, no tenant claim | `sub` replaced by the host operator id, continue |
+| `disabled` host operator | no `sub`: `401` |
+| `active` user but the tenant claim names another tenant than the principal's | no `sub`: `401` (a person never changes tenant through a token) |
+
+**The tenant claim** (`tenant_id`, a UUID) is trusted: the provider must set it, and it must name an existing tenant. The compose file of GL4a maps an organisation of ZITADEL to a tenant by an action that adds the claim from organisation metadata; the identity module checks only that the tenant exists (the kernel does that as well, `Eolent.Unauthenticated` for a claim naming no tenant, `spec/tenancy.md` section 5). The claim names are options (`IdentityOptions.TenantClaim`, `SubjectClaim`, `EmailClaim`, `EmailVerifiedClaim`, `NameClaim`) so a provider that names them otherwise works; the defaults are the standard ones and `tenant_id`.
+
+**Issuers whose `sub` already is the principal id** (the repository's test token issuer, `Eolent.Kernel.Testing`, and the hub's conformance tokens) are listed under `Identity:Issuers` with `SubjectIsPrincipalId: true`; for them the transformation does nothing, and the grants of those principals come from the grant store as before. Without this the conformance run of the sample host would need a registered principal per fixture token.
+
+**Concurrent first requests.** A single-page app fires several calls at once, so the first requests of a person all miss the lookup and all try to create or bind the same `(iss, sub)`. On a unique-index conflict (`UniqueViolationException`) the transformation **re-reads the principal by `(iss, sub)` and uses it**, so exactly one row exists and every request proceeds as that principal; **Invitation before auto-provision, in one transaction**: step 2 (bind) always runs before step 3 (create) in the same transaction, so an invitation is never skipped. If an auto-provisioned principal for the same `(iss, sub)` nevertheless exists first (another request created it a moment earlier, or it was created before the invitation existed), the binder, after its unique violation and re-read, looks for an `invited` row of the tenant with the token's verified email; if there is one it **merges** it into the existing principal (copies its role assignments, sets the principal's `Source` to `invited`, deletes the invitation row, publishes `identity.user.activated`) in one transaction, so the roles of an invitation are never lost. `Principal` has a `Source` column (`invited` or `autoProvisioned`) for this and for the audit trail. The first activation publishes `identity.user.activated` once, from the request whose write committed.
+
+Lookups are cached for 30 seconds per `(iss, sub)`, **per instance**. A change on this process drops the entry at once; **another instance keeps serving a disabled principal for up to 30 seconds**. That is the lock-out bound for disabling a user or a host operator: a disabled principal gets no `sub` (step 4), so the kernel's grant cache is never reached for that caller and adds nothing. The kernel's grant cache (30 seconds, `AuthorizationOptions.CacheDuration`) is what bounds a **role change**. Both are inside the 60 seconds of spec/permissions.md section 2. The module's `AGENTS.md` states the per-instance bound.
 
 **What each sign-in path does in each state** (the tests are written from this table; a row with no state is a path that finds no principal):
 
@@ -116,7 +141,7 @@ A host principal is a caller with no tenant, so it needs no `Tenants.Tenants.Swi
 
 ## Events
 
-`identity.user.invited`, `identity.user.activated` (first sign-in), `identity.user.disabled`, `identity.user.enabled`, `identity.role.created`, `identity.role.deleted`, `identity.role.grants-changed`, `identity.role.assigned`, `identity.role.unassigned`. The data of the events **this module publishes** carries ids and role names, never an email (the manifest marks `Email` sensitive and the platform refuses it). The one email that reaches the module is `administratorEmail` in the consumed `tenants.tenant.created` event (see the tenants plan, question 5); the handler uses it once for the invitation and publishes it nowhere. The module **subscribes** to `tenants.tenant.created` (a Contracts type of the tenants module, ADR 0009): it creates the administrator role of that tenant and, when the event has `administratorEmail`, the invitation with the administrator role. The handler is idempotent (a redelivery changes nothing) and sets the tenant context from the event data, because the tenants entity is `tenancy: none`.
+`identity.user.invited`, `identity.user.activated` (first sign-in), `identity.user.disabled`, `identity.user.enabled`, `identity.role.created`, `identity.role.deleted`, `identity.role.grants-changed`, `identity.role.assigned`, `identity.role.unassigned`. The data of the events **this module publishes** carries ids and role names, never an email (the manifest marks `Email` sensitive and the platform refuses it). The one email that reaches the module without a request is the first administrator's: it does **not** travel in an event. The module **subscribes** to `tenants.tenant.created` (a Contracts type of the tenants module, ADR 0009) and creates the administrator role of that tenant; when the event says `hasAdministrator`, it reads the address through `ITenantAdministratorHandover` of the tenants Contracts (tenants plan, question 5), creates the invitation with the administrator role, and calls `CompleteAsync` so the tenants module deletes its pending row. The address is published nowhere. The handler is idempotent (a redelivery changes nothing) and sets the tenant context from the event data, because the tenants entity is `tenancy: none`.
 
 ## Bootstrapping a new installation (`createsuperuser`)
 
@@ -128,7 +153,7 @@ A new installation has no host operator, so nobody can invite anybody. The step 
 - Tokens are validated by the host's JWT bearer setup (authority, audience, signature, expiry) before the module sees them; the module trusts only `iss`, `sub`, `email` (when `email_verified`), `name` and the tenant claim from a **validated** token.
 - Binding an invitation needs a verified email: an attacker who controls an unverified email at the provider cannot take over an invitation.
 - Auto-provisioning is off by default; with it on a stranger with a valid token of the right tenant gets a user without any role.
-- A disabled user or host operator is locked out **within 60 seconds at the latest**: up to 30 seconds for another instance's principal lookup cache, plus up to 30 for the kernel's grant cache (the process that made the change drops its own entry at once). A role change takes effect within the kernel's 30 seconds. Both are inside the 60 seconds of spec/permissions.md section 2.
+- A disabled user or host operator is locked out within **30 seconds** (the principal lookup cache of another instance; the process that made the change drops its own entry at once). A role change takes effect within the kernel's 30-second grant cache. Both are inside the 60 seconds of spec/permissions.md section 2.
 - All changes are audited (entities `Principal`, `Role`, `RoleGrant`, `RoleAssignment`, host ones are `auditing: true`), so "who granted what" is in the audit log.
 
 ## Layers and files
@@ -147,7 +172,7 @@ A new installation has no host operator, so nobody can invite anybody. The step 
 - Grants: exact match, union of roles, administrator set computed at check time (a permission added by a module that is installed later reaches an administrator and not an ordinary role), a host permission refused in a tenant role, a tenant permission refused in a host role, permissions of tenant A not applying in tenant B, removing a grant effective within the cache duration (a test with a short duration), unknown permission refused, group grant atomic.
 - Administrator rules: cannot edit or delete the system role, cannot assign it to an agent principal, last administrator cannot be removed, disabled or demoted.
 - Cited contracts: the plan's references to the hub contracts (`spec/tenancy.md` sections 1, 2 and 5, `spec/permissions.md` sections 2, 5 and 6) were read against the files of the hub on 2026-11-25; a test of the manifests checks the permission scopes the plan relies on.
-- The claims transformation, as unit tests on a table of cases: known principal, an unknown principal with auto-provisioning off, with it on, an invitation bound by a verified email, an unverified email that must not bind, a disabled principal (401), a disabled host operator (401), two parallel first requests of one person (one row, both succeed, one event), an invitation binding racing an auto-provision, no tenant claim and a known host operator, no tenant claim and an unknown subject, a tenant claim naming no tenant, `SubjectIsPrincipalId` pass-through, custom claim names.
+- The claims transformation, as unit tests on a table of cases: known principal, an unknown principal with auto-provisioning off, with it on, an invitation bound by a verified email, an unverified email that must not bind, a disabled principal (401), a disabled host operator (401), two parallel first requests of one person (one row, both succeed, one event), an invitation binding racing an auto-provision (the auto-provision commits first: the invitation's roles end up on the principal and the invitation row is gone), no tenant claim and a known host operator, no tenant claim and an unknown subject, a tenant claim naming no tenant, `SubjectIsPrincipalId` pass-through, custom claim names.
 - HTTP end to end with the test token issuer and the real stores on the in-memory provider, plus the database contracts on PostgreSQL and SQL Server for the unique indexes (`(Issuer, Subject)` filtered, two invited principals together, email per tenant, role name per tenant, one assignment per principal and role).
 - The manifests are valid, operations equal the code, the OpenAPI description passes the hub's checks, architecture tests pass with no exception.
 - The hub's conformance suite against the sample host, with real registered principals (I-4).
@@ -164,3 +189,4 @@ A new installation has no host operator, so nobody can invite anybody. The step 
 | 6 | Two-factor, password policy and sessions belong to the provider (the hub example manifest has `Identity.TwoFactor` and `Identity.Password.MinimumLength`) | Not declared by this module; the hub example is for the embedded login (D14b). The module's manifest is a different file; the hub example stays as the D14b illustration, and a note is added to it in a small hub pull request |
 | 7 | Should the identity module serve the provider's user list (sync) instead of just-in-time creation? | Just-in-time and invitation only |
 | 8 | The first administrator appears eventually after tenant creation (see the tenants plan, question 6) | As there |
+| 9 | An invitation and an auto-provision of the same person racing: the invitation is tried first and merged into an auto-provisioned principal, never dropped | As the first-request rule says |
