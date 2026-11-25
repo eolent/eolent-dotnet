@@ -15,6 +15,20 @@
   "Invoicing.Seller.CompanyNotFound.Detail": "The company does not exist in Parties.",
   "Invoicing.Seller.CompanyNotActive.Detail": "The company is deactivated in Parties.",
   "Invoicing.Seller.AlreadyRegistered.Detail": "This company is already registered as a seller: {existingId}.",
+  "Invoicing.Series.FormatUsed.Detail": "This seller has already used this number format; a new series needs a new format (for example with another prefix), because the numbers of a format belong to one series.",
   "Invoicing.Seller.BankAccountInUse.Detail": "An invoice uses this bank account, so it cannot be removed.",
-  "Invoicing.TaxRate.NameExists.Detail": "A tax rate with this name already exists: {existingId}."
+  "Invoicing.TaxRate.NameExists.Detail": "A tax rate with this name already exists: {existingId}.",
+  "Invoicing.Line.PriceRequired.Detail": "No price list price applies, so give a unit price or a total.",
+  "Invoicing.Line.ProductNotFound.Detail": "The product does not exist.",
+  "Invoicing.Line.ProductNotActive.Detail": "The product is deactivated and cannot be used for a new line.",
+  "Invoicing.Unit.NameExists.Detail": "A unit with this name already exists: {existingId}.",
+  "Invoicing.Unit.InUse.Detail": "Active products use this unit, so it cannot be deactivated.",
+  "Invoicing.Product.SkuExists.Detail": "A product with this SKU already exists: {existingId}.",
+  "Invoicing.Product.UnitNotActive.Detail": "The unit does not exist or is deactivated.",
+  "Invoicing.CustomerGroup.NameExists.Detail": "A customer group with this name already exists: {existingId}.",
+  "Invoicing.CustomerGroup.InUse.Detail": "Customers or price lists use this group, so it cannot be deactivated.",
+  "Invoicing.CustomerGroup.NotFound.Detail": "The customer group does not exist or is deactivated.",
+  "Invoicing.PriceList.HasPrices.Detail": "The price list has prices, so it cannot be deleted. Deactivate it instead.",
+  "Invoicing.Price.Exists.Detail": "The list already has a price for this product in this currency: {existingId}.",
+  "Invoicing.Price.ProductNotFound.Detail": "The product does not exist."
 }

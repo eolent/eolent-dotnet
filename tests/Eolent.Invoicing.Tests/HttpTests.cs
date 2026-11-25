@@ -213,4 +213,64 @@ public sealed class HttpTests : IDisposable
         Assert.Equal(1, body.GetProperty("lines").GetArrayLength());
         Assert.Equal(JsonValueKind.Null, body.GetProperty("documentNumber").ValueKind);
     }
+
+    [Fact]
+    [Trait("requirement", "P4")]
+    [Trait("requirement", "P5")]
+    public async Task A_line_with_a_product_takes_the_price_of_the_customers_group_and_the_client_cannot_override_it()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var world = await SetUpAsync(client);
+        var unit = (await PostAsync(client, "/api/v1/units", new { name = "pcs" })).Id;
+        var group = (await PostAsync(client, "/api/v1/customer-groups", new { name = "Wholesale" })).Id;
+        var product = (await PostAsync(client, "/api/v1/products", new { name = "Widget", sku = "W-1", unitId = unit })).Id;
+        var list = (await PostAsync(client, "/api/v1/price-lists", new { name = "2026", customerGroupId = group, validFrom = "2026-01-01", validTo = "2026-12-31" })).Id;
+        await PostAsync(client, $"/api/v1/price-lists/{list}/prices", new { productId = product, unitPrice = 19.99m });
+        await ExpectAsync(await client.SendAsync(Request(HttpMethod.Put, $"/api/v1/customers/{world.Customer}/invoicing-settings", new { customerGroupId = group, invoicingEmail = "billing@example.test" })), HttpStatusCode.OK);
+
+        var (id, tag) = await DraftAsync(client, world);
+        var query = await InvoicingHost.ReadAsync(await ExpectAsync(await client.GetAsync($"/api/v1/invoices/{id}/price?productId={product}"), HttpStatusCode.OK));
+        Assert.Equal((true, 19.99m), (query.GetProperty("found").GetBoolean(), query.GetProperty("unitPrice").GetDecimal()));
+        Assert.False((await InvoicingHost.ReadAsync(await client.GetAsync($"/api/v1/invoices/{id}/price?productId={Guid.NewGuid()}"))).GetProperty("found").GetBoolean());
+
+        // The client sends another price and a total: the price list wins.
+        var line = await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, $"/api/v1/invoices/{id}/lines", new { taxRateId = world.Standard, narration = "Widgets", productId = product, quantity = 2.5m, unitPrice = 1m, lineTotal = 1m }, tag, "pl")), HttpStatusCode.Created);
+        var body = await InvoicingHost.ReadAsync(line);
+        var first = body.GetProperty("lines")[0];
+        Assert.Equal((19.99m, 49.98m), (first.GetProperty("unitPrice").GetDecimal(), first.GetProperty("lineTotal").GetDecimal()));
+
+        // A product without a price needs a price or a total from the client.
+        var other = (await PostAsync(client, "/api/v1/products", new { name = "Gadget", unitId = unit })).Id;
+        var missing = await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, $"/api/v1/invoices/{id}/lines", new { taxRateId = world.Standard, narration = "Gadget", productId = other }, line.Headers.ETag!.Tag, "pl2")), HttpStatusCode.BadRequest);
+        Assert.Contains("Invoicing.Line.PriceRequired", await missing.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("requirement", "C2")]
+    public async Task A_duplicate_unit_name_is_a_validation_error_that_names_the_existing_unit()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var first = (await PostAsync(client, "/api/v1/units", new { name = "kg" })).Id;
+        var refused = await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, "/api/v1/units", new { name = "kg" }, key: "again")), HttpStatusCode.BadRequest);
+        var text = await refused.Content.ReadAsStringAsync();
+        Assert.Contains("Invoicing.Unit.NameExists", text, StringComparison.Ordinal);
+        Assert.Contains(first, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("requirement", "U1")]
+    public async Task Master_records_are_changed_deactivated_and_reactivated_with_the_version()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        foreach (var path in new[] { "units", "customer-groups" })
+        {
+            var (id, tag) = await PostAsync(client, "/api/v1/" + path, new { name = "First " + path });
+            var renamed = await ExpectAsync(await client.SendAsync(Request(HttpMethod.Patch, $"/api/v1/{path}/{id}", new { name = "Second " + path }, tag, contentType: "application/merge-patch+json")), HttpStatusCode.OK);
+            var off = await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, $"/api/v1/{path}/{id}/deactivate", ifMatch: renamed.Headers.ETag!.Tag)), HttpStatusCode.OK);
+            Assert.Equal("deactivated", (await InvoicingHost.ReadAsync(off)).GetProperty("status").GetString());
+            var on = await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, $"/api/v1/{path}/{id}/reactivate", ifMatch: off.Headers.ETag!.Tag)), HttpStatusCode.OK);
+            Assert.Equal("active", (await InvoicingHost.ReadAsync(on)).GetProperty("status").GetString());
+            await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, $"/api/v1/{path}/{id}/deactivate")), HttpStatusCode.PreconditionRequired);
+        }
+    }
 }

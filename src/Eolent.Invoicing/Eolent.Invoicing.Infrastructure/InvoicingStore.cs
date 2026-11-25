@@ -80,6 +80,94 @@ public sealed class InvoicingModel : IModuleModel
             rate.ToTable(static t => t.HasCheckConstraint("ck_invoicing_tax_rate_range", "\"RatePercent\" >= 0 AND \"RatePercent\" <= 100"));
         });
 
+        modelBuilder.Entity<Unit>(unit =>
+        {
+            unit.ToTable("invoicing_unit");
+            unit.HasKey(static u => u.Id);
+            unit.Property(static u => u.Id).ValueGeneratedNever();
+            unit.Property(static u => u.Name).HasMaxLength(100).IsRequired();
+            unit.Property(static u => u.Status).HasMaxLength(20).IsRequired();
+            unit.Property(static u => u.LegacyId).HasMaxLength(100);
+            unit.Ignore(static u => u.IsActive);
+            unit.HasAlternateKey(static u => new { u.TenantId, u.Id });
+            unit.HasIndex(static u => new { u.TenantId, u.Name }).IsUnique();
+            unit.HasIndex(static u => new { u.TenantId, u.LegacyId }).IsUnique();
+        });
+
+        modelBuilder.Entity<Product>(product =>
+        {
+            product.ToTable("invoicing_product");
+            product.HasKey(static p => p.Id);
+            product.Property(static p => p.Id).ValueGeneratedNever();
+            product.Property(static p => p.Name).HasMaxLength(255).IsRequired();
+            product.Property(static p => p.Sku).HasMaxLength(100);
+            product.Property(static p => p.Status).HasMaxLength(20).IsRequired();
+            product.Property(static p => p.LegacyId).HasMaxLength(100);
+            product.Ignore(static p => p.IsActive);
+            product.HasAlternateKey(static p => new { p.TenantId, p.Id });
+            product.HasOne<Unit>().WithMany().HasForeignKey(static p => new { p.TenantId, p.UnitId }).HasPrincipalKey(static u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.NoAction);
+            product.HasIndex(static p => new { p.TenantId, p.Sku }).IsUnique();
+            product.HasIndex(static p => new { p.TenantId, p.Name });
+            product.HasIndex(static p => new { p.TenantId, p.LegacyId }).IsUnique();
+        });
+
+        modelBuilder.Entity<CustomerGroup>(group =>
+        {
+            group.ToTable("invoicing_customer_group");
+            group.HasKey(static g => g.Id);
+            group.Property(static g => g.Id).ValueGeneratedNever();
+            group.Property(static g => g.Name).HasMaxLength(255).IsRequired();
+            group.Property(static g => g.Status).HasMaxLength(20).IsRequired();
+            group.Property(static g => g.LegacyId).HasMaxLength(100);
+            group.Ignore(static g => g.IsActive);
+            group.HasAlternateKey(static g => new { g.TenantId, g.Id });
+            group.HasIndex(static g => new { g.TenantId, g.Name }).IsUnique();
+            group.HasIndex(static g => new { g.TenantId, g.LegacyId }).IsUnique();
+        });
+
+        modelBuilder.Entity<CustomerSetting>(settings =>
+        {
+            settings.ToTable("invoicing_customer_settings");
+            settings.HasKey(static s => s.Id);
+            settings.Property(static s => s.Id).ValueGeneratedNever();
+            settings.Property(static s => s.InvoicingEmail).HasMaxLength(320);
+            settings.HasOne<CustomerGroup>().WithMany().HasForeignKey(static s => new { s.TenantId, s.CustomerGroupId }).HasPrincipalKey(static g => new { g.TenantId, g.Id }).OnDelete(DeleteBehavior.NoAction);
+            settings.HasIndex(static s => new { s.TenantId, s.CustomerCompanyId }).IsUnique();
+        });
+
+        modelBuilder.Entity<PriceList>(list =>
+        {
+            list.ToTable("invoicing_price_list");
+            list.HasKey(static l => l.Id);
+            list.Property(static l => l.Id).ValueGeneratedNever();
+            list.Property(static l => l.Name).HasMaxLength(255).IsRequired();
+            list.Property(static l => l.Status).HasMaxLength(20).IsRequired();
+            list.Property(static l => l.LegacyId).HasMaxLength(100);
+            list.Ignore(static l => l.IsActive);
+            list.HasAlternateKey(static l => new { l.TenantId, l.Id });
+            list.HasOne<CustomerGroup>().WithMany().HasForeignKey(static l => new { l.TenantId, l.CustomerGroupId }).HasPrincipalKey(static g => new { g.TenantId, g.Id }).OnDelete(DeleteBehavior.NoAction);
+            list.HasIndex(static l => new { l.TenantId, l.CustomerGroupId });
+            list.HasIndex(static l => new { l.TenantId, l.LegacyId }).IsUnique();
+            list.ToTable(static t => t.HasCheckConstraint("ck_invoicing_price_list_period", "\"ValidTo\" IS NULL OR \"ValidFrom\" IS NULL OR \"ValidTo\" >= \"ValidFrom\""));
+        });
+
+        modelBuilder.Entity<ProductPrice>(price =>
+        {
+            price.ToTable("invoicing_product_price");
+            price.HasKey(static p => p.Id);
+            price.Property(static p => p.Id).ValueGeneratedNever();
+            price.Property(static p => p.Currency).HasMaxLength(3);
+            price.Property(static p => p.CurrencyKey).HasMaxLength(3).IsRequired();
+            price.Property(static p => p.UnitPrice).HasPrecision(14, 2);
+            price.Property(static p => p.LegacyId).HasMaxLength(100);
+            price.HasOne<PriceList>().WithMany().HasForeignKey(static p => new { p.TenantId, p.PriceListId }).HasPrincipalKey(static l => new { l.TenantId, l.Id }).OnDelete(DeleteBehavior.NoAction);
+            price.HasOne<Product>().WithMany().HasForeignKey(static p => new { p.TenantId, p.ProductId }).HasPrincipalKey(static p => new { p.TenantId, p.Id }).OnDelete(DeleteBehavior.NoAction);
+            price.HasIndex(static p => new { p.TenantId, p.PriceListId, p.ProductId, p.CurrencyKey }).IsUnique();
+            price.HasIndex(static p => new { p.TenantId, p.ProductId });
+            price.HasIndex(static p => new { p.TenantId, p.LegacyId }).IsUnique();
+            price.ToTable(static t => t.HasCheckConstraint("ck_invoicing_product_price_not_negative", "\"UnitPrice\" >= 0"));
+        });
+
         modelBuilder.Entity<Invoice>(invoice =>
         {
             invoice.ToTable("invoicing_invoice");
@@ -133,6 +221,7 @@ public sealed class InvoicingModel : IModuleModel
             line.Property(static l => l.UnitPrice).HasPrecision(14, 2);
             line.Property(static l => l.TaxRatePercent).HasPrecision(5, 2);
             line.Property(static l => l.LineTotal).HasPrecision(14, 2);
+            line.HasOne<Product>().WithMany().HasForeignKey(static l => new { l.TenantId, l.ProductId }).HasPrincipalKey(static p => new { p.TenantId, p.Id }).OnDelete(DeleteBehavior.NoAction);
             line.HasOne<TaxRate>().WithMany().HasForeignKey(static l => new { l.TenantId, l.TaxRateId }).HasPrincipalKey(static r => new { r.TenantId, r.Id }).OnDelete(DeleteBehavior.NoAction);
             line.HasIndex(static l => new { l.TenantId, l.InvoiceId, l.Position }).IsUnique();
         });
@@ -397,4 +486,129 @@ public sealed class EfTaxRateStore : ITaxRateStore
         ArgumentNullException.ThrowIfNull(taxRate);
         _context.Set<TaxRate>().Add(taxRate);
     }
+}
+
+/// <summary>Reads and adds the catalog through the application's context.</summary>
+public sealed class EfCatalogStore : ICatalogStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the request.</summary>
+    public EfCatalogStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    /// <inheritdoc />
+    public Task<Unit?> GetUnitAsync(Guid id, CancellationToken cancellationToken) => _context.Set<Unit>().SingleOrDefaultAsync(u => u.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Unit>> ListUnitsAsync(bool includeDeactivated, CancellationToken cancellationToken)
+        => await _context.Set<Unit>().AsNoTracking().Where(u => includeDeactivated || u.Status == MasterStatuses.Active).OrderBy(static u => u.Name).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindUnitByNameAsync(string name, CancellationToken cancellationToken)
+        => await _context.Set<Unit>().AsNoTracking().Where(u => u.Name == name).Select(static u => (Guid?)u.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public Task<int> CountActiveProductsOfUnitAsync(Guid unitId, CancellationToken cancellationToken)
+        => _context.Set<Product>().CountAsync(p => p.UnitId == unitId && p.Status == MasterStatuses.Active, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<Product?> GetProductAsync(Guid id, CancellationToken cancellationToken) => _context.Set<Product>().SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Product>> ListProductsAsync(bool includeDeactivated, string? text, int limit, CancellationToken cancellationToken)
+    {
+        var query = _context.Set<Product>().AsNoTracking().Where(p => includeDeactivated || p.Status == MasterStatuses.Active);
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            var needle = text.Trim().ToLowerInvariant();
+#pragma warning disable CA1304, CA1311, CA1862 // ToLower() is what EF translates to the database's lower(); the comparison overloads do not translate.
+            query = query.Where(p => p.Name.ToLower().Contains(needle) || (p.Sku != null && p.Sku.ToLower().Contains(needle)));
+#pragma warning restore CA1304, CA1311, CA1862
+        }
+
+        return await query.OrderBy(static p => p.Name).ThenBy(static p => p.Id).Take(limit).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindProductBySkuAsync(string sku, CancellationToken cancellationToken)
+        => await _context.Set<Product>().AsNoTracking().Where(p => p.Sku == sku).Select(static p => (Guid?)p.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public Task<CustomerGroup?> GetGroupAsync(Guid id, CancellationToken cancellationToken) => _context.Set<CustomerGroup>().SingleOrDefaultAsync(g => g.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<CustomerGroup>> ListGroupsAsync(bool includeDeactivated, CancellationToken cancellationToken)
+        => await _context.Set<CustomerGroup>().AsNoTracking().Where(g => includeDeactivated || g.Status == MasterStatuses.Active).OrderBy(static g => g.Name).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindGroupByNameAsync(string name, CancellationToken cancellationToken)
+        => await _context.Set<CustomerGroup>().AsNoTracking().Where(g => g.Name == name).Select(static g => (Guid?)g.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<bool> GroupIsUsedAsync(Guid groupId, CancellationToken cancellationToken)
+        => await _context.Set<CustomerSetting>().AnyAsync(s => s.CustomerGroupId == groupId, cancellationToken).ConfigureAwait(false)
+            || await _context.Set<PriceList>().AnyAsync(l => l.CustomerGroupId == groupId, cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public Task<CustomerSetting?> GetSettingsAsync(Guid customerCompanyId, CancellationToken cancellationToken)
+        => _context.Set<CustomerSetting>().SingleOrDefaultAsync(s => s.CustomerCompanyId == customerCompanyId, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<PriceList?> GetPriceListAsync(Guid id, CancellationToken cancellationToken) => _context.Set<PriceList>().SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<PriceList>> ListPriceListsAsync(bool includeDeactivated, CancellationToken cancellationToken)
+        => await _context.Set<PriceList>().AsNoTracking().Where(l => includeDeactivated || l.Status == MasterStatuses.Active).OrderBy(static l => l.Name).ThenBy(static l => l.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public Task<bool> PriceListHasPricesAsync(Guid priceListId, CancellationToken cancellationToken) => _context.Set<ProductPrice>().AnyAsync(p => p.PriceListId == priceListId, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ProductPrice?> GetPriceAsync(Guid id, CancellationToken cancellationToken) => _context.Set<ProductPrice>().SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ProductPrice>> ListPricesAsync(Guid priceListId, CancellationToken cancellationToken)
+        => await _context.Set<ProductPrice>().AsNoTracking().Where(p => p.PriceListId == priceListId).OrderBy(static p => p.ProductId).ThenBy(static p => p.CurrencyKey).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindPriceAsync(Guid priceListId, Guid productId, string currencyKey, CancellationToken cancellationToken)
+        => await _context.Set<ProductPrice>().AsNoTracking().Where(p => p.PriceListId == priceListId && p.ProductId == productId && p.CurrencyKey == currencyKey).Select(static p => (Guid?)p.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<(ProductPrice Price, PriceList List)>> ListPricesOfProductAsync(Guid productId, CancellationToken cancellationToken)
+    {
+        var rows = await (from price in _context.Set<ProductPrice>().AsNoTracking()
+                          join list in _context.Set<PriceList>().AsNoTracking() on price.PriceListId equals list.Id
+                          where price.ProductId == productId
+                          select new { price, list }).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return [.. rows.Select(static r => (r.price, r.list))];
+    }
+
+    /// <inheritdoc />
+    public void Add(Unit unit) => _context.Set<Unit>().Add(unit);
+
+    /// <inheritdoc />
+    public void Add(Product product) => _context.Set<Product>().Add(product);
+
+    /// <inheritdoc />
+    public void Add(CustomerGroup group) => _context.Set<CustomerGroup>().Add(group);
+
+    /// <inheritdoc />
+    public void Add(CustomerSetting settings) => _context.Set<CustomerSetting>().Add(settings);
+
+    /// <inheritdoc />
+    public void Add(PriceList list) => _context.Set<PriceList>().Add(list);
+
+    /// <inheritdoc />
+    public void Add(ProductPrice price) => _context.Set<ProductPrice>().Add(price);
+
+    /// <inheritdoc />
+    public void Remove(PriceList list) => _context.Set<PriceList>().Remove(list);
+
+    /// <inheritdoc />
+    public void Remove(ProductPrice price) => _context.Set<ProductPrice>().Remove(price);
 }
