@@ -174,7 +174,7 @@ public sealed class MembershipService : IMembershipLookup
             .ToList();
         if (staying.Count > 0)
         {
-            throw new EolentValidationException([new ValidationItem("Parties.Membership.HasCurrentSubordinates", "validTo", null, new Dictionary<string, object?> { ["subordinateIds"] = staying.Select(static s => s.Id).ToList() })]);
+            throw new EolentValidationException([new ValidationItem("Parties.Membership.HasCurrentSubordinates", "validTo", null, new Dictionary<string, object?> { ["subordinateIds"] = string.Join(", ", staying.Select(static s => s.Id)) })]);
         }
 
         membership.ValidTo = end;

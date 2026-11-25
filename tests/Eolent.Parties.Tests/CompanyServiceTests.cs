@@ -17,7 +17,7 @@ namespace Eolent.Parties.Tests;
 /// <summary>The use cases of companies, with the store replaced by a list in memory: the rules of the module are tested without a database. Each test names the PRD requirement it proves.</summary>
 public sealed class CompanyServiceTests
 {
-    private sealed class MemoryStore : ICompanyStore
+    internal sealed class MemoryStore : ICompanyStore
     {
         public List<Company> Rows { get; } = [];
 
@@ -313,6 +313,8 @@ public sealed class CompanyServiceTests
 
     [Fact]
     [Trait("requirement", "K1")]
+    [Trait("requirement", "K2")]
+    [Trait("requirement", "K4")]
     public async Task The_lookup_finds_by_id_by_many_ids_and_by_text_with_the_state_and_the_addresses_and_never_the_legacy_id()
     {
         var (service, store, _, _) = Create();

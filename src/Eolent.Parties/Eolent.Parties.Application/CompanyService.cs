@@ -13,11 +13,13 @@ using Eolent.Parties.Domain;
 
 namespace Eolent.Parties.Application;
 
-/// <summary>What the events of a company carry: identifiers and names, no contact details (PRD section 7).</summary>
+/// <summary>
+/// What the events of a company carry: the identifier and the kind. The name is left out because the name of a company of kind <c>naturalPerson</c> is the name of a human; a consumer that needs it asks the lookup
+/// (PRD section 7).
+/// </summary>
 /// <param name="CompanyId">The company.</param>
-/// <param name="Name">The name.</param>
 /// <param name="Kind">The kind.</param>
-public sealed record CompanyEventData(Guid CompanyId, string Name, string Kind);
+public sealed record CompanyEventData(Guid CompanyId, string Kind);
 
 /// <summary>The use cases of companies and their addresses (C1 to C4). A use case validates, changes the entity and commits through the unit of work; the Api layer only translates HTTP.</summary>
 public sealed class CompanyService : ICompanyLookup
@@ -307,5 +309,5 @@ public sealed class CompanyService : ICompanyLookup
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private void Publish(string type, Company company) => _outbox.Publish(type, new CompanyEventData(company.Id, company.Name, company.Kind), company.Id.ToString());
+    private void Publish(string type, Company company) => _outbox.Publish(type, new CompanyEventData(company.Id, company.Kind), company.Id.ToString());
 }

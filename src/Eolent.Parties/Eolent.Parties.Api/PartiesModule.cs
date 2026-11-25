@@ -29,11 +29,18 @@ public sealed class PartiesModule : EolentModule
         services.TryAddScoped<IMembershipStore, EfMembershipStore>();
         services.TryAddScoped<RelationshipNameService>();
         services.TryAddScoped<MembershipService>();
+        services.TryAddScoped<IErasureStore, EfErasureStore>();
+        services.TryAddScoped<ILegacyStore, EfLegacyStore>();
+        services.TryAddSingleton<ILegacyKeyHasher, HmacLegacyKeyHasher>();
+        services.TryAddScoped<IMigrationGuard, CallerMigrationGuard>();
+        services.TryAddScoped<ErasureService>();
+        services.TryAddScoped<MigrationService>();
         services.TryAddSingleton(TimeProvider.System);
 
         // Other modules use this one only through its Contracts project (ADR 0009).
         services.TryAddScoped<ICompanyLookup>(static provider => provider.GetRequiredService<CompanyService>());
         services.TryAddScoped<IPersonLookup>(static provider => provider.GetRequiredService<PersonService>());
         services.TryAddScoped<IMembershipLookup>(static provider => provider.GetRequiredService<MembershipService>());
+        services.TryAddScoped<IPartiesMigration>(static provider => provider.GetRequiredService<MigrationService>());
     }
 }
