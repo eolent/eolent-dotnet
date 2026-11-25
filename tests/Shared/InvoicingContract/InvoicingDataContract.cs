@@ -98,6 +98,36 @@ public abstract class InvoicingDataContract
     }
 
     [Fact]
+    [Trait("requirement", "K2")]
+    public async Task The_confirmed_event_is_saved_with_the_invoice_and_carries_its_document_number()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        var (seller, rate) = await SetUpAsync(host);
+        var confirmed = await ConfirmOneAsync(host, seller, rate, new DateOnly(2026, 11, 24));
+
+        await using var scope = host.CreateAsyncScope();
+        var rows = await scope.ServiceProvider.GetRequiredService<Context>().Outbox.AsNoTracking().Where(r => r.Type == "invoicing.invoice.confirmed").ToListAsync();
+        var row = Assert.Single(rows);
+        var data = Eolent.Kernel.Events.EventEnvelope.FromJson(row.Json).Data;
+        Assert.Equal((confirmed.Number, confirmed.Id.ToString(), TenantA), (data.GetProperty("documentNumber").GetString(), data.GetProperty("invoiceId").GetString(), row.TenantId));
+    }
+
+    [Theory]
+    [Trait("requirement", "N1")]
+    [InlineData("{yyyy}{counter:0000}", 1001L, "20261001", "20261002")]
+    [InlineData("INV-{yyyy}-{counter:0000}", 1L, "INV-2026-0001", "INV-2026-0002")]
+    [InlineData("{yyyy}{counter:0000}", 1L, "20260001", "20260002")]
+    public async Task A_series_gives_the_numbers_of_its_own_format_from_its_first_counter(string format, long first, string expectedFirst, string expectedSecond)
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        var (seller, rate) = await SetUpAsync(host, format, first);
+        Assert.Equal(expectedFirst, (await ConfirmOneAsync(host, seller, rate, new DateOnly(2026, 11, 24))).Number);
+        Assert.Equal(expectedSecond, (await ConfirmOneAsync(host, seller, rate, new DateOnly(2026, 11, 25))).Number);
+    }
+
+    [Fact]
     [Trait("requirement", "N1")]
     public async Task A_new_year_restarts_the_counter_and_a_series_without_a_year_goes_on()
     {
