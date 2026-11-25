@@ -57,4 +57,17 @@ public sealed class OptionsTests
         }, "Production")));
         Assert.Contains("Identity:Issuers", failure.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_seed_that_grants_a_host_permission_or_an_unknown_one_stops_the_startup()
+    {
+        foreach (var permission in new[] { "Tenants.Tenants.Switch", "No.Such.Permission" })
+        {
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Task.Run(() => new IdentityHost(settings =>
+            {
+                settings["Identity:Seed:Principals:1:Permissions:2"] = permission;
+            })));
+            Assert.Contains(permission, failure.Message, StringComparison.Ordinal);
+        }
+    }
 }

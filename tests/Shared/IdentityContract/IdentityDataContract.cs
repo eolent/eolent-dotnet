@@ -1,14 +1,20 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Identity.Api;
 using Eolent.Identity.Application;
 using Eolent.Identity.Domain;
 using Eolent.Identity.Infrastructure;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.Contract;
+using Eolent.Kernel.Errors;
+using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
+using Eolent.Tenants.Api;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Identity.DataContract;
 
@@ -225,5 +231,62 @@ public abstract class IdentityDataContract
             Assert.Equal(["user3@x.example"], (await store.ListPrincipalsAsync(10, null, [], "USER3@", default)).Items.Select(static p => p.Email));
             Assert.Equal((5, 1), (await store.CountPrincipalsAsync([], null, default), await store.CountPrincipalsAsync([PrincipalStatus.Disabled], null, default)));
         }
+    }
+
+    private sealed class ServiceContext(DbContextOptions<ServiceContext> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
+        : EolentDbContext(options, tenant, catalog, models);
+
+    private sealed class ActiveTenants : ITenantDirectory
+    {
+        public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(new(id, "t", TenantStatus.Active));
+
+        public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(null);
+    }
+
+    private ServiceProvider Host(string database)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<ITenantDirectory, ActiveTenants>();
+        services.AddEolent(modules => modules.AddModule(new TenantsModule()).AddModule(new IdentityModule()));
+        services.AddEolentTenancy();
+        services.AddEolentAuthorization();
+        services.AddEolentData<ServiceContext>((_, options) => UseProvider(options, database));
+        return services.BuildServiceProvider(validateScopes: true);
+    }
+
+    [Fact]
+    public async Task Two_requests_that_take_two_different_administrators_away_at_the_same_time_leave_one()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        var first = Guid.CreateVersion7();
+        var second = Guid.CreateVersion7();
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
+            await service.SeedAsync(first, "first@x.example", true, [], CancellationToken.None);
+            await service.SeedAsync(second, "second@x.example", true, [], CancellationToken.None);
+        }
+
+        async Task<string> DisableAsync(Guid id)
+        {
+            await using var scope = host.CreateAsyncScope();
+            try
+            {
+                await scope.ServiceProvider.GetRequiredService<IdentityService>().DisableAsync(id, CancellationToken.None);
+                return "disabled";
+            }
+            catch (EolentException refused) when (refused.Code == IdentityService.LastAdministrator)
+            {
+                return "refused";
+            }
+        }
+
+        var outcomes = await Task.WhenAll(DisableAsync(first), DisableAsync(second));
+        Assert.Equal(["disabled", "refused"], outcomes.Order(StringComparer.Ordinal));
+        await using var check = host.CreateAsyncScope();
+        var admin = await check.ServiceProvider.GetRequiredService<IIdentityStore>().GetAdministratorRoleAsync(CancellationToken.None);
+        Assert.Equal(1, await check.ServiceProvider.GetRequiredService<IIdentityStore>().CountActiveHoldersOfRoleAsync(admin!.Id, CancellationToken.None));
     }
 }
