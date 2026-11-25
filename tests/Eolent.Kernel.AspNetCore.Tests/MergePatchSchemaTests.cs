@@ -8,13 +8,14 @@ public sealed class MergePatchSchemaTests
     private sealed record Body(string Name, string? Note);
 
     [Fact]
-    public void A_merge_patch_body_has_no_required_property_and_a_plain_body_keeps_its_own()
+    public void Only_the_merge_patch_content_has_no_required_property_and_the_plain_json_of_the_same_endpoint_keeps_its_own()
     {
-        var plain = (JsonObject)OpenApiDocument.BodySchemaOf(typeof(Body), mergePatch: false);
-        var patch = (JsonObject)OpenApiDocument.BodySchemaOf(typeof(Body), mergePatch: true);
+        var content = OpenApiDocument.BodyContentOf(["application/merge-patch+json", "application/json"], typeof(Body));
 
-        Assert.True(plain.ContainsKey("required"));
+        var patch = (JsonObject)content["application/merge-patch+json"]!["schema"]!;
+        var plain = (JsonObject)content["application/json"]!["schema"]!;
         Assert.False(patch.ContainsKey("required"));
+        Assert.True(plain.ContainsKey("required"));
         Assert.NotNull(patch["properties"]?["name"]);
     }
 }

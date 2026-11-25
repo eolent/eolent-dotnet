@@ -133,8 +133,19 @@ public static class OpenApiDocument
         return schema;
     }
 
-    /// <summary>The schema of a request body; for a JSON Merge Patch (RFC 7396) none of the properties is required, whatever the C# type of the body says.</summary>
-    internal static JsonNode BodySchemaOf(Type type, bool mergePatch)
+    /// <summary>The content of a request body by content type: the schema of the type for each, and for <c>application/merge-patch+json</c> (RFC 7396) with no required property, whatever the C# type of the body says; another content type of the same endpoint keeps the required properties.</summary>
+    internal static JsonObject BodyContentOf(IEnumerable<string> contentTypes, Type type)
+    {
+        var content = new JsonObject();
+        foreach (var contentType in contentTypes)
+        {
+            content[contentType] = new JsonObject { ["schema"] = BodySchemaOf(type, string.Equals(contentType, "application/merge-patch+json", StringComparison.OrdinalIgnoreCase)) };
+        }
+
+        return content;
+    }
+
+    private static JsonNode BodySchemaOf(Type type, bool mergePatch)
     {
         var schema = SchemaOf(type);
         if (mergePatch && schema is JsonObject patch)
@@ -221,14 +232,7 @@ public static class OpenApiDocument
         // The body the endpoint accepts (Accepts<T>): required unless the endpoint says the body is optional.
         if (metadata.GetMetadata<IAcceptsMetadata>() is { RequestType: { } bodyType } accepts)
         {
-            var content = new JsonObject();
-
-            // A JSON Merge Patch (RFC 7396) says what changes and leaves the rest alone: none of its properties is required, whatever the C# type of the body says.
-            var isMergePatch = accepts.ContentTypes.Contains("application/merge-patch+json", StringComparer.OrdinalIgnoreCase);
-            foreach (var contentType in accepts.ContentTypes)
-            {
-                content[contentType] = new JsonObject { ["schema"] = BodySchemaOf(bodyType, isMergePatch) };
-            }
+            var content = BodyContentOf(accepts.ContentTypes, bodyType);
 
             description["requestBody"] = new JsonObject { ["required"] = !accepts.IsOptional, ["content"] = content };
         }
