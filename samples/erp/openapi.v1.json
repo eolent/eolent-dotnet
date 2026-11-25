@@ -1257,18 +1257,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "name",
-                  "kind",
-                  "registrationNumber",
-                  "taxNumber",
-                  "country",
-                  "email",
-                  "phone",
-                  "language",
-                  "note"
-                ]
+                }
               }
             },
             "application/json": {
@@ -2292,17 +2281,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "type",
-                  "line1",
-                  "line2",
-                  "city",
-                  "postalCode",
-                  "region",
-                  "country",
-                  "isPrimary"
-                ]
+                }
               }
             },
             "application/json": {
@@ -3979,10 +3958,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "name"
-                ]
+                }
               }
             },
             "application/json": {
@@ -5983,20 +5959,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "customerCompanyId",
-                  "currency",
-                  "issueDate",
-                  "taxPointDate",
-                  "dueDate",
-                  "paymentTermDays",
-                  "printLanguage",
-                  "isReverseCharge",
-                  "bankAccountId",
-                  "note",
-                  "conversionRate"
-                ]
+                }
               }
             },
             "application/json": {
@@ -7988,15 +7951,7 @@
                     ],
                     "format": "uuid"
                   }
-                },
-                "required": [
-                  "narration",
-                  "quantity",
-                  "unitPrice",
-                  "lineTotal",
-                  "taxRateId",
-                  "productId"
-                ]
+                }
               }
             },
             "application/json": {
@@ -9445,12 +9400,7 @@
                     ],
                     "format": "uuid"
                   }
-                },
-                "required": [
-                  "position",
-                  "validFrom",
-                  "reportsToMembershipId"
-                ]
+                }
               }
             },
             "application/json": {
@@ -11086,17 +11036,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "firstName",
-                  "lastName",
-                  "title",
-                  "email",
-                  "phone",
-                  "language",
-                  "note",
-                  "confirmDistinct"
-                ]
+                }
               }
             },
             "application/json": {
@@ -12600,13 +12540,7 @@
                     ],
                     "format": "date"
                   }
-                },
-                "required": [
-                  "name",
-                  "customerGroupId",
-                  "validFrom",
-                  "validTo"
-                ]
+                }
               }
             },
             "application/json": {
@@ -13597,11 +13531,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "unitPrice",
-                  "currency"
-                ]
+                }
               }
             },
             "application/json": {
@@ -14229,12 +14159,7 @@
                     ],
                     "format": "uuid"
                   }
-                },
-                "required": [
-                  "name",
-                  "sku",
-                  "unitId"
-                ]
+                }
               }
             },
             "application/json": {
@@ -15262,10 +15187,7 @@
                       "type": "string"
                     }
                   }
-                },
-                "required": [
-                  "texts"
-                ]
+                }
               }
             },
             "application/json": {
@@ -16463,13 +16385,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "defaultCurrency",
-                  "accountingCurrency",
-                  "defaultPaymentTermDays",
-                  "defaultPrintLanguage"
-                ]
+                }
               }
             },
             "application/json": {
@@ -18615,14 +18531,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "name",
-                  "ratePercent",
-                  "validFrom",
-                  "validTo",
-                  "isStandard"
-                ]
+                }
               }
             },
             "application/json": {
@@ -19560,10 +19469,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "name"
-                ]
+                }
               }
             },
             "application/json": {
