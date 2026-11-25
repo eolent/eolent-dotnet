@@ -213,6 +213,18 @@ public static class OpenApiDocument
             AddListParameters(parameters, description, list);
         }
 
+        foreach (var declared in metadata.GetOrderedMetadata<EolentQueryParameterAttribute>())
+        {
+            if (parameters.Any(existing => existing is JsonObject known && string.Equals(known["in"]?.GetValue<string>(), "query", StringComparison.Ordinal) && string.Equals(known["name"]?.GetValue<string>(), declared.Name, StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException($"The operation {operation.OperationId} declares the query parameter \"{declared.Name}\" twice.");
+            }
+
+            var query = Query(declared.Name, new JsonObject { ["type"] = declared.Type });
+            query["description"] = declared.Description;
+            parameters.Add(query);
+        }
+
         if (metadata.GetMetadata<EolentIdempotentAttribute>() is not null)
         {
             parameters.Add(new JsonObject { ["name"] = "Idempotency-Key", ["in"] = "header", ["required"] = false, ["description"] = "A key chosen by the client for this request: a repeated request with the same key and body returns the original response, the same key with another body is refused with 422.", ["schema"] = new JsonObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = IdempotencyLimits.MaxKeyLength } });

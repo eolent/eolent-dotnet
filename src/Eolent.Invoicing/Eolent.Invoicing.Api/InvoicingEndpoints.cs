@@ -218,7 +218,7 @@ public static class InvoicingEndpoints
         endpoints.MapGet("/api/v1/sellers", (Func<HttpContext, SellerService, Task<IResult>>)ListSellersAsync)
             .RequirePermission("Invoicing.Catalog.Read")
             .EolentOperation(Module, "invoicingSellersList", Tenancy.TenantScoped, "Seller", "The sellers of the tenant with their bank accounts and series; includeDeactivated=true adds the deactivated ones.")
-            .Produces<SellerListResponse>(StatusCodes.Status200OK);
+            .WithQueryParameter("includeDeactivated", "boolean", "true adds the deactivated records to the answer.").Produces<SellerListResponse>(StatusCodes.Status200OK);
         endpoints.MapPost("/api/v1/sellers", (Func<HttpContext, SellerService, Task<IResult>>)CreateSellerAsync)
             .RequirePermission("Invoicing.Sellers.Manage")
             .EolentOperation(Module, "invoicingSellersCreate", Tenancy.TenantScoped, "Seller", "Register a Parties company as a seller.")
@@ -279,7 +279,7 @@ public static class InvoicingEndpoints
         endpoints.MapGet("/api/v1/tax-rates", (Func<HttpContext, TaxRateService, Task<IResult>>)ListRatesAsync)
             .RequirePermission("Invoicing.Catalog.Read")
             .EolentOperation(Module, "invoicingTaxRatesList", Tenancy.TenantScoped, "TaxRate", "The tax rates by percent; includeDeactivated=true adds the deactivated ones.")
-            .Produces<TaxRateListResponse>(StatusCodes.Status200OK);
+            .WithQueryParameter("includeDeactivated", "boolean", "true adds the deactivated records to the answer.").Produces<TaxRateListResponse>(StatusCodes.Status200OK);
         endpoints.MapPost("/api/v1/tax-rates", (Func<HttpContext, TaxRateService, Task<IResult>>)CreateRateAsync)
             .RequirePermission("Invoicing.Catalog.Manage")
             .EolentOperation(Module, "invoicingTaxRatesCreate", Tenancy.TenantScoped, "TaxRate", "Create a tax rate.")
@@ -523,7 +523,7 @@ public static class InvoicingEndpoints
 
     private static async Task<IResult> ListSellersAsync(HttpContext context, SellerService service)
     {
-        var all = string.Equals(context.Request.Query["includeDeactivated"], "true", StringComparison.Ordinal);
+        var all = bool.TryParse(context.Request.Query["includeDeactivated"], out var includeDeactivated) && includeDeactivated;
         return Results.Json(new SellerListResponse([.. (await service.ListAsync(all, context.RequestAborted).ConfigureAwait(false)).Select(Show)]));
     }
 
@@ -598,7 +598,7 @@ public static class InvoicingEndpoints
 
     private static async Task<IResult> ListRatesAsync(HttpContext context, TaxRateService service)
     {
-        var all = string.Equals(context.Request.Query["includeDeactivated"], "true", StringComparison.Ordinal);
+        var all = bool.TryParse(context.Request.Query["includeDeactivated"], out var includeDeactivated) && includeDeactivated;
         return Results.Json(new TaxRateListResponse([.. (await service.ListAsync(all, context.RequestAborted).ConfigureAwait(false)).Select(Show)]));
     }
 

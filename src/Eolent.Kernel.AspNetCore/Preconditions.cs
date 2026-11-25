@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Eolent.Kernel.Domain;
@@ -59,12 +60,42 @@ public static class EolentPreconditions
         }
     }
 
+    private static readonly HashSet<string> ReservedQueryNames = new(["limit", "cursor", "sort", "includeTotal", "q"], StringComparer.Ordinal);
+
     /// <summary>Declares that the operation requires <c>If-Match</c>: the generated description lists the header as required and the <c>412</c> and <c>428</c> responses.</summary>
     public static TBuilder RequiresIfMatch<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.WithMetadata(new EolentIfMatchAttribute());
+        return builder;
+    }
+
+    /// <summary>
+    /// Declares a query parameter of the operation that the handler reads itself (for example <c>includeDeactivated</c>): the generated description lists it, so a typed client can send it.
+    /// The list parameters (<c>limit</c>, <c>cursor</c>, <c>sort</c>, ...) are declared by <see cref="EolentListAttribute"/>, not here.
+    /// </summary>
+    /// <param name="builder">The endpoint.</param>
+    /// <param name="name">The name of the parameter.</param>
+    /// <param name="type">The JSON Schema type: <c>boolean</c>, <c>integer</c>, <c>number</c> or <c>string</c>.</param>
+    /// <param name="description">What the parameter does.</param>
+    public static TBuilder WithQueryParameter<TBuilder>(this TBuilder builder, string name, string type, string description)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        if (ReservedQueryNames.Contains(name))
+        {
+            throw new ArgumentException($"\"{name}\" is a list parameter that EolentListAttribute declares; it cannot be declared again.", nameof(name));
+        }
+
+        if (type is not ("boolean" or "integer" or "number" or "string"))
+        {
+            throw new ArgumentException("The type of a query parameter is boolean, integer, number or string.", nameof(type));
+        }
+
+        builder.WithMetadata(new EolentQueryParameterAttribute(name, type, description));
         return builder;
     }
 

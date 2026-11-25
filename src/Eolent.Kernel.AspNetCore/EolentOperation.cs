@@ -55,6 +55,30 @@ public sealed class EolentListAttribute : Attribute
     public ListQuerySpec Spec { get; }
 }
 
+/// <summary>A query parameter that an operation reads itself and declares (<c>WithQueryParameter</c>).</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true)]
+public sealed class EolentQueryParameterAttribute : Attribute
+{
+    /// <summary>Creates the attribute.</summary>
+    public EolentQueryParameterAttribute(string name, string type, string description)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrEmpty(type);
+        Name = name;
+        Type = type;
+        Description = description;
+    }
+
+    /// <summary>The name of the parameter.</summary>
+    public string Name { get; }
+
+    /// <summary>The JSON Schema type.</summary>
+    public string Type { get; }
+
+    /// <summary>What it does.</summary>
+    public string Description { get; }
+}
+
 /// <summary>A response described by a JSON Schema written for it, for a body that has no CLR type of its own (for example a stored JSON document). <c>Produces&lt;T&gt;</c> is the normal way.</summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true)]
 public sealed class EolentResponseSchemaAttribute : Attribute

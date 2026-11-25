@@ -313,6 +313,24 @@ public sealed class HttpTests : IDisposable
     private static string Token(string url) => url[(url.LastIndexOf('/') + 1)..];
 
     [Fact]
+    [Trait("requirement", "I9")]
+    public async Task The_deactivated_records_are_listed_only_when_asked_in_any_case_of_true()
+    {
+        var client = _host.Client(InvoicingHost.Admin);
+        var (id, tag) = await PostAsync(client, "/api/v1/units", new { name = "piece" });
+        await ExpectAsync(await client.SendAsync(Request(HttpMethod.Post, $"/api/v1/units/{id}/deactivate", ifMatch: tag)), HttpStatusCode.OK);
+
+        async Task<int> CountAsync(string query)
+            => (await InvoicingHost.ReadAsync(await ExpectAsync(await client.GetAsync("/api/v1/units" + query), HttpStatusCode.OK))).GetProperty("items").GetArrayLength();
+
+        Assert.Equal(0, await CountAsync(""));
+        Assert.Equal(0, await CountAsync("?includeDeactivated=false"));
+        Assert.Equal(1, await CountAsync("?includeDeactivated=true"));
+        Assert.Equal(1, await CountAsync("?includeDeactivated=True"));
+        Assert.Equal(1, await CountAsync("?includeDeactivated=TRUE"));
+    }
+
+    [Fact]
     [Trait("requirement", "I12")]
     [Trait("requirement", "I12a")]
     public async Task Only_a_confirmed_invoice_of_the_callers_tenant_has_a_print_link_and_a_reader_may_ask_for_one()
