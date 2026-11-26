@@ -134,7 +134,7 @@ public sealed class SignInTests : IDisposable
         await using var scope = open._host.Services.CreateAsyncScope();
         using var tenant = AmbientTenantContext.Use(ConformanceFixture.TenantA);
         Assert.Contains(
-            "9000004@no-email.invalid",
+            SignInResolver.PlaceholderAddress(TestTokenIssuer.Issuer, "9000004"),
             (await scope.ServiceProvider.GetRequiredService<IdentityService>().ListUsersAsync(50, null, [], "no-email", CancellationToken.None)).Items.Select(static p => p.Email));
     }
 
@@ -228,7 +228,7 @@ public sealed class SignInTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, await open.AccessAsync(Token("9000022", "owner@alpha.example", true)));
         var owner = (await open.FindAsync("owner@alpha.example"))!;
         Assert.Equal((PrincipalStatus.Active, "9000022"), (owner.Status, owner.Subject));
-        Assert.NotNull(await open.FindAsync("9000021@no-email.invalid"));
+        Assert.NotNull(await open.FindAsync(SignInResolver.PlaceholderAddress(TestTokenIssuer.Issuer, "9000021")));
     }
 
     [Fact]
@@ -246,7 +246,7 @@ public sealed class SignInTests : IDisposable
         var invitation = (await open.FindAsync("late@alpha.example"))!;
 
         // The instance remembers the person for a short time (the cache); a fresh start of the mapping shows what the next resolution does.
-        var placeholder = (await open.FindAsync("9000030@no-email.invalid"))!;
+        var placeholder = (await open.FindAsync(SignInResolver.PlaceholderAddress(TestTokenIssuer.Issuer, "9000030")))!;
         open._host.Services.GetRequiredService<IPrincipalCache>().Invalidate(placeholder.Id);
         var response = await open._host.ClientWith(Token("9000030", "late@alpha.example", true)).GetAsync("/api/v1/me/access");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -268,6 +268,18 @@ public sealed class SignInTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, await open.AccessAsync(Token("9000031", "cut@alpha.example", true, name: new string('N', 400))));
         Assert.Equal(200, (await open.FindAsync("cut@alpha.example"))!.DisplayName!.Length);
         Assert.Equal(HttpStatusCode.Unauthorized, await open.AccessAsync(Token("9000032", "ghost@alpha.example", true, tenant: Guid.NewGuid())));
+    }
+
+    [Fact]
+    public async Task Two_people_whose_subjects_differ_only_in_case_each_get_a_placeholder()
+    {
+        using var open = new SignInTests(autoProvision: true);
+        Assert.Equal(HttpStatusCode.OK, await open.AccessAsync(Token("AbC9000040")));
+        Assert.Equal(HttpStatusCode.OK, await open.AccessAsync(Token("abc9000040")));
+        Assert.NotEqual(SignInResolver.PlaceholderAddress(TestTokenIssuer.Issuer, "AbC9000040"), SignInResolver.PlaceholderAddress(TestTokenIssuer.Issuer, "abc9000040"));
+        Assert.NotEqual(SignInResolver.PlaceholderAddress("one", "42"), SignInResolver.PlaceholderAddress("two", "42"));
+        Assert.NotNull(await open.FindAsync(SignInResolver.PlaceholderAddress(TestTokenIssuer.Issuer, "AbC9000040")));
+        Assert.NotNull(await open.FindAsync(SignInResolver.PlaceholderAddress(TestTokenIssuer.Issuer, "abc9000040")));
     }
 
     [Fact]

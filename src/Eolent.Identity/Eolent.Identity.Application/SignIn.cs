@@ -174,7 +174,7 @@ public class SignInResolver
 
         // Only a verified address is a real one. An address the provider did not verify would take it from the person it belongs to (an administrator could not invite it, and its owner could not bind it later), so
         // such a person, like one with no address, gets a placeholder that cannot collide with a real address (".invalid" is reserved). A verified address that somebody else holds: no way in.
-        var address = email is not null && signIn.EmailVerified ? email : signIn.Subject.ToLowerInvariant() + "@no-email.invalid";
+        var address = email is not null && signIn.EmailVerified ? email : PlaceholderAddress(signIn.Issuer, signIn.Subject);
         if (await _store.FindPrincipalByEmailAsync(address, cancellationToken).ConfigureAwait(false) is not null)
         {
             return SignInResult.Refused;
@@ -243,6 +243,18 @@ public class SignInResolver
         principal.UpdatedAt = now;
         _outbox.Publish(IdentityEvents.UserActivated, new UserEventData(principal.Id), principal.Id.ToString());
         return true;
+    }
+
+    /// <summary>
+    /// The address of a person who has no verified one: a hash of the issuer and the subject (both compared exactly, as providers do), so two people of one tenant never get the same and it cannot be
+    /// mistaken for a real address (".invalid" is reserved).
+    /// </summary>
+    public static string PlaceholderAddress(string issuer, string subject)
+    {
+        ArgumentNullException.ThrowIfNull(issuer);
+        ArgumentNullException.ThrowIfNull(subject);
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(issuer + "\n" + subject));
+        return Convert.ToHexString(hash).ToLowerInvariant() + "@no-email.invalid";
     }
 
     private static string? Clean(string? text)
