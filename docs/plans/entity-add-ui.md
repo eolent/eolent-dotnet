@@ -58,7 +58,7 @@ CI job `web (template, generator and screens)`: pack the .NET packages into a lo
 2. eolent-react: the kit changes above (`Fields` types, the number helpers).
 3. GL1a: the `--openapi` option of the template host, the `eolent-web` template, `eolent new --web`, `eolent web add|sync`, and `build/check-web-template.sh` (generate, install the kit tarballs, sync, type-check, build, with no screens yet).
 4. GL1b: the generator (`entity add --ui`, `module add --ui`) and its approved-text tests; no CI job beyond the unit tests.
-5. GL1c: the CI proof (`check-web-template.sh` gains the module and the two entities, the generated tests, the reference field to the first entity), documentation (template `AGENTS.md`, `eolent --help`, the MCP server's `add_entity` gains `ui`).
+5. GL1c: the CI proof (`check-web-template.sh` gains the module and the two entities, the generated tests, a `guid` field that names the first entity), documentation (template `AGENTS.md`, `eolent --help`, the MCP server's `add_entity` gains `ui`).
 6. GL1d (separate item, after the above): the browser test.
 
 ## Open choices (decided here, change by editing this file)
@@ -67,7 +67,7 @@ CI job `web (template, generator and screens)`: pack the .NET packages into a lo
 - **npm, not pnpm, in the generated project** (a developer has npm; the kit's own repository uses pnpm). The kit packages are plain tarballs, so both work.
 - **No generic runtime admin** (Q4); the descriptor is the entity definition at generation time, and the page is ordinary code.
 - **Czech texts** only for the fixed words (new, save, cancel, search) that the generator knows; an application translates the rest by editing `<entity>.messages.ts`.
-- **Reference fields** (`ticket:guid`) are plain text boxes in this item; a picker (like `EntityPicker`) is generated when the target entity is in the same module (GL1c) and the target has a name field.
+- **Reference fields** (`ticket:guid`) are plain text boxes in this item (GL1b and GL1c). A picker (like `EntityPicker`) is out of GL1 and becomes its own item once a generated page can offer it; the `guid` mapping stays text until then. The GL1c proof still has the second entity name the first (`ticket:guid:required`) so the field exists.
 
 ## What this does not do
 
