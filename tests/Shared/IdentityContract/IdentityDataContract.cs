@@ -11,6 +11,7 @@ using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.Contract;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Eolent.Tenants.Api;
 using Microsoft.EntityFrameworkCore;
@@ -342,6 +343,59 @@ public abstract class IdentityDataContract
             Assert.Equal(2, await store.CountOperatorsAsync(default));
             Assert.Equal(boss.Id, (await store.FindOperatorAsync("https://idp", "1", default))!.Id);
         }
+    }
+
+    [Fact]
+    public async Task Instances_that_start_together_with_the_same_bootstrap_create_one_set_of_operators()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+
+        async Task<string> StartAsync()
+        {
+            await using var scope = host.CreateAsyncScope();
+            try
+            {
+                await scope.ServiceProvider.GetRequiredService<HostService>().BootstrapAsync([new BootstrapOperator { Issuer = "https://idp", Subject = "a" }, new BootstrapOperator { Issuer = "https://idp", Subject = "b" }], CancellationToken.None);
+                return "created";
+            }
+            catch (UniqueViolationException)
+            {
+                // What the startup of the module tolerates: another instance created them first.
+                return "lost";
+            }
+        }
+
+        var outcomes = await Task.WhenAll(StartAsync(), StartAsync(), StartAsync());
+        Assert.Contains("created", outcomes);
+        await using var check = host.CreateAsyncScope();
+        var store = check.ServiceProvider.GetRequiredService<IHostStore>();
+        Assert.Equal(2, await store.CountOperatorsAsync(default));
+        var admin = (await store.GetAdministratorRoleAsync(default))!;
+        Assert.Equal(2, await store.CountActiveHoldersOfRoleAsync(admin.Id, default));
+    }
+
+    [Fact]
+    public async Task The_same_host_role_given_twice_at_the_same_time_is_held_once()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        Guid operatorId;
+        Guid roleId;
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<HostService>();
+            operatorId = (await service.CreateOperatorAsync(new CreateHostOperator("https://idp", "z"), CancellationToken.None)).Id;
+            roleId = (await service.CreateRoleAsync(new CreateRole("Readers"), CancellationToken.None)).Id;
+        }
+
+        async Task AssignAsync()
+        {
+            await using var scope = host.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<HostService>().AssignAsync(operatorId, roleId, CancellationToken.None);
+        }
+
+        await Task.WhenAll(AssignAsync(), AssignAsync(), AssignAsync());
+        await using var check = host.CreateAsyncScope();
+        Assert.Single(await check.ServiceProvider.GetRequiredService<IHostStore>().GetAssignmentsOfOperatorAsync(operatorId, default));
     }
 
     [Fact]
