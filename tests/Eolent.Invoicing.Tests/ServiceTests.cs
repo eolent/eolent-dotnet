@@ -208,7 +208,7 @@ public sealed class ServiceTests
             Unit = new Unit(Invoices, Sequences, Events);
             Catalog = new CatalogService(CatalogStore, Unit, new Ids(), new Clock());
             Invoicing = new InvoiceService(Invoices, SellerStore, RateStore, Companies, Sequences, Unit, new Ids(), new Clock(), Events, Catalog);
-            SellerService = new SellerService(SellerStore, Companies, Unit, new Ids(), new Clock());
+            SellerService = new SellerService(SellerStore, Companies, Unit, new Ids(), new Clock(), Events);
             RateService = new TaxRateService(RateStore, Unit, new Ids(), new Clock());
             Seller = new Seller { Id = Guid.CreateVersion7(), CompanyId = SellerCompany, DefaultCurrency = "CZK", AccountingCurrency = "CZK", DefaultPaymentTermDays = 14, DefaultPrintLanguage = "cs" };
             Seller.Series.Add(new NumberSeries { Id = Guid.CreateVersion7(), SellerId = Seller.Id, Format = "{yyyy}{counter:0000}", FirstCounter = 1 });
@@ -633,6 +633,20 @@ public sealed class ServiceTests
         await f.Invoicing.DeleteDraftAsync(draft, CancellationToken.None);
         Assert.Empty(f.Invoices.Rows);
         Assert.Contains(f.Events.Published, static e => e.Type == "invoicing.invoice.deleted");
+    }
+
+    [Fact]
+    [Trait("requirement", "S1")]
+    public async Task A_seller_publishes_deactivated_and_reactivated_once_per_change()
+    {
+        var f = new Fixture();
+        await f.SellerService.DeactivateAsync(f.Seller, CancellationToken.None);
+        await f.SellerService.DeactivateAsync(f.Seller, CancellationToken.None);
+        Assert.Single(f.Events.Published, static e => e.Type == "invoicing.seller.deactivated");
+        await f.SellerService.ReactivateAsync(f.Seller, CancellationToken.None);
+        await f.SellerService.ReactivateAsync(f.Seller, CancellationToken.None);
+        Assert.Single(f.Events.Published, static e => e.Type == "invoicing.seller.reactivated");
+        Assert.All(f.Events.Published.Where(static e => e.Type.StartsWith("invoicing.seller.", StringComparison.Ordinal)), e => Assert.Equal(f.Seller.Id, ((SellerEventData)e.Data).SellerId));
     }
 
     [Fact]
