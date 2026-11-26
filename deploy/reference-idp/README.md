@@ -89,6 +89,6 @@ Another tenant: a host operator creates it (`POST /api/v1/tenants`, which return
 
 `build/check-reference-idp-e2e.sh` (CI runs it after `check.sh --full`) does exactly this with a host generated from the template and a real PostgreSQL, and checks the 401 for a person without an invitation, the invitation path, `GET /api/v1/me/access`, the host operator, a second tenant, and the 403 when a tenant's administrator names another tenant.
 
-## Not in this folder yet
+## For an application of your own
 
-The getting-started text of the template and the list of gotchas (token type, scopes) are step 4 of the plan.
+The generated application's `AGENTS.md` ("Run it locally") has the steps and the list of known gotchas with identity providers (token type, scopes, claims, invitations); they hold for any provider.

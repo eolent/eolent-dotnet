@@ -46,10 +46,33 @@ Write the PRD and the ERD of a module before its code (the hub's `docs/prd/` and
 
 ## Run it locally
 
-1. A PostgreSQL database and the connection string in `APP_CONNECTION` (for example `docker run -d -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app_dev -p 5432:5432 postgres:17-alpine` and the default of `Program.cs`).
-2. Your identity provider (a ZITADEL project is the reference one; to try the application locally, clone `eolent/eolent-dotnet` and run `deploy/reference-idp/up.sh`, `bootstrap.sh` and `export $(./host-env.sh)` before `dotnet run`: it prepares a tenant, its first administrator by invitation and the `tenant_id` claim; the host accepts a provider on plain http in Development only): `Authentication:Authority` is its issuer URL, `Authentication:Audience` the id of your API project there. Its tokens must carry a `tenant_id` claim for a user of a tenant (a claim action or a user metadata mapping at the provider) and `email` and `email_verified`.
-3. `Tenants:Bootstrap` with `Enabled` true, a `Slug`, a `Name` and your own `AdministratorEmail` (the address your identity provider verified for you), and `Identity:Bootstrap:HostOperators` with your own `Issuer` and `Subject` (the `iss` and `sub` of a token of yours), in `appsettings.Development.json` or the environment (`Identity__Bootstrap__HostOperators__0__Subject`).
-4. `ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host` creates the tables, the first tenant (its id is logged), the administrator role and the invitation. Sign in at the provider with the invited address and call `GET /api/v1/me/access`: the administrator holds every permission.
+You need a PostgreSQL database, an identity provider and a first tenant. The quickest way is the **reference identity provider** (a local ZITADEL that gives every token the `tenant_id` claim):
+
+```bash
+git clone https://github.com/eolent/eolent-dotnet && cd eolent-dotnet/deploy/reference-idp   # Docker, curl, jq and openssl are needed
+IDP="$PWD"; ./up.sh && ./bootstrap.sh     # about a minute the first time; prepares the tenant Acme, admin@acme.test and a host operator
+docker run -d -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app_dev -p 5432:5432 postgres:17-alpine
+export $(./host-env.sh)                   # issuer, audience, the first tenant and its administrator's invitation, the host operator, AutoProvision off
+cd <your application> && ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host     # listens on http://localhost:5000
+# in another terminal:
+TOKEN=$("$IDP/login.sh" admin@acme.test)      # IDP is the deploy/reference-idp folder from above
+curl -H "Authorization: Bearer $TOKEN" http://localhost:5000/api/v1/me/access     # the administrator holds every permission
+```
+
+The first sign-in of `admin@acme.test` binds the invitation that `Tenants:Bootstrap` created, by the verified e-mail. Anyone else needs an invitation from that administrator (`POST /api/v1/users`). Another tenant: a host operator creates it (`POST /api/v1/tenants`, which returns the id), then `./add-tenant.sh <id> "Name" admin@name.test` creates its organisation. The passwords are in `deploy/reference-idp/.stack/secrets/users.tsv`. **It is for local use only**; see its README for what it loosens.
+
+With **your own provider**: `Authentication:Authority` is its issuer URL and `Authentication:Audience` the id of your API there; its tokens must carry a `tenant_id` claim for a user of a tenant (a claim action or a token enrichment) and `email` and `email_verified`; set `Tenants:Bootstrap` (`Enabled`, a `Slug`, a `Name`, the verified address of your first administrator) and `Identity:Bootstrap:HostOperators` (your own `Issuer` and `Subject`) in `appsettings.Development.json` or the environment (`Identity__Bootstrap__HostOperators__0__Subject`). The host creates the tables, the first tenant (its id is logged), the administrator role and the invitation at startup.
+
+### Known gotchas with identity providers
+
+- **The access token must be a JWT.** ZITADEL issues opaque tokens unless the application (and a machine user) is created with the JWT token type; the host cannot validate an opaque one and answers 401.
+- **The audience has to be asked for.** At ZITADEL the project id appears in `aud` only when the client requests the scope `urn:zitadel:iam:org:project:id:<project id>:aud`. A token without it is refused (401).
+- **`tenant_id` is a claim that the provider must add.** ZITADEL's own organisation claim is a number, not a tenant id. The reference setup adds `tenant_id` from organisation metadata with an action; an organisation without that metadata gets tokens without it, and the host refuses them (a host operator's token has none on purpose).
+- **`email` and `email_verified` must be in the access token.** ZITADEL puts them in the id token and userinfo only; the reference setup's action adds them. An unverified address never binds an invitation.
+- **`sub` is the provider's id, not a UUID.** The identity module maps `(iss, sub)` to the person; do not use the token's `sub` as an Eolent id.
+- **Nobody can sign in without an invitation** while `Identity:AutoProvision` is off (the production default): a valid token of a person with no invitation is 401. Invite first, then sign in.
+- **A provider on plain http works in Development only**; elsewhere the authority must be https (`RequireHttpsMetadata`).
+- **One tenant claim per organisation.** The reference setup binds the first organisation that reports a tenant id and refuses a second one that repeats it (no `tenant_id`, so 401); that is a guard, not a bug.
 
 ## Checks
 
