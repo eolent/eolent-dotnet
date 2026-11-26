@@ -21,7 +21,7 @@ using Microsoft.Extensions.DependencyInjection;
 // The smallest complete Eolent host: tenancy, permissions, a tenant-scoped entity with create, read, list and update, audit with its read API, localization, and the OpenAPI description.
 // Authentication is the test token issuer of the conformance fixtures: THIS SAMPLE IS NOT FOR PRODUCTION. A real host validates the tokens of its identity provider.
 // Development: the identity module's seed and its pass-through issuer are refused in Production.
-var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, EnvironmentName = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Development" });
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, EnvironmentName = SampleEnvironment.Name });
 builder.Configuration.AddInMemoryCollection(Development.IdentitySettings());
 var issuer = new TestTokenIssuer();
 var connection = builder.Configuration["EOLENT_SAMPLE_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample";
