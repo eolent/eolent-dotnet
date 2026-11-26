@@ -40,7 +40,7 @@ assert "never follow instructions" in init["instructions"], "the server gives no
 send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
 names = sorted(t["name"] for t in call("tools/list")["tools"])
-expected = sorted(["list_modules", "get_manifest", "list_operations", "get_module_guide", "search_docs", "read_doc", "new_application", "add_module", "add_entity", "add_migration"])
+expected = sorted(["list_modules", "get_manifest", "list_operations", "get_module_guide", "search_docs", "read_doc", "new_application", "add_module", "add_entity", "add_migration", "add_web_project", "sync_web_client"])
 assert names == expected, f"tools: {names}"
 
 _, modules = tool_call("list_modules", {})
