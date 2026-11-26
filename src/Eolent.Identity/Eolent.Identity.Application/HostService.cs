@@ -360,7 +360,7 @@ public sealed class HostService
         if (hostOperator.LastSeenAt is null || now - hostOperator.LastSeenAt >= TimeSpan.FromHours(1))
         {
             hostOperator.LastSeenAt = now;
-            await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+            await _store.TrySaveLastSeenAsync(cancellationToken).ConfigureAwait(false);
         }
 
         return new SignInResult(hostOperator.Id, hostOperator.Id);

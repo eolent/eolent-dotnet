@@ -22,6 +22,9 @@ public interface IHostStore
     /// <summary>How many host operators exist.</summary>
     Task<int> CountOperatorsAsync(CancellationToken cancellationToken);
 
+    /// <summary>Saves the time of the operator's last sign-in, which is advisory: false (and nothing saved) when a parallel request wrote the versioned row first.</summary>
+    Task<bool> TrySaveLastSeenAsync(CancellationToken cancellationToken);
+
     /// <summary>One tracked host operator, or null.</summary>
     Task<HostOperator?> GetOperatorAsync(Guid id, CancellationToken cancellationToken);
 

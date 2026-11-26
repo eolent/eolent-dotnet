@@ -160,6 +160,21 @@ public sealed class EfIdentityStore : IIdentityStore
     }
 
     /// <inheritdoc />
+    public async Task<bool> TrySaveLastSeenAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // The person's parallel requests both found the interval passed and wrote; the other one won, and the time is advisory.
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
     public Task<Role?> GetRoleAsync(Guid id, CancellationToken cancellationToken) => _context.Set<Role>().SingleOrDefaultAsync(e => e.Id == id, cancellationToken);
 
     /// <inheritdoc />
