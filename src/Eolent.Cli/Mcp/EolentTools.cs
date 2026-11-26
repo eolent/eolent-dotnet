@@ -90,6 +90,8 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             McpServerTool.Create(NewApplication, Options("new_application", idempotent: true)),
             McpServerTool.Create(AddModule, Options("add_module", idempotent: true)),
             McpServerTool.Create(AddEntity, Options("add_entity", idempotent: true)),
+            McpServerTool.Create(AddWebProject, Options("add_web_project", idempotent: true)),
+            McpServerTool.Create(SyncWebClient, Options("sync_web_client", idempotent: true)),
             McpServerTool.Create(AddMigration, Options("add_migration", idempotent: true)),
         };
         if (allowDatabase)
@@ -189,9 +191,10 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
     private Task<CallToolResult> NewApplication(
         [Description("The application name: letters and digits, starting with a capital letter.")] string name,
         [Description("The Eolent package version to use.")] string? eolentVersion = null,
+        [Description("Also create the web project (web/) of the application: sign-in, the shell and a typed client.")] bool web = false,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
-        => RunCliAsync(["new", name, .. Opt("eolentVersion", eolentVersion)], dryRun, cancellationToken);
+        => RunCliAsync(["new", name, .. Opt("eolentVersion", eolentVersion), .. Flag("web", web)], dryRun, cancellationToken);
 
     [Description("Creates a module with one entity from the eolent-module template and wires it into the host.")]
     private Task<CallToolResult> AddModule(
@@ -199,9 +202,23 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The first entity, singular.")] string entity,
         [Description("The plural of the entity.")] string? plural = null,
         [Description("The first part of the project names (default: that of the host).")] string? prefix = null,
+        [Description("Also write the screens of the first entity into the web project (needs web/).")] bool ui = false,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
-        => RunCliAsync(["module", "add", name, "--entity", entity, .. Opt("plural", plural), .. Opt("prefix", prefix)], dryRun, cancellationToken);
+        => RunCliAsync(["module", "add", name, "--entity", entity, .. Opt("plural", plural), .. Opt("prefix", prefix), .. Flag("ui", ui)], dryRun, cancellationToken);
+
+    [Description("Creates the web project (web/) of an existing application from the eolent-web template: sign-in, the shell, the module registry and a typed client. Needed before add_entity or add_module with ui. Does not run npm.")]
+    private Task<CallToolResult> AddWebProject(
+        [Description("The Eolent package version to use.")] string? eolentVersion = null,
+        [Description("List the steps without doing them.")] bool dryRun = false,
+        CancellationToken cancellationToken = default)
+        => RunCliAsync(["web", "add", .. Opt("eolentVersion", eolentVersion)], dryRun, cancellationToken);
+
+    [Description("Has the host write its OpenAPI description to web/openapi/v1.json and generates the web project's typed client from it. Run it after add_entity with ui, so the screens type-check. Needs npm install done in web/.")]
+    private Task<CallToolResult> SyncWebClient(
+        [Description("List the steps without doing them.")] bool dryRun = false,
+        CancellationToken cancellationToken = default)
+        => RunCliAsync(["web", "sync"], dryRun, cancellationToken);
 
     [Description("Adds an entity to an existing module: files in every layer, registration, endpoints, permissions and manifest; then runs the module's tests so the manifest gets its operations. Does not create a migration.")]
     private Task<CallToolResult> AddEntity(
@@ -210,6 +227,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The fields. The first text field names a row in lookups; omit for one required text field called name.")] FieldInput[]? fields = null,
         [Description("The plural of the entity.")] string? plural = null,
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
+        [Description("Also write the screens of the entity (list, create form, detail, texts, tests) into the web project and register them; needs web/. Run eolent web sync afterwards.")] bool ui = false,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
@@ -219,6 +237,11 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         foreach (var field in fields ?? [])
         {
             words.AddRange(["--field", field.ToCommandLineText()]);
+        }
+
+        if (ui)
+        {
+            words.Add("--ui");
         }
 
         return RunCliAsync(words, dryRun, cancellationToken);
@@ -237,6 +260,8 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
         => RunCliAsync(["migrations", "apply"], dryRun, cancellationToken);
+
+    private static string[] Flag(string name, bool on) => on ? ["--" + name] : [];
 
     private static string[] Opt(string name, string? value) => value is null ? [] : ["--" + name, value];
 
