@@ -1,5 +1,4 @@
 using System;
-using Eolent.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Routing;
 
 namespace Eolent.Tenants.Api;
@@ -18,10 +17,6 @@ public static class TenantsEndpoints
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         endpoints.MapTenantOperations();
-
-        // GET /api/v1/me/access belongs to the identity module (spec/permissions.md section 4). Until that module exists the tenants module serves it (operation tenantsMeAccessGet), so every host that has tenants
-        // can tell its users what they may do; the identity module takes it over and this line goes.
-        endpoints.MapEolentAccess(Module);
         return endpoints;
     }
 }

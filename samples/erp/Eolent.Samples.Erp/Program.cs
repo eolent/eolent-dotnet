@@ -11,16 +11,20 @@ using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
 using Eolent.Kernel.Testing;
 using Eolent.Localization.Api;
+using Eolent.Identity.Api;
 using Eolent.Parties.Api;
 using Eolent.Samples.Erp;
 using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 // The sales-invoicing host of the frontend kit: tenancy, permissions, Parties, Invoicing, audit, localization and the OpenAPI description. It is the backend that the screens of @eolent/parties and
 // @eolent/invoicing are generated against and tested with. Authentication is the test token issuer of the conformance fixtures: THIS SAMPLE IS NOT FOR PRODUCTION.
-var builder = WebApplication.CreateBuilder(args);
+// Development: the identity module's seed and its pass-through issuer are refused in Production.
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, EnvironmentName = SampleEnvironment.Name });
+builder.Configuration.AddInMemoryCollection(Development.IdentitySettings());
 var issuer = new TestTokenIssuer();
 var connection = builder.Configuration["EOLENT_SAMPLE_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_erp";
 // The installation secret of the legacy-key hashes (Parties:TombstoneSecret) has no default: set it in the environment (Parties__TombstoneSecret) or the host fails when a record with a legacy id is erased.
@@ -28,6 +32,7 @@ var connection = builder.Configuration["EOLENT_SAMPLE_CONNECTION"] ?? "Host=loca
 builder.Services.AddEolent(modules =>
 {
     modules.AddModule(new TenantsModule());
+    modules.AddModule(new IdentityModule());
     modules.AddModule(new AuditModule());
     modules.AddModule(new LocalizationModule());
     modules.AddModule(new PartiesModule());
@@ -35,7 +40,6 @@ builder.Services.AddEolent(modules =>
 });
 builder.Services.AddEolentTenancy();
 builder.Services.AddEolentAuthorization();
-builder.Services.AddSingleton<IGrantStore>(Development.Grants());
 builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
 builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
 builder.Services.AddEolentSettings();
@@ -59,6 +63,7 @@ app.UseEolentAuthenticationCheck();
 app.UseEolentTenancy();
 app.UseEolentAuthorization();
 app.MapEolentTenants();
+app.MapEolentIdentity();
 app.MapEolentLocalization();
 app.MapEolentAudit();
 app.MapEolentParties();

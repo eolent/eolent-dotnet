@@ -52,7 +52,7 @@ public sealed class ManifestOperationsTests
         // The operations of the first entity are pinned by name, so that renaming or removing one is a decision made in this test; an entity added later (`eolent entity add`) declares more, which is why
         // the list is not compared for equality (the check above already compares the manifest with the declarations).
         var ids = operations.Select(static o => o.OperationId).ToHashSet(StringComparer.Ordinal);
-        var pinned = new[] { "tenantsTenantsCreate", "tenantsTenantsGet", "tenantsTenantsList", "tenantsTenantsUpdate", "tenantsTenantsSuspend", "tenantsTenantsReactivate", "tenantsMeAccessGet" };
+        var pinned = new[] { "tenantsTenantsCreate", "tenantsTenantsGet", "tenantsTenantsList", "tenantsTenantsUpdate", "tenantsTenantsSuspend", "tenantsTenantsReactivate" };
         foreach (var id in pinned)
         {
             Assert.Contains(id, ids);

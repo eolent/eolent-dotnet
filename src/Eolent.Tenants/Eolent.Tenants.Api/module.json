@@ -90,13 +90,6 @@
   ],
   "operations": [
     {
-      "operationId": "tenantsMeAccessGet",
-      "method": "GET",
-      "path": "/api/v1/me/access",
-      "description": "What the current caller may do in the current tenant: the permissions and the features.",
-      "tenancy": "tenantScoped"
-    },
-    {
       "operationId": "tenantsTenantsList",
       "method": "GET",
       "path": "/api/v1/tenants",

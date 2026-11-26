@@ -257,6 +257,17 @@ jobs:
         run: |
           set -a; . "$RUNNER_TEMP/tokens.env"; set +a
           EOLENT_BASE_URL=http://localhost:8080 node samples/minimal/check-paging.mjs
+      - name: The sample refuses to start in Production (its seed and its pass-through issuer are for development)
+        run: |
+          set +e
+          ASPNETCORE_ENVIRONMENT=Production \
+          EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample" \
+          ASPNETCORE_URLS=http://localhost:8081 \
+          timeout 120 dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/production.log" 2>&1
+          code=$?
+          if [ "$code" -eq 0 ] || [ "$code" -eq 124 ]; then echo "The sample did not refuse to start in Production (exit $code)"; cat "$RUNNER_TEMP/production.log"; exit 1; fi
+          grep -q "Identity:Seed:Enabled must not be true in the Production environment" "$RUNNER_TEMP/production.log" || { echo "It stopped, but not for the refusal of the seed"; cat "$RUNNER_TEMP/production.log"; exit 1; }
+          echo "The sample refused to start in Production."
       - name: The sample's log
         if: failure()
         run: cat "$RUNNER_TEMP/sample.log"

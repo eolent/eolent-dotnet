@@ -11,6 +11,7 @@
   <ItemGroup>
     <PackageVersion Include="Eolent.Architecture" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Audit" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Identity" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Kernel" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Kernel.AspNetCore" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Kernel.Data" Version="$(EolentVersion)" />
