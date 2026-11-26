@@ -128,16 +128,21 @@ public class SignInResolver
                 return new SignInResult(null, bound.Id);
             }
 
-            var changed = await MergeInvitationAsync(bound, email, signIn.EmailVerified, now, cancellationToken).ConfigureAwait(false);
-            if (bound.LastSeenAt is null || now - bound.LastSeenAt >= _options.LastSeenInterval)
+            var merged = await MergeInvitationAsync(bound, email, signIn.EmailVerified, now, cancellationToken).ConfigureAwait(false);
+            var seen = bound.LastSeenAt is null || now - bound.LastSeenAt >= _options.LastSeenInterval;
+            if (seen)
             {
                 bound.LastSeenAt = now;
-                changed = true;
             }
 
-            if (changed)
+            if (merged)
             {
                 await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else if (seen)
+            {
+                // Only the time of the last sign-in changes: the person's parallel requests may write it together, and the one that loses is not an error.
+                await _store.TrySaveLastSeenAsync(cancellationToken).ConfigureAwait(false);
             }
 
             return new SignInResult(bound.Id, bound.Id);

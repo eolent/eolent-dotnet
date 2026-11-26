@@ -50,6 +50,9 @@ public interface IIdentityStore
     /// <summary>Starts tracking a new principal.</summary>
     void AddPrincipal(Principal principal);
 
+    /// <summary>Saves the pending change of a principal's last sign-in time, which is advisory: false (and nothing saved) when a parallel request wrote the versioned row first.</summary>
+    Task<bool> TrySaveLastSeenAsync(CancellationToken cancellationToken);
+
     /// <summary>One tracked role of the current tenant, or null.</summary>
     Task<Role?> GetRoleAsync(Guid id, CancellationToken cancellationToken);
 
