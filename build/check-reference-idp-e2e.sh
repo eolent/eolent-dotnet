@@ -13,7 +13,7 @@ pg="eolent-e2e-pg-$$"
 hostpid=""
 cleanup() {
   local status=$?
-  [ -z "$hostpid" ] || kill "$hostpid" 2>/dev/null || true
+  if [ -n "$hostpid" ]; then pkill -P "$hostpid" 2>/dev/null || true; kill "$hostpid" 2>/dev/null || true; fi
   if [ "$status" != 0 ] || [ "$failed" != 0 ]; then [ -z "${hostlog:-}" ] || { echo "--- the host's log"; tail -n 80 "$hostlog" || true; } >&2; fi
   docker rm -f "$pg" >/dev/null 2>&1 || true
   dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
@@ -26,6 +26,11 @@ ok() { echo "ok    $*"; }
 bad() { echo "FAIL  $*" >&2; failed=1; }
 # expect STATUS EXPECTED DESCRIPTION
 expect() { if [ "$1" = "$2" ]; then ok "$3 ($1)"; else bad "$3: expected $2, got $1"; fi; }
+
+# This check creates the organisation Globex, so a stack that has run it before is refused up front (the host's database is new each run, but the claim target has bound Globex to the earlier tenant).
+# shellcheck disable=SC1091
+existing="$( source "$idp/lib.sh"; find_org "$(admin_token)" Globex )" || { echo "Could not ask ZITADEL whether the organisation Globex exists (is the stack up and bootstrapped?)." >&2; exit 1; }
+[ -z "$existing" ] || { echo "This stack has run the check before (the organisation Globex exists): run deploy/reference-idp/up.sh reset, up.sh and bootstrap.sh first." >&2; exit 1; }
 
 # --- 1. the application, from packages of this checkout -------------------------------------------------------------------------------------------------------------------------------------
 feed="$work/feed"; mkdir -p "$feed"
@@ -93,7 +98,7 @@ acme_user="$("$idp/login.sh" user@acme.test)"
 
 echo "-- the first administrator (invitation from Tenants:Bootstrap, AutoProvision off)"
 code=000
-for _ in $(seq 1 30); do code="$(call "$acme_admin" GET /api/v1/me/access)"; [ "$code" = 200 ] && break; sleep 1; done
+for _ in $(seq 1 30); do code="$(call "$acme_admin" GET /api/v1/me/access)" || code=000; [ "$code" = 200 ] && break; sleep 1; done
 expect "$code" 200 "admin@acme.test signs in and reads /api/v1/me/access"
 grep -q 'Identity.Users.Invite' "$work/body" && ok "the administrator holds Identity.Users.Invite" || bad "the administrator's access lacks Identity.Users.Invite: $(cat "$work/body")"
 
@@ -115,7 +120,7 @@ globex_id="$(jq -r .id "$work/body")"
 "$idp/add-tenant.sh" "$globex_id" Globex admin@globex.test >/dev/null
 globex_admin="$("$idp/login.sh" admin@globex.test)"
 code=000
-for _ in $(seq 1 30); do code="$(call "$globex_admin" GET /api/v1/me/access)"; [ "$code" = 200 ] && break; sleep 1; done
+for _ in $(seq 1 30); do code="$(call "$globex_admin" GET /api/v1/me/access)" || code=000; [ "$code" = 200 ] && break; sleep 1; done
 expect "$code" 200 "admin@globex.test signs in to the new tenant"
 
 echo "-- two tenants stay apart"
