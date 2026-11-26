@@ -17,8 +17,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     private const string Usage = """
-        eolent new <Name> [--eolentVersion <version>]
-            Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates).
+        eolent new <Name> [--eolentVersion <version>] [--web]
+            Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates); --web (give it last) also creates its web project from the eolent-web template.
+        eolent web add [--eolentVersion <version>]
+            Creates the web project (web/) of an existing application from the eolent-web template.
+        eolent web sync [--host <Host.csproj>]
+            Writes the host's OpenAPI description to web/openapi/v1.json (the host runs with --openapi and exits) and generates the typed client from it (npm run api:generate). Needs npm install in web/.
         eolent module add <Name> --entity <Entity> [--plural <Plural>] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints).
         eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S]]... [--prefix <Prefix>]
@@ -77,6 +81,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             "new" => await NewAsync(session, args).ConfigureAwait(false),
             "module add" => await ModuleAddAsync(session, args).ConfigureAwait(false),
             "entity add" => await EntityAddAsync(session, args).ConfigureAwait(false),
+            "web add" => await WebAddAsync(session, args).ConfigureAwait(false),
+            "web sync" => await WebSyncAsync(session, args).ConfigureAwait(false),
             "migrations add" => await MigrationsAddAsync(session, args).ConfigureAwait(false),
             "migrations apply" => await MigrationsApplyAsync(session, args).ConfigureAwait(false),
             _ => "unknown command \"" + string.Join(' ', positional) + "\"",
@@ -134,7 +140,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
     private static async Task<string?> NewAsync(Session session, Args args)
     {
-        var problem = Check(args, ["eolentVersion"], 2);
+        var problem = Check(args, ["eolentVersion", "web"], 2);
         if (problem is not null)
         {
             return problem;
@@ -168,6 +174,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         }
 
         await session.RunAsync(session.WorkingDirectory, "dotnet", [.. arguments]).ConfigureAwait(false);
+        if (!session.Failed && args.Flag("web") && await session.RunAsync(folder, "dotnet", WebTemplateArguments(name, WebFolder, args.Get("eolentVersion"))).ConfigureAwait(false))
+        {
+            // The next steps are said only once the web project exists.
+            session.Next.Add("cd " + name + "/web && npm install && cp .env.example .env.local");
+            session.Next.Add("eolent web sync");
+        }
+
         if (session.Failed)
         {
             session.Hint("If the template is missing: dotnet new install Eolent.Templates");

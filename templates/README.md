@@ -15,6 +15,17 @@ cd Acme
 
 A solution on the Eolent packages (all released together; the templates default to the version they were released with, `--eolent-version` changes it): a host with tenancy, permissions, audit, localization and the OpenAPI description, central package management, warnings as errors, an architecture test project that applies the rules of the `Eolent.Architecture` package to your solution, and an `AGENTS.md` for agents. The host validates the tokens of your identity provider (`Authentication:Authority` and `:Audience`); the tenants and the administrators come from the configuration until the tenants and identity modules exist.
 
+## eolent-web: the web project of an application
+
+```bash
+eolent new Acme --web            # or, in an existing application: eolent web add
+cd Acme/web && npm install && cp .env.example .env.local
+eolent web sync                  # the host writes its OpenAPI description; the typed client is generated from it
+npm run dev
+```
+
+A Vite and React project (`web/`) on the Eolent kit: sign-in at your identity provider (authorization code with PKCE), the shell, the module registry and a client typed from your host's API. It needs node 22 or later and the `@eolent/*` packages (not on npm until GL3 of the go-live plan; `build/check-web-template.sh` installs them from tarballs). Generated screens for an entity (`eolent entity add ... --ui`) are the next item of the plan (GL1b); until then write the pages in `web/src/modules/`.
+
 ## eolent-module: a module
 
 Inside your application (an `Acme` solution made with `eolent-saas`):

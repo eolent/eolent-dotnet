@@ -208,6 +208,75 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task New_with_web_also_creates_the_web_project_and_says_what_to_do_next()
+    {
+        Assert.Equal(0, await RunAsync("new", "Acme", "--web"));
+        Assert.Equal(["dotnet new eolent-saas -n Acme", "dotnet new eolent-web -n Acme -o web"], _runner.Commands);
+        Assert.Contains("eolent web sync", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task New_with_web_says_nothing_about_next_steps_when_the_web_template_failed()
+    {
+        _runner.FailOn = "eolent-web";
+        Assert.Equal(1, await RunAsync("new", "Acme", "--web"));
+        Assert.DoesNotContain("npm install", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("dotnet new install Eolent.Templates", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Web_add_creates_the_web_project_of_the_application_once()
+    {
+        MakeApplication();
+        Assert.Equal(0, await RunAsync("web", "add", "--eolentVersion", "0.1.0-alpha.1"));
+        Assert.Equal("dotnet new eolent-web -n Acme -o web --eolentVersion 0.1.0-alpha.1", Assert.Single(_runner.Commands));
+
+        Directory.CreateDirectory(Path.Combine(_root, "web"));
+        File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
+        _runner.Commands.Clear();
+        Assert.Equal(0, await RunAsync("web", "add"));
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task Web_add_refuses_a_folder_that_is_not_a_web_project()
+    {
+        MakeApplication();
+        Directory.CreateDirectory(Path.Combine(_root, "web"));
+        File.WriteAllText(Path.Combine(_root, "web", "notes.txt"), "mine");
+        Assert.Equal(1, await RunAsync("web", "add"));
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task Web_sync_needs_a_web_project_and_its_installed_dependencies_and_says_which_is_missing()
+    {
+        MakeApplication();
+        Assert.Equal(1, await RunAsync("web", "sync", "--json"));
+        Assert.Contains("eolent web add", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+
+        Directory.CreateDirectory(Path.Combine(_root, "web"));
+        File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(1, await RunAsync("web", "sync"));
+        Assert.Contains("npm install", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task Web_sync_has_the_host_write_its_description_and_generates_the_client()
+    {
+        var host = MakeApplication();
+        Directory.CreateDirectory(Path.Combine(_root, "web", "node_modules", "openapi-typescript"));
+        File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
+        Assert.Equal(0, await RunAsync("web", "sync"));
+        Assert.Equal(
+            [$"dotnet run --project {Path.Combine(host, "Acme.Host.csproj")} -- --openapi={Path.Combine(_root, "web", "openapi", "v1.json")}", "npm run api:generate"],
+            _runner.Commands);
+    }
+
+    [Fact]
     public async Task Migrations_run_dotnet_ef_in_the_host_with_a_folder_per_provider()
     {
         var host = MakeApplication();
@@ -232,10 +301,13 @@ public sealed class CliTests : IDisposable
 
         public (int, string) Fail { get; set; } = (0, string.Empty);
 
+        /// <summary>When set, a command line that contains it fails.</summary>
+        public string? FailOn { get; set; }
+
         public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory)
         {
             Commands.Add(file + " " + string.Join(' ', arguments));
-            return Task.FromResult(Fail);
+            return Task.FromResult(FailOn is not null && Commands[^1].Contains(FailOn, StringComparison.Ordinal) ? (1, "the template is not installed") : Fail);
         }
 
         public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)

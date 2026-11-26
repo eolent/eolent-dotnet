@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@import "@eolent/ui/theme.css";
+@source "../node_modules/@eolent/ui/dist";
+@source "../node_modules/@eolent/shell/dist";
+
+/* The page colours come from the theme on every page, signed in or not, so nothing depends on a wrapper to be readable in dark mode. */
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+}

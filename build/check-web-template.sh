@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Proves the web project of an application (docs/plans/entity-add-ui.md, GL1): an application is generated with `eolent new --web`, its host describes its API with --openapi, `eolent web sync` types the
+# client from that description, and the web project type-checks, passes its tests and builds against the kit packages.
+# The kit (@eolent/*) is not on npm yet (GL3), so the packages are the tarballs that `pnpm check:packages` of eolent-react writes (artifacts/*.tgz).
+# Usage: build/check-web-template.sh <folder with the kit tarballs>   (run from the repository root, after `dotnet build Eolent.sln -c Release`; needs node 22 or later, npm and network for the other npm packages)
+set -euo pipefail
+
+root="$(pwd)"
+tarballs="$(cd "${1:?usage: build/check-web-template.sh <folder with the kit tarballs>}" && pwd)"
+work="$(mktemp -d)"
+uninstall() { dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-web" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
+trap 'rm -rf "$work"; uninstall' EXIT
+uninstall
+feed="$work/feed"; mkdir -p "$feed"
+export NUGET_PACKAGES="$work/packages"
+
+version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
+for template in eolent-saas eolent-web; do
+  default=$(sed -n 's/.*"defaultValue": "\([^"]*\)".*/\1/p' "templates/$template/.template.config/template.json" | head -n 1)
+  [[ "$default" == "$version" ]] || { echo "The Eolent version in the $template template ($default) is not the version of the repository ($version): update it."; exit 1; }
+done
+
+dotnet pack Eolent.sln -c Release -o "$feed" --no-build >/dev/null 2>&1
+dotnet new install "$root/templates/eolent-saas" "$root/templates/eolent-web" "$root/templates/eolent-module" >/dev/null
+cd "$work"
+dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$feed" --version "$version" >/dev/null
+eolent="$work/tools/eolent"
+
+echo "1. Generate an application with a web project (eolent new --web)."
+"$eolent" new Tickets --web >/dev/null
+cd Tickets
+test -f web/package.json && test -f web/src/modules/index.ts || { echo "The web project was not created."; exit 1; }
+grep -q '"name": "tickets-web"' web/package.json || { echo "The package name of the web project is not tickets-web."; exit 1; }
+grep -q "<title>Tickets</title>" web/index.html || { echo "The title of the web project is not the application name."; exit 1; }
+again=$("$eolent" web add --json) || { echo "The second web add failed: $again"; exit 1; }
+echo "$again" | grep -q '"status": "skipped"' || { echo "The second web add did not say it was already there."; exit 1; }
+
+echo "2. The host builds and describes its API (--openapi)."
+cat > nuget.config <<NUGET
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="$feed" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+NUGET
+dotnet restore src/Tickets.Host >/dev/null
+dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2>&1 || { grep -E "error" "$work/host-build.log" | sort -u | head -20; echo "The host does not build."; exit 1; }
+
+echo "3. Install the web project's dependencies, the kit from the tarballs."
+cd web
+for package in api-client core shell ui; do
+  file="$(ls "$tarballs"/eolent-"$package"-*.tgz | head -n 1)"
+  npm pkg set "dependencies.@eolent/$package=file:$file" >/dev/null
+done
+npm install --no-audit --no-fund 2>&1 | tail -3
+cd ..
+
+echo "4. eolent web sync: the host writes web/openapi/v1.json and the typed client is generated."
+"$eolent" web sync --json > "$work/sync.json" || { cat "$work/sync.json"; exit 1; }
+test -s web/openapi/v1.json && test -s web/src/generated/schema.d.ts && test -s web/src/generated/filterable.ts || { echo "web sync did not write the description and the generated files."; exit 1; }
+grep -q '"/api/v1/me/access"' web/openapi/v1.json || { echo "The description does not hold /api/v1/me/access."; exit 1; }
+
+echo "5. The web project type-checks, passes its tests and builds."
+cd web
+npm run typecheck
+npm test
+npm run build 2>&1 | tail -4
+echo "The web project works."
