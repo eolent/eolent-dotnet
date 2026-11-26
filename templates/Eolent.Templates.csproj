@@ -3,7 +3,7 @@
   <PropertyGroup>
     <PackageId>Eolent.Templates</PackageId>
     <PackageType>Template</PackageType>
-    <Description>The dotnet new templates of Eolent. Install with: dotnet new install Eolent.Templates. eolent-saas (an application of your own on the Eolent packages) and eolent-module (a module, for the Eolent repository or for your application).</Description>
+    <Description>The dotnet new templates of Eolent. Install with: dotnet new install Eolent.Templates. eolent-saas (an application of your own on the Eolent packages), eolent-web (its web project) and eolent-module (a module, for the Eolent repository or for your application).</Description>
     <PackageTags>eolent;template;dotnet-new</PackageTags>
     <EolentPackageReadme>$(MSBuildProjectDirectory)/README.md</EolentPackageReadme>
     <TargetFramework>net10.0</TargetFramework>
@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <Content Include="eolent-module\**\*" Exclude="eolent-module\**\bin\**;eolent-module\**\obj\**" PackagePath="content\eolent-module\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Include="eolent-web\**\*" Exclude="eolent-web\**\bin\**;eolent-web\**\obj\**;eolent-web\**\node_modules\**" PackagePath="content\eolent-web\%(RecursiveDir)%(Filename)%(Extension)" />
     <Content Include="eolent-saas\**\*" Exclude="eolent-saas\**\bin\**;eolent-saas\**\obj\**" PackagePath="content\eolent-saas\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Remove="**\*" />
   </ItemGroup>

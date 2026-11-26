@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Eolentis Labs",
+  "classifications": [
+    "Eolent",
+    "Web",
+    "React"
+  ],
+  "identity": "Eolent.Templates.Web",
+  "name": "Eolent web application",
+  "shortName": "eolent-web",
+  "description": "The web project of an Eolent application: a Vite and React application on the Eolent kit (@eolent/shell, core, ui, api-client) with sign-in at your identity provider, the module registry and the typed client generated from your host's OpenAPI description. Screens for an entity come from `eolent entity add --ui`.",
+  "tags": {
+    "language": "TypeScript",
+    "type": "project"
+  },
+  "sourceName": "AppPrefix",
+  "forms": {
+    "lowerCase": {
+      "identifier": "lowerCase"
+    }
+  },
+  "sources": [
+    {
+      "source": "./content/",
+      "target": "./"
+    }
+  ],
+  "preferNameDirectory": false,
+  "symbols": {
+    "eolentVersion": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "The version of the Eolent packages (they are released together).",
+      "defaultValue": "0.1.0-alpha.0",
+      "replaces": "EOLENT_VERSION"
+    },
+    "appSlug": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "lowerCase",
+      "replaces": "eolent-app-slug"
+    },
+    "apiUrl": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "Where the development server finds the host (the proxy target of /api and /openapi).",
+      "defaultValue": "http://localhost:5000",
+      "replaces": "API_URL_PLACEHOLDER"
+    }
+  }
+}

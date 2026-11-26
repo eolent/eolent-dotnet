@@ -1,0 +1,230 @@
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
+import { ApiError } from "@eolent/api-client";
+import type { Problem } from "@eolent/api-client";
+import { loadAccess } from "@eolent/core";
+import type { Access } from "@eolent/core";
+import { createOidcSession } from "@eolent/core/oidc";
+import { AccessProvider, AuthProvider } from "@eolent/core/react";
+import {
+  I18nProvider,
+  ProblemAlert,
+  Shell,
+  createTranslator,
+  loadTranslator,
+  shellMessages,
+} from "@eolent/shell";
+import type { NavigateOptions, Translator } from "@eolent/shell";
+import { Button, Card, CardContent, CardHeader, CardTitle, Spinner, applyTheme } from "@eolent/ui";
+import { createAppClient } from "./client.ts";
+import type { AppClient } from "./client.ts";
+import { AppClientProvider } from "./client-context.tsx";
+import { catalog, registry } from "./modules/index.ts";
+
+const title = "AppPrefix";
+
+// Authorization code with PKCE at your identity provider. The tokens live in sessionStorage: any script that runs in the page can read them, so keep injected script out (a Content-Security-Policy is the usual defence).
+const session = createOidcSession({
+  authority: import.meta.env.VITE_AUTHORITY,
+  clientId: import.meta.env.VITE_CLIENT_ID,
+  redirectUri: `${window.location.origin}/callback`,
+  postLogoutRedirectUri: window.location.origin,
+  scope: import.meta.env.VITE_SCOPE,
+});
+
+/** The path and the query string of the address, and a move that may replace the history entry. */
+function usePath(): [string, string, (path: string, options?: NavigateOptions) => void] {
+  const [path, setPath] = useState(window.location.pathname);
+  const [search, setSearch] = useState(window.location.search);
+  useEffect(() => {
+    const onPop = (): void => {
+      setPath(window.location.pathname);
+      setSearch(window.location.search);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+    };
+  }, []);
+  const navigate = useCallback((next: string, options?: NavigateOptions) => {
+    if (options?.replace === true) {
+      window.history.replaceState(null, "", next);
+    } else {
+      window.history.pushState(null, "", next);
+    }
+    setPath(window.location.pathname);
+    setSearch(window.location.search);
+  }, []);
+  return [path, search, navigate];
+}
+
+function problemOf(error: unknown): Problem {
+  return error instanceof ApiError
+    ? error.problem
+    : { type: "urn:eolent:error:Eolent.Unexpected", title: "", status: 0, code: "Eolent.Unexpected", traceId: "" };
+}
+
+function SignIn(props: { readonly problem: Problem | undefined }): ReactNode {
+  return (
+    <div className="mx-auto flex max-w-xl flex-col gap-4 p-8">
+      <Card>
+        <CardHeader>
+          <CardTitle as="h1">{title}</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <Button
+            onClick={() => {
+              void session.signIn(window.location.pathname + window.location.search);
+            }}
+          >
+            Sign in
+          </Button>
+          {props.problem === undefined ? null : <ProblemAlert problem={props.problem} />}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+type Phase =
+  | { readonly kind: "starting" }
+  | { readonly kind: "signedOut"; readonly problem?: Problem | undefined }
+  | { readonly kind: "loading" }
+  | { readonly kind: "ready"; readonly access: Access; readonly client: AppClient };
+
+export function App(): ReactNode {
+  const user = useSyncExternalStore(session.subscribe, session.getUser);
+  const [phase, setPhase] = useState<Phase>({ kind: "starting" });
+  const [path, search, navigate] = usePath();
+  const culture = useMemo(() => (window.navigator.languages.some((l) => l.startsWith("cs")) ? "cs" : "en"), []);
+  const [translator, setTranslator] = useState<Translator | undefined>();
+
+  useEffect(() => {
+    applyTheme(document.documentElement, "system", window.matchMedia("(prefers-color-scheme: dark)").matches);
+  }, []);
+
+  // The texts: the backend's localization resources, over the texts of the modules.
+  const fallback = useMemo(() => ({ ...shellMessages, ...catalog.forCulture(culture) }), [culture]);
+  useEffect(() => {
+    let current = true;
+    loadTranslator(async (c) => (await fetch(`/api/v1/localization/resources/${c}`)).json(), culture, fallback).then(
+      (loaded) => {
+        if (current) {
+          setTranslator(loaded);
+        }
+      },
+      () => {
+        if (current) {
+          setTranslator(createTranslator({ culture, messages: {}, fallback }));
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [culture, fallback]);
+
+  // Back from the provider: finish the sign-in and return to where the user was; otherwise read the stored user.
+  useEffect(() => {
+    let current = true;
+    const start = async (): Promise<void> => {
+      if (window.location.pathname === "/callback") {
+        try {
+          const returnTo = await session.completeSignIn(window.location.href);
+          navigate(returnTo ?? "/", { replace: true });
+        } catch (error) {
+          navigate("/", { replace: true });
+          if (current) {
+            setPhase({ kind: "signedOut", problem: problemOf(error) });
+          }
+          return;
+        }
+      } else {
+        await session.getToken();
+      }
+      if (current) {
+        setPhase({ kind: "loading" });
+      }
+    };
+    void start();
+    return () => {
+      current = false;
+    };
+  }, [navigate]);
+
+  // Signed in: the host says what the person may do (GET /api/v1/me/access).
+  useEffect(() => {
+    if (phase.kind !== "loading" && phase.kind !== "ready") {
+      return;
+    }
+    if (user === undefined) {
+      setPhase({ kind: "signedOut" });
+      return;
+    }
+    if (phase.kind === "ready") {
+      return;
+    }
+    let current = true;
+    const client = createAppClient({ baseUrl: "", getToken: session.getToken, getLanguage: () => culture });
+    loadAccess(() => client.get("/api/v1/me/access", {})).then(
+      (access) => {
+        if (current) {
+          setPhase({ kind: "ready", access, client });
+        }
+      },
+      (error: unknown) => {
+        if (current) {
+          setPhase({ kind: "signedOut", problem: problemOf(error) });
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [phase, user, culture]);
+
+  // The first page the person may open, when the address is the root.
+  useEffect(() => {
+    if (phase.kind === "ready" && (path === "/" || path === "")) {
+      const first = registry.menu(phase.access)[0];
+      const route = registry.routes(phase.access).find((r) => r.id === first?.route);
+      if (route !== undefined) {
+        navigate(route.path, { replace: true });
+      }
+    }
+  }, [phase, path, navigate]);
+
+  if (translator === undefined || phase.kind === "starting" || phase.kind === "loading") {
+    return (
+      <div className="p-8">
+        <Spinner label="Loading…" />
+      </div>
+    );
+  }
+  return (
+    <I18nProvider translator={translator}>
+      {phase.kind === "signedOut" ? (
+        <SignIn problem={phase.problem} />
+      ) : (
+        <AuthProvider session={session}>
+          <AccessProvider access={phase.access}>
+            <AppClientProvider client={phase.client}>
+              <Shell
+                registry={registry}
+                access={phase.access}
+                path={path}
+                search={search}
+                onNavigate={navigate}
+                title={title}
+                user={user}
+                onSignOut={() => {
+                  void session.signOut();
+                }}
+              />
+            </AppClientProvider>
+          </AccessProvider>
+        </AuthProvider>
+      )}
+    </I18nProvider>
+  );
+}

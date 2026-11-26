@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
 using AppPrefix.Host;
 using Eolent.Audit.Api;
 using Eolent.Kernel.AspNetCore;
@@ -66,7 +68,8 @@ app.MapEolentLocalization();
 app.MapEolentAudit();
 
 // Your modules' operations go here, one line each: app.MapEolentBilling();
-app.MapEolentOpenApi(options => options.Title = "AppPrefix");
+void Describe(OpenApiOptions options) => options.Title = "AppPrefix";
+app.MapEolentOpenApi(Describe);
 
 // `dotnet run -- --manifests=check` fails when a module's manifest does not list exactly the operations its endpoints declare (it does not need a database).
 if (args.FirstOrDefault(static a => a.StartsWith("--manifests=", StringComparison.Ordinal)) is "--manifests=check")
@@ -79,6 +82,18 @@ if (args.FirstOrDefault(static a => a.StartsWith("--manifests=", StringCompariso
 
     Console.WriteLine(problems.Count == 0 ? "The manifest operations match the code." : $"{problems.Count} problem(s).");
     return problems.Count == 0 ? 0 : 1;
+}
+
+// `dotnet run -- --openapi=<file>` writes the API description to the file and exits (it needs no database and no identity provider): `eolent web sync` uses it to type the web project's client.
+if (args.FirstOrDefault(static a => a.StartsWith("--openapi=", StringComparison.Ordinal)) is { } openApiArgument)
+{
+    var description = new OpenApiOptions();
+    Describe(description);
+    var path = Path.GetFullPath(openApiArgument["--openapi=".Length..]);
+    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    await File.WriteAllTextAsync(path, OpenApiDocument.Build(((IEndpointRouteBuilder)app).DataSources, description).ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    Console.WriteLine($"The API description is in {path}.");
+    return 0;
 }
 
 // A host that cannot validate tokens would answer every request with 401: say so at startup.
