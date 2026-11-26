@@ -1,9 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Eolent.Kernel.Authorization;
 using Eolent.Tenants.Application;
 using Microsoft.Extensions.DependencyInjection;
 using Eolent.Kernel.Testing;
@@ -29,18 +29,13 @@ internal static class Development
     }
 
     /// <summary>
-    /// What each fixture principal may do: the user of tenant A administers it (every permission of the modules), the limited user of tenant A only reads invoices and the catalog, the user of tenant B administers
-    /// the other tenant, and a host principal acts in no tenant.
+    /// The settings of the identity module for this host: the test token issuer passes as it is (its <c>sub</c> is the principal id) and the fixture principals are seeded. The user of tenant A administers it (every
+    /// permission of the modules), the limited user of tenant A only reads invoices and the catalog, the user of tenant B administers the other tenant, and the host principal is registered nowhere and so holds nothing.
     /// </summary>
-    public static InMemoryGrantStore Grants()
-    {
-        var store = new InMemoryGrantStore();
-        store.Set(ConformanceFixture.UserA.Subject, ConformanceFixture.TenantA, true);
-        store.Set(ConformanceFixture.UserB.Subject, ConformanceFixture.TenantB, true);
-        store.Set(ConformanceFixture.UserALimited.Subject, ConformanceFixture.TenantA, false, "Invoicing.Invoices", "Invoicing.Invoices.Read", "Invoicing.Catalog", "Invoicing.Catalog.Read", "Parties.Companies", "Parties.Companies.Read");
-        store.Set(ConformanceFixture.Host.Subject, null, false);
-        return store;
-    }
+    public static IReadOnlyDictionary<string, string?> IdentitySettings() => IdentitySeedSettings.Build(
+        (ConformanceFixture.UserA, "user@alpha.example", true, []),
+        (ConformanceFixture.UserB, "user@beta.example", true, []),
+        (ConformanceFixture.UserALimited, "limited@alpha.example", false, ["Invoicing.Invoices", "Invoicing.Invoices.Read", "Invoicing.Catalog", "Invoicing.Catalog.Read", "Parties.Companies", "Parties.Companies.Read"]));
 
     /// <summary>Writes the tokens of the fixture principals as <c>NAME=token</c> lines when the environment asks for it.</summary>
     public static void WriteTokens(TestTokenIssuer issuer)

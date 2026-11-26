@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.Testing\Eolent.Kernel.Testing.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Localization\Eolent.Localization\Eolent.Localization.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Identity\Eolent.Identity\Eolent.Identity.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Tenants\Eolent.Tenants\Eolent.Tenants.csproj" />
   </ItemGroup>
 

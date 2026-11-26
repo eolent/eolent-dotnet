@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Identity.Application;
 using Eolent.Kernel.Authorization;
 using Eolent.Tenants.Application;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,17 +30,33 @@ internal static class Development
         await second.ServiceProvider.GetRequiredService<TenantProvisioner>().EnsureAsync(ConformanceFixture.TenantB, "beta", "Beta", null, CancellationToken.None);
     }
 
-    /// <summary>What each fixture principal may do (spec/permissions.md): the users of the tenants hold the widgets and the audit log, the limited user nothing, a host principal may switch tenants only when its name says so.</summary>
-    public static InMemoryGrantStore Grants()
+    /// <summary>
+    /// What each fixture principal may do (spec/permissions.md): the users of the tenants hold the widgets and the audit log, the limited user nothing, the agent only reads widgets. The tenant principals are registered
+    /// in the identity module by its development seed (<see cref="IdentitySettings"/>); a host principal is not registered there, so its grants stay here: it may switch tenants only when its name says so.
+    /// </summary>
+    public static InMemoryGrantStore HostGrants()
     {
         var store = new InMemoryGrantStore();
-        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Audit.AuditLogs", "Audit.AuditLogs.Read"];
-        store.Set(ConformanceFixture.UserA.Subject, ConformanceFixture.TenantA, false, everything);
-        store.Set(ConformanceFixture.UserB.Subject, ConformanceFixture.TenantB, false, everything);
-        store.Set(ConformanceFixture.UserALimited.Subject, ConformanceFixture.TenantA, false);
         store.Set(ConformanceFixture.HostSwitch.Subject, null, false, "Tenants.Tenants", "Tenants.Tenants.Switch", "Widgets.Widgets", "Widgets.Widgets.Read", "Audit.AuditLogs", "Audit.AuditLogs.Read");
-        store.Set(ConformanceFixture.AgentA.Subject, ConformanceFixture.TenantA, false, "Widgets.Widgets.Read");
         return store;
+    }
+
+    /// <summary>The grants of the host: tenant principals from the identity module, the host principal of the fixtures from memory.</summary>
+    internal sealed class FixtureGrants(IdentityGrantStore tenants, InMemoryGrantStore host) : IGrantStore
+    {
+        public Task<Grants> GetGrantsAsync(Guid principalId, Guid? tenantId, CancellationToken cancellationToken)
+            => tenantId is null ? host.GetGrantsAsync(principalId, tenantId, cancellationToken) : tenants.GetGrantsAsync(principalId, tenantId, cancellationToken);
+    }
+
+    /// <summary>The settings of the identity module for this host: the test token issuer passes as it is (its <c>sub</c> is the principal id) and the fixture principals of the tenants are seeded.</summary>
+    public static IReadOnlyDictionary<string, string?> IdentitySettings()
+    {
+        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Audit.AuditLogs", "Audit.AuditLogs.Read"];
+        return IdentitySeedSettings.Build(
+            (ConformanceFixture.UserA, "user@alpha.example", false, everything),
+            (ConformanceFixture.UserB, "user@beta.example", false, everything),
+            (ConformanceFixture.UserALimited, "limited@alpha.example", false, []),
+            (ConformanceFixture.AgentA, "agent@alpha.example", false, ["Widgets.Widgets.Read"]));
     }
 
     /// <summary>Writes the tokens of the fixture principals as <c>NAME=token</c> lines when the environment asks for it.</summary>

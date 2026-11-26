@@ -11,19 +11,25 @@ using Eolent.Kernel.Settings;
 using Eolent.Kernel.Testing;
 using Eolent.Localization.Api;
 using Eolent.Samples.Minimal;
+using Eolent.Identity.Api;
+using Eolent.Identity.Application;
 using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 // The smallest complete Eolent host: tenancy, permissions, a tenant-scoped entity with create, read, list and update, audit with its read API, localization, and the OpenAPI description.
 // Authentication is the test token issuer of the conformance fixtures: THIS SAMPLE IS NOT FOR PRODUCTION. A real host validates the tokens of its identity provider.
-var builder = WebApplication.CreateBuilder(args);
+// Development: the identity module's seed and its pass-through issuer are refused in Production.
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, EnvironmentName = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Development" });
+builder.Configuration.AddInMemoryCollection(Development.IdentitySettings());
 var issuer = new TestTokenIssuer();
 var connection = builder.Configuration["EOLENT_SAMPLE_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample";
 
 builder.Services.AddEolent(modules =>
 {
     modules.AddModule(new TenantsModule());
+    modules.AddModule(new IdentityModule());
     modules.AddModule(new AuditModule());
     modules.AddModule(new LocalizationModule());
     modules.AddModule(new WidgetsModule());
@@ -33,7 +39,8 @@ builder.Services.AddEolentTenancy();
 // permissions). WARNING: such a permission passes in EVERY tenant that operator switches into; do not copy this line unless you mean to give operators that reach.
 builder.Services.AddEolentAuthorization(options => options.HostPrincipalsMayHoldTenantPermissions = true);
 builder.Services.AddEolentPermissionTenantSwitch();
-builder.Services.AddSingleton<IGrantStore>(Development.Grants());
+// The grants of the tenants' principals are the roles of the identity module; the host principal of the fixtures is not registered there, so its grants come from memory.
+builder.Services.AddScoped<IGrantStore>(provider => new Development.FixtureGrants(provider.GetRequiredService<IdentityGrantStore>(), Development.HostGrants()));
 builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
 builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
 builder.Services.AddEolentSettings();
@@ -52,6 +59,7 @@ app.UseEolentAuthenticationCheck();
 app.UseEolentTenancy();
 app.UseEolentAuthorization();
 app.MapEolentTenants();
+app.MapEolentIdentity();
 app.MapEolentLocalization();
 app.MapEolentAudit();
 app.MapEolentWidgets();

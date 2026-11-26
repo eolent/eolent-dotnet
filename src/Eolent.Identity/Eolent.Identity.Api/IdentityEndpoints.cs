@@ -58,11 +58,14 @@ public static class IdentityEndpoints
         DefaultSort = new ListSort("createdAt", Descending: true),
     };
 
-    /// <summary>Maps the operations of the module. <c>GET /api/v1/me/access</c> is still served by the tenants module (see the module's AGENTS.md): the hosts move to this module in step I-4.</summary>
+    /// <summary>Maps the operations of the module. This module serves <c>GET /api/v1/me/access</c> (<c>identityMeAccessGet</c>), which the tenants module served until the hosts moved to this module.</summary>
     public static IEndpointRouteBuilder MapEolentIdentity(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         endpoints.MapHostOperations();
+
+        // GET /api/v1/me/access: what the caller may do in the current tenant (spec/permissions.md section 4); the tenants module served it until this module existed.
+        endpoints.MapEolentAccess(Module);
 
         endpoints.MapGet("/api/v1/users", (Func<HttpContext, IdentityService, ListCursorCodec, Task<IResult>>)ListUsersAsync)
             .RequirePermission("Identity.Users.Read")

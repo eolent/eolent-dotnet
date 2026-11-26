@@ -6,7 +6,7 @@ Guidance for AI coding agents (and humans) working on this module. Read the repo
 
 Tenant management for the host operator of a deployment: the `Tenant` entity (id, slug, name, status), the operations to list, read, create, rename, change the slug of, suspend and reactivate a tenant, four events, and the lookups other modules use. It is **host-level**: its entities have manifest tenancy `none` and its operations need host permissions (`Tenants.Tenants.*`, scope `host`) and no tenant. The design, the decisions and the open questions are in [docs/plans/tenants-module.md](../../docs/plans/tenants-module.md); the contract it implements is the hub's `spec/tenancy.md`.
 
-Built: the entity, the use cases, the operations, the events, the slug cooldown, the pending first administrator and its hand-over (`ITenantAdministratorHandover`), the database-backed `ITenantDirectory` (`TenantDirectory`, with its cache and its invalidation), the bootstrap of the first tenant (`Tenants:Bootstrap`) and `TenantProvisioner` for samples and tests. `MapEolentTenants()` also serves `GET /api/v1/me/access` (operation `tenantsMeAccessGet`) until the identity module takes it over.
+Built: the entity, the use cases, the operations, the events, the slug cooldown, the pending first administrator and its hand-over (`ITenantAdministratorHandover`), the database-backed `ITenantDirectory` (`TenantDirectory`, with its cache and its invalidation), the bootstrap of the first tenant (`Tenants:Bootstrap`) and `TenantProvisioner` for samples and tests. `GET /api/v1/me/access` is served by the identity module (`identityMeAccessGet`); a host with the tenants module and no identity module has no such endpoint.
 
 Decisions of the build (to confirm):
 
