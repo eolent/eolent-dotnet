@@ -14,4 +14,4 @@
 standardsRepos:
   - repo: https://github.com/eolent/eolent
     path: standards/rules.yaml
-    ref: standards-v1
+    ref: standards-v2
