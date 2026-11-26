@@ -46,8 +46,8 @@ cat > nuget.config <<NUGET
 </configuration>
 NUGET
 echo "2. A module and two entities, with their screens (module add --ui, entity add --ui), and the host that describes its API (--openapi)."
-"$eolent" module add Tracker --entity Ticket --plural Tickets --ui >/dev/null
-"$eolent" entity add Comment --module Tracker --field text:string:required --field ticket:guid:required --field qty:int --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --ui >/dev/null
+"$eolent" module add Tracker --entity Ticket --plural Tickets --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
+"$eolent" entity add Comment --module Tracker --field text:string:required --field ticket:guid:required --field qty:int --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 for file in index.ts ticket.tsx ticket.messages.ts ticket.test.tsx comment.tsx comment.messages.ts comment.test.tsx; do
   test -f "web/src/modules/tracker/$file" || { echo "web/src/modules/tracker/$file was not generated."; exit 1; }
 done
