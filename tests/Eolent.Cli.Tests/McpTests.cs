@@ -191,6 +191,23 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
+    public async Task Add_entity_with_ui_needs_the_web_project_and_says_how_to_create_it()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var refused = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Customer", ["module"] = "Billing", ["ui"] = true });
+            Assert.True(refused.IsError);
+            Assert.Contains("eolent web add", Json(refused)!["error"]!.GetValue<string>(), StringComparison.Ordinal);
+            Assert.Empty(_runner.Commands);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
     public async Task A_command_that_fails_is_a_result_with_the_report_and_a_wrong_argument_is_refused_before_anything_runs()
     {
         var (client, stop) = await ConnectAsync();

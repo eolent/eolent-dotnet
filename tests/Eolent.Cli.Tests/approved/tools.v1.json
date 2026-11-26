@@ -91,6 +91,11 @@
           ],
           "default": null
         },
+        "ui": {
+          "description": "Also write the screens of the entity (list, create form, detail, texts, tests) into the web project and register them; needs web/. Run eolent web sync afterwards.",
+          "type": "boolean",
+          "default": false
+        },
         "dryRun": {
           "description": "List the steps without doing them.",
           "type": "boolean",
@@ -173,6 +178,11 @@
             "null"
           ],
           "default": null
+        },
+        "ui": {
+          "description": "Also write the screens of the first entity into the web project (needs web/).",
+          "type": "boolean",
+          "default": false
         },
         "dryRun": {
           "description": "List the steps without doing them.",
@@ -306,6 +316,11 @@
             "null"
           ],
           "default": null
+        },
+        "web": {
+          "description": "Also create the web project (web/) of the application: sign-in, the shell and a typed client.",
+          "type": "boolean",
+          "default": false
         },
         "dryRun": {
           "description": "List the steps without doing them.",
