@@ -113,6 +113,7 @@ expect "$code" 200 "admin@globex.test signs in to the new tenant"
 
 echo "-- two tenants stay apart"
 expect "$(call "$globex_admin" GET /api/v1/users)" 200 "the Globex administrator lists the users of Globex"
+grep -q 'admin@globex.test' "$work/body" && ok "the Globex user list holds the Globex administrator" || bad "the Globex user list lacks the Globex administrator: $(cat "$work/body")"
 if grep -q 'acme.test' "$work/body"; then bad "the Globex user list shows an Acme user"; else ok "the Globex user list holds no Acme user"; fi
 acme_id="$(cat "$idp/.stack/secrets/first-tenant-id")"
 expect "$(call "$globex_admin" GET /api/v1/users "" -H "X-Eolent-Tenant: $acme_id")" 403 "the Globex administrator naming the Acme tenant is refused"
