@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The settings an Eolent host needs to sign people in with this reference identity provider, as KEY=VALUE lines (ASP.NET Core environment variable names). LOCAL USE ONLY.
-#   export $(./host-env.sh)        then start the host (dotnet run) in the same shell
+#   export $(./host-env.sh)        then start the host (dotnet run) in the same shell. The variables stay in that shell (first-tenant bootstrap on, the host operator, AutoProvision off): use a
+#                                  subshell, `( export $(./host-env.sh); dotnet run ... )`, or a new terminal for anything else
 # They set: the issuer and audience of the tokens; the first tenant (Acme, with the id the claim target puts into its tokens) and the invitation of its first administrator (admin@acme.test: the first sign-in binds
 # that invitation by the verified e-mail); the host operator (the user of the host organisation); and Identity:AutoProvision off, so only invited people can sign in.
 # Every value is free of whitespace, because `export $(./host-env.sh)` splits on it.
