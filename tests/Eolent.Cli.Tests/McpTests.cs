@@ -99,7 +99,7 @@ public sealed class McpTests : IDisposable
 
             Assert.Equal(File.ReadAllText(approved), text);
             Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
-            Assert.Equal(10, tools.Count);
+            Assert.Equal(12, tools.Count);
             Assert.All(tools.Where(static t => t.Name is "list_modules" or "get_manifest" or "list_operations" or "get_module_guide" or "search_docs" or "read_doc"), static t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint));
         }
         finally
@@ -200,6 +200,26 @@ public sealed class McpTests : IDisposable
             Assert.True(refused.IsError);
             Assert.Contains("eolent web add", Json(refused)!["error"]!.GetValue<string>(), StringComparison.Ordinal);
             Assert.Empty(_runner.Commands);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public async Task The_web_project_is_created_and_synced_through_tools_so_an_agent_can_follow_the_fix_of_a_refusal()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var added = await client.CallToolAsync("add_web_project", new Dictionary<string, object?>());
+            Assert.False(added.IsError);
+            Assert.Equal("dotnet new eolent-web -n Acme -o web", Assert.Single(_runner.Commands));
+
+            var sync = await client.CallToolAsync("sync_web_client", new Dictionary<string, object?>());
+            Assert.True(sync.IsError);
+            Assert.Contains("eolent web add", Json(sync)!["error"]!.GetValue<string>(), StringComparison.Ordinal);
         }
         finally
         {

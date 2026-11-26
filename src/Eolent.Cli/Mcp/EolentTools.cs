@@ -90,6 +90,8 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             McpServerTool.Create(NewApplication, Options("new_application", idempotent: true)),
             McpServerTool.Create(AddModule, Options("add_module", idempotent: true)),
             McpServerTool.Create(AddEntity, Options("add_entity", idempotent: true)),
+            McpServerTool.Create(AddWebProject, Options("add_web_project", idempotent: true)),
+            McpServerTool.Create(SyncWebClient, Options("sync_web_client", idempotent: true)),
             McpServerTool.Create(AddMigration, Options("add_migration", idempotent: true)),
         };
         if (allowDatabase)
@@ -204,6 +206,19 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
         => RunCliAsync(["module", "add", name, "--entity", entity, .. Opt("plural", plural), .. Opt("prefix", prefix), .. Flag("ui", ui)], dryRun, cancellationToken);
+
+    [Description("Creates the web project (web/) of an existing application from the eolent-web template: sign-in, the shell, the module registry and a typed client. Needed before add_entity or add_module with ui. Does not run npm.")]
+    private Task<CallToolResult> AddWebProject(
+        [Description("The Eolent package version to use.")] string? eolentVersion = null,
+        [Description("List the steps without doing them.")] bool dryRun = false,
+        CancellationToken cancellationToken = default)
+        => RunCliAsync(["web", "add", .. Opt("eolentVersion", eolentVersion)], dryRun, cancellationToken);
+
+    [Description("Has the host write its OpenAPI description to web/openapi/v1.json and generates the web project's typed client from it. Run it after add_entity with ui, so the screens type-check. Needs npm install done in web/.")]
+    private Task<CallToolResult> SyncWebClient(
+        [Description("List the steps without doing them.")] bool dryRun = false,
+        CancellationToken cancellationToken = default)
+        => RunCliAsync(["web", "sync"], dryRun, cancellationToken);
 
     [Description("Adds an entity to an existing module: files in every layer, registration, endpoints, permissions and manifest; then runs the module's tests so the manifest gets its operations. Does not create a migration.")]
     private Task<CallToolResult> AddEntity(
