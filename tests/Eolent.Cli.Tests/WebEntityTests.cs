@@ -127,6 +127,17 @@ public sealed class WebEntityTests : IDisposable
     }
 
     [Fact]
+    public async Task The_field_that_names_a_row_is_the_first_column_and_the_link_wherever_it_is_declared()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Item", "--module", "Billing", "--field", "qty:int", "--field", "code:string", "--field", "title:string:required", "--ui"));
+        var page = File.ReadAllText(Web("billing", "item.tsx"));
+        Assert.Equal(1, page.Split("<RecordLink").Length - 1);
+        Assert.True(page.IndexOf("field.title\")}</TableHead>", StringComparison.Ordinal) < page.IndexOf("field.qty\")}</TableHead>", StringComparison.Ordinal), "the display field is the first column");
+        Assert.Contains("{textOf(item.title)}\n                    </RecordLink>", page.Replace("\r", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_second_run_changes_nothing_and_a_second_entity_extends_the_module_index()
     {
         MakeWebProject();

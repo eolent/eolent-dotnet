@@ -47,12 +47,12 @@ cat > nuget.config <<NUGET
 NUGET
 echo "2. A module and two entities, with their screens (module add --ui, entity add --ui), and the host that describes its API (--openapi)."
 "$eolent" module add Tracker --entity Ticket --plural Tickets --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
-"$eolent" entity add Comment --module Tracker --field text:string:required --field ticket:guid:required --field qty:int --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
+"$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticket:guid:required --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 for file in index.ts ticket.tsx ticket.messages.ts ticket.test.tsx comment.tsx comment.messages.ts comment.test.tsx; do
   test -f "web/src/modules/tracker/$file" || { echo "web/src/modules/tracker/$file was not generated."; exit 1; }
 done
 grep -q "trackerModule()" web/src/modules/index.ts || { echo "The Tracker module was not registered in web/src/modules/index.ts."; exit 1; }
-again=$("$eolent" entity add Comment --module Tracker --field text:string:required --field ticket:guid:required --field qty:int --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --ui --json) || { echo "The second entity add failed: $again"; exit 1; }
+again=$("$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticket:guid:required --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --ui --json) || { echo "The second entity add failed: $again"; exit 1; }
 echo "$again" | python3 -c 'import json,sys; steps=json.load(sys.stdin)["steps"]; changed=[s["target"] for s in steps if s["action"] in ("create","edit") and s["status"]=="done"]; sys.exit("The second entity add changed: "+", ".join(changed)) if changed else None'
 dotnet restore src/Tickets.Host >/dev/null
 dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2>&1 || { grep -E "error" "$work/host-build.log" | sort -u | head -20; echo "The host does not build."; exit 1; }

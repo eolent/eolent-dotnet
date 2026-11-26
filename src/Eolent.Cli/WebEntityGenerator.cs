@@ -131,8 +131,10 @@ internal static partial class WebEntityGenerator
         }
 
         var key = $"{names.ModuleKey}.{names.Camel}";
-        var heads = string.Join('\n', fields.Take(Columns).Select(f => $"                <TableHead>{{t(\"{key}.field.{f.Wire}\")}}</TableHead>"));
-        var cells = string.Join('\n', fields.Take(Columns).Select((f, index) => Cell(names, f, index == 0 ? names.Entity.Fields.ToList().IndexOf(names.Entity.Display) : -1, key)));
+        // The columns: the field that names a row first (it is the link to the record, wherever it is in the list of fields), then the others in their order.
+        var columns = fields.Where(f => f == names.Entity.Display).Concat(fields.Where(f => f != names.Entity.Display)).Take(Columns).ToList();
+        var heads = string.Join('\n', columns.Select(f => $"                <TableHead>{{t(\"{key}.field.{f.Wire}\")}}</TableHead>"));
+        var cells = string.Join('\n', columns.Select(f => Cell(names, f, f == names.Entity.Display, key)));
         var tokens = new Dictionary<string, string>
         {
             ["@@FIELDS_IMPORT@@"] = $"import {{ {string.Join(", ", used)} }} from \"../fields.ts\";",
@@ -172,10 +174,10 @@ internal static partial class WebEntityGenerator
         return $"{{ name: \"{field.Wire}\", label: t(\"{key}.field.{field.Wire}\"){(type is null ? string.Empty : $", type: \"{type}\"")}{required} }},";
     }
 
-    private static string Cell(Names names, EntityField field, int displayIndex, string key)
+    private static string Cell(Names names, EntityField field, bool isDisplay, string key)
     {
         var value = $"{names.Camel}.{field.Wire}";
-        if (displayIndex == 0)
+        if (isDisplay)
         {
             var id = names.Camel + ".id";
             return string.Join('\n',
