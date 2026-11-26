@@ -112,5 +112,8 @@ find_user() {
   api "$1" POST /management/v1/users/_search "{\"queries\":[{\"userNameQuery\":{\"userName\":\"$3\",\"method\":\"TEXT_QUERY_METHOD_EQUALS\"}}]}" "$2" | jq -r '.result[0].id // empty'
 }
 
-# write_secret FILE VALUE: a file only the developer can read
-write_secret() { ( umask 077; printf '%s\n' "$2" > "$1" ); }
+# write_secret FILE VALUE: a file only the developer can read. An empty or null value is refused: it usually means a command substitution failed, and an empty file would look like a finished step later.
+write_secret() {
+  [ -n "$2" ] && [ "$2" != "null" ] || die "refusing to write an empty secret to $1 (the call that should have produced it failed)"
+  ( umask 077; printf '%s\n' "$2" > "$1" )
+}

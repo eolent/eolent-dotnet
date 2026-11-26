@@ -25,14 +25,21 @@ internal sealed class TenantBindings
 {
     private readonly object gate = new();
     private readonly string path;
-    private readonly Dictionary<string, Guid> organisations;
-    private readonly Dictionary<Guid, string> tenants;
+    private readonly Dictionary<string, Guid> organisations = [];
+    private readonly Dictionary<Guid, string> tenants = [];
+    private DateTime loadedAt;
 
     public TenantBindings(string path)
     {
         this.path = path;
-        organisations = [];
-        tenants = [];
+        Load();
+    }
+
+    /// <summary>(Re)reads the file. An operator changes a binding by editing or deleting it, which must take effect without a restart.</summary>
+    private void Load()
+    {
+        organisations.Clear();
+        tenants.Clear();
         if (File.Exists(path))
         {
             var stored = JsonSerializer.Deserialize<Stored>(File.ReadAllText(path)) ?? new Stored();
@@ -41,6 +48,12 @@ internal sealed class TenantBindings
                 organisations[organisation] = tenant;
                 tenants[tenant] = organisation;
             }
+
+            loadedAt = File.GetLastWriteTimeUtc(path);
+        }
+        else
+        {
+            loadedAt = DateTime.MinValue;
         }
     }
 
@@ -49,6 +62,12 @@ internal sealed class TenantBindings
     {
         lock (gate)
         {
+            var onDisk = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+            if (onDisk != loadedAt)
+            {
+                Load();
+            }
+
             if (organisations.TryGetValue(organisation, out var bound))
             {
                 return bound == tenant ? BindingOutcome.Bound : BindingOutcome.Conflict;
@@ -71,6 +90,7 @@ internal sealed class TenantBindings
         var temporary = path + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(new Stored { Organisations = new Dictionary<string, Guid>(organisations) }));
         File.Move(temporary, path, overwrite: true);
+        loadedAt = File.GetLastWriteTimeUtc(path);
     }
 
     private sealed class Stored

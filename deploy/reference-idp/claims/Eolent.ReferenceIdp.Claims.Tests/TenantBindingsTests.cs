@@ -65,4 +65,17 @@ public sealed class TenantBindingsTests : IDisposable
         Assert.Equal(BindingOutcome.Conflict, restarted.Bind("2", TenantA));
         Assert.Equal(BindingOutcome.Bound, restarted.Bind("1", TenantA));
     }
+
+    [Fact]
+    public void Deleting_a_binding_by_hand_takes_effect_without_a_restart()
+    {
+        var bindings = new TenantBindings(File);
+        bindings.Bind("1", TenantA);
+        Assert.Equal(BindingOutcome.Conflict, bindings.Bind("2", TenantA));
+
+        System.IO.File.WriteAllText(File, "{\"Organisations\":{}}");
+        System.IO.File.SetLastWriteTimeUtc(File, DateTime.UtcNow.AddMinutes(1));
+
+        Assert.Equal(BindingOutcome.Bound, bindings.Bind("2", TenantA));
+    }
 }
