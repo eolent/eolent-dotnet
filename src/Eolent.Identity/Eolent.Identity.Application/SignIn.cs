@@ -167,7 +167,7 @@ public class SignInResolver
             }
         }
 
-        if (!_options.AutoProvision || _tenant.CurrentTenantId is not { } tenant || !_limiter.TryAcquire(tenant))
+        if (!_options.AutoProvision || _tenant.CurrentTenantId is not { } tenant)
         {
             return SignInResult.Refused;
         }
@@ -176,6 +176,12 @@ public class SignInResolver
         // such a person, like one with no address, gets a placeholder that cannot collide with a real address (".invalid" is reserved). A verified address that somebody else holds: no way in.
         var address = email is not null && signIn.EmailVerified ? email : signIn.Subject.ToLowerInvariant() + "@no-email.invalid";
         if (await _store.FindPrincipalByEmailAsync(address, cancellationToken).ConfigureAwait(false) is not null)
+        {
+            return SignInResult.Refused;
+        }
+
+        // The budget is spent where a principal is about to be created, not on a sign-in that is refused for its address.
+        if (!_limiter.TryAcquire(tenant))
         {
             return SignInResult.Refused;
         }

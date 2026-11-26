@@ -50,9 +50,6 @@ public interface IIdentityStore
     /// <summary>Starts tracking a new principal.</summary>
     void AddPrincipal(Principal principal);
 
-    /// <summary>Removes a principal (an invitation that was merged into another principal).</summary>
-    void RemovePrincipal(Principal principal);
-
     /// <summary>One tracked role of the current tenant, or null.</summary>
     Task<Role?> GetRoleAsync(Guid id, CancellationToken cancellationToken);
 

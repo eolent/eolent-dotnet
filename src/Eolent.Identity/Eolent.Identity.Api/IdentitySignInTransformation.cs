@@ -70,11 +70,12 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
             return With(principal, cached.MaySignIn ? cached.PrincipalId : null, subject);
         }
 
+        var version = _cache.Version;
         var signIn = new SignIn(issuer, subject, principal.FindFirst(names.Email)?.Value, string.Equals(principal.FindFirst(names.EmailVerified)?.Value, "true", StringComparison.OrdinalIgnoreCase), principal.FindFirst(names.Name)?.Value);
         var result = await ResolveAsync(tenant, signIn).ConfigureAwait(false);
         if (result.KnownPrincipalId is { } known)
         {
-            _cache.Set(key, known, result.PrincipalId is not null);
+            _cache.Set(key, known, result.PrincipalId is not null, version);
         }
 
         return With(principal, result.PrincipalId, subject);

@@ -121,13 +121,6 @@ public sealed class EfIdentityStore : IIdentityStore
     }
 
     /// <inheritdoc />
-    public void RemovePrincipal(Principal principal)
-    {
-        ArgumentNullException.ThrowIfNull(principal);
-        _context.Set<Principal>().Remove(principal);
-    }
-
-    /// <inheritdoc />
     public Task<Role?> GetRoleAsync(Guid id, CancellationToken cancellationToken) => _context.Set<Role>().SingleOrDefaultAsync(e => e.Id == id, cancellationToken);
 
     /// <inheritdoc />
