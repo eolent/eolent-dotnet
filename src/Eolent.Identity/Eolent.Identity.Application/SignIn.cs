@@ -142,7 +142,11 @@ public class SignInResolver
             else if (seen)
             {
                 // Only the time of the last sign-in changes: the person's parallel requests may write it together, and the one that loses is not an error.
-                await _store.TrySaveLastSeenAsync(cancellationToken).ConfigureAwait(false);
+                if (await _store.TrySaveLastSeenAsync(bound.Id, cancellationToken).ConfigureAwait(false) == PrincipalStatus.Disabled)
+                {
+                    // A parallel request disabled the person while this one wrote: the stored row is the truth, not the entity this request read.
+                    return new SignInResult(null, bound.Id);
+                }
             }
 
             return new SignInResult(bound.Id, bound.Id);

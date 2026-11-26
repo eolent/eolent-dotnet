@@ -399,6 +399,43 @@ public abstract class IdentityDataContract
     }
 
     [Fact]
+    public async Task A_last_seen_write_that_loses_to_a_disable_reports_the_stored_status_and_one_that_wins_reports_nothing()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        await using (var scope = host.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<HostService>().BootstrapAsync([new BootstrapOperator { Issuer = "https://idp", Subject = "a" }, new BootstrapOperator { Issuer = "https://idp", Subject = "b" }], CancellationToken.None);
+        }
+
+        Guid id;
+        await using (var scope = host.CreateAsyncScope())
+        {
+            id = (await scope.ServiceProvider.GetRequiredService<IHostStore>().FindOperatorAsync("https://idp", "a", default))!.Id;
+        }
+
+        // The sign-in reads the operator, a parallel request disables it, and the sign-in then writes the time of the last sign-in: the write loses and the stored status is Disabled.
+        await using (var reading = host.CreateAsyncScope())
+        {
+            var store = reading.ServiceProvider.GetRequiredService<IHostStore>();
+            var operatorRead = (await store.GetOperatorAsync(id, default))!;
+            await using (var other = host.CreateAsyncScope())
+            {
+                await other.ServiceProvider.GetRequiredService<HostService>().DisableOperatorAsync(id, CancellationToken.None);
+            }
+
+            operatorRead.LastSeenAt = DateTimeOffset.UtcNow;
+            Assert.Equal(PrincipalStatus.Disabled, await store.TrySaveLastSeenAsync(id, default));
+        }
+
+        // Without a parallel change the write is saved and nothing is reported.
+        await using var again = host.CreateAsyncScope();
+        var second = again.ServiceProvider.GetRequiredService<IHostStore>();
+        var other2 = (await second.FindOperatorAsync("https://idp", "b", default))!;
+        other2.LastSeenAt = DateTimeOffset.UtcNow;
+        Assert.Null(await second.TrySaveLastSeenAsync(other2.Id, default));
+    }
+
+    [Fact]
     public async Task Two_requests_that_disable_two_different_host_administrators_at_the_same_time_leave_one()
     {
         using var host = Host(Guid.NewGuid().ToString());

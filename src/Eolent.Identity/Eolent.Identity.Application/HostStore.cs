@@ -22,8 +22,11 @@ public interface IHostStore
     /// <summary>How many host operators exist.</summary>
     Task<int> CountOperatorsAsync(CancellationToken cancellationToken);
 
-    /// <summary>Saves the time of the operator's last sign-in, which is advisory: false (and nothing saved) when a parallel request wrote the versioned row first.</summary>
-    Task<bool> TrySaveLastSeenAsync(CancellationToken cancellationToken);
+    /// <summary>
+    /// Saves the pending time of the operator's last sign-in, which is advisory. Returns null when it was saved. When a parallel request wrote the versioned row first, nothing is saved and the status the row has now is
+    /// returned (read without tracking, so the stale entity is not returned), which is <see cref="PrincipalStatus.Disabled"/> when the row is gone: the caller admits only an active operator.
+    /// </summary>
+    Task<PrincipalStatus?> TrySaveLastSeenAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>One tracked host operator, or null.</summary>
     Task<HostOperator?> GetOperatorAsync(Guid id, CancellationToken cancellationToken);

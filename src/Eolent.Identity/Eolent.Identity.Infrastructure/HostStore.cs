@@ -26,17 +26,17 @@ public sealed class EfHostStore : IHostStore
     public Task<int> CountOperatorsAsync(CancellationToken cancellationToken) => _context.Set<HostOperator>().CountAsync(cancellationToken);
 
     /// <inheritdoc />
-    public async Task<bool> TrySaveLastSeenAsync(CancellationToken cancellationToken)
+    public async Task<PrincipalStatus?> TrySaveLastSeenAsync(Guid id, CancellationToken cancellationToken)
     {
         try
         {
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            return true;
+            return null;
         }
         catch (DbUpdateConcurrencyException)
         {
-            // Both of the operator's parallel requests found the hour passed and wrote; the other one won, and the time is advisory.
-            return false;
+            // The parallel requests of one person both found the interval passed and wrote; the other one won. The time is advisory, but the row changed under this request (a disable is one way), so the status is read again.
+            return await _context.Set<HostOperator>().AsNoTracking().Where(e => e.Id == id).Select(static e => (PrincipalStatus?)e.Status).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? PrincipalStatus.Disabled;
         }
     }
 
