@@ -12,7 +12,7 @@ An application made with `eolent new` has **no web project at all**. The screens
 
 | Part | What | Repository |
 |---|---|---|
-| GL1a | The web project: a template `eolent-web` (and `eolent new --web`, on by default from this item) | eolent-dotnet (templates, CLI), eolent-react (small kit changes below) |
+| GL1a | The web project: a template `eolent-web` (and `eolent new --web`, **off by default** until the kit is on npm: see the open choice below) | eolent-dotnet (templates, CLI), eolent-react (small kit changes below) |
 | GL1b | The generator: `eolent entity add ... --ui` and `eolent module add ... --ui` | eolent-dotnet (CLI) |
 | GL1c | The proof in CI: generate an application with a web project and two entities, type-check, test and build it | eolent-dotnet (`build/`, CI) |
 | GL1d | The proof in a browser (Playwright): sign in at the reference provider, create a ticket, a read-only user has no create button. After GL1c; to be added to the go-live plan as its own item | eolent-dotnet (`build/`, CI) |
@@ -27,7 +27,7 @@ An application made with `eolent new` has **no web project at all**. The screens
 - `package.json` scripts: `dev`, `build`, `typecheck`, `test` (vitest, jsdom), `api:generate`.
 - The kit packages are not on npm yet (GL3). Until they are, `check-web-template.sh` installs the tarballs of a pinned `eolent-react` commit (`build/eolent-react-ref.txt`, the same way the hub commit is pinned), exactly as `consumer-smoke.ts` of eolent-react does; the template's `package.json` names the released version range.
 
-Kit changes this needs (one small `eolent-react` pull request, before GL1b): `Fields` gains the types `checkbox` (bool) and `datetime`; `numberOrNull` and `integerOrNull` move from `@eolent/invoicing` to `@eolent/shell/forms` (the generated pages and the invoicing screens share them); the package builds are checked to be installable from tarballs (they are, `consumer-smoke.ts`).
+Kit changes this needs (one small `eolent-react` pull request, before GL1b): `Fields` gains the types `checkbox` (bool) and `datetime`; `numberOrNull` and `integerOrNull` move from an internal file of `@eolent/invoicing` (`numbers.ts`, not exported by the package, so nothing outside the repository imports it and no re-export or major version is needed) to `@eolent/shell/forms`, with a new `booleanOrNull` (the generated pages and the invoicing screens share them); a changeset gives `@eolent/shell` and `@eolent/invoicing` a minor bump of the lockstep alpha version; the package builds are checked to be installable from tarballs (they are, `consumer-smoke.ts`).
 
 ## GL1b: what the generator writes
 
@@ -63,6 +63,7 @@ CI job `web (template, generator and screens)`: pack the .NET packages into a lo
 
 ## Open choices (decided here, change by editing this file)
 
+- **`eolent new --web` is opt-in now.** A web project needs node and the kit packages, which are not on npm until GL3, so every application would otherwise get a `web/` folder that cannot install. When GL3 has published the packages, a small follow-up flips the default (`--web false` opts out); until then `eolent web add` (GL1a) adds the project to an existing application and creates `web/` from the template, so an application made earlier is upgraded with one command and loses nothing. The template CI (`check-web-template.sh`) needs node and the pinned kit tarballs; the existing template jobs are unchanged.
 - **A separate `web/` project, not generated into the .NET host.** The hosts serve only the API (spec); the web project is deployed on its own (GL4 covers a static host).
 - **npm, not pnpm, in the generated project** (a developer has npm; the kit's own repository uses pnpm). The kit packages are plain tarballs, so both work.
 - **No generic runtime admin** (Q4); the descriptor is the entity definition at generation time, and the page is ordinary code.
