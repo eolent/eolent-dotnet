@@ -55,10 +55,17 @@ dotnet build src/Tickets.Host --no-restore -c Release 2>&1 | grep -E "error|Buil
 image="$(sed -n 's/^POSTGRES_IMAGE=//p' "$idp/.stack/.env")"
 docker run -d --name "$pg" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=tickets_e2e -p 127.0.0.1::5432 "$image" >/dev/null
 port="$(docker port "$pg" 5432/tcp | head -n 1 | sed 's/.*://')"
-for _ in $(seq 1 60); do docker exec "$pg" pg_isready -U postgres -d tickets_e2e >/dev/null 2>&1 && break; sleep 1; done
-sleep 2
-# shellcheck disable=SC2046
-export $("$idp/host-env.sh")
+# Ready means a query over TCP works: the temporary server of the image's first start listens on the socket only, so a socket check (pg_isready) can pass before the real server is up.
+ready=0
+for _ in $(seq 1 90); do
+  if docker exec -e PGPASSWORD=postgres "$pg" psql -h 127.0.0.1 -U postgres -d tickets_e2e -tAc 'select 1' >/dev/null 2>&1; then ready=1; break; fi
+  sleep 1
+done
+[ "$ready" = 1 ] || { echo "PostgreSQL did not answer over TCP within 90 seconds" >&2; exit 1; }
+# A separate assignment, so that a failing host-env.sh stops the script here (export would hide its exit status).
+settings="$("$idp/host-env.sh")"
+# shellcheck disable=SC2086
+export $settings
 export APP_CONNECTION="Host=127.0.0.1;Port=$port;Username=postgres;Password=postgres;Database=tickets_e2e"
 export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5189
 hostlog="$work/host.log"
