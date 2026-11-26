@@ -12,7 +12,8 @@ namespace Eolent.Kernel.Data.PostgreSql.Tests;
 /// <summary>One real PostgreSQL server (Docker, through Testcontainers) for all tests; each test gets its own database.</summary>
 public sealed class PostgreSqlFixture : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:17-alpine").Build();
+    // Every test has a database and a pool of its own and the test classes run side by side: the server's default of 100 connections is used up by the contract's concurrent tests.
+    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:17-alpine").WithCommand("-c", "max_connections=400").Build();
     private readonly ConcurrentDictionary<string, bool> _created = new();
 
     public Task InitializeAsync() => _container.StartAsync();
