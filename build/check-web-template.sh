@@ -55,7 +55,7 @@ grep -q "trackerModule()" web/src/modules/index.ts || { echo "The Tracker module
 again=$("$eolent" entity add Comment --module Tracker --field text:string:required --field ticket:guid:required --field qty:int --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --ui --json) || { echo "The second entity add failed: $again"; exit 1; }
 echo "$again" | python3 -c 'import json,sys; steps=json.load(sys.stdin)["steps"]; changed=[s["target"] for s in steps if s["action"] in ("create","edit") and s["status"]=="done"]; sys.exit("The second entity add changed: "+", ".join(changed)) if changed else None'
 dotnet restore src/Tickets.Host >/dev/null
-dotnet build src/Tickets.Host --no-restore -c Release 2>&1 | grep -E "error|Build succeeded" | sort -u
+dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2>&1 || { grep -E "error" "$work/host-build.log" | sort -u | head -20; echo "The host does not build."; exit 1; }
 
 echo "3. Install the web project's dependencies, the kit from the tarballs."
 cd web
