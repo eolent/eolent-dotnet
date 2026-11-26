@@ -216,6 +216,15 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task New_with_web_says_nothing_about_next_steps_when_the_web_template_failed()
+    {
+        _runner.FailOn = "eolent-web";
+        Assert.Equal(1, await RunAsync("new", "Acme", "--web"));
+        Assert.DoesNotContain("npm install", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("dotnet new install Eolent.Templates", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Web_add_creates_the_web_project_of_the_application_once()
     {
         MakeApplication();
@@ -292,10 +301,13 @@ public sealed class CliTests : IDisposable
 
         public (int, string) Fail { get; set; } = (0, string.Empty);
 
+        /// <summary>When set, a command line that contains it fails.</summary>
+        public string? FailOn { get; set; }
+
         public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory)
         {
             Commands.Add(file + " " + string.Join(' ', arguments));
-            return Task.FromResult(Fail);
+            return Task.FromResult(FailOn is not null && Commands[^1].Contains(FailOn, StringComparison.Ordinal) ? (1, "the template is not installed") : Fail);
         }
 
         public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)
