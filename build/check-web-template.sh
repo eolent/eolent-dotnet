@@ -35,7 +35,6 @@ grep -q "<title>Tickets</title>" web/index.html || { echo "The title of the web 
 again=$("$eolent" web add --json) || { echo "The second web add failed: $again"; exit 1; }
 echo "$again" | grep -q '"status": "skipped"' || { echo "The second web add did not say it was already there."; exit 1; }
 
-echo "2. The host builds and describes its API (--openapi)."
 cat > nuget.config <<NUGET
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
@@ -46,6 +45,15 @@ cat > nuget.config <<NUGET
   </packageSources>
 </configuration>
 NUGET
+echo "2. A module and two entities, with their screens (module add --ui, entity add --ui), and the host that describes its API (--openapi)."
+"$eolent" module add Tracker --entity Ticket --plural Tickets --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
+"$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticket:guid:required --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
+for file in index.ts ticket.tsx ticket.messages.ts ticket.test.tsx comment.tsx comment.messages.ts comment.test.tsx; do
+  test -f "web/src/modules/tracker/$file" || { echo "web/src/modules/tracker/$file was not generated."; exit 1; }
+done
+grep -q "trackerModule()" web/src/modules/index.ts || { echo "The Tracker module was not registered in web/src/modules/index.ts."; exit 1; }
+again=$("$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticket:guid:required --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --ui --json) || { echo "The second entity add failed: $again"; exit 1; }
+echo "$again" | python3 -c 'import json,sys; steps=json.load(sys.stdin)["steps"]; changed=[s["target"] for s in steps if s["action"] in ("create","edit") and s["status"]=="done"]; sys.exit("The second entity add changed: "+", ".join(changed)) if changed else None'
 dotnet restore src/Tickets.Host >/dev/null
 dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2>&1 || { grep -E "error" "$work/host-build.log" | sort -u | head -20; echo "The host does not build."; exit 1; }
 
@@ -66,6 +74,7 @@ grep -q '"/api/v1/me/access"' web/openapi/v1.json || { echo "The description doe
 echo "5. The web project type-checks, passes its tests and builds."
 cd web
 npm run typecheck
-npm test
+npm test 2>&1 | tee "$work/web-test.txt" | tail -8
+grep -qE "Tests +9 passed" "$work/web-test.txt" || { echo "Expected 9 passing tests (the smoke test and the generated tests of two entities)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."

@@ -24,7 +24,7 @@ eolent web sync                  # the host writes its OpenAPI description; the 
 npm run dev
 ```
 
-A Vite and React project (`web/`) on the Eolent kit: sign-in at your identity provider (authorization code with PKCE), the shell, the module registry and a client typed from your host's API. It needs node 22 or later and the `@eolent/*` packages (not on npm until GL3 of the go-live plan; `build/check-web-template.sh` installs them from tarballs). Generated screens for an entity (`eolent entity add ... --ui`) are the next item of the plan (GL1b); until then write the pages in `web/src/modules/`.
+A Vite and React project (`web/`) on the Eolent kit: sign-in at your identity provider (authorization code with PKCE), the shell, the module registry and a client typed from your host's API. It needs node 22 or later and the `@eolent/*` packages (not on npm until GL3 of the go-live plan; `build/check-web-template.sh` installs them from tarballs). Screens for an entity come from `eolent entity add ... --ui`.
 
 ## eolent-module: a module
 

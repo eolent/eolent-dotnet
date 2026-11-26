@@ -1,6 +1,6 @@
 # Plan: `eolent entity add --ui` (GL1)
 
-Status: proposed 2026-11-26. Item GL1 of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1, blocker B2, decision Q4). Builds on C2 (`eolent entity add`, `docs/plans/cli-entity-add.md`) and the frontend kit (`eolent-react`, the conventions of `@eolent/parties`).
+Status: proposed 2026-11-26; GL1a built in #78, GL1b built 2026-11-26 (the generator; two corrections from building it are marked **As built** below). Item GL1 of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1, blocker B2, decision Q4). Builds on C2 (`eolent entity add`, `docs/plans/cli-entity-add.md`) and the frontend kit (`eolent-react`, the conventions of `@eolent/parties`).
 
 ## Why
 
@@ -31,11 +31,13 @@ Kit changes this needs (one small `eolent-react` pull request, before GL1b): `Fi
 
 ## GL1b: what the generator writes
 
+**As built:** the list has no search box, because the list endpoints that `entity add` generates take `limit` and `cursor` and no `q` (a search is added with the endpoint's `ListQuerySpec`, then the page); and the embedded text templates are `src/Eolent.Cli/WebTemplates/*.txt` (the files of the web project that every entity shares, `fields.ts` and `test-support.tsx`, are in the `eolent-web` template).
+
 Per entity, in `web/src/modules/<module>/` (kebab-case file names), following the shape of `companies.tsx`:
 
 | File | Content |
 |---|---|
-| `<entity>.tsx` | One page component: **list** (search box on `q` when the entity has a string field, load more, empty state, table of the first five fields, a link per row to `/<plural>/:id`), **create dialog** (one `Idempotency-Key` per form, submit disabled while running, backend errors under their fields, `noValidate`), **detail card** (form with the loaded values, `If-Match` from the loaded resource, a refusal with 412 shows the stale notice and keeps the typed values, `useUnsavedChanges`). Controls need their permission (`Allowed`: `<Module>.<Plural>.Create`, `.Update`). The page is exported as `<Entity>Page` and is the component of both routes |
+| `<entity>.tsx` | One page component: **list** (load more, empty state, table of the first five fields, a link per row to `/<plural>/:id`), **create dialog** (one `Idempotency-Key` per form, submit disabled while running, backend errors under their fields, `noValidate`), **detail card** (form with the loaded values, `If-Match` from the loaded resource, a refusal with 412 shows the stale notice and keeps the typed values, `useUnsavedChanges`). Controls need their permission (`Allowed`: `<Module>.<Plural>.Create`, `.Update`). The page is exported as `<Entity>Page` and is the component of both routes |
 | `<entity>.messages.ts` | English (and Czech for the fixed words) texts, every key `<module>.<entity>.*`, so a developer translates by editing a file |
 | `<entity>.test.tsx` | Component tests with a fake client: the list loads and shows a row, a create sends an `Idempotency-Key` and shows a field error from a 422, a change sends `If-Match`, a user without the create permission has no create button |
 | `index.ts` of the module (created with the first entity, extended by the next) | `<module>Module()`: routes `/<plural>` and `/<plural>/:id`, a menu entry, a "+ Create" entry, a "Go to" search; `<module>Messages` |
