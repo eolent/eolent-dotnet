@@ -65,11 +65,11 @@ With **your own provider**: `Authentication:Authority` is its issuer URL and `Au
 
 ### Known gotchas with identity providers
 
-The first five hold for any provider; the audience scope and the organisation claim are ZITADEL's, and the one-tenant guard is the reference setup's.
+Items marked (ZITADEL) or (reference setup) are specific to them; the others hold for any provider.
 
 - **The access token must be a JWT.** ZITADEL issues opaque tokens unless the application (and a machine user) is created with the JWT token type; the host cannot validate an opaque one and answers 401.
 - **The audience has to be asked for (ZITADEL).** At ZITADEL the project id appears in `aud` only when the client requests the scope `urn:zitadel:iam:org:project:id:<project id>:aud`. A token without it is refused (401).
-- **`tenant_id` is a claim that the provider must add.** Any provider needs a claim action or token enrichment for it; ZITADEL's own organisation claim is a number, not a tenant id. The reference setup adds `tenant_id` from organisation metadata with an action; an organisation without that metadata gets tokens without it, and the host refuses them (a host operator's token has none on purpose).
+- **`tenant_id` is a claim that the provider must add.** Any provider needs a claim action or token enrichment for it; (ZITADEL) its own organisation claim is a number, not a tenant id. The reference setup adds `tenant_id` from organisation metadata with an action; an organisation without that metadata gets tokens without it, and the host refuses them (a host operator's token has none on purpose).
 - **`email` and `email_verified` must be in the access token.** ZITADEL puts them in the id token and userinfo only; the reference setup's action adds them. An unverified address never binds an invitation.
 - **`sub` is the provider's id, not a UUID.** The identity module maps `(iss, sub)` to the person; do not use the token's `sub` as an Eolent id.
 - **Nobody can sign in without an invitation** while `Identity:AutoProvision` is off (the production default): a valid token of a person with no invitation is 401. Invite first, then sign in.
