@@ -360,7 +360,11 @@ public sealed class HostService
         if (hostOperator.LastSeenAt is null || now - hostOperator.LastSeenAt >= TimeSpan.FromHours(1))
         {
             hostOperator.LastSeenAt = now;
-            await _store.TrySaveLastSeenAsync(cancellationToken).ConfigureAwait(false);
+            if (await _store.TrySaveLastSeenAsync(hostOperator.Id, cancellationToken).ConfigureAwait(false) == PrincipalStatus.Disabled)
+            {
+                // A parallel request disabled the operator while this one wrote: the stored row is the truth, not the entity this request read.
+                return new SignInResult(null, hostOperator.Id);
+            }
         }
 
         return new SignInResult(hostOperator.Id, hostOperator.Id);

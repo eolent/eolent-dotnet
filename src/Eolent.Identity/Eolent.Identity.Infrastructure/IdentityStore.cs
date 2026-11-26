@@ -160,17 +160,17 @@ public sealed class EfIdentityStore : IIdentityStore
     }
 
     /// <inheritdoc />
-    public async Task<bool> TrySaveLastSeenAsync(CancellationToken cancellationToken)
+    public async Task<PrincipalStatus?> TrySaveLastSeenAsync(Guid id, CancellationToken cancellationToken)
     {
         try
         {
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            return true;
+            return null;
         }
         catch (DbUpdateConcurrencyException)
         {
-            // The person's parallel requests both found the interval passed and wrote; the other one won, and the time is advisory.
-            return false;
+            // The parallel requests of one person both found the interval passed and wrote; the other one won. The time is advisory, but the row changed under this request (a disable is one way), so the status is read again.
+            return await _context.Set<Principal>().AsNoTracking().Where(e => e.Id == id).Select(static e => (PrincipalStatus?)e.Status).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? PrincipalStatus.Disabled;
         }
     }
 

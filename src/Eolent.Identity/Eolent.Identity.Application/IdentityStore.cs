@@ -50,8 +50,11 @@ public interface IIdentityStore
     /// <summary>Starts tracking a new principal.</summary>
     void AddPrincipal(Principal principal);
 
-    /// <summary>Saves the pending change of a principal's last sign-in time, which is advisory: false (and nothing saved) when a parallel request wrote the versioned row first.</summary>
-    Task<bool> TrySaveLastSeenAsync(CancellationToken cancellationToken);
+    /// <summary>
+    /// Saves the pending time of the principal's last sign-in, which is advisory. Returns null when it was saved. When a parallel request wrote the versioned row first, nothing is saved and the status the row has now is
+    /// returned (read without tracking, so the stale entity is not returned), which is <see cref="PrincipalStatus.Disabled"/> when the row is gone: the caller admits only an active principal.
+    /// </summary>
+    Task<PrincipalStatus?> TrySaveLastSeenAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>One tracked role of the current tenant, or null.</summary>
     Task<Role?> GetRoleAsync(Guid id, CancellationToken cancellationToken);
