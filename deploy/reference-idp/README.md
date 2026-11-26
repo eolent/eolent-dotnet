@@ -91,4 +91,4 @@ Another tenant: a host operator creates it (`POST /api/v1/tenants`, which return
 
 ## For an application of your own
 
-The generated application's `AGENTS.md` ("Run it locally") has the steps and the list of known gotchas with identity providers (token type, scopes, claims, invitations); they hold for any provider.
+The generated application's `AGENTS.md` ("Run it locally") has the steps and the known gotchas with identity providers. Most hold for any provider (JWT access token, `tenant_id` and the e-mail claims in the access token, `sub` as the provider's id, invitations before sign-in, https outside Development); the scope URN, the organisation claim and the one-tenant guard are ZITADEL or reference-setup specific.

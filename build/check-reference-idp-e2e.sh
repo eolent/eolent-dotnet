@@ -29,7 +29,8 @@ expect() { if [ "$1" = "$2" ]; then ok "$3 ($1)"; else bad "$3: expected $2, got
 
 # This check creates the organisation Globex, so a stack that has run it before is refused up front (the host's database is new each run, but the claim target has bound Globex to the earlier tenant).
 # shellcheck disable=SC1091
-( source "$idp/lib.sh"; [ -z "$(find_org "$(admin_token)" Globex)" ] ) || { echo "This stack has run the check before (the organisation Globex exists): run deploy/reference-idp/up.sh reset, up.sh and bootstrap.sh first." >&2; exit 1; }
+existing="$( source "$idp/lib.sh"; find_org "$(admin_token)" Globex )" || { echo "Could not ask ZITADEL whether the organisation Globex exists (is the stack up and bootstrapped?)." >&2; exit 1; }
+[ -z "$existing" ] || { echo "This stack has run the check before (the organisation Globex exists): run deploy/reference-idp/up.sh reset, up.sh and bootstrap.sh first." >&2; exit 1; }
 
 # --- 1. the application, from packages of this checkout -------------------------------------------------------------------------------------------------------------------------------------
 feed="$work/feed"; mkdir -p "$feed"
