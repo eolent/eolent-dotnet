@@ -335,7 +335,8 @@ public sealed class HostService
         }
 
         using var established = AmbientTenantContext.Use(tenantId);
-        await _identity.InviteAdministratorAsync(request.Email, cancellationToken).ConfigureAwait(false);
+        // The invitation and its audit entry are one commit: the audit trail promises an action entry is committed with the changes of the action or not at all.
+        await _identity.StageAdministratorInvitationAsync(request.Email, cancellationToken).ConfigureAwait(false);
         _audit.RecordAction("identity", "Principal", null, "invite-administrator");
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
     }

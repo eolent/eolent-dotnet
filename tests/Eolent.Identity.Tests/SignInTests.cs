@@ -261,6 +261,24 @@ public sealed class SignInTests : IDisposable
     }
 
     [Fact]
+    public async Task Staging_an_administrator_invitation_saves_nothing_until_the_caller_commits()
+    {
+        await InTenantAsync(async service =>
+        {
+            await service.StageAdministratorInvitationAsync("staged@alpha.example", CancellationToken.None);
+            return 0;
+        });
+        Assert.Null(await FindAsync("staged@alpha.example"));
+
+        // The scope that staged it commits once, together with what else it wrote.
+        await using var scope = _host.Services.CreateAsyncScope();
+        using var tenant = AmbientTenantContext.Use(ConformanceFixture.TenantA);
+        await scope.ServiceProvider.GetRequiredService<IdentityService>().StageAdministratorInvitationAsync("staged@alpha.example", CancellationToken.None);
+        await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+        Assert.NotNull(await FindAsync("staged@alpha.example"));
+    }
+
+    [Fact]
     public async Task A_subject_or_name_longer_than_the_columns_is_refused_or_cut_and_an_unknown_tenant_gets_no_principal()
     {
         using var open = new SignInTests(autoProvision: true);
