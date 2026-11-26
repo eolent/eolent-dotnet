@@ -6,34 +6,49 @@ using System.Threading.Tasks;
 using Eolent.Invoicing.Domain;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Identifiers;
+using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Validation;
 using Eolent.Parties.Contracts;
 
 namespace Eolent.Invoicing.Application;
 
+/// <summary>What the events of a seller carry: the seller and the Parties company it is.</summary>
+/// <param name="SellerId">The seller.</param>
+/// <param name="CompanyId">The Parties company that is the seller.</param>
+public sealed record SellerEventData(Guid SellerId, Guid CompanyId);
+
 /// <summary>The use cases of sellers, their bank accounts and their number series (PRD S1, S2, N1).</summary>
 public sealed class SellerService
 {
+    /// <summary>The event type of a deactivated seller (ADR 0009: a seller's id is handed out in an issued invoice's result).</summary>
+    public const string Deactivated = "invoicing.seller.deactivated";
+
+    /// <summary>The event type of a seller that came back.</summary>
+    public const string Reactivated = "invoicing.seller.reactivated";
+
     private readonly ISellerStore _store;
     private readonly ICompanyLookup _companies;
     private readonly IUnitOfWork _unit;
     private readonly IIdGenerator _ids;
     private readonly TimeProvider _time;
+    private readonly IOutbox _outbox;
 
     /// <summary>Creates the service.</summary>
-    public SellerService(ISellerStore store, ICompanyLookup companies, IUnitOfWork unit, IIdGenerator ids, TimeProvider time)
+    public SellerService(ISellerStore store, ICompanyLookup companies, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(companies);
         ArgumentNullException.ThrowIfNull(unit);
         ArgumentNullException.ThrowIfNull(ids);
         ArgumentNullException.ThrowIfNull(time);
+        ArgumentNullException.ThrowIfNull(outbox);
         _store = store;
         _companies = companies;
         _unit = unit;
         _ids = ids;
         _time = time;
+        _outbox = outbox;
     }
 
     /// <summary>Registers a Parties company as a seller. The company must exist and be active, and be registered once.</summary>
@@ -109,6 +124,7 @@ public sealed class SellerService
         {
             seller.Status = MasterStatuses.Deactivated;
             seller.UpdatedAt = _time.GetUtcNow();
+            Publish(Deactivated, seller);
             await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
     }
@@ -121,6 +137,7 @@ public sealed class SellerService
         {
             seller.Status = MasterStatuses.Active;
             seller.UpdatedAt = _time.GetUtcNow();
+            Publish(Reactivated, seller);
             await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
     }
@@ -235,4 +252,6 @@ public sealed class SellerService
         seller.UpdatedAt = _time.GetUtcNow();
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    private void Publish(string type, Seller seller) => _outbox.Publish(type, new SellerEventData(seller.Id, seller.CompanyId), seller.Id.ToString());
 }

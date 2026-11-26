@@ -729,6 +729,18 @@
       "direction": "publishes",
       "entity": "Invoice",
       "description": "A draft was deleted."
+    },
+    {
+      "name": "invoicing.seller.deactivated",
+      "direction": "publishes",
+      "entity": "Seller",
+      "description": "A seller was deactivated. Its id is in the result of an issued invoice, so a consumer can block, mark or update."
+    },
+    {
+      "name": "invoicing.seller.reactivated",
+      "direction": "publishes",
+      "entity": "Seller",
+      "description": "A seller came back."
     }
   ],
   "dependencies": [
