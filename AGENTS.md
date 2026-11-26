@@ -19,6 +19,7 @@ license-ignored-packages.json  packages the scan does not judge: the two Microso
 build/layer-rules/          banned namespaces per module layer (compiler analyzer and architecture tests)
 Directory.Build.targets     wires the layer rules into every src project named Eolent.<Module>.<Layer>
 .config/dotnet-tools.json   pinned tools (the licence scanner)
+deploy/reference-idp/       the reference identity provider (ZITADEL, local use only) and its claim target; see its README and docs/plans/reference-idp.md
 templates/                  dotnet new templates (Eolent.Templates), see Module template (C3)
 src/                        packages (Eolent.Kernel, Eolent.Kernel.AspNetCore, Eolent.Kernel.Data, modules); one folder per project, folder name = project name = package id
 tests/                      test projects; Eolent.X.Tests tests Eolent.X

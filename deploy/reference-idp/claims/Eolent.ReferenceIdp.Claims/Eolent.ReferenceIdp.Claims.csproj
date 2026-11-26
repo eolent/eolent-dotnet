@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The claim target of the reference identity provider (docs/plans/reference-idp.md): local use only, built into an image by deploy/reference-idp, never a package. -->
+  <PropertyGroup>
+    <RootNamespace>Eolent.ReferenceIdp.Claims</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Eolent.ReferenceIdp.Claims.Tests" />
+  </ItemGroup>
+
+</Project>
