@@ -176,9 +176,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         }
 
         await session.RunAsync(session.WorkingDirectory, "dotnet", [.. arguments]).ConfigureAwait(false);
-        if (!session.Failed && args.Flag("web"))
+        if (!session.Failed && args.Flag("web") && await session.RunAsync(folder, "dotnet", WebTemplateArguments(name, WebFolder, args.Get("eolentVersion"))).ConfigureAwait(false))
         {
-            await session.RunAsync(folder, "dotnet", WebTemplateArguments(name, WebFolder, args.Get("eolentVersion"))).ConfigureAwait(false);
+            // The next steps are said only once the web project exists.
             session.Next.Add("cd " + name + "/web && npm install && cp .env.example .env.local");
             session.Next.Add("eolent web sync");
         }
