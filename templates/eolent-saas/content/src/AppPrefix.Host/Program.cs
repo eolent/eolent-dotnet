@@ -48,6 +48,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     options.MapInboundClaims = false;
     options.Authority = builder.Configuration["Authentication:Authority"];
     options.Audience = builder.Configuration["Authentication:Audience"];
+    // A provider on plain http is accepted in development only (the reference identity provider of deploy/reference-idp in eolent-dotnet runs on http://localhost:8080); elsewhere the authority must be https.
+    options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
 });
 
 var app = builder.Build();

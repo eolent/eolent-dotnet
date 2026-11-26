@@ -173,7 +173,7 @@ jobs:
 
   # The reference identity provider (plan GL4a, docs/plans/reference-idp.md): ZITADEL at the pinned version from its own compose files, the claim target built into an image, the objects created by bootstrap.sh,
   # and a token checked for iss, aud, sub, tenant_id, email and email_verified (check.sh --full also checks a second tenant, an organisation without metadata, one that repeats a tenant, and the unsigned call).
-  # The unit tests of the claim target run in the build job (they are in Eolent.sln).
+  # The unit tests of the claim target run in the build job (they are in Eolent.sln). build/check-reference-idp-e2e.sh then runs a generated host against the stack.
   reference-idp:
     name: reference identity provider (ZITADEL and the claim target)
     runs-on: ubuntu-latest
@@ -185,6 +185,13 @@ jobs:
       - run: deploy/reference-idp/up.sh
       - run: deploy/reference-idp/bootstrap.sh
       - run: deploy/reference-idp/check.sh --full
+      # A host generated from the eolent-saas template signs people in with these tokens (plan GL4a step 3): AutoProvision off, the first administrator by invitation, a second tenant, two tenants kept apart.
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore -c Release
+      - run: build/check-reference-idp-e2e.sh
       - name: The logs of the stack
         if: failure()
         run: deploy/reference-idp/up.sh logs

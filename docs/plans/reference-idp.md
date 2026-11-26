@@ -1,6 +1,6 @@
 # Plan: the reference identity provider (GL4a)
 
-Status: proposed 2026-11-26; spike (step 1) done 2026-11-26, option A holds, see Findings; step 2 built 2026-11-26 (`deploy/reference-idp/`). Item GL4a of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1, decision Q10; ADR 0005 row in eolent/eolent#56). Builds on the identity module (D14a, merged in #65 to #68) and the tenants module (D15).
+Status: proposed 2026-11-26; spike (step 1) done 2026-11-26, option A holds, see Findings; step 2 built 2026-11-26 (`deploy/reference-idp/`, #74); step 3 built 2026-11-26. Item GL4a of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1, decision Q10; ADR 0005 row in eolent/eolent#56). Builds on the identity module (D14a, merged in #65 to #68) and the tenants module (D15).
 
 ## Why
 
@@ -50,7 +50,7 @@ The claim target is a small program in the repository (a few dozen lines of ASP.
 
 1. **Spike (PR with the findings in this file's "Findings" section):** run the pinned ZITADEL, prove that an action adds `tenant_id` to an access token for a user and a machine user (function `preaccesstoken`) and to the id token and the userinfo response (function `preuserinfo`; if the id token needs a third function in that version, the spike names it and the claim target handles it), and record the exact request and response of the action target and what happens for a user whose organisation has no metadata (it must get **no** `tenant_id`, which the kernel refuses with 401).
 2. **`deploy/reference-idp/` scripts and the claim target** with tests for the target; a CI job that starts the stack, runs `bootstrap.sh`, requests a token for the test user and asserts the claims `iss`, `aud`, `sub` and `tenant_id`.
-3. **Template wiring and the end-to-end check:** a host generated from `eolent-saas` accepts that token, signs the person in through the identity module (with `AutoProvision` off, the sign-in binds the principal that the invitation created) and answers `GET /api/v1/me/access`; `add-tenant.sh` for a second tenant shows that the user of one tenant gets 403 on the other's data.
+3. **Template wiring and the end-to-end check (built):** as built, there is no `appsettings.ReferenceIdp.json`: `deploy/reference-idp/host-env.sh` prints the settings as environment variables (the audience is the project id of this stack, which a static file cannot hold), the template sets `RequireHttpsMetadata` off in Development only (found by the first end-to-end run: an http authority made every request fail), and `build/check-reference-idp-e2e.sh` is the check. As planned: a host generated from `eolent-saas` accepts that token, signs the person in through the identity module (with `AutoProvision` off, the sign-in binds the principal that the invitation created) and answers `GET /api/v1/me/access`; `add-tenant.sh` for a second tenant shows that the user of one tenant gets 403 on the other's data. As built, the second tenant is created by a host operator through the API first (it assigns the id), and `add-tenant.sh` then creates the organisation with that id; the 403 is the answer to naming another tenant in `X-Eolent-Tenant`.
 4. **Docs:** the template `AGENTS.md`, `deploy/reference-idp/README.md`, and the `known gotchas` list (token type, scopes).
 
 ## What this does not do
