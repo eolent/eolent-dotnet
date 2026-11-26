@@ -62,15 +62,19 @@ if [ "${1:-}" = "--full" ]; then
   check_org eolent-check-clash clash@check.test "$ACME" "organisation repeating Acme's tenant"
 
   # the deny list of ZITADEL's HTTP client still refuses private addresses outside the compose subnet (nothing is created: ZITADEL rejects the targets)
+  if [ -e "$STACK/wide-denylist" ]; then
+    echo "skip  the deny list probes: this stack was started with EOLENT_IDP_WIDE_DENYLIST=yes (ZITADEL may call every private range but 169.254.0.0/16)"
+  else
   for ADDRESS in 10.0.0.1 192.168.1.1 172.30.249.1 172.30.251.1 127.0.0.1; do
     if REFUSED="$(api "$ADMIN" POST /v2/actions/targets "{\"name\":\"eolent-check-denied\",\"endpoint\":\"http://$ADDRESS:9999/\",\"timeout\":\"5s\",\"restCall\":{\"interruptOnError\":true}}" 2>&1)"; then
       bad "ZITADEL accepted an action target at $ADDRESS: its deny list is wider than the compose subnet"
       api "$ADMIN" DELETE "/v2/actions/targets/$(jq -r .id <<<"$REFUSED")" >/dev/null || true
     elif grep -q DeniedURL <<<"$REFUSED"; then ok "ZITADEL refuses an action target at $ADDRESS (deny list)"; else bad "an action target at $ADDRESS failed for another reason: $REFUSED"; fi
   done
+  fi
 
   # the target refuses an unsigned call (from inside the compose network; the target is not published)
-  STATUS="$(docker run --rm --network zitadel "$(env_value POSTGRES_IMAGE)" sh -c "wget -S -q -O /dev/null --post-data='{}' http://claims:9999/ 2>&1 | head -n 1")"
-  if grep -q '401' <<<"$STATUS"; then ok "the claim target refuses an unsigned call (401)"; else bad "the claim target answered an unsigned call with: $STATUS"; fi
+  STATUS="$(docker run --rm --network zitadel "$(env_value POSTGRES_IMAGE)" sh -c "wget -S -q -O /dev/null --post-data='{}' http://claims:9999/ 2>&1 || true")"
+  if grep -Eq 'HTTP/[0-9.]+ 401' <<<"$STATUS"; then ok "the claim target refuses an unsigned call (401)"; else bad "the claim target answered an unsigned call with: $STATUS"; fi
 fi
 exit "$FAILED"

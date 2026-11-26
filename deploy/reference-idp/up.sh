@@ -16,8 +16,10 @@ VERSION="$(tr -d '[:space:]' < "$IDP_DIR/ZITADEL_VERSION")"
 RAW="https://raw.githubusercontent.com/zitadel/zitadel/$VERSION/deploy/compose"
 
 wide_denylist() {
+  rm -f "$STACK/wide-denylist"
   if [ "${EOLENT_IDP_WIDE_DENYLIST:-}" = "yes" ]; then
     export EOLENT_IDP_DENYLIST_EFFECTIVE="$IDP_WIDE_DENYLIST"
+    : > "$STACK/wide-denylist"
     echo "WARNING: EOLENT_IDP_WIDE_DENYLIST=yes. ZITADEL's outbound HTTP client may now call EVERY private, loopback and benchmark range (only 169.254.0.0/16 stays denied). Local use only." >&2
   fi
 }

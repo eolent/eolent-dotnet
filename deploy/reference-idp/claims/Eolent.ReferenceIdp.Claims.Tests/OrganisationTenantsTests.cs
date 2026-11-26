@@ -57,6 +57,13 @@ public sealed class OrganisationTenantsTests
     }
 
     [Fact]
+    public async Task A_body_that_is_not_the_expected_JSON_is_a_failed_lookup()
+    {
+        var (client, _) = Client(HttpStatusCode.OK, "<html>not json</html>");
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => client.FindAsync("42", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task The_organisation_id_cannot_change_the_path()
     {
         var (client, seen) = Client(HttpStatusCode.OK, "{}");

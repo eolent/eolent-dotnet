@@ -85,6 +85,14 @@ public sealed class ClaimTargetTests : IDisposable
     }
 
     [Fact]
+    public async Task A_lookup_answered_with_something_that_is_not_JSON_is_also_a_503()
+    {
+        tenants.Garbage = true;
+        var answer = await Call(Target(), "preaccesstoken", "1");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.Status);
+    }
+
+    [Fact]
     public async Task An_organisation_that_repeats_a_bound_tenant_gets_no_tenant_id()
     {
         tenants.Set("1", TenantA);
@@ -123,6 +131,8 @@ public sealed class ClaimTargetTests : IDisposable
 
         public bool Fail { get; set; }
 
+        public bool Garbage { get; set; }
+
         public int Lookups { get; private set; }
 
         public void Set(string organisation, Guid tenant) => known[organisation] = tenant;
@@ -130,6 +140,11 @@ public sealed class ClaimTargetTests : IDisposable
         public Task<Guid?> FindAsync(string organisationId, CancellationToken cancellationToken)
         {
             Lookups++;
+            if (Garbage)
+            {
+                throw new System.Text.Json.JsonException("not json");
+            }
+
             return Fail ? throw new HttpRequestException("unreachable") : Task.FromResult<Guid?>(known.TryGetValue(organisationId, out var t) ? t : null);
         }
     }

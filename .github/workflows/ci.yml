@@ -180,6 +180,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: The deny list in lib.sh is ZITADEL's default one with only the compose subnet opened
+        run: deploy/reference-idp/check-denylist.py
       - run: deploy/reference-idp/up.sh
       - run: deploy/reference-idp/bootstrap.sh
       - run: deploy/reference-idp/check.sh --full

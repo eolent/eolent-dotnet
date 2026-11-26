@@ -85,7 +85,7 @@ internal sealed partial class ClaimTarget(Func<string?> signingKey, IOrganisatio
             {
                 tenant = await tenants.FindAsync(organisation, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException)
             {
                 LogLookupFailed(logger, organisation, ex);
                 return new ClaimAnswer(HttpStatusCode.ServiceUnavailable, null);

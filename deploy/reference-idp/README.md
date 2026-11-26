@@ -61,13 +61,15 @@ ZITADEL's Actions v2 call it (a `restCall` target on the functions `preaccesstok
 
 ZITADEL refuses to call private addresses from actions by default. The claim target runs on the compose network, so the setup **replaces** the default deny list of ZITADEL's outbound HTTP client (`ZITADEL_HTTPCLIENT_DENYLIST`) with the same list in which one range is opened: **the compose network's own subnet `172.30.250.0/24`** (fixed in `compose.override.yml`; `172.16.0.0/12` is split into the ranges around it). Everything else of the default stays denied: `localhost`, `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `192.168.0.0/16`, `198.18.0.0/15`, `::/128`, `::1/128`, `fc00::/7`, `fe80::/10`.
 
-This is still a loosening: a ZITADEL that may call a private subnet lets whoever can create an action target make it call services there. **Never copy this setting to a deployment.** If ZITADEL does not accept the list, `bootstrap.sh` fails with the reason; it does not fall back. A developer who accepts the wide state on purpose sets `EOLENT_IDP_WIDE_DENYLIST=yes` before `./up.sh` (the list is then `169.254.0.0/16` only, so ZITADEL's client may call every other private and loopback range) and `up.sh` prints a warning.
+This is still a loosening: a ZITADEL that may call a private subnet lets whoever can create an action target make it call services there. **Never copy this setting to a deployment.** `check-denylist.py` compares the list in `lib.sh` with ZITADEL's own `defaults.yaml` at the pinned tag (CI runs it; run it again when `ZITADEL_VERSION` changes). `check.sh --full` proves that targets at private addresses outside the subnet are refused; in the wide mode it skips those probes and says so.
+
+If ZITADEL does not accept the list, `bootstrap.sh` fails with the reason; it does not fall back. A developer who accepts the wide state on purpose sets `EOLENT_IDP_WIDE_DENYLIST=yes` before `./up.sh` (the list is then `169.254.0.0/16` only, so ZITADEL's client may call every other private and loopback range) and `up.sh` prints a warning.
 
 ## Guards
 
 - `up.sh`, `bootstrap.sh`, `add-tenant.sh`, `login.sh` and `check.sh` refuse to run when `ASPNETCORE_ENVIRONMENT` or `DOTNET_ENVIRONMENT` is `Production` or when ZITADEL's domain in `.stack/.env` is not `localhost`.
 - The claim target exits at start-up in the `Production` environment (the compose file sets `Development`, because ASP.NET's default is `Production`).
-- ZITADEL's own files are fetched at the version in `ZITADEL_VERSION` and are **not** part of this repository. `ZITADEL_FILES.sha256` holds the SHA-256 of `docker-compose.yml` and `.env.example` at that tag; `up.sh` stops when they differ. To move to another version: change `ZITADEL_VERSION`, read the diff of the two files, update the checksums, run `./up.sh reset`, `./up.sh`, `./bootstrap.sh`, `./check.sh --full`, and re-verify the facts below.
+- ZITADEL's own files are fetched at the version in `ZITADEL_VERSION` and are **not** part of this repository. `ZITADEL_FILES.sha256` holds the SHA-256 of `docker-compose.yml` and `.env.example` at that tag; `up.sh` stops when they differ. To move to another version: change `ZITADEL_VERSION`, read the diff of the two files, update the checksums, run `./check-denylist.py`, run `./up.sh reset`, `./up.sh`, `./bootstrap.sh`, `./check.sh --full`, and re-verify the facts below.
 
 ## Facts about ZITADEL v4.20.6 the scripts rely on
 

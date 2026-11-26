@@ -2,8 +2,8 @@
 # Creates an organisation of the reference identity provider for an EXISTING Eolent tenant: the organisation's metadata holds the tenant id (the claim target puts it into every token), and the
 # organisation gets one verified human user per e-mail address and one machine user for service calls. LOCAL USE ONLY.
 #   ./add-tenant.sh <tenant-id (UUID)> <name> [e-mail ...]       (default user: admin@<name>.test)
-# Passwords and the machine user's secret are generated and written to .stack/secrets/ (users.tsv, service-<slug>.env). Safe to run again: nothing that exists is changed, and an organisation that
-# belongs to another tenant is refused.
+# Passwords and the machine user's secret are generated and written to .stack/secrets/ (users.tsv, service-<slug>.env). Safe to run again: nothing that exists is changed. Refused: an organisation that
+# belongs to another tenant, a tenant that the claim target has already bound to another organisation (and the reverse).
 # shellcheck source=lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
@@ -20,6 +20,16 @@ refuse_unless_local
 ADMIN="$(admin_token)"
 
 ORG="$(find_org "$ADMIN" "$NAME")"
+# The claim target keeps the first binding of each tenant (.stack/claims-state/bindings.json). Refuse here what it would refuse later in every token (no tenant_id, a 401 from the kernel).
+BINDINGS="$CLAIMS_STATE/bindings.json"
+if [ -s "$BINDINGS" ]; then
+  BOUND_TO="$(jq -r --arg t "$TENANT" '.Organisations | to_entries[] | select(.value==$t) | .key' "$BINDINGS" | head -n 1)"
+  if [ -n "$BOUND_TO" ] && [ "$BOUND_TO" != "$ORG" ]; then die "tenant $TENANT is already bound to organisation $BOUND_TO; the claim target would give no tenant_id to '$NAME'. Use another tenant id, or ./up.sh reset."; fi
+  if [ -n "$ORG" ]; then
+    BOUND_TENANT="$(jq -r --arg o "$ORG" '.Organisations[$o] // empty' "$BINDINGS")"
+    if [ -n "$BOUND_TENANT" ] && [ "$BOUND_TENANT" != "$TENANT" ]; then die "organisation '$NAME' is bound to tenant $BOUND_TENANT in the claim target; it would refuse $TENANT. Use that tenant id, or ./up.sh reset."; fi
+  fi
+fi
 if [ -n "$ORG" ]; then
   EXISTING="$(org_tenant "$ADMIN" "$ORG")"
   if [ -n "$EXISTING" ] && [ "$EXISTING" != "$TENANT" ]; then die "organisation '$NAME' already belongs to tenant $EXISTING, not $TENANT"; fi

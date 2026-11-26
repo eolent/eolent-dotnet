@@ -48,6 +48,9 @@ IDP_DENYLIST="localhost,0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0
 # The wide list the spike used (everything of the default open except the cloud-metadata range). Used ONLY when EOLENT_IDP_WIDE_DENYLIST=yes is set by the developer.
 IDP_WIDE_DENYLIST="169.254.0.0/16"
 
+# The wide list is in effect when up.sh was started with EOLENT_IDP_WIDE_DENYLIST=yes (it leaves a marker so later scripts compose the same stack)
+[ ! -e "$STACK/wide-denylist" ] || EOLENT_IDP_DENYLIST_EFFECTIVE="$IDP_WIDE_DENYLIST"
+
 # dc ARGS: docker compose for this stack (ZITADEL's own compose file, the Eolent override, the claims profile)
 dc() {
   EOLENT_REPO_ROOT="$(cd "$IDP_DIR/../.." && pwd)" \
