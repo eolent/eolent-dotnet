@@ -14,6 +14,7 @@ using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
 using Eolent.Tenants.Api;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Identity.DataContract;
@@ -79,7 +80,7 @@ public abstract class IdentityDataContract
     }
 
     [Fact]
-    public async Task The_binding_to_the_identity_provider_is_unique_once_it_exists_and_two_invited_principals_never_collide()
+    public async Task The_binding_to_the_identity_provider_is_unique_per_tenant_once_it_exists_and_two_invited_principals_never_collide()
     {
         var database = Guid.NewGuid().ToString();
         using (AmbientTenantContext.Use(TenantA))
@@ -91,11 +92,19 @@ public abstract class IdentityDataContract
             await db.SaveChangesAsync();
         }
 
+        // The same person in the same tenant is one principal; in another tenant it has a principal of its own.
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(NewPrincipal("same-person@x.example", "https://idp", "42", PrincipalStatus.Active));
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
+        }
+
         using (AmbientTenantContext.Use(TenantB))
         {
             await using var db = Context(database);
             db.Add(NewPrincipal("same-person@y.example", "https://idp", "42", PrincipalStatus.Active));
-            await Rejects.SaveAsync(() => db.SaveChangesAsync());
+            await db.SaveChangesAsync();
         }
 
         using (AmbientTenantContext.Use(TenantA))
@@ -248,6 +257,7 @@ public abstract class IdentityDataContract
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<ITenantDirectory, ActiveTenants>();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddEolent(modules => modules.AddModule(new TenantsModule()).AddModule(new IdentityModule()));
         services.AddEolentTenancy();
         services.AddEolentAuthorization();

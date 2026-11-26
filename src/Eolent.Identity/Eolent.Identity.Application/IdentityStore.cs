@@ -35,6 +35,9 @@ public interface IIdentityStore
     /// <summary>The principals with these ids, not tracked.</summary>
     Task<IReadOnlyList<Principal>> GetPrincipalsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
+    /// <summary>The principal bound to this issuer and subject of the identity provider, tracked, or null.</summary>
+    Task<Principal?> FindPrincipalBySubjectAsync(string issuer, string subject, CancellationToken cancellationToken);
+
     /// <summary>The principal with this e-mail address (lower case), tracked, or null.</summary>
     Task<Principal?> FindPrincipalByEmailAsync(string email, CancellationToken cancellationToken);
 

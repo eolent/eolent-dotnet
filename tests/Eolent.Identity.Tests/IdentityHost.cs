@@ -55,7 +55,7 @@ public sealed class IdentityHost : IAsyncDisposable
         public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult(All.FirstOrDefault(t => t.Slug == slug));
     }
 
-    public IdentityHost(Action<IDictionary<string, string?>>? configure = null, string environment = "Development")
+    public IdentityHost(Action<IDictionary<string, string?>>? configure = null, string environment = "Development", Action<IServiceCollection>? services = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
@@ -63,6 +63,7 @@ public sealed class IdentityHost : IAsyncDisposable
         builder.Logging.AddProvider(new Capture(Errors));
         var settings = new Dictionary<string, string?>
         {
+            ["Identity:Issuers:0:Issuer"] = TestTokenIssuer.Issuer,
             ["Identity:Seed:Enabled"] = "true",
             ["Identity:Seed:Principals:0:TenantId"] = ConformanceFixture.TenantA.ToString(),
             ["Identity:Seed:Principals:0:PrincipalId"] = Admin.ToString(),
@@ -97,6 +98,7 @@ public sealed class IdentityHost : IAsyncDisposable
         builder.Services.AddEolentData<Context>((_, options) => options.UseInMemoryDatabase(database));
         builder.Services.AddEolentOutbox();
         builder.Services.AddEolentTestAuthentication(_issuer);
+        services?.Invoke(builder.Services);
         _app = builder.Build();
         _app.UseEolentProblemDetails();
         _app.UseRouting();
@@ -131,6 +133,14 @@ public sealed class IdentityHost : IAsyncDisposable
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
                 => errors.Add(exception?.ToString() ?? formatter(state, exception));
         }
+    }
+
+    /// <summary>A client with a token that carries exactly these claims (what the token of an external identity provider looks like).</summary>
+    public HttpClient ClientWith(IReadOnlyDictionary<string, object> claims)
+    {
+        var client = _app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _issuer.IssueClaims(claims));
+        return client;
     }
 
     public HttpClient Client(Guid subject, Guid? tenant = null)

@@ -40,9 +40,10 @@ public sealed class IdentityService : IPrincipalLookup
     private readonly TimeProvider _time;
     private readonly IOutbox _outbox;
     private readonly IPermissionCatalog _catalog;
+    private readonly IPrincipalCache _cache;
 
     /// <summary>Creates the service.</summary>
-    public IdentityService(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog)
+    public IdentityService(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(unit);
@@ -50,12 +51,14 @@ public sealed class IdentityService : IPrincipalLookup
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(outbox);
         ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(cache);
         _store = store;
         _unit = unit;
         _ids = ids;
         _time = time;
         _outbox = outbox;
         _catalog = catalog;
+        _cache = cache;
     }
 
     // ----- users
@@ -125,7 +128,8 @@ public sealed class IdentityService : IPrincipalLookup
     /// that disable two different administrators cannot both pass the check.
     /// </summary>
     public async Task<Principal> DisableAsync(Guid userId, CancellationToken cancellationToken)
-        => await _unit.ExecuteSerializableAsync(
+    {
+        var disabled = await _unit.ExecuteSerializableAsync(
             async token =>
             {
                 var user = await GetUserAsync(userId, token).ConfigureAwait(false);
@@ -133,6 +137,9 @@ public sealed class IdentityService : IPrincipalLookup
                 return user;
             },
             cancellationToken).ConfigureAwait(false);
+        _cache.Invalidate(disabled.Id);
+        return disabled;
+    }
 
     private async Task DisableCoreAsync(Principal user, CancellationToken cancellationToken)
     {
@@ -166,6 +173,7 @@ public sealed class IdentityService : IPrincipalLookup
         user.UpdatedAt = _time.GetUtcNow();
         _outbox.Publish(IdentityEvents.UserEnabled, new UserEventData(user.Id), user.Id.ToString());
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        _cache.Invalidate(user.Id);
     }
 
     /// <inheritdoc />

@@ -42,6 +42,12 @@ public static class IdentityLimits
     /// <summary>The longest e-mail address (RFC 5321).</summary>
     public const int EmailLength = 254;
 
+    /// <summary>The longest issuer of a token that is stored (the column is 500; a placeholder address is made of the subject, so the subject is shorter).</summary>
+    public const int IssuerLength = 500;
+
+    /// <summary>The longest subject of a token that is stored.</summary>
+    public const int SubjectLength = 200;
+
     /// <summary>The longest display name.</summary>
     public const int DisplayNameLength = 200;
 
@@ -122,6 +128,24 @@ public sealed class IdentityOptions
     /// <summary>The development seed: principals and their grants, registered at startup. A Production host refuses to start with it enabled.</summary>
     public SeedOptions Seed { get; set; } = new();
 
+    /// <summary>
+    /// Whether a person who signs in with a valid token of a tenant and has no invitation gets a user with no role (off by default). With it off, only invited people can sign in. The development settings of the
+    /// templates turn it on.
+    /// </summary>
+    public bool AutoProvision { get; set; }
+
+    /// <summary>The most principals auto-provisioning creates per tenant per minute, counted in memory by each instance; beyond it a person without a principal is refused.</summary>
+    public int AutoProvisionLimitPerMinute { get; set; } = 60;
+
+    /// <summary>How long an instance remembers which principal a token's issuer and subject belong to (default 30 seconds, 0 to 60): another instance sees a disabled principal within this time.</summary>
+    public TimeSpan PrincipalCacheDuration { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How rarely the time of the last sign-in of a principal is written (default one hour).</summary>
+    public TimeSpan LastSeenInterval { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>The names of the claims the module reads from a token of the identity provider.</summary>
+    public ClaimNames Claims { get; set; } = new();
+
     /// <summary>The problems with these settings in the environment <paramref name="isProduction"/>; empty when they are valid.</summary>
     public IReadOnlyList<string> Problems(bool isProduction)
     {
@@ -134,6 +158,16 @@ public sealed class IdentityOptions
         if (isProduction && Issuers.Count > 0)
         {
             problems.Add("Identity:Issuers (tokens whose subject is the principal id) must not be configured in the Production environment: it is for tests, samples and conformance runs only.");
+        }
+
+        if (AutoProvisionLimitPerMinute < 1)
+        {
+            problems.Add("Identity:AutoProvisionLimitPerMinute must be at least 1.");
+        }
+
+        if (PrincipalCacheDuration < TimeSpan.Zero || PrincipalCacheDuration > TimeSpan.FromSeconds(60))
+        {
+            problems.Add("Identity:PrincipalCacheDuration must be between 0 and 60 seconds: a disabled user must be locked out within 60 seconds.");
         }
 
         foreach (var issuer in Issuers)
@@ -154,6 +188,28 @@ public sealed class IdentityOptions
 
         return problems;
     }
+}
+
+/// <summary>The names of the claims of a token of the identity provider. The defaults are the standard ones and <c>tenant_id</c>.</summary>
+public sealed class ClaimNames
+{
+    /// <summary>The issuer.</summary>
+    public string Issuer { get; set; } = "iss";
+
+    /// <summary>The subject: the provider's own id of the person.</summary>
+    public string Subject { get; set; } = "sub";
+
+    /// <summary>The tenant a person belongs to (a UUID); the provider must set it.</summary>
+    public string Tenant { get; set; } = "tenant_id";
+
+    /// <summary>The e-mail address.</summary>
+    public string Email { get; set; } = "email";
+
+    /// <summary>Whether the provider verified the address (<c>true</c>).</summary>
+    public string EmailVerified { get; set; } = "email_verified";
+
+    /// <summary>The display name.</summary>
+    public string Name { get; set; } = "name";
 }
 
 /// <summary>An issuer whose token subject is the Eolent principal id.</summary>
