@@ -89,6 +89,12 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
             using var established = AmbientTenantContext.Use(tenant);
             try
             {
+                // A tenant that does not exist gets no principals (the claim is the provider's, and a tenant is not a name anyone may invent).
+                if (scope.ServiceProvider.GetService<ITenantDirectory>() is { } directory && await directory.FindByIdAsync(tenant, CancellationToken.None).ConfigureAwait(false) is null)
+                {
+                    return SignInResult.Refused;
+                }
+
                 return await scope.ServiceProvider.GetRequiredService<SignInResolver>().ResolveAsync(signIn, CancellationToken.None).ConfigureAwait(false);
             }
             catch (UniqueViolationException) when (attempt == 1)

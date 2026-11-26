@@ -113,7 +113,12 @@ public class SignInResolver
     {
         ArgumentNullException.ThrowIfNull(signIn);
         var now = _time.GetUtcNow();
-        var email = string.IsNullOrWhiteSpace(signIn.Email) ? null : signIn.Email.Trim().ToLowerInvariant();
+        var email = string.IsNullOrWhiteSpace(signIn.Email) || signIn.Email.Trim().Length > IdentityLimits.EmailLength ? null : signIn.Email.Trim().ToLowerInvariant();
+        if (signIn.Issuer.Length > IdentityLimits.IssuerLength || signIn.Subject.Length > IdentityLimits.SubjectLength)
+        {
+            // Longer than the columns: no principal could be stored for it (and the placeholder address is made of the subject).
+            return SignInResult.Refused;
+        }
 
         var bound = await _store.FindPrincipalBySubjectAsync(signIn.Issuer, signIn.Subject, cancellationToken).ConfigureAwait(false);
         if (bound is not null)
@@ -195,7 +200,7 @@ public class SignInResolver
     }
 
     // The person signed in as an auto-provisioned user while an administrator's invitation for the same verified address was waiting (the two raced): the invitation's roles go to the principal and the
-    // invitation row goes away, so nothing an administrator decided is lost. Returns whether anything changed.
+    // invitation is retired, so nothing an administrator decided is lost. Returns whether anything changed.
     private async Task<bool> MergeInvitationAsync(Principal principal, string? email, bool verified, DateTimeOffset now, CancellationToken cancellationToken)
     {
         if (principal.Source != PrincipalSources.AutoProvisioned || email is null || !verified || email == principal.Email)
@@ -219,7 +224,14 @@ public class SignInResolver
             }
         }
 
-        _store.RemovePrincipal(invited);
+        // The invitation is retired, not deleted (another module may hold its id): it is disabled and gives its address up, and this is written first. Two rows may not hold the address at once, and the order in which
+        // one unit of work writes its rows is not defined, so the person takes the address in a second unit.
+        invited.Status = PrincipalStatus.Disabled;
+        invited.Email = invited.Id.ToString("N", System.Globalization.CultureInfo.InvariantCulture) + "@merged.invalid";
+        invited.UpdatedAt = now;
+        _outbox.Publish(IdentityEvents.UserDisabled, new UserEventData(invited.Id), invited.Id.ToString());
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+
         principal.Email = email;
         principal.Source = PrincipalSources.Invited;
         principal.UpdatedAt = now;
@@ -227,5 +239,14 @@ public class SignInResolver
         return true;
     }
 
-    private static string? Clean(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+    private static string? Clean(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var trimmed = text.Trim();
+        return trimmed.Length <= IdentityLimits.DisplayNameLength ? trimmed : trimmed[..IdentityLimits.DisplayNameLength];
+    }
 }

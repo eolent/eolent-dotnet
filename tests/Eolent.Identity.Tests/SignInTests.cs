@@ -232,6 +232,45 @@ public sealed class SignInTests : IDisposable
     }
 
     [Fact]
+    public async Task An_invitation_that_waits_for_an_address_the_person_verifies_later_is_merged_and_retired()
+    {
+        using var open = new SignInTests(autoProvision: true);
+
+        // The person signs in first with an address the provider did not verify (a placeholder), an administrator invites the address with a role, and the person then signs in with the verified address.
+        Assert.Equal(HttpStatusCode.OK, await open.AccessAsync(Token("9000030", "late@alpha.example", false)));
+        await open.InTenantAsync(async service =>
+        {
+            await service.InviteAdministratorAsync("late@alpha.example", CancellationToken.None);
+            return 0;
+        });
+        var invitation = (await open.FindAsync("late@alpha.example"))!;
+
+        // The instance remembers the person for a short time (the cache); a fresh start of the mapping shows what the next resolution does.
+        var placeholder = (await open.FindAsync("9000030@no-email.invalid"))!;
+        open._host.Services.GetRequiredService<IPrincipalCache>().Invalidate(placeholder.Id);
+        var response = await open._host.ClientWith(Token("9000030", "late@alpha.example", true)).GetAsync("/api/v1/me/access");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Identity.Users.Invite", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // The person holds the address and the roles; the invitation is still there (its id may be referenced) but disabled and without the address.
+        var person = (await open.FindAsync("late@alpha.example"))!;
+        Assert.Equal(("9000030", PrincipalStatus.Active), (person.Subject, person.Status));
+        Assert.NotEqual(invitation.Id, person.Id);
+        var retired = await open.InTenantAsync(async service => await service.GetAsync(invitation.Id, CancellationToken.None));
+        Assert.NotNull(retired);
+    }
+
+    [Fact]
+    public async Task A_subject_or_name_longer_than_the_columns_is_refused_or_cut_and_an_unknown_tenant_gets_no_principal()
+    {
+        using var open = new SignInTests(autoProvision: true);
+        Assert.Equal(HttpStatusCode.Unauthorized, await open.AccessAsync(Token(new string('9', 201), "long@alpha.example", true)));
+        Assert.Equal(HttpStatusCode.OK, await open.AccessAsync(Token("9000031", "cut@alpha.example", true, name: new string('N', 400))));
+        Assert.Equal(200, (await open.FindAsync("cut@alpha.example"))!.DisplayName!.Length);
+        Assert.Equal(HttpStatusCode.Unauthorized, await open.AccessAsync(Token("9000032", "ghost@alpha.example", true, tenant: Guid.NewGuid())));
+    }
+
+    [Fact]
     public async Task A_marker_claim_in_the_token_does_not_skip_the_mapping()
     {
         var claims = Token("9000023", "forged@alpha.example", true);
