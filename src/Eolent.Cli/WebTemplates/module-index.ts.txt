@@ -1,0 +1,29 @@
+// The frontend module of @Module@: its routes, menu entries and "+ Create" entries, and its texts. `eolent entity add --ui` adds an entity at the marked lines; the rest is yours.
+import type { ComponentType } from "react";
+import type { ModuleRegistration } from "@eolent/core";
+// eolent:imports
+
+/** Register it with `registry.register(@modulekey@Module())` and `catalog.register("@modulekey@", @modulekey@Messages)` (src/modules/index.ts does). */
+export function @modulekey@Module(): ModuleRegistration<ComponentType> {
+  return {
+    name: "@Module@",
+    routes: [
+      // eolent:routes
+    ],
+    menu: [
+      // eolent:menu
+    ],
+    create: [
+      // eolent:create
+    ],
+  };
+}
+
+export const @modulekey@Messages = {
+  en: {
+    // eolent:messages-en
+  },
+  cs: {
+    // eolent:messages-cs
+  },
+};

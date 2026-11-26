@@ -1,0 +1,322 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Eolent.Cli;
+
+/// <summary>
+/// The screens of one entity for the web project of an application (docs/plans/entity-add-ui.md): a page with the list, the create form and the detail, its texts, and its tests, as text; and the idempotent
+/// edits that register them in the module's <c>index.ts</c> and in <c>src/modules/index.ts</c>. The text templates are embedded files (<c>WebTemplates/*.txt</c>) with <c>@Placeholder@</c> words; the
+/// reference they follow is <c>@eolent/parties</c>, and CI type-checks, tests and builds what this writes.
+/// </summary>
+internal static partial class WebEntityGenerator
+{
+    /// <summary>How many fields the list shows as columns.</summary>
+    private const int Columns = 5;
+
+    /// <summary>The names the screens of an entity have.</summary>
+    internal sealed record Names(string Module, EntityDefinition Entity)
+    {
+        /// <summary>The key of the module in message keys and in the catalog (<c>tracker</c>).</summary>
+        public string ModuleKey => Module.ToLowerInvariant();
+
+        /// <summary>The folder of the module under <c>src/modules</c> (<c>tracker</c>, <c>billing-admin</c>).</summary>
+        public string ModuleFolder => Kebab(Module);
+
+        /// <summary>The file name of the entity without extension (<c>order-line</c>).</summary>
+        public string File => Kebab(Entity.Name);
+
+        /// <summary>The entity as a variable and in message keys (<c>orderLine</c>).</summary>
+        public string Camel => char.ToLowerInvariant(Entity.Name[0]) + Entity.Name[1..];
+
+        /// <summary>The path of the screens (<c>order-lines</c>).</summary>
+        public string Route => Kebab(Entity.Plural);
+
+        /// <summary>The name in the words of a sentence (<c>order line</c>).</summary>
+        public string Words => Humanize(Entity.Name).ToLowerInvariant();
+
+        /// <summary>The plural in the words of a sentence (<c>order lines</c>).</summary>
+        public string PluralWords => Humanize(Entity.Plural).ToLowerInvariant();
+    }
+
+    /// <summary>The words of a PascalCase or camelCase name, the first one with a capital (<c>DueDate</c> becomes <c>Due date</c>).</summary>
+    internal static string Humanize(string name)
+    {
+        var words = WordBoundary().Replace(name, " $1").Trim();
+        return words.Length == 0 ? name : char.ToUpperInvariant(words[0]) + words[1..].ToLowerInvariant();
+    }
+
+    /// <summary>The lower-case, hyphenated form of a PascalCase name (<c>OrderLine</c> becomes <c>order-line</c>).</summary>
+    internal static string Kebab(string name) => WordBoundary().Replace(name, "-$1").Trim('-').ToLowerInvariant();
+
+    [GeneratedRegex("(?<!^)([A-Z][a-z]|(?<=[a-z0-9])[A-Z])")]
+    private static partial Regex WordBoundary();
+
+    /// <summary>The files of the entity, as paths relative to <c>web/src/modules/&lt;module folder&gt;</c>.</summary>
+    public static IReadOnlyList<(string Path, string Text)> Files(string module, EntityDefinition entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        var names = new Names(module, entity);
+        return
+        [
+            ($"{names.File}.tsx", Page(names)),
+            ($"{names.File}.messages.ts", Messages(names)),
+            ($"{names.File}.test.tsx", Test(names)),
+        ];
+    }
+
+    /// <summary>The module's <c>index.ts</c> before any entity is registered in it.</summary>
+    public static string ModuleIndex(string module) => Fill(Resource("module-index.ts"), new Names(module, new EntityDefinition("Placeholder", "Placeholders", [])), new Dictionary<string, string>());
+
+    /// <summary>Registers the entity in the module's <c>index.ts</c>: its import, routes, menu entry, create entry and messages, each at its marker line and only if it is not there yet.</summary>
+    public static string RegisterInModule(string text, string module, EntityDefinition entity)
+    {
+        var names = new Names(module, entity);
+        var key = names.ModuleKey;
+        var camel = names.Camel;
+        var file = names.File;
+        var plural = entity.Plural;
+        var route = names.Route;
+        var routeBase = $"{key}.{camel}";
+        text = InsertBefore(text, "// eolent:imports", $"import {{ {entity.Name}Page }} from \"./{file}.tsx\";", $"import {{ {camel}Messages }} from \"./{file}.messages.ts\";");
+        text = InsertBefore(text, "// eolent:routes",
+            $"{{ id: \"{key}.{route}\", path: \"/{route}\", component: {entity.Name}Page, permission: \"{module}.{plural}.Read\" }},",
+            $"{{ id: \"{key}.{route}.record\", path: \"/{route}/:id\", component: {entity.Name}Page, permission: \"{module}.{plural}.Read\" }},");
+        text = InsertBefore(text, "// eolent:menu", $"{{ id: \"{key}.menu.{route}\", label: \"{routeBase}.menu\", route: \"{key}.{route}\", permission: \"{module}.{plural}.Read\" }},");
+        text = InsertBefore(text, "// eolent:create", $"{{ id: \"{key}.create.{route}\", label: \"{routeBase}.new\", route: \"{key}.{route}\", permission: \"{module}.{plural}.Create\" }},");
+        text = InsertBefore(text, "// eolent:messages-en", $"...{camel}Messages.en,");
+        return InsertBefore(text, "// eolent:messages-cs", $"...{camel}Messages.cs,");
+    }
+
+    /// <summary>Registers the module in <c>src/modules/index.ts</c>: its import, the route and menu registration and its messages.</summary>
+    public static string RegisterModule(string text, string module)
+    {
+        var key = module.ToLowerInvariant();
+        text = InsertBefore(text, "// eolent:imports", $"import {{ {key}Messages, {key}Module }} from \"./{Kebab(module)}/index.ts\";");
+        return InsertBefore(text, "// eolent:register", $"registry.register({key}Module());", $"catalog.register(\"{key}\", {key}Messages);");
+    }
+
+    /// <summary>
+    /// Inserts lines before the line that holds <paramref name="marker"/>, with that line's indentation, unless the first of them is in the text already. A text without the marker is a text that was not made from
+    /// the template, which the command reports.
+    /// </summary>
+    private static string InsertBefore(string text, string marker, params string[] lines)
+    {
+        if (text.Contains(lines[0], StringComparison.Ordinal))
+        {
+            return text;
+        }
+
+        var at = text.IndexOf(marker, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            throw new InvalidOperationException($"the marker \"{marker}\" is not there: this file was not made from the Eolent web template (or the line was removed); add the registration by hand");
+        }
+
+        var lineStart = text.LastIndexOf('\n', at) + 1;
+        var indent = text[lineStart..at];
+        return text.Insert(lineStart, string.Concat(lines.Select(l => indent + l + "\n")));
+    }
+
+    private static string Page(Names names)
+    {
+        var fields = names.Entity.Fields;
+        var used = new SortedSet<string>(StringComparer.Ordinal) { "createBodyOf", "patchBodyOf", "textOf", "valuesOfRecord" };
+        foreach (var field in fields)
+        {
+            used.Add(Converter(field));
+        }
+
+        var key = $"{names.ModuleKey}.{names.Camel}";
+        var heads = string.Join('\n', fields.Take(Columns).Select(f => $"                <TableHead>{{t(\"{key}.field.{f.Wire}\")}}</TableHead>"));
+        var cells = string.Join('\n', fields.Take(Columns).Select((f, index) => Cell(names, f, index == 0 ? names.Entity.Fields.ToList().IndexOf(names.Entity.Display) : -1, key)));
+        var tokens = new Dictionary<string, string>
+        {
+            ["@@FIELDS_IMPORT@@"] = $"import {{ {string.Join(", ", used)} }} from \"../fields.ts\";",
+            ["@@CONVERTERS@@"] = string.Join('\n', fields.Select(f => $"  {f.Wire}: {Converter(f)},")),
+            ["@@KINDS@@"] = string.Join('\n', fields.Select(f => $"  {f.Wire}: \"{(f.Type == FieldType.DateTime ? "datetime" : "text")}\",")),
+            ["@@SPECS@@"] = string.Join('\n', fields.Select(f => "    " + Spec(f, key))),
+            ["@@HEADS@@"] = heads,
+            ["@@CELLS@@"] = cells,
+            ["@@DEFAULTS@@"] = fields.Any(static f => f.Type == FieldType.Bool) ? " " + string.Join(", ", fields.Where(static f => f.Type == FieldType.Bool).Select(static f => $"{f.Wire}: \"false\"")) + " " : string.Empty,
+        };
+        return Fill(Resource("page.tsx"), names, tokens);
+    }
+
+    private static string Converter(EntityField field) => field.Type switch
+    {
+        FieldType.Int or FieldType.Long => "asInteger",
+        FieldType.Decimal => "asNumber",
+        FieldType.Bool => "asBoolean",
+        FieldType.DateTime => "asDateTime",
+        _ => "asText",
+    };
+
+    private static string Spec(EntityField field, string key)
+    {
+        var type = field.Type switch
+        {
+            FieldType.String when field.Length > 200 => "textarea",
+            FieldType.String when string.Equals(field.Name, "Email", StringComparison.OrdinalIgnoreCase) => "email",
+            FieldType.Int or FieldType.Long => "integer",
+            FieldType.Decimal => "decimal",
+            FieldType.Bool => "checkbox",
+            FieldType.Date => "date",
+            FieldType.DateTime => "datetime",
+            _ => null,
+        };
+        var required = field.Required && field.Type != FieldType.Bool ? ", required: true" : string.Empty;
+        return $"{{ name: \"{field.Wire}\", label: t(\"{key}.field.{field.Wire}\"){(type is null ? string.Empty : $", type: \"{type}\"")}{required} }},";
+    }
+
+    private static string Cell(Names names, EntityField field, int displayIndex, string key)
+    {
+        var value = $"{names.Camel}.{field.Wire}";
+        if (displayIndex == 0)
+        {
+            var id = names.Camel + ".id";
+            return string.Join('\n',
+                "                  <TableCell>",
+                "                    <RecordLink",
+                $"                      base=\"/{names.Route}\"",
+                $"                      id={{{id}}}",
+                "                      className={buttonVariants({ variant: \"ghost\", size: \"sm\" })}",
+                "                      onSelect={() => {",
+                $"                        setSelected({id});",
+                "                      }}",
+                "                    >",
+                $"                      {{textOf({value})}}",
+                "                    </RecordLink>",
+                "                  </TableCell>");
+        }
+
+        return field.Type == FieldType.Bool
+            ? $"                  <TableCell>{{{value} === null ? \"\" : t({value} ? \"{key}.yes\" : \"{key}.no\")}}</TableCell>"
+            : $"                  <TableCell>{{textOf({value})}}</TableCell>";
+    }
+
+    private static string Messages(Names names)
+    {
+        var e = names.Entity;
+        var key = $"{names.ModuleKey}.{names.Camel}";
+        var title = Humanize(e.Plural);
+        var en = new List<(string Key, string Text)>
+        {
+            ($"{key}.title", title),
+            ($"{key}.menu", title),
+            ($"{key}.new", "New " + names.Words),
+            ($"{key}.none", $"There are no {names.PluralWords} yet."),
+        };
+        en.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", Humanize(f.Name))));
+        en.AddRange(
+        [
+            ($"{key}.create", "Create"),
+            ($"{key}.save", "Save"),
+            ($"{key}.cancel", "Cancel"),
+            ($"{key}.close", "Close"),
+            ($"{key}.more", "Load more"),
+            ($"{key}.yes", "Yes"),
+            ($"{key}.no", "No"),
+            ($"{key}.stale.title", $"This {names.Words} changed meanwhile"),
+            ($"{key}.stale.detail", "Someone saved a newer version. Load it to see what changed; what you typed stays in the form."),
+            ($"{key}.stale.reload", "Load the current version"),
+        ]);
+        var cs = new (string Key, string Text)[]
+        {
+            ($"{key}.create", "Vytvořit"),
+            ($"{key}.save", "Uložit"),
+            ($"{key}.cancel", "Zrušit"),
+            ($"{key}.close", "Zavřít"),
+            ($"{key}.more", "Načíst další"),
+            ($"{key}.yes", "Ano"),
+            ($"{key}.no", "Ne"),
+            ($"{key}.stale.reload", "Načíst aktuální verzi"),
+        };
+        string Block(IEnumerable<(string Key, string Text)> items) => string.Join('\n', items.Select(i => $"    \"{i.Key}\": {JsonString(i.Text)},"));
+        return $$"""
+            // The texts of the {{e.Name}} screens, by culture. Every key starts with the module's name (`{{names.ModuleKey}}.`). The backend's own localization resources are applied over these; add a culture by adding a block.
+            export const {{names.Camel}}Messages = {
+              en: {
+            {{Block(en).Replace("\n    ", "\n    ", StringComparison.Ordinal)}}
+              },
+              cs: {
+            {{Block(cs)}}
+              },
+            } as const;
+
+            """;
+    }
+
+    private static string JsonString(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+
+    private static string Test(Names names)
+    {
+        var e = names.Entity;
+        var display = e.Display;
+        var record = new List<string>
+        {
+            "  id: \"r1\",",
+        };
+        record.AddRange(e.Fields.Select(f => $"  {f.Wire}: {JsonSample(f, display)},"));
+        record.AddRange(["  version: \"v1\",", "  createdAt: \"2026-11-26T10:00:00Z\",", "  updatedAt: \"2026-11-26T10:00:00Z\","]);
+        var number = e.Fields.FirstOrDefault(static f => f.Type is FieldType.Int or FieldType.Long);
+        var tokens = new Dictionary<string, string>
+        {
+            ["@@SAMPLE_RECORD@@"] = string.Join('\n', record),
+            ["@@NUMBER_STEP@@"] = number is null ? string.Empty : $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(Humanize(number.Name))}/), {{ target: {{ value: \"4\" }} }});\n",
+            ["@@NUMBER_ASSERT@@"] = number is null ? string.Empty : $"    expect(first.body.{number.Wire}).toBe(4);\n",
+        };
+        return Fill(Resource("test.tsx"), names, tokens);
+    }
+
+    private static string JsonSample(EntityField field, EntityField display) => field.Type switch
+    {
+        FieldType.String => $"\"Sample {field.Wire}\"",
+        FieldType.Int or FieldType.Long => "3",
+        FieldType.Decimal => "12.5",
+        FieldType.Bool => "false",
+        FieldType.Date => "\"2026-01-31\"",
+        FieldType.DateTime => "\"2026-01-31T12:00:00Z\"",
+        _ => "\"11111111-1111-4111-8111-111111111111\"",
+    };
+
+    private static string Fill(string template, Names names, IReadOnlyDictionary<string, string> tokens)
+    {
+        var e = names.Entity;
+        var text = template;
+        foreach (var (token, value) in tokens)
+        {
+            text = text.Replace(token, value, StringComparison.Ordinal);
+        }
+
+        var display = e.Fields.Count > 0 ? e.Display : null;
+        return text
+            .Replace("@Entity@", e.Name, StringComparison.Ordinal)
+            .Replace("@entityword@", names.Words, StringComparison.Ordinal)
+            .Replace("@aentity@", (names.Words.Length > 0 && "aeiou".Contains(names.Words[0], StringComparison.Ordinal) ? "an " : "a ") + names.Words, StringComparison.Ordinal)
+            .Replace("@entitykey@", names.Camel, StringComparison.Ordinal)
+            .Replace("@entity@", names.Camel, StringComparison.Ordinal)
+            .Replace("@Plural@", e.Plural, StringComparison.Ordinal)
+            .Replace("@pluralwords@", names.PluralWords, StringComparison.Ordinal)
+            .Replace("@plural@", e.Plural.ToLowerInvariant(), StringComparison.Ordinal)
+            .Replace("@route@", names.Route, StringComparison.Ordinal)
+            .Replace("@modulekey@", names.ModuleKey, StringComparison.Ordinal)
+            .Replace("@Module@", names.Module, StringComparison.Ordinal)
+            .Replace("@idParam@", e.Name.ToLowerInvariant() + "Id", StringComparison.Ordinal)
+            .Replace("@file@", names.File, StringComparison.Ordinal)
+            .Replace("@DisplayLabel@", display is null ? string.Empty : Humanize(display.Name), StringComparison.Ordinal)
+            .Replace("@DisplayValue@", display is null ? string.Empty : $"Sample {display.Wire}", StringComparison.Ordinal)
+            .Replace("@display@", display?.Wire ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    private static string Resource(string name)
+    {
+        using var stream = typeof(WebEntityGenerator).Assembly.GetManifestResourceStream($"WebTemplates/{name}.txt")
+            ?? throw new InvalidOperationException($"the embedded template {name} is missing");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd().ReplaceLineEndings("\n");
+    }
+}

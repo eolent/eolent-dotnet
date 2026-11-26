@@ -1,0 +1,204 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace Eolent.Cli.Tests;
+
+/// <summary><c>eolent entity add --ui</c> and <c>module add --ui</c>: the screens of an entity in the web project (docs/plans/entity-add-ui.md). CI also type-checks, tests and builds what they write (build/check-web-template.sh).</summary>
+public sealed class WebEntityTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-web-" + Guid.NewGuid().ToString("N"));
+    private readonly Recorder _runner = new();
+    private readonly StringWriter _output = new();
+
+    public WebEntityTests()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "Acme.slnx"), "<Solution />");
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        Directory.CreateDirectory(Path.Combine(module, "Acme.Billing.Domain"));
+        var api = Path.Combine(module, "Acme.Billing.Api");
+        Directory.CreateDirectory(api);
+        foreach (var (from, to) in new[] { ("ModuleNameModule.cs", "BillingModule.cs"), ("ModuleNameEndpoints.cs", "BillingEndpoints.cs"), ("module.json", "module.json") })
+        {
+            File.WriteAllText(Path.Combine(api, to), Template(from));
+        }
+    }
+
+    public void Dispose() => Directory.Delete(_root, true);
+
+    private static string Root(params string[] path)
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var found = Path.Combine([directory.FullName, .. path]);
+            if (File.Exists(found))
+            {
+                return File.ReadAllText(found);
+            }
+        }
+
+        throw new FileNotFoundException(Path.Combine(path));
+    }
+
+    private static string Template(string file)
+        => Root("templates", "eolent-module", "content", "src", "AppPrefix.ModuleName", "AppPrefix.ModuleName.Api", file)
+            .Replace("AppPrefix", "Acme", StringComparison.Ordinal).Replace("ModuleName", "Billing", StringComparison.Ordinal)
+            .Replace("EntityName", "Invoice", StringComparison.Ordinal).Replace("EntityPlural", "Invoices", StringComparison.Ordinal)
+            .Replace("entityname", "invoice", StringComparison.Ordinal).Replace("entityplural", "invoices", StringComparison.Ordinal)
+            .Replace("modulekey", "billing", StringComparison.Ordinal);
+
+    private void MakeWebProject()
+    {
+        var modules = Path.Combine(_root, "web", "src", "modules");
+        Directory.CreateDirectory(modules);
+        File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
+        File.WriteAllText(Path.Combine(modules, "index.ts"), Root("templates", "eolent-web", "content", "src", "modules", "index.ts"));
+    }
+
+    private Task<int> RunAsync(params string[] words) => new CliApp(_runner, _output).RunAsync(words, _root);
+
+    private string Web(params string[] path) => Path.Combine([_root, "web", "src", "modules", .. path]);
+
+    [Theory]
+    [InlineData("OrderLine", "order-line")]
+    [InlineData("Ticket", "ticket")]
+    [InlineData("BillingAdmin", "billing-admin")]
+    [InlineData("ISOCode", "iso-code")]
+    public void Names_are_hyphenated_in_files_and_paths(string name, string expected) => Assert.Equal(expected, WebEntityGenerator.Kebab(name));
+
+    [Theory]
+    [InlineData("DueDate", "Due date")]
+    [InlineData("qty", "Qty")]
+    [InlineData("OrderLines", "Order lines")]
+    public void Names_are_words_in_labels(string name, string expected) => Assert.Equal(expected, WebEntityGenerator.Humanize(name));
+
+    [Fact]
+    public async Task Ui_without_a_web_project_is_refused_before_anything_runs_with_the_one_line_fix()
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--ui"));
+        Assert.Contains("eolent web add", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+        Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Customer.cs")));
+    }
+
+    [Fact]
+    public async Task An_entity_gets_its_page_its_texts_its_tests_and_its_registration()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "OrderLine", "--module", "Billing", "--field", "title:string:required", "--field", "qty:int", "--field", "price:decimal:precision=18,2", "--field", "paid:bool", "--field", "at:datetime", "--ui"));
+        var page = File.ReadAllText(Web("billing", "order-line.tsx"));
+        Assert.Contains("export function OrderLinePage()", page, StringComparison.Ordinal);
+        Assert.Contains("\"/api/v1/orderlines/{orderlineId}\"", page, StringComparison.Ordinal);
+        Assert.Contains("operations[\"billingOrderLinesGet\"]", page, StringComparison.Ordinal);
+        Assert.Contains("qty: asInteger,", page, StringComparison.Ordinal);
+        Assert.Contains("price: asNumber,", page, StringComparison.Ordinal);
+        Assert.Contains("paid: asBoolean,", page, StringComparison.Ordinal);
+        Assert.Contains("at: asDateTime,", page, StringComparison.Ordinal);
+        Assert.Contains("at: \"datetime\"", page, StringComparison.Ordinal);
+        Assert.Contains("{ name: \"paid\", label: t(\"billing.orderLine.field.paid\"), type: \"checkbox\" }", page, StringComparison.Ordinal);
+        Assert.Contains("useState<Values>({ paid: \"false\" })", page, StringComparison.Ordinal);
+        Assert.Contains("\"Idempotency-Key\"", page, StringComparison.Ordinal);
+        Assert.Contains("\"If-Match\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("@", page.Replace("@eolent/", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
+
+        var messages = File.ReadAllText(Web("billing", "order-line.messages.ts"));
+        Assert.Contains("\"billing.orderLine.new\": \"New order line\"", messages, StringComparison.Ordinal);
+        Assert.Contains("\"billing.orderLine.field.qty\": \"Qty\"", messages, StringComparison.Ordinal);
+        Assert.Contains("\"billing.orderLine.save\": \"Uložit\"", messages, StringComparison.Ordinal);
+
+        var test = File.ReadAllText(Web("billing", "order-line.test.tsx"));
+        Assert.Contains("expect(first.body.qty).toBe(4);", test, StringComparison.Ordinal);
+        Assert.Contains("Billing.OrderLines.Create", test, StringComparison.Ordinal);
+
+        var index = File.ReadAllText(Web("billing", "index.ts"));
+        Assert.Contains("import { OrderLinePage } from \"./order-line.tsx\";", index, StringComparison.Ordinal);
+        Assert.Contains("path: \"/order-lines\"", index, StringComparison.Ordinal);
+        Assert.Contains("path: \"/order-lines/:id\"", index, StringComparison.Ordinal);
+        Assert.Contains("permission: \"Billing.OrderLines.Create\"", index, StringComparison.Ordinal);
+        Assert.Contains("...orderLineMessages.en,", index, StringComparison.Ordinal);
+
+        var registry = File.ReadAllText(Web("index.ts"));
+        Assert.Contains("import { billingMessages, billingModule } from \"./billing/index.ts\";", registry, StringComparison.Ordinal);
+        Assert.Contains("registry.register(billingModule());", registry, StringComparison.Ordinal);
+        Assert.Contains("catalog.register(\"billing\", billingMessages);", registry, StringComparison.Ordinal);
+        Assert.Contains("eolent web sync", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_second_run_changes_nothing_and_a_second_entity_extends_the_module_index()
+    {
+        MakeWebProject();
+        string[] first = ["entity", "add", "Customer", "--module", "Billing", "--ui"];
+        Assert.Equal(0, await RunAsync(first));
+        var before = Directory.EnumerateFiles(Path.Combine(_root, "web"), "*", SearchOption.AllDirectories).OrderBy(static f => f, StringComparer.Ordinal).ToDictionary(static f => f, File.ReadAllText);
+        Assert.Equal(0, await RunAsync(first));
+        var after = Directory.EnumerateFiles(Path.Combine(_root, "web"), "*", SearchOption.AllDirectories).OrderBy(static f => f, StringComparer.Ordinal).ToDictionary(static f => f, File.ReadAllText);
+        Assert.Equal(before, after);
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing", "--ui"));
+        var index = File.ReadAllText(Web("billing", "index.ts"));
+        Assert.Contains("CustomerPage", index, StringComparison.Ordinal);
+        Assert.Contains("InvoicePage", index, StringComparison.Ordinal);
+        Assert.Equal(1, File.ReadAllText(Web("index.ts")).Split("registry.register(billingModule());").Length - 1);
+    }
+
+    [Fact]
+    public async Task A_screen_that_exists_with_another_text_is_refused_and_nothing_else_is_written()
+    {
+        MakeWebProject();
+        Directory.CreateDirectory(Web("billing"));
+        File.WriteAllText(Web("billing", "customer.tsx"), "// mine");
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--ui"));
+        Assert.Contains("another definition", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal("// mine", File.ReadAllText(Web("billing", "customer.tsx")));
+        Assert.False(File.Exists(Web("billing", "index.ts")));
+    }
+
+    [Fact]
+    public async Task A_registry_without_its_markers_is_reported_and_left_as_it_was()
+    {
+        MakeWebProject();
+        File.WriteAllText(Web("index.ts"), "export const registry = {};\n");
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--ui"));
+        Assert.Contains("marker", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal("export const registry = {};\n", File.ReadAllText(Web("index.ts")));
+    }
+
+    [Fact]
+    public async Task Module_add_with_ui_writes_the_screens_of_its_first_entity()
+    {
+        // module add creates the module with the template; here the web side is what is checked, so the module folder is made up.
+        MakeWebProject();
+        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Host"));
+        File.WriteAllText(Path.Combine(_root, "src", "Acme.Host", "Acme.Host.csproj"), Root("templates", "eolent-saas", "content", "src", "AppPrefix.Host", "AppPrefix.Host.csproj").Replace("AppPrefix", "Acme", StringComparison.Ordinal));
+        File.WriteAllText(Path.Combine(_root, "src", "Acme.Host", "Program.cs"), Root("templates", "eolent-saas", "content", "src", "AppPrefix.Host", "Program.cs").Replace("AppPrefix", "Acme", StringComparison.Ordinal));
+        Assert.Equal(0, await RunAsync("module", "add", "Tracker", "--entity", "Ticket", "--ui"));
+        Assert.True(File.Exists(Web("tracker", "ticket.tsx")));
+        Assert.Contains("TicketPage", File.ReadAllText(Web("tracker", "index.ts")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Dry_run_writes_nothing_in_the_web_project()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--ui", "--dry-run"));
+        Assert.False(Directory.Exists(Web("billing")));
+        Assert.DoesNotContain("billingModule", File.ReadAllText(Web("index.ts")), StringComparison.Ordinal);
+    }
+
+    private sealed class Recorder : IProcessRunner
+    {
+        public System.Collections.Generic.List<string> Commands { get; } = [];
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, System.Collections.Generic.IReadOnlyList<string> arguments, string workingDirectory)
+        {
+            Commands.Add(file + " " + string.Join(' ', arguments));
+            return Task.FromResult((0, string.Empty));
+        }
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, System.Collections.Generic.IReadOnlyList<string> arguments, string workingDirectory, System.Collections.Generic.IReadOnlyDictionary<string, string> environment)
+            => RunAsync(file, arguments, workingDirectory);
+    }
+}

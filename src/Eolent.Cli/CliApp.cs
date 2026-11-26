@@ -23,11 +23,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             Creates the web project (web/) of an existing application from the eolent-web template.
         eolent web sync [--host <Host.csproj>]
             Writes the host's OpenAPI description to web/openapi/v1.json (the host runs with --openapi and exits) and generates the typed client from it (npm run api:generate). Needs npm install in web/.
-        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>]
-            Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints).
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S]]... [--prefix <Prefix>]
+        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
+            Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --ui also writes the screens of its first entity in the web project.
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S]]... [--prefix <Prefix>] [--ui] [--web <folder>]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
+            --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>) and registers them; it needs the web project (eolent web add)
+            and writes files only: run `eolent web sync` and the web project's tests afterwards.
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
@@ -191,7 +193,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
     private static async Task<string?> ModuleAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["entity", "plural", "prefix", "external", "host"], 3);
+        var problem = Check(args, ["entity", "plural", "prefix", "external", "host", "ui", "web"], 3);
         if (problem is not null)
         {
             return problem;
@@ -226,6 +228,16 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (host is not null && !File.Exists(host))
         {
             return "the host project " + host + " does not exist; name it with --host or run the command in the application.";
+        }
+
+        string? web = null;
+        if (args.Flag("ui"))
+        {
+            web = WebProject(root, session.WorkingDirectory, args.Get("web"), out var webProblem);
+            if (webProblem is not null)
+            {
+                return webProblem;
+            }
         }
 
         var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
@@ -268,6 +280,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         else if (!File.Exists(program))
         {
             session.Fail($"{program} does not exist; wire the module by hand.");
+        }
+
+        if (web is not null && !session.Failed)
+        {
+            // The module's first entity has one required text field, Name (the template's placeholder entity).
+            AddWebScreens(session, web, module, new EntityDefinition(entity, plural, EntityDefinition.ParseFields([]).Fields));
         }
 
         return null;

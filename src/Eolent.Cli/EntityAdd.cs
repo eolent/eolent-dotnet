@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web"], 3);
         if (problem is not null)
         {
             return problem;
@@ -38,6 +38,16 @@ public sealed partial class CliApp
         if (root is null)
         {
             return "no solution file found here or above; run the command inside an application (eolent new)";
+        }
+
+        string? web = null;
+        if (args.Flag("ui"))
+        {
+            web = WebProject(root, session.WorkingDirectory, args.Get("web"), out var webProblem);
+            if (webProblem is not null)
+            {
+                return webProblem;
+            }
         }
 
         var (moduleFolder, prefix, module, moduleProblem) = FindModule(root, session.WorkingDirectory, args.Get("module"), args.Get("prefix"));
@@ -101,7 +111,57 @@ public sealed partial class CliApp
             session.Next.Add("eolent migrations add Add" + name);
         }
 
+        if (web is not null && !session.Failed)
+        {
+            AddWebScreens(session, web, module, entity);
+        }
+
         return null;
+    }
+
+    /// <summary>The web project folder for <c>--ui</c>, or the problem (a command line that cannot work: exit 2) with the one-line fix.</summary>
+    internal static string? WebProject(string root, string workingDirectory, string? given, out string? problem)
+    {
+        var folder = given is null ? Path.Combine(root, WebFolder) : Path.GetFullPath(given, workingDirectory);
+        problem = File.Exists(Path.Combine(folder, "package.json")) && File.Exists(Path.Combine(folder, "src", "modules", "index.ts"))
+            ? null
+            : $"--ui needs the web project of the application, and {folder} is not one: create it with `eolent web add` (or `eolent new <Name> --web`), or name it with --web <folder>";
+        return problem is null ? folder : null;
+    }
+
+    /// <summary>Writes the screens of an entity into the web project and registers them (idempotent, never overwrites a file that differs).</summary>
+    internal static void AddWebScreens(Session session, string web, string module, EntityDefinition entity)
+    {
+        var moduleFolder = Path.Combine(web, "src", "modules", WebEntityGenerator.Kebab(module));
+        var files = WebEntityGenerator.Files(module, entity).Select(f => (Path: Path.GetFullPath(Path.Combine(moduleFolder, f.Path)), f.Text)).ToList();
+        var differing = files.FirstOrDefault(f => Session.Differs(f.Path, f.Text));
+        if (differing.Path is not null)
+        {
+            session.Fail($"the screens of {entity.Name} already exist with another definition: {differing.Path} differs from what this command would write. Change it by hand, or delete the entity's screens and run the command again.");
+            return;
+        }
+
+        var index = Path.Combine(moduleFolder, "index.ts");
+        if (!File.Exists(index))
+        {
+            session.WriteFile(index, WebEntityGenerator.ModuleIndex(module));
+        }
+
+        foreach (var (path, text) in files)
+        {
+            session.WriteFile(path, text);
+        }
+
+        // In a dry run a new index does not exist yet, so its registration cannot be edited; the plan says so by listing the edit of the registry only.
+        if (File.Exists(index))
+        {
+            session.Edit(index, "register the screens of " + entity.Name, text => WebEntityGenerator.RegisterInModule(text, module, entity));
+        }
+
+        var registry = Path.Combine(web, "src", "modules", "index.ts");
+        session.Edit(registry, "register the " + module + " module", text => WebEntityGenerator.RegisterModule(text, module));
+        session.Next.Add("eolent web sync   (the screens are typed against the host's API description)");
+        session.Next.Add("cd web && npm run typecheck && npm test");
     }
 
     private static (string Folder, string Prefix, string Module, string? Problem) FindModule(string root, string workingDirectory, string? module, string? prefix)
