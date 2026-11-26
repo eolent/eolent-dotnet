@@ -3,6 +3,7 @@
 #   export $(./host-env.sh)        then start the host (dotnet run) in the same shell
 # They set: the issuer and audience of the tokens; the first tenant (Acme, with the id the claim target puts into its tokens) and the invitation of its first administrator (admin@acme.test: the first sign-in binds
 # that invitation by the verified e-mail); the host operator (the user of the host organisation); and Identity:AutoProvision off, so only invited people can sign in.
+# Every value is free of whitespace, because `export $(./host-env.sh)` splits on it.
 # shellcheck source=lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 refuse_unless_local
@@ -16,7 +17,7 @@ Authentication__Audience=$(cat "$SECRETS/project-id")
 Identity__AutoProvision=false
 Identity__Bootstrap__HostOperators__0__Issuer=$(base_url)
 Identity__Bootstrap__HostOperators__0__Subject=$OPERATOR
-Identity__Bootstrap__HostOperators__0__DisplayName=Host operator
+Identity__Bootstrap__HostOperators__0__DisplayName=HostOperator
 Tenants__Bootstrap__Enabled=true
 Tenants__Bootstrap__Id=$(cat "$SECRETS/first-tenant-id")
 Tenants__Bootstrap__Slug=acme
