@@ -9,6 +9,6 @@ eolent web sync                   # the host's OpenAPI description -> openapi/v1
 npm run dev                       # http://localhost:5173, proxying /api to the host at http://localhost:5000
 ```
 
-Screens for an entity: `eolent entity add <Entity> --module <Module> --ui` (from the solution folder). Checks: `npm run typecheck`, `npm test`, `npm run build`.
+Screens for an entity will come from `eolent entity add <Entity> --module <Module> --ui` (GL1b, not built yet); until then write the pages in `src/modules/` by hand. Checks: `npm run typecheck`, `npm test`, `npm run build`.
 
 With the reference identity provider of eolent-dotnet (`deploy/reference-idp`), `./web-env.sh > <this folder>/.env.local` writes the three settings.

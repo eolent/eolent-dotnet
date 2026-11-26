@@ -9,7 +9,7 @@
   "identity": "Eolent.Templates.Web",
   "name": "Eolent web application",
   "shortName": "eolent-web",
-  "description": "The web project of an Eolent application: a Vite and React application on the Eolent kit (@eolent/shell, core, ui, api-client) with sign-in at your identity provider, the module registry and the typed client generated from your host's OpenAPI description. Screens for an entity come from `eolent entity add --ui`.",
+  "description": "The web project of an Eolent application: a Vite and React application on the Eolent kit (@eolent/shell, core, ui, api-client) with sign-in at your identity provider, the module registry and the typed client generated from your host's OpenAPI description. Generated screens for an entity are the next item of the plan (eolent entity add with --ui).",
   "tags": {
     "language": "TypeScript",
     "type": "project"

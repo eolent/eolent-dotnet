@@ -47,7 +47,7 @@ cat > nuget.config <<NUGET
 </configuration>
 NUGET
 dotnet restore src/Tickets.Host >/dev/null
-dotnet build src/Tickets.Host --no-restore -c Release 2>&1 | grep -E "error|Build succeeded" | sort -u
+dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2>&1 || { grep -E "error" "$work/host-build.log" | sort -u | head -20; echo "The host does not build."; exit 1; }
 
 echo "3. Install the web project's dependencies, the kit from the tarballs."
 cd web
