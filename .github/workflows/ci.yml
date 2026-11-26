@@ -171,6 +171,27 @@ jobs:
         if: failure()
         run: cat "$RUNNER_TEMP/erp.log"
 
+  # The reference identity provider (plan GL4a, docs/plans/reference-idp.md): ZITADEL at the pinned version from its own compose files, the claim target built into an image, the objects created by bootstrap.sh,
+  # and a token checked for iss, aud, sub, tenant_id, email and email_verified (check.sh --full also checks a second tenant, an organisation without metadata, one that repeats a tenant, and the unsigned call).
+  # The unit tests of the claim target run in the build job (they are in Eolent.sln).
+  reference-idp:
+    name: reference identity provider (ZITADEL and the claim target)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: The deny list in lib.sh is ZITADEL's default one with only the compose subnet opened
+        run: deploy/reference-idp/check-denylist.py
+      - run: deploy/reference-idp/up.sh
+      - run: deploy/reference-idp/bootstrap.sh
+      - run: deploy/reference-idp/check.sh --full
+      - name: The logs of the stack
+        if: failure()
+        run: deploy/reference-idp/up.sh logs
+      - name: Remove the stack
+        if: always()
+        run: deploy/reference-idp/up.sh reset
+
   licences:
     name: licences
     runs-on: ubuntu-latest
