@@ -113,7 +113,12 @@ public class SignInResolver
     {
         ArgumentNullException.ThrowIfNull(signIn);
         var now = _time.GetUtcNow();
-        var email = string.IsNullOrWhiteSpace(signIn.Email) ? null : signIn.Email.Trim().ToLowerInvariant();
+        var email = string.IsNullOrWhiteSpace(signIn.Email) || signIn.Email.Trim().Length > IdentityLimits.EmailLength ? null : signIn.Email.Trim().ToLowerInvariant();
+        if (signIn.Issuer.Length > IdentityLimits.IssuerLength || signIn.Subject.Length > IdentityLimits.SubjectLength)
+        {
+            // Longer than the columns: no principal could be stored for it (and the placeholder address is made of the subject).
+            return SignInResult.Refused;
+        }
 
         var bound = await _store.FindPrincipalBySubjectAsync(signIn.Issuer, signIn.Subject, cancellationToken).ConfigureAwait(false);
         if (bound is not null)
@@ -162,16 +167,22 @@ public class SignInResolver
             }
         }
 
-        if (!_options.AutoProvision || _tenant.CurrentTenantId is not { } tenant || !_limiter.TryAcquire(tenant))
+        if (!_options.AutoProvision || _tenant.CurrentTenantId is not { } tenant)
         {
             return SignInResult.Refused;
         }
 
-        // A person without a usable address gets a placeholder one that cannot collide with a real address (".invalid" is reserved).
-        var address = email ?? (signIn.Subject.ToLowerInvariant() + "@no-email.invalid");
+        // Only a verified address is a real one. An address the provider did not verify would take it from the person it belongs to (an administrator could not invite it, and its owner could not bind it later), so
+        // such a person, like one with no address, gets a placeholder that cannot collide with a real address (".invalid" is reserved). A verified address that somebody else holds: no way in.
+        var address = email is not null && signIn.EmailVerified ? email : PlaceholderAddress(signIn.Issuer, signIn.Subject);
         if (await _store.FindPrincipalByEmailAsync(address, cancellationToken).ConfigureAwait(false) is not null)
         {
-            // An address that belongs to somebody else and that the provider did not verify: no way in (and no unique violation to repeat).
+            return SignInResult.Refused;
+        }
+
+        // The budget is spent where a principal is about to be created, not on a sign-in that is refused for its address.
+        if (!_limiter.TryAcquire(tenant))
+        {
             return SignInResult.Refused;
         }
 
@@ -195,7 +206,7 @@ public class SignInResolver
     }
 
     // The person signed in as an auto-provisioned user while an administrator's invitation for the same verified address was waiting (the two raced): the invitation's roles go to the principal and the
-    // invitation row goes away, so nothing an administrator decided is lost. Returns whether anything changed.
+    // invitation is retired, so nothing an administrator decided is lost. Returns whether anything changed.
     private async Task<bool> MergeInvitationAsync(Principal principal, string? email, bool verified, DateTimeOffset now, CancellationToken cancellationToken)
     {
         if (principal.Source != PrincipalSources.AutoProvisioned || email is null || !verified || email == principal.Email)
@@ -219,7 +230,14 @@ public class SignInResolver
             }
         }
 
-        _store.RemovePrincipal(invited);
+        // The invitation is retired, not deleted (another module may hold its id): it is disabled and gives its address up, and this is written first. Two rows may not hold the address at once, and the order in which
+        // one unit of work writes its rows is not defined, so the person takes the address in a second unit.
+        invited.Status = PrincipalStatus.Disabled;
+        invited.Email = invited.Id.ToString("N", System.Globalization.CultureInfo.InvariantCulture) + "@merged.invalid";
+        invited.UpdatedAt = now;
+        _outbox.Publish(IdentityEvents.UserDisabled, new UserEventData(invited.Id), invited.Id.ToString());
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+
         principal.Email = email;
         principal.Source = PrincipalSources.Invited;
         principal.UpdatedAt = now;
@@ -227,5 +245,26 @@ public class SignInResolver
         return true;
     }
 
-    private static string? Clean(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+    /// <summary>
+    /// The address of a person who has no verified one: a hash of the issuer and the subject (both compared exactly, as providers do), so two people of one tenant never get the same and it cannot be
+    /// mistaken for a real address (".invalid" is reserved).
+    /// </summary>
+    public static string PlaceholderAddress(string issuer, string subject)
+    {
+        ArgumentNullException.ThrowIfNull(issuer);
+        ArgumentNullException.ThrowIfNull(subject);
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(issuer + "\n" + subject));
+        return Convert.ToHexString(hash).ToLowerInvariant() + "@no-email.invalid";
+    }
+
+    private static string? Clean(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var trimmed = text.Trim();
+        return trimmed.Length <= IdentityLimits.DisplayNameLength ? trimmed : trimmed[..IdentityLimits.DisplayNameLength];
+    }
 }

@@ -52,6 +52,12 @@ public static class IdentityLimits
     /// <summary>The longest e-mail address (RFC 5321).</summary>
     public const int EmailLength = 254;
 
+    /// <summary>The longest issuer of a token that is stored (the column is 500; a placeholder address is made of the subject, so the subject is shorter).</summary>
+    public const int IssuerLength = 500;
+
+    /// <summary>The longest subject of a token that is stored.</summary>
+    public const int SubjectLength = 200;
+
     /// <summary>The longest display name.</summary>
     public const int DisplayNameLength = 200;
 

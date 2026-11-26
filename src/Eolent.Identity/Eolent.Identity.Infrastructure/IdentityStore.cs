@@ -31,8 +31,9 @@ public sealed class IdentityModel : IModuleModel
             entity.Property(static e => e.Source).HasMaxLength(20).IsRequired();
             entity.HasIndex(static e => new { e.TenantId, e.Email }).IsUnique();
 
-            // Unique once the principal is bound to the identity provider; two invited principals (both null) never collide (the SQL Server provider filters a unique index on nullable columns, PostgreSQL does not compare nulls).
-            entity.HasIndex(static e => new { e.Issuer, e.Subject }).IsUnique();
+            // Unique once the principal is bound to the identity provider, per tenant: one person has one principal in each tenant it belongs to. Two invited principals (both null) never collide (the SQL Server
+            // provider filters a unique index on nullable columns, PostgreSQL does not compare nulls).
+            entity.HasIndex(static e => new { e.TenantId, e.Issuer, e.Subject }).IsUnique();
             entity.HasIndex(static e => new { e.TenantId, e.CreatedAt });
         });
         modelBuilder.Entity<Role>(entity =>
@@ -156,13 +157,6 @@ public sealed class EfIdentityStore : IIdentityStore
     {
         ArgumentNullException.ThrowIfNull(principal);
         _context.Set<Principal>().Add(principal);
-    }
-
-    /// <inheritdoc />
-    public void RemovePrincipal(Principal principal)
-    {
-        ArgumentNullException.ThrowIfNull(principal);
-        _context.Set<Principal>().Remove(principal);
     }
 
     /// <inheritdoc />

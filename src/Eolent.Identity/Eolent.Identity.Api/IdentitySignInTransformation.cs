@@ -23,8 +23,8 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
     /// <summary>The claim that keeps the provider's own subject.</summary>
     public const string ProviderSubject = "idp_sub";
 
-    /// <summary>The claim that marks a principal as mapped already (the transformation can run more than once per request).</summary>
-    public const string Mapped = "eolent_principal_mapped";
+    // The identities this transformation produced. A claim in the token could not say "already mapped" (the provider can put any claim into a token), so the mark lives here, on the server, and cannot be forged.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClaimsIdentity, object> Produced = [];
 
     private readonly IServiceScopeFactory _scopes;
     private readonly IdentityOptions _options;
@@ -45,7 +45,7 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
     public async Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
     {
         ArgumentNullException.ThrowIfNull(principal);
-        if (principal.Identity?.IsAuthenticated != true || principal.HasClaim(static c => c.Type == Mapped))
+        if (principal.Identity?.IsAuthenticated != true || principal.Identities.Any(static i => Produced.TryGetValue(i, out _)))
         {
             return principal;
         }
@@ -81,11 +81,12 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
             return With(principal, cached.MaySignIn ? cached.PrincipalId : null, subject);
         }
 
+        var version = _cache.Version;
         var signIn = new SignIn(issuer, subject, principal.FindFirst(names.Email)?.Value, string.Equals(principal.FindFirst(names.EmailVerified)?.Value, "true", StringComparison.OrdinalIgnoreCase), principal.FindFirst(names.Name)?.Value);
         var result = await ResolveAsync(tenant, signIn).ConfigureAwait(false);
         if (result.KnownPrincipalId is { } known)
         {
-            _cache.Set(key, known, result.PrincipalId is not null);
+            _cache.Set(key, known, result.PrincipalId is not null, version);
         }
 
         return With(principal, result.PrincipalId, subject);
@@ -100,11 +101,12 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
             return cached.MaySignIn ? cached.PrincipalId : null;
         }
 
+        var version = _cache.Version;
         await using var scope = _scopes.CreateAsyncScope();
         var result = await scope.ServiceProvider.GetRequiredService<HostService>().ResolveOperatorAsync(issuer, subject, CancellationToken.None).ConfigureAwait(false);
         if (result.KnownPrincipalId is { } known)
         {
-            _cache.Set(key, known, result.PrincipalId is not null);
+            _cache.Set(key, known, result.PrincipalId is not null, version);
         }
 
         return result.PrincipalId;
@@ -119,6 +121,12 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
             using var established = AmbientTenantContext.Use(tenant);
             try
             {
+                // A tenant that does not exist gets no principals (the claim is the provider's, and a tenant is not a name anyone may invent).
+                if (scope.ServiceProvider.GetService<ITenantDirectory>() is { } directory && await directory.FindByIdAsync(tenant, CancellationToken.None).ConfigureAwait(false) is null)
+                {
+                    return SignInResult.Refused;
+                }
+
                 return await scope.ServiceProvider.GetRequiredService<SignInResolver>().ResolveAsync(signIn, CancellationToken.None).ConfigureAwait(false);
             }
             catch (UniqueViolationException) when (attempt == 1)
@@ -137,7 +145,7 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
     {
         var identities = principal.Identities.Select(identity =>
         {
-            var claims = identity.Claims.Where(static c => c.Type is not ("sub" or ProviderSubject or Mapped)).ToList();
+            var claims = identity.Claims.Where(static c => c.Type is not ("sub" or ProviderSubject)).ToList();
             if (principalId is { } id)
             {
                 claims.Add(new Claim("sub", id.ToString("D", CultureInfo.InvariantCulture)));
@@ -147,9 +155,10 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
                 }
             }
 
-            claims.Add(new Claim(Mapped, "true"));
-            return new ClaimsIdentity(claims, identity.AuthenticationType, identity.NameClaimType, identity.RoleClaimType);
-        });
+            var produced = new ClaimsIdentity(claims, identity.AuthenticationType, identity.NameClaimType, identity.RoleClaimType);
+            Produced.Add(produced, produced);
+            return produced;
+        }).ToList();
         return new ClaimsPrincipal(identities);
     }
 }
