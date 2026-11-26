@@ -426,6 +426,15 @@ public sealed class IdentityService : IPrincipalLookup
     /// </summary>
     public async Task InviteAdministratorAsync(string email, CancellationToken cancellationToken)
     {
+        await StageAdministratorInvitationAsync(email, cancellationToken).ConfigureAwait(false);
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// What <see cref="InviteAdministratorAsync"/> writes, without committing: the caller commits it together with whatever else must stand or fall with it (an audit entry). Nothing is saved until the unit of work commits.
+    /// </summary>
+    public async Task StageAdministratorInvitationAsync(string email, CancellationToken cancellationToken)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(email);
         var admin = await EnsureAdministratorRoleAsync(cancellationToken).ConfigureAwait(false);
         var normalized = email.Trim().ToLowerInvariant();
@@ -442,8 +451,6 @@ public sealed class IdentityService : IPrincipalLookup
         {
             AddAssignment(principal.Id, admin, now);
         }
-
-        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

@@ -266,6 +266,45 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "eolent.audit": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Audit.Api": "[0.1.0-alpha.0, )",
+          "Eolent.Audit.Application": "[0.1.0-alpha.0, )",
+          "Eolent.Audit.Domain": "[0.1.0-alpha.0, )",
+          "Eolent.Audit.Infrastructure": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.audit.api": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Audit.Application": "[0.1.0-alpha.0, )",
+          "Eolent.Audit.Infrastructure": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel.AspNetCore": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.audit.application": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Audit.Domain": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.audit.domain": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+        }
+      },
+      "eolent.audit.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Audit.Application": "[0.1.0-alpha.0, )",
+          "Eolent.Audit.Domain": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel.Data": "[0.1.0-alpha.0, )"
+        }
+      },
       "eolent.identity": {
         "type": "Project",
         "dependencies": {

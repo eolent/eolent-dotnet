@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Audit.Api;
 using Eolent.Identity.Api;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Authorization;
@@ -84,7 +85,7 @@ public sealed class IdentityHost : IAsyncDisposable
         };
         configure?.Invoke(settings);
         builder.Configuration.AddInMemoryCollection(settings);
-        builder.Services.AddEolent(modules => modules.AddModule(new TenantsModule()).AddModule(new IdentityModule()));
+        builder.Services.AddEolent(modules => modules.AddModule(new TenantsModule()).AddModule(new AuditModule()).AddModule(new IdentityModule()));
         builder.Services.AddEolentTenancy();
         builder.Services.AddSingleton<ITenantDirectory, Directory>();
 
@@ -97,6 +98,7 @@ public sealed class IdentityHost : IAsyncDisposable
         var database = Guid.NewGuid().ToString();
         builder.Services.AddEolentData<Context>((_, options) => options.UseInMemoryDatabase(database));
         builder.Services.AddEolentOutbox();
+        builder.Services.AddEolentAudit();
         builder.Services.AddEolentTestAuthentication(_issuer);
         services?.Invoke(builder.Services);
         _app = builder.Build();
@@ -107,6 +109,7 @@ public sealed class IdentityHost : IAsyncDisposable
         _app.UseEolentTenancy();
         _app.UseEolentAuthorization();
         _app.MapEolentTenants();
+        _app.MapEolentAudit();
         _app.MapEolentIdentity();
         _app.StartAsync().GetAwaiter().GetResult();
     }

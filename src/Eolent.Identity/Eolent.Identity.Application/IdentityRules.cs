@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using FluentValidation;
 
 namespace Eolent.Identity.Application;
@@ -9,6 +10,16 @@ namespace Eolent.Identity.Application;
 /// <param name="DisplayName">A display name, or null.</param>
 /// <param name="RoleIds">Roles to assign at once, or null.</param>
 public sealed record InviteUser(string Email, string? DisplayName = null, IReadOnlyList<Guid>? RoleIds = null);
+
+/// <summary>What a client sends to register a host operator: the identifiers the identity provider sends for the person.</summary>
+/// <param name="Issuer">The issuer of the operator's tokens.</param>
+/// <param name="Subject">The operator's subject at the identity provider.</param>
+/// <param name="DisplayName">A display name, or null.</param>
+public sealed record CreateHostOperator(string Issuer, string Subject, string? DisplayName = null);
+
+/// <summary>What a client sends to invite the administrator of a tenant.</summary>
+/// <param name="Email">The address the person signs in with at the identity provider.</param>
+public sealed record InviteAdministrator(string Email);
 
 /// <summary>What a client sends to change a user: a JSON Merge Patch, so an absent property is left alone.</summary>
 public sealed class UpdateUser
@@ -73,6 +84,28 @@ public sealed class InviteUserValidator : AbstractValidator<InviteUser>
         RuleFor(static e => e.Email).NotEmpty().MaximumLength(IdentityLimits.EmailLength).EmailAddress();
         RuleFor(static e => e.DisplayName!).MaximumLength(IdentityLimits.DisplayNameLength).When(static e => e.DisplayName is not null);
         RuleFor(static e => e.RoleIds!).Must(static ids => ids.Count <= 50).When(static e => e.RoleIds is not null);
+    }
+}
+
+/// <summary>The rules of a new host operator.</summary>
+public sealed class CreateHostOperatorValidator : AbstractValidator<CreateHostOperator>
+{
+    /// <summary>Creates the validator.</summary>
+    public CreateHostOperatorValidator()
+    {
+        RuleFor(static e => e.Issuer).NotEmpty().MaximumLength(500);
+        RuleFor(static e => e.Subject).NotEmpty().MaximumLength(500);
+        RuleFor(static e => e.DisplayName!).MaximumLength(IdentityLimits.DisplayNameLength).When(static e => e.DisplayName is not null);
+    }
+}
+
+/// <summary>The rules of an administrator invitation by a host operator.</summary>
+public sealed class InviteAdministratorValidator : AbstractValidator<InviteAdministrator>
+{
+    /// <summary>Creates the validator.</summary>
+    public InviteAdministratorValidator()
+    {
+        RuleFor(static e => e.Email).NotEmpty().MaximumLength(IdentityLimits.EmailLength).EmailAddress();
     }
 }
 
@@ -143,6 +176,9 @@ public sealed class IdentityOptions
     /// <summary>How rarely the time of the last sign-in of a principal is written (default one hour).</summary>
     public TimeSpan LastSeenInterval { get; set; } = TimeSpan.FromHours(1);
 
+    /// <summary>The first host operators of a new installation (like <c>createsuperuser</c>); see <see cref="BootstrapOptions"/>.</summary>
+    public BootstrapOptions Bootstrap { get; set; } = new();
+
     /// <summary>The names of the claims the module reads from a token of the identity provider.</summary>
     public ClaimNames Claims { get; set; } = new();
 
@@ -178,6 +214,21 @@ public sealed class IdentityOptions
             }
         }
 
+        foreach (var operatorEntry in Bootstrap.HostOperators)
+        {
+            if (string.IsNullOrWhiteSpace(operatorEntry.Issuer) || string.IsNullOrWhiteSpace(operatorEntry.Subject))
+            {
+                problems.Add("Identity:Bootstrap:HostOperators: every operator needs Issuer and Subject.");
+            }
+        }
+
+        var duplicate = Bootstrap.HostOperators.Where(static o => !string.IsNullOrWhiteSpace(o.Issuer) && !string.IsNullOrWhiteSpace(o.Subject))
+            .GroupBy(static o => (o.Issuer.Trim(), o.Subject.Trim())).FirstOrDefault(static g => g.Count() > 1);
+        if (duplicate is not null)
+        {
+            problems.Add($"Identity:Bootstrap:HostOperators: the operator with Issuer \"{duplicate.Key.Item1}\" and Subject \"{duplicate.Key.Item2}\" is listed more than once.");
+        }
+
         foreach (var principal in Seed.Principals)
         {
             if (principal.TenantId == Guid.Empty || principal.PrincipalId == Guid.Empty || string.IsNullOrWhiteSpace(principal.Email))
@@ -188,6 +239,26 @@ public sealed class IdentityOptions
 
         return problems;
     }
+}
+
+/// <summary>The first host operators of a new installation. They are created at startup, with the built-in host administrator role, only while no host operator exists.</summary>
+public sealed class BootstrapOptions
+{
+    /// <summary>The operators, by the issuer and subject the identity provider sends for them.</summary>
+    public IList<BootstrapOperator> HostOperators { get; } = [];
+}
+
+/// <summary>A host operator of the bootstrap.</summary>
+public sealed class BootstrapOperator
+{
+    /// <summary>The issuer of the operator's tokens.</summary>
+    public string Issuer { get; set; } = string.Empty;
+
+    /// <summary>The operator's subject at the identity provider.</summary>
+    public string Subject { get; set; } = string.Empty;
+
+    /// <summary>A display name, or null.</summary>
+    public string? DisplayName { get; set; }
 }
 
 /// <summary>The names of the claims of a token of the identity provider. The defaults are the standard ones and <c>tenant_id</c>.</summary>

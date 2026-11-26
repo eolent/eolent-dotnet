@@ -58,8 +58,19 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         }
 
         var subject = principal.FindFirst(names.Subject)?.Value;
-        if (issuer is null || string.IsNullOrEmpty(subject) || !Guid.TryParse(principal.FindFirst(names.Tenant)?.Value, out var tenant)
-            || principal.FindFirst("principal_type")?.Value == "agent")
+        var tenantText = principal.FindFirst(names.Tenant)?.Value;
+        if (issuer is null || string.IsNullOrEmpty(subject) || principal.FindFirst("principal_type")?.Value == "agent")
+        {
+            return With(principal, null, subject);
+        }
+
+        // A token with no tenant claim is a host operator's; one with a tenant claim that is not a UUID is broken and fails closed (it must never be read as a host operator's).
+        if (tenantText is null)
+        {
+            return With(principal, await ResolveOperatorAsync(issuer, subject).ConfigureAwait(false), subject);
+        }
+
+        if (!Guid.TryParse(tenantText, out var tenant))
         {
             return With(principal, null, subject);
         }
@@ -79,6 +90,26 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         }
 
         return With(principal, result.PrincipalId, subject);
+    }
+
+    // A host operator is bound to no tenant: the lookup needs none.
+    private async Task<Guid?> ResolveOperatorAsync(string issuer, string subject)
+    {
+        var key = PrincipalCache.Key(Guid.Empty, issuer, subject);
+        if (_cache.TryGet(key) is { } cached)
+        {
+            return cached.MaySignIn ? cached.PrincipalId : null;
+        }
+
+        var version = _cache.Version;
+        await using var scope = _scopes.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<HostService>().ResolveOperatorAsync(issuer, subject, CancellationToken.None).ConfigureAwait(false);
+        if (result.KnownPrincipalId is { } known)
+        {
+            _cache.Set(key, known, result.PrincipalId is not null, version);
+        }
+
+        return result.PrincipalId;
     }
 
     // The first attempt can lose a race with the person's own parallel requests (one unique index decides who creates the principal); the second runs in a fresh unit of work and finds the winner.

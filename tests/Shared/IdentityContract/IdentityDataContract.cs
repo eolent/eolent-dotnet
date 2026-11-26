@@ -11,6 +11,7 @@ using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.Contract;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Eolent.Tenants.Api;
 using Microsoft.EntityFrameworkCore;
@@ -258,10 +259,11 @@ public abstract class IdentityDataContract
         services.AddLogging();
         services.AddSingleton<ITenantDirectory, ActiveTenants>();
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        services.AddEolent(modules => modules.AddModule(new TenantsModule()).AddModule(new IdentityModule()));
+        services.AddEolent(modules => modules.AddModule(new TenantsModule()).AddModule(new Eolent.Audit.Api.AuditModule()).AddModule(new IdentityModule()));
         services.AddEolentTenancy();
         services.AddEolentAuthorization();
         services.AddEolentData<ServiceContext>((_, options) => UseProvider(options, database));
+        services.AddEolentAudit();
         return services.BuildServiceProvider(validateScopes: true);
     }
 
@@ -298,5 +300,174 @@ public abstract class IdentityDataContract
         await using var check = host.CreateAsyncScope();
         var admin = await check.ServiceProvider.GetRequiredService<IIdentityStore>().GetAdministratorRoleAsync(CancellationToken.None);
         Assert.Equal(1, await check.ServiceProvider.GetRequiredService<IIdentityStore>().CountActiveHoldersOfRoleAsync(admin!.Id, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Host_operators_and_roles_are_unique_where_they_must_be_and_the_effective_host_grants_follow_the_roles()
+    {
+        var database = Guid.NewGuid().ToString();
+        var now = DateTimeOffset.UtcNow;
+        var boss = new HostOperator { Id = Guid.CreateVersion7(), Issuer = "https://idp", Subject = "1", Status = PrincipalStatus.Active, CreatedAt = now, UpdatedAt = now };
+        var off = new HostOperator { Id = Guid.CreateVersion7(), Issuer = "https://idp", Subject = "2", Status = PrincipalStatus.Disabled, CreatedAt = now, UpdatedAt = now };
+        var admin = new HostRole { Id = Guid.CreateVersion7(), Name = "Host administrator", NormalizedName = "host administrator", IsAdministrator = true, CreatedAt = now, UpdatedAt = now };
+        var tenants = new HostRole { Id = Guid.CreateVersion7(), Name = "Tenants", NormalizedName = "tenants", CreatedAt = now, UpdatedAt = now };
+        await using (var db = Context(database))
+        {
+            db.AddRange(boss, off, admin, tenants);
+            db.Add(new HostRoleGrant { Id = Guid.CreateVersion7(), RoleId = tenants.Id, Permission = "Tenants.Tenants.Read", CreatedAt = now });
+            db.AddRange(
+                new HostRoleAssignment { Id = Guid.CreateVersion7(), OperatorId = boss.Id, RoleId = admin.Id, CreatedAt = now },
+                new HostRoleAssignment { Id = Guid.CreateVersion7(), OperatorId = off.Id, RoleId = tenants.Id, CreatedAt = now });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = Context(database))
+        {
+            db.Add(new HostOperator { Id = Guid.CreateVersion7(), Issuer = "https://idp", Subject = "1", CreatedAt = now, UpdatedAt = now });
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            db.Add(new HostRole { Id = Guid.CreateVersion7(), Name = "TENANTS", NormalizedName = "tenants", CreatedAt = now, UpdatedAt = now });
+            await Rejects.SaveAsync(() => db.SaveChangesAsync());
+        }
+
+        await using (var db = Context(database))
+        {
+            var store = new EfHostStore(db);
+            Assert.True((await store.GetEffectiveGrantsAsync(boss.Id, default)).IsTenantAdministrator);
+            Assert.Empty((await store.GetEffectiveGrantsAsync(off.Id, default)).Permissions);
+            Assert.Equal(1, await store.CountActiveHoldersOfRoleAsync(admin.Id, default));
+            Assert.Equal(1, await store.CountAssignmentsOfRoleAsync(tenants.Id, default));
+            Assert.Equal(2, await store.CountOperatorsAsync(default));
+            Assert.Equal(boss.Id, (await store.FindOperatorAsync("https://idp", "1", default))!.Id);
+        }
+    }
+
+    [Fact]
+    public async Task Instances_that_start_together_with_the_same_bootstrap_create_one_set_of_operators()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+
+        async Task<string> StartAsync()
+        {
+            await using var scope = host.CreateAsyncScope();
+            try
+            {
+                await scope.ServiceProvider.GetRequiredService<HostService>().BootstrapAsync([new BootstrapOperator { Issuer = "https://idp", Subject = "a" }, new BootstrapOperator { Issuer = "https://idp", Subject = "b" }], CancellationToken.None);
+                return "created";
+            }
+            catch (UniqueViolationException)
+            {
+                // What the startup of the module tolerates: another instance created them first.
+                return "lost";
+            }
+        }
+
+        var outcomes = await Task.WhenAll(StartAsync(), StartAsync(), StartAsync());
+        Assert.Contains("created", outcomes);
+        await using var check = host.CreateAsyncScope();
+        var store = check.ServiceProvider.GetRequiredService<IHostStore>();
+        Assert.Equal(2, await store.CountOperatorsAsync(default));
+        var admin = (await store.GetAdministratorRoleAsync(default))!;
+        Assert.Equal(2, await store.CountActiveHoldersOfRoleAsync(admin.Id, default));
+    }
+
+    [Fact]
+    public async Task The_same_host_role_given_twice_at_the_same_time_is_held_once()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        Guid operatorId;
+        Guid roleId;
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<HostService>();
+            operatorId = (await service.CreateOperatorAsync(new CreateHostOperator("https://idp", "z"), CancellationToken.None)).Id;
+            roleId = (await service.CreateRoleAsync(new CreateRole("Readers"), CancellationToken.None)).Id;
+        }
+
+        async Task AssignAsync()
+        {
+            await using var scope = host.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<HostService>().AssignAsync(operatorId, roleId, CancellationToken.None);
+        }
+
+        await Task.WhenAll(AssignAsync(), AssignAsync(), AssignAsync());
+        await using var check = host.CreateAsyncScope();
+        Assert.Single(await check.ServiceProvider.GetRequiredService<IHostStore>().GetAssignmentsOfOperatorAsync(operatorId, default));
+    }
+
+    [Fact]
+    public async Task A_last_seen_write_that_loses_to_a_disable_reports_the_stored_status_and_one_that_wins_reports_nothing()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        await using (var scope = host.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<HostService>().BootstrapAsync([new BootstrapOperator { Issuer = "https://idp", Subject = "a" }, new BootstrapOperator { Issuer = "https://idp", Subject = "b" }], CancellationToken.None);
+        }
+
+        Guid id;
+        await using (var scope = host.CreateAsyncScope())
+        {
+            id = (await scope.ServiceProvider.GetRequiredService<IHostStore>().FindOperatorAsync("https://idp", "a", default))!.Id;
+        }
+
+        // The sign-in reads the operator, a parallel request disables it, and the sign-in then writes the time of the last sign-in: the write loses and the stored status is Disabled.
+        await using (var reading = host.CreateAsyncScope())
+        {
+            var store = reading.ServiceProvider.GetRequiredService<IHostStore>();
+            var operatorRead = (await store.GetOperatorAsync(id, default))!;
+            await using (var other = host.CreateAsyncScope())
+            {
+                await other.ServiceProvider.GetRequiredService<HostService>().DisableOperatorAsync(id, CancellationToken.None);
+            }
+
+            operatorRead.LastSeenAt = DateTimeOffset.UtcNow;
+            Assert.Equal(PrincipalStatus.Disabled, await store.TrySaveLastSeenAsync(id, default));
+        }
+
+        // Without a parallel change the write is saved and nothing is reported.
+        await using var again = host.CreateAsyncScope();
+        var second = again.ServiceProvider.GetRequiredService<IHostStore>();
+        var other2 = (await second.FindOperatorAsync("https://idp", "b", default))!;
+        other2.LastSeenAt = DateTimeOffset.UtcNow;
+        Assert.Null(await second.TrySaveLastSeenAsync(other2.Id, default));
+    }
+
+    [Fact]
+    public async Task Two_requests_that_disable_two_different_host_administrators_at_the_same_time_leave_one()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        await using (var scope = host.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<HostService>().BootstrapAsync([new BootstrapOperator { Issuer = "https://idp", Subject = "a" }, new BootstrapOperator { Issuer = "https://idp", Subject = "b" }], CancellationToken.None);
+        }
+
+        Guid[] ids;
+        await using (var scope = host.CreateAsyncScope())
+        {
+            ids = [.. (await scope.ServiceProvider.GetRequiredService<HostService>().ListOperatorsAsync(10, null, CancellationToken.None)).Items.Select(static o => o.Id)];
+        }
+
+        async Task<string> DisableAsync(Guid id)
+        {
+            await using var scope = host.CreateAsyncScope();
+            try
+            {
+                await scope.ServiceProvider.GetRequiredService<HostService>().DisableOperatorAsync(id, CancellationToken.None);
+                return "disabled";
+            }
+            catch (EolentException refused) when (refused.Code == HostService.LastAdministrator)
+            {
+                return "refused";
+            }
+        }
+
+        var outcomes = await Task.WhenAll(ids.Select(DisableAsync));
+        Assert.Equal(["disabled", "refused"], outcomes.Order(StringComparer.Ordinal));
+        await using var check = host.CreateAsyncScope();
+        var store = check.ServiceProvider.GetRequiredService<IHostStore>();
+        Assert.Equal(1, await store.CountActiveHoldersOfRoleAsync((await store.GetAdministratorRoleAsync(default))!.Id, default));
     }
 }

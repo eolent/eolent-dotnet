@@ -8,5 +8,15 @@
   "Identity.Roles.InUse.Title": "The role is in use",
   "Identity.Roles.InUse.Detail": "Take the role from the users that hold it before deleting it.",
   "Identity.Roles.LastAdministrator.Title": "The last administrator cannot be removed",
-  "Identity.Roles.LastAdministrator.Detail": "The tenant needs at least one enabled administrator."
+  "Identity.Roles.LastAdministrator.Detail": "The tenant needs at least one enabled administrator.",
+  "Identity.HostOperators.AlreadyExists.Title": "The host operator is registered already",
+  "Identity.HostOperators.AlreadyExists.Detail": "A host operator with this issuer and subject exists.",
+  "Identity.HostRoles.NameTaken.Title": "The host role name is already used",
+  "Identity.HostRoles.NameTaken.Detail": "A host role named {name} already exists.",
+  "Identity.HostRoles.SystemRole.Title": "The host administrator role is built in",
+  "Identity.HostRoles.SystemRole.Detail": "The host administrator role holds every host permission, cannot be changed and cannot be deleted.",
+  "Identity.HostRoles.InUse.Title": "The host role is in use",
+  "Identity.HostRoles.InUse.Detail": "Take the role from the host operators that hold it before deleting it.",
+  "Identity.HostRoles.LastAdministrator.Title": "The last host administrator cannot be removed",
+  "Identity.HostRoles.LastAdministrator.Detail": "The deployment needs at least one active host administrator."
 }

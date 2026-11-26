@@ -157,3 +157,99 @@ public sealed class RoleAssignment : ITenantScoped
     /// <summary>When it was assigned.</summary>
     public DateTimeOffset CreatedAt { get; set; }
 }
+
+/// <summary>A person who operates the deployment as a whole, bound to no tenant (a host principal). Host-level (manifest tenancy <c>none</c>): it signs in with a token that has no tenant claim.</summary>
+public sealed class HostOperator : IVersioned
+{
+    /// <summary>The Eolent principal id, a UUIDv7: the <c>sub</c> the kernel sees.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary>The issuer of the identity provider's token.</summary>
+    public string Issuer { get; set; } = string.Empty;
+
+    /// <summary>The subject of the identity provider's token.</summary>
+    public string Subject { get; set; } = string.Empty;
+
+    /// <summary>A display name; not authoritative.</summary>
+    public string? DisplayName { get; set; }
+
+    /// <summary>Active or disabled (<see cref="PrincipalStatus.Invited"/> is not used for operators).</summary>
+    public PrincipalStatus Status { get; set; } = PrincipalStatus.Active;
+
+    /// <summary>When the operator was last seen signing in (written at most once an hour).</summary>
+    [AuditIgnore]
+    public DateTimeOffset? LastSeenAt { get; set; }
+
+    /// <summary>When the row was created.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>The concurrency token and the version the API shows.</summary>
+    [AuditIgnore]
+    public string Version { get; set; } = string.Empty;
+
+    /// <summary>Bookkeeping that changes with every change.</summary>
+    [AuditIgnore]
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>A named set of host permissions. The host administrator role is a system role: its permissions are computed at check time, it cannot be edited or deleted. Host-level.</summary>
+public sealed class HostRole : IVersioned
+{
+    /// <summary>The identifier, a UUIDv7.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary>The name as entered.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The name in lower case, what the unique index compares.</summary>
+    public string NormalizedName { get; set; } = string.Empty;
+
+    /// <summary>What the role is for.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>True for the built-in host administrator role.</summary>
+    public bool IsAdministrator { get; set; }
+
+    /// <summary>When the row was created.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>The concurrency token and the version the API shows.</summary>
+    [AuditIgnore]
+    public string Version { get; set; } = string.Empty;
+
+    /// <summary>Bookkeeping that changes with every change.</summary>
+    [AuditIgnore]
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>One host permission granted to a host role.</summary>
+public sealed class HostRoleGrant
+{
+    /// <summary>The identifier, a UUIDv7.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary>The host role.</summary>
+    public Guid RoleId { get; set; }
+
+    /// <summary>The permission name, declared by an installed module with host scope.</summary>
+    public string Permission { get; set; } = string.Empty;
+
+    /// <summary>When it was granted.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>A host operator holds a host role.</summary>
+public sealed class HostRoleAssignment
+{
+    /// <summary>The identifier, a UUIDv7.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary>The host operator.</summary>
+    public Guid OperatorId { get; set; }
+
+    /// <summary>The host role.</summary>
+    public Guid RoleId { get; set; }
+
+    /// <summary>When it was assigned.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+}

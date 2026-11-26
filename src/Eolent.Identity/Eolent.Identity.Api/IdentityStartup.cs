@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Identity.Application;
+using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -39,6 +40,7 @@ public sealed class IdentityStartup : IHostedService
             throw new InvalidOperationException(string.Join(" ", problems));
         }
 
+        await BootstrapHostOperatorsAsync(cancellationToken).ConfigureAwait(false);
         if (!_options.Seed.Enabled)
         {
             return;
@@ -50,6 +52,36 @@ public sealed class IdentityStartup : IHostedService
             using var tenant = AmbientTenantContext.Use(principal.TenantId);
             var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
             await service.SeedAsync(principal.PrincipalId, principal.Email, principal.Administrator, [.. principal.Permissions], cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // The first host operators of a new installation, only while there is none. Several instances starting together: the one whose insert committed creates them, the others meet the unique index and carry on.
+    private async Task BootstrapHostOperatorsAsync(CancellationToken cancellationToken)
+    {
+        if (_options.Bootstrap.HostOperators.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<HostService>().BootstrapAsync([.. _options.Bootstrap.HostOperators], cancellationToken).ConfigureAwait(false);
+        }
+        catch (UniqueViolationException)
+        {
+            // Another instance created them first. Make sure of it: a host that starts with no operator at all cannot be administered, and nothing would say why.
+            await using var check = _scopes.CreateAsyncScope();
+            if (await check.ServiceProvider.GetRequiredService<HostService>().AnyOperatorAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            throw new InvalidOperationException("Identity:Bootstrap:HostOperators could not be created: the unique index refused them and no host operator exists.");
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            throw new InvalidOperationException("Identity:Bootstrap:HostOperators could not be created. Apply the application's migrations before the host starts (the module creates no tables).", failure);
         }
     }
 
