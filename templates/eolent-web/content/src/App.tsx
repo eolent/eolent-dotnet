@@ -32,6 +32,10 @@ const session = createOidcSession({
   scope: import.meta.env.VITE_SCOPE,
 });
 
+// The sign-in is completed once per page load: React's StrictMode runs an effect twice in development, and a second exchange of the same code would fail after the first one succeeded.
+let callback: Promise<string | undefined> | undefined;
+const completeOnce = (): Promise<string | undefined> => (callback ??= session.completeSignIn(window.location.href));
+
 /** The path and the query string of the address, and a move that may replace the history entry. */
 function usePath(): [string, string, (path: string, options?: NavigateOptions) => void] {
   const [path, setPath] = useState(window.location.pathname);
@@ -130,7 +134,7 @@ export function App(): ReactNode {
     const start = async (): Promise<void> => {
       if (window.location.pathname === "/callback") {
         try {
-          const returnTo = await session.completeSignIn(window.location.href);
+          const returnTo = await completeOnce();
           navigate(returnTo ?? "/", { replace: true });
         } catch (error) {
           navigate("/", { replace: true });
