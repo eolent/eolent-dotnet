@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using FluentValidation;
 
 namespace Eolent.Identity.Application;
@@ -219,6 +220,13 @@ public sealed class IdentityOptions
             {
                 problems.Add("Identity:Bootstrap:HostOperators: every operator needs Issuer and Subject.");
             }
+        }
+
+        var duplicate = Bootstrap.HostOperators.Where(static o => !string.IsNullOrWhiteSpace(o.Issuer) && !string.IsNullOrWhiteSpace(o.Subject))
+            .GroupBy(static o => (o.Issuer.Trim(), o.Subject.Trim())).FirstOrDefault(static g => g.Count() > 1);
+        if (duplicate is not null)
+        {
+            problems.Add($"Identity:Bootstrap:HostOperators: the operator with Issuer \"{duplicate.Key.Item1}\" and Subject \"{duplicate.Key.Item2}\" is listed more than once.");
         }
 
         foreach (var principal in Seed.Principals)

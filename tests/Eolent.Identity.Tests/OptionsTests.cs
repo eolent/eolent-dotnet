@@ -41,6 +41,16 @@ public sealed class OptionsTests
     }
 
     [Fact]
+    public void The_same_bootstrap_operator_listed_twice_is_a_problem_in_every_environment()
+    {
+        var options = new IdentityOptions();
+        options.Bootstrap.HostOperators.Add(new BootstrapOperator { Issuer = "https://idp", Subject = "a" });
+        options.Bootstrap.HostOperators.Add(new BootstrapOperator { Issuer = " https://idp", Subject = "a " });
+        options.Bootstrap.HostOperators.Add(new BootstrapOperator { Issuer = "https://idp", Subject = "b" });
+        Assert.Contains("listed more than once", Assert.Single(options.Problems(isProduction: true)), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_host_in_production_with_the_seed_enabled_does_not_start()
     {
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Task.Run(() => new IdentityHost(configure: null, environment: "Production")));

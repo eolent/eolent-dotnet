@@ -8,6 +8,7 @@ using Eolent.Identity.Application;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Identity.Api;
@@ -102,8 +103,21 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         }
 
         var version = _cache.Version;
-        await using var scope = _scopes.CreateAsyncScope();
-        var result = await scope.ServiceProvider.GetRequiredService<HostService>().ResolveOperatorAsync(issuer, subject, CancellationToken.None).ConfigureAwait(false);
+        SignInResult result;
+        for (var attempt = 1; ; attempt++)
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            try
+            {
+                result = await scope.ServiceProvider.GetRequiredService<HostService>().ResolveOperatorAsync(issuer, subject, CancellationToken.None).ConfigureAwait(false);
+                break;
+            }
+            catch (DbUpdateConcurrencyException) when (attempt == 1)
+            {
+                // The operator's own parallel requests both wrote the time of the last sign-in (the row is versioned): the second attempt, in a fresh unit of work, reads the winner's write and has nothing to write.
+            }
+        }
+
         if (result.KnownPrincipalId is { } known)
         {
             _cache.Set(key, known, result.PrincipalId is not null, version);
@@ -129,9 +143,9 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
 
                 return await scope.ServiceProvider.GetRequiredService<SignInResolver>().ResolveAsync(signIn, CancellationToken.None).ConfigureAwait(false);
             }
-            catch (UniqueViolationException) when (attempt == 1)
+            catch (Exception failure) when (attempt == 1 && failure is UniqueViolationException or DbUpdateConcurrencyException)
             {
-                // Repeat in a new scope.
+                // Repeat in a new scope (a lost race for the unique index, or a parallel write of the time of the last sign-in to the versioned row).
             }
             catch (UniqueViolationException)
             {

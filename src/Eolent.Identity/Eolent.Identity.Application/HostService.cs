@@ -285,7 +285,14 @@ public sealed class HostService
         }
 
         _store.AddAssignment(new HostRoleAssignment { Id = _ids.NewId(), OperatorId = hostOperator.Id, RoleId = role.Id, CreatedAt = _time.GetUtcNow() });
-        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (UniqueViolationException)
+        {
+            // The same assignment was made by a parallel request: the operator holds the role, which is what was asked for.
+        }
     }
 
     /// <summary>Takes a host role from an operator. The last active host administrator keeps the administrator role (checked in a serialisable transaction).</summary>
@@ -388,6 +395,10 @@ public sealed class HostService
 
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Whether the deployment has a host operator.</summary>
+    public async Task<bool> AnyOperatorAsync(CancellationToken cancellationToken)
+        => await _store.CountOperatorsAsync(cancellationToken).ConfigureAwait(false) > 0;
 
     private HostOperator NewOperator(string issuer, string subject, string? displayName, DateTimeOffset now)
         => new() { Id = _ids.NewId(), Issuer = issuer, Subject = subject, DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(), Status = PrincipalStatus.Active, CreatedAt = now, UpdatedAt = now };

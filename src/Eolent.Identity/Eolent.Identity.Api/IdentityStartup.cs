@@ -70,7 +70,14 @@ public sealed class IdentityStartup : IHostedService
         }
         catch (UniqueViolationException)
         {
-            // Another instance created them first.
+            // Another instance created them first. Make sure of it: a host that starts with no operator at all cannot be administered, and nothing would say why.
+            await using var check = _scopes.CreateAsyncScope();
+            if (await check.ServiceProvider.GetRequiredService<HostService>().AnyOperatorAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            throw new InvalidOperationException("Identity:Bootstrap:HostOperators could not be created: the unique index refused them and no host operator exists.");
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
