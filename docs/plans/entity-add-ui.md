@@ -15,6 +15,7 @@ An application made with `eolent new` has **no web project at all**. The screens
 | GL1a | The web project: a template `eolent-web` (and `eolent new --web`, on by default from this item) | eolent-dotnet (templates, CLI), eolent-react (small kit changes below) |
 | GL1b | The generator: `eolent entity add ... --ui` and `eolent module add ... --ui` | eolent-dotnet (CLI) |
 | GL1c | The proof in CI: generate an application with a web project and two entities, type-check, test and build it | eolent-dotnet (`build/`, CI) |
+| GL1d | The proof in a browser (Playwright): sign in at the reference provider, create a ticket, a read-only user has no create button. After GL1c; to be added to the go-live plan as its own item | eolent-dotnet (`build/`, CI) |
 
 ## GL1a: the web project
 
@@ -43,21 +44,22 @@ And two **edits** of existing files, idempotent text edits as `HostWiring` does:
 
 Field mapping (type → control, request value): `string` of length up to 200 text, longer a textarea, e-mail names (a field called `email`) an `email` input; `int` and `long` a `integer` field sent with `integerOrNull`; `decimal` a `decimal` field sent with `numberOrNull`; `bool` a `checkbox`; `date` a `date` field; `datetime` a `datetime` field; `guid` text. A required field is marked; the backend's validators decide validity (the browser does not validate, as in Parties). The table shows the first five fields; `createdAt` is last.
 
-Rules for the output: the same conventions as Parties and nothing invented (every import is a kit export that Parties uses); readable (no generated-code banner noise beyond one comment line, no abstraction beyond what the page needs, so a developer edits the file); never overwrites (a file that exists is skipped when equal and refused when different, as C2), `--dry-run`, `--json`, exit codes as C2. `--web <folder>` defaults to `web`; a missing web project is exit 2 with the one-line fix (`eolent web add`, which creates it from the template, or `eolent new --web`). The generator needs no network and does not run npm; it **does** run `eolent web sync` and the type generation when `node` is available (otherwise it says what to run), because the generated page must type-check against the host's description.
+Rules for the output: the same conventions as Parties and nothing invented (every import is a kit export that Parties uses); readable (no generated-code banner noise beyond one comment line, no abstraction beyond what the page needs, so a developer edits the file); never overwrites (a file that exists is skipped when equal and refused when different, as C2), `--dry-run`, `--json`, exit codes as C2. `--web <folder>` defaults to `web`; a missing web project is exit 2 with the one-line fix (`eolent web add`, which creates it from the template, or `eolent new --web`). The generator only writes and edits files: it needs no network and runs neither npm nor dotnet. The generated page type-checks against the host's description, which `eolent web sync` refreshes (it runs the host with `--openapi=<file>`, then `npm run api:generate` in `web/`; it needs the .NET build, node and the web project's installed dependencies, and says which is missing and exits 1 when one is). The report of `entity add --ui` ends with that command as its `next` step, so the order is: `eolent entity add ... --ui`, `eolent web sync`, `npm run typecheck`.
 
 It does not create backend files (that is C2, unchanged) and does not generate a screen for a module the application did not write (the platform modules' screens are R7 to R11).
 
 ## GL1c: the proof
 
-CI job `web (template, generator and screens)`: pack the .NET packages into a local feed, install the web tarballs of the pinned `eolent-react` commit, `eolent new Tickets --web`, `eolent module add Tracker --entity Ticket --ui`, `eolent entity add Comment --module Tracker --field ticket:guid:required --field text:string:required --ui`, then `eolent web sync`, `npm run typecheck`, `npm test` (the generated tests), `npm run build`. The job fails if a generated page does not compile against the real description. The later end-to-end evidence (sign in at the reference provider, create a ticket in a browser, a read-only user without the create button) is a Playwright test in the same job once the reference stack runs there (GL1d, after this item), and the stranger test.
+CI job `web (template, generator and screens)`: pack the .NET packages into a local feed, install the web tarballs of the pinned `eolent-react` commit, `eolent new Tickets --web`, `eolent module add Tracker --entity Ticket --ui`, `eolent entity add Comment --module Tracker --field ticket:guid:required --field text:string:required --ui`, then `eolent web sync`, `npm run typecheck`, `npm test` (the generated tests), `npm run build`. The job fails if a generated page does not compile against the real description. The later end-to-end evidence (sign in at the reference provider, create a ticket in a browser, a read-only user without the create button) is GL1d (a Playwright test, once the reference stack and the web project run together in CI), and the stranger test.
 
 ## Order of work (one pull request each, merged before the next)
 
 1. This plan.
 2. eolent-react: the kit changes above (`Fields` types, the number helpers).
-3. GL1a: the `--openapi` option of the template host, the `eolent-web` template, `eolent new --web`, `eolent web add|sync`, `check-web-template.sh` without screens yet.
-4. GL1b: the generator and its approved-text tests; CI proof for one entity.
-5. GL1c: the second entity with a reference to the first (`ticket:guid`), the module registration across entities, documentation (template `AGENTS.md`, `eolent --help`, the MCP server's `add_entity` gains `ui`).
+3. GL1a: the `--openapi` option of the template host, the `eolent-web` template, `eolent new --web`, `eolent web add|sync`, and `build/check-web-template.sh` (generate, install the kit tarballs, sync, type-check, build, with no screens yet).
+4. GL1b: the generator (`entity add --ui`, `module add --ui`) and its approved-text tests; no CI job beyond the unit tests.
+5. GL1c: the CI proof (`check-web-template.sh` gains the module and the two entities, the generated tests, the reference field to the first entity), documentation (template `AGENTS.md`, `eolent --help`, the MCP server's `add_entity` gains `ui`).
+6. GL1d (separate item, after the above): the browser test.
 
 ## Open choices (decided here, change by editing this file)
 
