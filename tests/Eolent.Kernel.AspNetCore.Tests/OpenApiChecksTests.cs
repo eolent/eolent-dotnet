@@ -134,6 +134,8 @@ public sealed class OpenApiChecksTests
 
         Assert.Contains(OpenApiChecks.Check([both], Catalog()), static p => p.Contains("both RetriesOnConflict and Idempotent", StringComparison.Ordinal));
         Assert.DoesNotContain(OpenApiChecks.Check([retryingOnly], Catalog()), static p => p.Contains("RetriesOnConflict", StringComparison.Ordinal));
+        var guarded = new DefaultEndpointDataSource(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/api/v1/things/{id}"), 0, Metadata(new EolentRetriesOnConflictAttribute(), new EolentIfMatchAttribute()), null));
+        Assert.Contains(OpenApiChecks.Check([guarded], Catalog()), static p => p.Contains("both RetriesOnConflict and RequiresIfMatch", StringComparison.Ordinal));
     }
 
     [Fact]

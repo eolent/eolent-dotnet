@@ -148,7 +148,6 @@ public sealed class ConcurrencyConflictException : EolentException
         : base("Eolent.PreconditionFailed", 412, message, innerException)
     {
     }
-
 }
 
 /// <summary>One violation of a validation error (spec/error-format.md section 4).</summary>

@@ -440,6 +440,12 @@ public static class OpenApiChecks
                 problems.Add($"the operation \"{declared.OperationId}\" is declared with both RetriesOnConflict and Idempotent: the work of a retried attempt runs in a new scope, so the claim of the Idempotency-Key is not saved with it; use one of them");
             }
 
+            // With If-Match the 412 is the contract of the operation; a retry would hide the very conflict the client asked to be told about.
+            if (declared is not null && endpoint.Metadata.GetMetadata<EolentRetriesOnConflictAttribute>() is not null && endpoint.Metadata.GetMetadata<EolentIfMatchAttribute>() is not null)
+            {
+                problems.Add($"the operation \"{declared.OperationId}\" is declared with both RetriesOnConflict and RequiresIfMatch: with a precondition the 412 is the contract, so use one of them");
+            }
+
             if (declared is not null && methods is not { Count: 1 })
             {
                 problems.Add($"the operation \"{declared.OperationId}\" is mapped for no method or for several: map one method per operation, so each has its own operationId");
