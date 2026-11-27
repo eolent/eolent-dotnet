@@ -311,7 +311,9 @@ internal static partial class WebEntityGenerator
         FieldType.Date => "2026-01-31",
         FieldType.DateTime => "2026-01-31T12:00",
         FieldType.Guid => "11111111-1111-4111-8111-111111111111",
-        _ => "Sample",
+        // A field called Email is an e-mail field on the screen (its rule is the e-mail form); any other text is short enough for the shortest length a field can declare.
+        FieldType.String when string.Equals(field.Name, "Email", StringComparison.OrdinalIgnoreCase) => "sample@example.com",
+        _ => new string('x', Math.Min(6, Math.Max(1, field.Length))),
     };
 
     private static string JsonSample(EntityField field, EntityField display) => field.Type switch

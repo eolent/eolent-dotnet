@@ -157,6 +157,16 @@ public sealed class WebEntityTests : IDisposable
     }
 
     [Fact]
+    public async Task The_create_test_fills_an_email_field_with_an_address_and_a_short_field_with_a_value_that_fits()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Item", "--module", "Billing", "--field", "title:string:required", "--field", "email:string:required", "--field", "code:string:required:len=3", "--ui"));
+        var test = File.ReadAllText(Web("billing", "item.test.tsx"));
+        Assert.Contains("value: \"sample@example.com\"", test, StringComparison.Ordinal);
+        Assert.Contains("value: \"xxx\"", test, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_entity_without_a_required_field_gets_no_empty_form_test()
     {
         MakeWebProject();
