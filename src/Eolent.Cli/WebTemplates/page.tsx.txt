@@ -5,6 +5,7 @@ import { ifMatch } from "@eolent/api-client";
 import { Allowed, usePermission } from "@eolent/core/react";
 import { ProblemAlert, RecordLink, useCreateRequest, useSelectedRecord, useT, useUnsavedChanges } from "@eolent/shell";
 import { Fields, FormActions, StaleNotice } from "@eolent/shell/forms";
+import { useValidation } from "@eolent/shell/forms";
 import type { FieldSpec, Values } from "@eolent/shell/forms";
 import { useChange, useList, useResource } from "@eolent/shell/data";
 import {
@@ -160,6 +161,7 @@ function New@Entity@(props: { readonly onCreated: (id: string) => void; readonly
   const client = useAppClient();
   const specs = use@Entity@Specs();
   const change = useChange();
+  const validation = useValidation(specs);
   const [values, setValues] = useState<Values>({@@DEFAULTS@@});
   return (
     <form
@@ -167,6 +169,10 @@ function New@Entity@(props: { readonly onCreated: (id: string) => void; readonly
       className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault();
+        // The rules of the fields are checked first: nothing is sent while one is broken. The backend still has the last word.
+        if (!validation.check(values)) {
+          return;
+        }
         // One Idempotency-Key per form: a retry of the same create is not a second @entity@.
         void change
           .run(
@@ -188,10 +194,11 @@ function New@Entity@(props: { readonly onCreated: (id: string) => void; readonly
         prefix="new-@entitykey@"
         specs={specs}
         values={values}
-        errors={change.fields}
+        errors={{ ...validation.errors, ...change.fields }}
         disabled={change.pending}
         onChange={(name, value) => {
           setValues((previous) => ({ ...previous, [name]: value }));
+          validation.edit(name, { ...values, [name]: value });
         }}
       />
       {change.problem === undefined ? null : <ProblemAlert problem={change.problem} />}
@@ -248,6 +255,7 @@ function @Entity@Form(props: { readonly @entity@: @Entity@Record; readonly onSav
   const client = useAppClient();
   const specs = use@Entity@Specs();
   const change = useChange();
+  const validation = useValidation(specs);
   const original = valuesOfRecord(props.@entity@, kinds);
   // What the user typed, field by field; every other field shows the loaded record, so a reload brings in what someone else changed in a field this user left alone.
   const [edits, setEdits] = useState<Values>({});
@@ -263,6 +271,10 @@ function @Entity@Form(props: { readonly @entity@: @Entity@Record; readonly onSav
       onSubmit={(event) => {
         event.preventDefault();
         if (!allowed) {
+          return;
+        }
+        // Only the fields that are sent are checked: a value stored before a rule existed does not block the change of another field.
+        if (!validation.check(values, Object.keys(body))) {
           return;
         }
         // A change says which version it is based on (If-Match); a refusal with 412 means someone changed the @entity@ meanwhile.
@@ -287,10 +299,11 @@ function @Entity@Form(props: { readonly @entity@: @Entity@Record; readonly onSav
         columns={2}
         specs={specs}
         values={values}
-        errors={change.fields}
+        errors={{ ...validation.errors, ...change.fields }}
         disabled={change.pending || !allowed}
         onChange={(name, value) => {
           setEdits((previous) => ({ ...previous, [name]: value }));
+          validation.edit(name, { ...values, [name]: value });
         }}
       />
       <StaleNotice

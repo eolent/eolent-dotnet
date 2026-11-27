@@ -138,6 +138,33 @@ public sealed class WebEntityTests : IDisposable
     }
 
     [Fact]
+    public async Task The_rules_of_the_client_are_written_from_the_declarations_the_backend_validators_come_from()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Item", "--module", "Billing", "--field", "title:string:required:len=80", "--field", "note:string", "--field", "ticket:guid:required", "--field", "qty:int", "--ui"));
+        var page = File.ReadAllText(Web("billing", "item.tsx"));
+        Assert.Contains("name: \"title\", label: t(\"billing.item.field.title\"), required: true, maxLength: 80 }", page, StringComparison.Ordinal);
+        Assert.Contains("name: \"note\", label: t(\"billing.item.field.note\"), maxLength: 100 }", page, StringComparison.Ordinal);
+        Assert.Contains("required: true, format: \"guid\" }", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("maxLength", page[page.IndexOf("name: \"qty\"", StringComparison.Ordinal)..][..120], StringComparison.Ordinal);
+        // A create is checked as a whole; a change is checked only for the fields it sends.
+        Assert.Contains("validation.check(values)", page, StringComparison.Ordinal);
+        Assert.Contains("validation.check(values, Object.keys(body))", page, StringComparison.Ordinal);
+        var test = File.ReadAllText(Web("billing", "item.test.tsx"));
+        Assert.Contains("sends nothing while a required field is empty", test, StringComparison.Ordinal);
+        // Every required field of the create form is filled with a value that passes the rules before the backend's refusal is tested.
+        Assert.Contains("11111111-1111-4111-8111-111111111111", test[test.IndexOf("creates a", StringComparison.Ordinal)..], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_entity_without_a_required_field_gets_no_empty_form_test()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Item", "--module", "Billing", "--field", "title:string", "--ui"));
+        Assert.DoesNotContain("sends nothing while a required field is empty", File.ReadAllText(Web("billing", "item.test.tsx")), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_second_run_changes_nothing_and_a_second_entity_extends_the_module_index()
     {
         MakeWebProject();

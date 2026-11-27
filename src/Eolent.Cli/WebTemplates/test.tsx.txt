@@ -30,7 +30,7 @@ describe("the @Entity@ screens", () => {
     expect(await screen.findByText("@DisplayValue@")).toBeTruthy();
   });
 
-  it("creates @aentity@ with one Idempotency-Key, the numbers as numbers, and shows a field error of the backend", async () => {
+@@CLIENT_STEP@@  it("creates @aentity@ with one Idempotency-Key, the numbers as numbers, and shows a field error of the backend", async () => {
     const refused = new ApiError({
       type: "urn:eolent:error:Eolent.Validation",
       title: "Refused",
@@ -53,7 +53,7 @@ describe("the @Entity@ screens", () => {
     });
     page(client, readAndCreate);
     fireEvent.click((await screen.findAllByRole("button", { name: "New @entityword@" }))[0] as HTMLElement);
-@@NUMBER_STEP@@    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+@@FILL_STEP@@    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByText("@DisplayLabel@ is required.")).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/^@DisplayLabel@/), { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
