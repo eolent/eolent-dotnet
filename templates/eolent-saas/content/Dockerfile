@@ -1,4 +1,4 @@
-# The image of the AppPrefix host (docs/plans/deployment-kit.md of eolent-dotnet). Build it from the folder of the solution:  docker build -t appprefix-host .
+# The image of the AppPrefix host (docs/plans/deployment-kit.md of eolent-dotnet). Build it from the folder of the solution:  docker build -t eolent-app-slug-host .
 # The Eolent packages come from the sources of nuget.config (nuget.org, or a local feed that is inside this folder when the packages are not published yet).
 
 # The files that decide a restore (projects, lock files, Directory.*.props, nuget.config, the local feed folder) are picked out first, so that an edit of code does not restore the packages again.

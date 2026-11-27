@@ -214,7 +214,7 @@ public sealed class IdentityOptions
             }
         }
 
-        foreach (var operatorEntry in Bootstrap.HostOperators)
+        foreach (var operatorEntry in Bootstrap.ConfiguredOperators())
         {
             if (string.IsNullOrWhiteSpace(operatorEntry.Issuer) || string.IsNullOrWhiteSpace(operatorEntry.Subject))
             {
@@ -222,7 +222,7 @@ public sealed class IdentityOptions
             }
         }
 
-        var duplicate = Bootstrap.HostOperators.Where(static o => !string.IsNullOrWhiteSpace(o.Issuer) && !string.IsNullOrWhiteSpace(o.Subject))
+        var duplicate = Bootstrap.ConfiguredOperators().Where(static o => !string.IsNullOrWhiteSpace(o.Issuer) && !string.IsNullOrWhiteSpace(o.Subject))
             .GroupBy(static o => (o.Issuer.Trim(), o.Subject.Trim())).FirstOrDefault(static g => g.Count() > 1);
         if (duplicate is not null)
         {
@@ -246,6 +246,13 @@ public sealed class BootstrapOptions
 {
     /// <summary>The operators, by the issuer and subject the identity provider sends for them.</summary>
     public IList<BootstrapOperator> HostOperators { get; } = [];
+
+    /// <summary>
+    /// The operators that are really configured: an entry whose issuer, subject and display name are all empty is left out. Configuration from environment variables (a compose file that always names <c>HostOperators__0__Issuer</c>, empty when the
+    /// operator is not set up yet) produces exactly such an entry, and it means "none".
+    /// </summary>
+    public IReadOnlyList<BootstrapOperator> ConfiguredOperators()
+        => [.. HostOperators.Where(static o => !string.IsNullOrWhiteSpace(o.Issuer) || !string.IsNullOrWhiteSpace(o.Subject) || !string.IsNullOrWhiteSpace(o.DisplayName))];
 }
 
 /// <summary>A host operator of the bootstrap.</summary>

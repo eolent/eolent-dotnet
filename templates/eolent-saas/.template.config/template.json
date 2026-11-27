@@ -15,6 +15,11 @@
     "type": "solution"
   },
   "sourceName": "AppPrefix",
+  "forms": {
+    "lowerCase": {
+      "identifier": "lowerCase"
+    }
+  },
   "sources": [
     {
       "source": "./content/",
@@ -23,6 +28,12 @@
   ],
   "preferNameDirectory": true,
   "symbols": {
+    "appSlug": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "lowerCase",
+      "replaces": "eolent-app-slug"
+    },
     "eolentVersion": {
       "type": "parameter",
       "datatype": "text",

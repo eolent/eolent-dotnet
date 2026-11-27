@@ -51,6 +51,29 @@ public sealed class OptionsTests
     }
 
     [Fact]
+    public void An_operator_entry_with_nothing_in_it_is_no_operator_and_no_problem()
+    {
+        // What a compose file produces when the first host operator is not set up yet: the keys are there, empty.
+        var options = new IdentityOptions();
+        options.Bootstrap.HostOperators.Add(new BootstrapOperator { Issuer = string.Empty, Subject = " ", DisplayName = string.Empty });
+
+        Assert.Empty(options.Bootstrap.ConfiguredOperators());
+        Assert.Empty(options.Problems(isProduction: true));
+    }
+
+    [Fact]
+    public void An_operator_entry_that_is_half_filled_in_is_still_a_problem_and_a_filled_one_is_configured()
+    {
+        var options = new IdentityOptions();
+        options.Bootstrap.HostOperators.Add(new BootstrapOperator { Issuer = "https://idp", Subject = string.Empty });
+        options.Bootstrap.HostOperators.Add(new BootstrapOperator { Issuer = "https://idp", Subject = "a" });
+        options.Bootstrap.HostOperators.Add(new BootstrapOperator());
+
+        Assert.Equal(2, options.Bootstrap.ConfiguredOperators().Count);
+        Assert.Contains("every operator needs Issuer and Subject", Assert.Single(options.Problems(isProduction: true)), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_host_in_production_with_the_seed_enabled_does_not_start()
     {
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Task.Run(() => new IdentityHost(configure: null, environment: "Production")));

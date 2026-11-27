@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Proves the compose file of a generated application (docs/plans/deployment-kit.md, K3): the application is generated and gets its first migration, deploy/compose.yaml is valid, `postgres`, `migrate` and `host` come up in order
+# (the migrations ran to completion before the host started, the host is ready, the first tenant of Tenants:Bootstrap exists in the database, nothing of the database or the host is published), and, when the kit tarballs are given,
+# the web project is added and Caddy serves it: the index page, the single page application's fallback, the proxy to the API (401 without a token), the API description, and 404 for /health.
+# The Eolent packages and the kit are not published yet: the packages go into a feed folder inside the application (.nuget-feed) and the kit's tarballs into web/kit.
+# Usage: build/check-compose.sh [<folder with the kit tarballs>]   (from the repository root, after `dotnet build Eolent.sln -c Release`; needs Docker with compose, and node 22 or later and network for the web part)
+set -euo pipefail
+
+root="$(pwd)"
+tarballs=""
+[ -z "${1:-}" ] || tarballs="$(cd "$1" && pwd)"
+work="$(mktemp -d)"
+project="eolent-k3-$$"
+compose() { (cd "$work/Tickets/deploy" && COMPOSE_PROJECT_NAME="$project" docker compose --env-file .env "$@"); }
+cleanup() {
+  local status=$?
+  if [ "$status" != 0 ] && [ -d "$work/Tickets/deploy" ]; then { echo "--- compose ps"; compose ps -a; echo "--- logs"; compose logs --tail 25; } >&2 || true; fi
+  [ ! -d "$work/Tickets/deploy" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
+  docker image rm -f "tickets-host:$project" "tickets-web:$project" >/dev/null 2>&1 || true
+  dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
+  dotnet new uninstall "$root/templates/eolent-web" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
+dotnet new uninstall "$root/templates/eolent-web" >/dev/null 2>&1 || true
+export NUGET_PACKAGES="$work/packages"
+
+version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
+dotnet pack Eolent.sln -c Release -o "$work/feed" --no-build >/dev/null 2>&1
+dotnet new install "$root/templates/eolent-saas" "$root/templates/eolent-web" >/dev/null
+cd "$work"
+dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$work/feed" --version "$version" >/dev/null
+dotnet tool install dotnet-ef --tool-path "$work/tools" >/dev/null
+export PATH="$work/tools:$PATH"
+
+echo "1. Generate the application${tarballs:+ with its web project}, give it its first migration."
+"$work/tools/eolent" new Tickets ${tarballs:+--web} >/dev/null
+cd Tickets
+mkdir .nuget-feed && cp "$work/feed"/*.nupkg .nuget-feed/
+cat > nuget.config <<'NUGET'
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="./.nuget-feed" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+NUGET
+dotnet restore src/Tickets.Host >/dev/null
+"$work/tools/eolent" migrations add Initial > "$work/migrations.log" 2>&1 || { cat "$work/migrations.log"; echo "eolent migrations add Initial failed."; exit 1; }
+if [ -n "$tarballs" ]; then
+  # The web project against the kit's tarballs (the kit is not on npm yet), its lock file for `npm ci`, and the typed client from the host's description.
+  mkdir web/kit && cp "$tarballs"/eolent-*.tgz web/kit/
+  (cd web
+    for package in api-client core shell ui; do
+      file="$(ls kit/eolent-"$package"-*.tgz | head -n 1)"
+      npm pkg set "dependencies.@eolent/$package=file:./$file" >/dev/null
+    done
+    npm install --no-audit --no-fund >/dev/null 2>&1)
+  dotnet build src/Tickets.Host --no-restore -c Release >/dev/null 2>&1 || { echo "The host does not build."; exit 1; }
+  "$work/tools/eolent" web sync > "$work/sync.log" 2>&1 || { cat "$work/sync.log"; echo "eolent web sync failed."; exit 1; }
+fi
+
+echo "2. deploy/compose.yaml is valid and refuses an empty secret."
+httpport=18080; httpsport=18443
+cat > deploy/.env <<ENV
+SITE_ADDRESS=:80
+HTTP_PORT=$httpport
+HTTPS_PORT=$httpsport
+APP_VERSION=$project
+POSTGRES_PASSWORD=$(openssl rand -hex 12)
+AUTHENTICATION_AUTHORITY=https://idp.invalid
+AUTHENTICATION_AUDIENCE=tickets
+WEB_CLIENT_ID=web-client
+WEB_SCOPE=openid profile email offline_access
+TENANT_BOOTSTRAP_ENABLED=true
+TENANT_SLUG=acme
+TENANT_NAME=Acme
+TENANT_ADMINISTRATOR_EMAIL=admin@acme.test
+ENV
+compose config -q || { echo "compose config failed."; exit 1; }
+if (cd deploy && env -u POSTGRES_PASSWORD COMPOSE_PROJECT_NAME="$project" docker compose --env-file /dev/null config -q 2>/dev/null); then echo "compose accepted an empty POSTGRES_PASSWORD."; exit 1; fi
+
+services="postgres migrate host"
+[ -z "$tarballs" ] || services="$services caddy"
+echo "3. Bring up: $services."
+compose up -d --build $services > "$work/up.log" 2>&1 || { tail -n 40 "$work/up.log"; echo "compose up failed."; exit 1; }
+migrated="$(compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | awk '$1=="migrate"{print $2" "$3}')"
+[ "$migrated" = "exited 0" ] || { echo "migrate did not finish successfully: $migrated"; exit 1; }
+ready=0
+for _ in $(seq 1 90); do
+  if compose exec -T host wget -q -O - http://localhost:8080/health/ready 2>/dev/null | grep -q '"status":"ready"'; then ready=1; break; fi
+  sleep 1
+done
+[ "$ready" = 1 ] || { echo "The host did not become ready."; exit 1; }
+tenant="$(compose exec -T postgres psql -U app -d app -tAc 'select "Slug" from tenants_tenants' | tr -d '[:space:]')"
+[ "$tenant" = acme ] || { echo "The first tenant is not in the database (found '$tenant')."; exit 1; }
+# A published port shows as "0.0.0.0:80->80/tcp" in the Publishers; a port that is only exposed on the network shows as "8080/tcp".
+published="$(compose ps --format '{{.Service}} {{.Publishers}}' | awk '$1=="postgres" || $1=="host" || $1=="migrate"' | grep -c -e '->' || true)"
+[ "$published" = 0 ] || { echo "The database or the host publishes a port."; exit 1; }
+
+if [ -n "$tarballs" ]; then
+  echo "4. Caddy serves the web project and proxies the API."
+  base="http://localhost:$httpport"
+  up=0
+  for _ in $(seq 1 60); do curl -fsS -o /dev/null "$base/" 2>/dev/null && { up=1; break; }; sleep 1; done
+  [ "$up" = 1 ] || { echo "Caddy does not answer on $base."; exit 1; }
+  curl -fsS "$base/" | grep -q "<title>Tickets</title>" || { echo "The index page of the web project is not served."; exit 1; }
+  curl -fsS "$base/tickets/0198c4a2-6f1e-7b3a-9c52-3d5e8f1a2b4c" | grep -q "<title>Tickets</title>" || { echo "A record's address does not fall back to the index page."; exit 1; }
+  curl -fsS "$base/callback?code=x" | grep -q "<title>Tickets</title>" || { echo "/callback does not fall back to the index page."; exit 1; }
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/me/access")" = 401 ] || { echo "The API through Caddy did not answer 401 without a token."; exit 1; }
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/openapi/v1.json")" = 200 ] || { echo "The API description is not served through Caddy."; exit 1; }
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/health/ready")" = 404 ] || { echo "/health/ready is reachable from outside."; exit 1; }
+  curl -sI "$base/" | grep -qi "^content-security-policy:.*connect-src 'self' https://idp.invalid" || { echo "The Content-Security-Policy does not allow the identity provider."; exit 1; }
+  curl -sI "$base/" | grep -qi "^x-content-type-options: nosniff" || { echo "No X-Content-Type-Options header."; exit 1; }
+fi
+echo "The compose file of the generated application works."

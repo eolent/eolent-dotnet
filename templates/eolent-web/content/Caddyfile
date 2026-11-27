@@ -1,0 +1,29 @@
+# SITE_ADDRESS is a domain (Caddy then gets and renews a certificate) or `:80` (plain http, for a test). AUTHENTICATION_AUTHORITY is the issuer of the identity provider: the browser talks to it (sign-in), so the policy allows it.
+{$SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' {$AUTHENTICATION_AUTHORITY}; frame-ancestors 'none'; base-uri 'self'; form-action 'self' {$AUTHENTICATION_AUTHORITY}"
+	}
+
+	# The API and its description go to the host. Nothing else of the host is reachable from outside: not /health (the operator reads it inside the network) and no other path.
+	@api path /api/* /openapi/*
+	handle @api {
+		reverse_proxy host:8080
+	}
+
+	@health path /health /health/*
+	handle @health {
+		respond "Not found" 404
+	}
+
+	# The web project is a single page application: every other address is its index.html (a record's address, /callback of the sign-in).
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
