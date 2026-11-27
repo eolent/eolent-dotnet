@@ -19,7 +19,8 @@ public enum TenantStatus
 /// <param name="Id">The immutable tenant id.</param>
 /// <param name="Slug">The DNS label that selects the tenant by host name.</param>
 /// <param name="Status">Active or suspended.</param>
-public sealed record TenantInfo(Guid Id, string Slug, TenantStatus Status);
+/// <param name="Name">The tenant's display name, or null when the directory has none (GET /api/v1/me/access returns it as <c>tenantName</c> when it is known).</param>
+public sealed record TenantInfo(Guid Id, string Slug, TenantStatus Status, string? Name = null);
 
 /// <summary>Looks tenants up for resolution. The tenants module (D15) implements it; hosts without one can supply their own.</summary>
 public interface ITenantDirectory

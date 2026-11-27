@@ -100,6 +100,7 @@ echo "-- the first administrator (invitation from Tenants:Bootstrap, AutoProvisi
 code=000
 for _ in $(seq 1 30); do code="$(call "$acme_admin" GET /api/v1/me/access)" || code=000; [ "$code" = 200 ] && break; sleep 1; done
 expect "$code" 200 "admin@acme.test signs in and reads /api/v1/me/access"
+[ "$(jq -r '.tenantName // empty' "$work/body")" = "Acme" ] && ok "the access response names the tenant (tenantName)" || bad "the access response has no tenantName Acme: $(cat "$work/body")"
 grep -q 'Identity.Users.Invite' "$work/body" && ok "the administrator holds Identity.Users.Invite" || bad "the administrator's access lacks Identity.Users.Invite: $(cat "$work/body")"
 
 echo "-- a person without an invitation (AutoProvision off)"
@@ -122,6 +123,7 @@ globex_admin="$("$idp/login.sh" admin@globex.test)"
 code=000
 for _ in $(seq 1 30); do code="$(call "$globex_admin" GET /api/v1/me/access)" || code=000; [ "$code" = 200 ] && break; sleep 1; done
 expect "$code" 200 "admin@globex.test signs in to the new tenant"
+[ "$(jq -r '.tenantName // empty' "$work/body")" = "Globex" ] && ok "the access response of the new tenant names it (Globex)" || bad "the access response of Globex has no tenantName Globex: $(cat "$work/body")"
 
 echo "-- two tenants stay apart"
 expect "$(call "$globex_admin" GET /api/v1/users)" 200 "the Globex administrator lists the users of Globex"
