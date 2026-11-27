@@ -1,0 +1,151 @@
+# Deploying AppPrefix
+
+This is the reference deployment: **one machine with Docker**, PostgreSQL, the host, and Caddy in front of them with HTTPS and the web project. It is what `deploy/` sets up, and every step below is exercised by the checks of the Eolent repository (a generated application is migrated, built into images, brought up, backed up, destroyed and restored). It is not high availability: a restart of the host is a short outage, and there is one database. That is the right size for a first deployment and for many small ones. See "What this does not cover" at the end.
+
+## What you need
+
+- **A machine** running Linux with Docker Engine and the Compose plugin (`docker compose version` works), ports 80 and 443 reachable from the internet, and a few gigabytes of disk. A small virtual server is enough to start.
+- **A domain name** that points at the machine (an `A` or `AAAA` record). Caddy gets and renews the certificate by itself; for that it must be able to answer on port 80 and 443.
+- **An identity provider** of yours (ZITADEL, Keycloak, Entra ID, ...). It is not part of this setup: the reference provider of `deploy/reference-idp` in the Eolent repository is for local use only. What the application needs from it is in "Sign in in production" of [AGENTS.md](AGENTS.md): JWT access tokens, a `tenant_id` claim for a user of a tenant, `email` and `email_verified`, the audience of your API, a public client for the web project (authorization code with PKCE, `offline_access`) with the redirect URI `https://<your domain>/callback` and the post-logout redirect URI `https://<your domain>`.
+- **On your own machine**, once, before the first deployment: the first database migration.
+
+## 1. The first migration (your machine)
+
+The application owns its migrations. Nothing creates the database schema in Production until you have one:
+
+```bash
+dotnet tool install --global dotnet-ef        # once
+eolent migrations add Initial                  # writes src/AppPrefix.Host/Migrations/PostgreSql
+git add -A && git commit -m "The first migration"
+```
+
+Commit the `packages.lock.json` files too (they come from `dotnet restore`; the image restores in locked mode). Every later change of an entity needs a migration of its own (`eolent migrations add <Name>`).
+
+## 2. Put the application on the machine
+
+Clone your repository on the machine (or copy it), then go to the deployment folder:
+
+```bash
+git clone <your repository> app && cd app/deploy
+cp .env.example .env
+chmod 600 .env
+```
+
+While the Eolent packages are not on nuget.org, the build needs them from somewhere: put the `.nupkg` files in a folder `.nuget-feed` next to the solution and let `nuget.config` name it (`<add key="local" value="./.nuget-feed" />`). The `Dockerfile` copes with that folder. This note goes away when the packages are published.
+
+## 3. Fill in `deploy/.env`
+
+`.env` holds secrets. It is not committed (`.gitignore`) and should be readable by you only.
+
+| Variable | What to put | Where it comes from |
+|---|---|---|
+| `SITE_ADDRESS` | the domain, for example `app.example.com`; `:80` is plain http, for a test | your DNS |
+| `POSTGRES_PASSWORD` | a long random password, **hexadecimal only** (`openssl rand -hex 24`): it goes into a connection string | you |
+| `AUTHENTICATION_AUTHORITY` | the **https** issuer of your identity provider | the provider |
+| `AUTHENTICATION_AUDIENCE` | the id of your API at the provider (the `aud` the tokens carry) | the provider |
+| `WEB_CLIENT_ID`, `WEB_SCOPE` | the web client's id, and its scopes: `openid profile email`, the scope that puts the audience into the access token, and `offline_access` | the provider |
+| `TENANT_BOOTSTRAP_ENABLED`, `TENANT_SLUG`, `TENANT_NAME`, `TENANT_ADMINISTRATOR_EMAIL` | the first tenant and the **verified** e-mail address of its administrator (see step 5) | you |
+| `HOST_OPERATOR_ISSUER`, `HOST_OPERATOR_SUBJECT` | the `iss` and `sub` of your own token, to create further tenants through the API (optional) | the provider |
+| `COMPOSE_PROFILES` | `web` (the public service with the web project); remove the line if the application has no `web/` folder | |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | where to send traces and metrics, or nothing | your collector |
+
+## 4. Start it
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+What happens, in this order: `postgres` starts and becomes healthy; `migrate` (the host image run with `--migrate`) applies the migrations and exits; only then `host` starts; `caddy` serves the web project, gets the certificate and proxies `/api` and `/openapi` to the host. Only `caddy` is published.
+
+Check it:
+
+```bash
+docker compose ps                                                           # migrate: exited (0); the others: running (healthy)
+docker compose exec host wget -qO- http://localhost:8080/health/ready       # {"status":"ready"}
+curl -I https://app.example.com/                                            # 200, with a certificate
+curl -s -o /dev/null -w '%{http_code}\n' https://app.example.com/api/v1/me/access   # 401: the API needs a token
+```
+
+`/health/ready` is deliberately not reachable from outside (Caddy does not route `/health`); you read it inside the network, as above. When the host is not ready the body is a status and reason codes (`database_unreachable`, `migrations_pending`, `not_ready`), and the log of the host says why.
+
+If `migrate` does not finish, read its log (`docker compose logs migrate`): the reason is the first thing it prints (no migration yet, a database that was made from the model, a database that does not answer).
+
+## 5. The first tenant and the first sign-in
+
+With `TENANT_BOOTSTRAP_ENABLED=true` the host creates the first tenant at its start and an **invitation** for `TENANT_ADMINISTRATOR_EMAIL`. The person signs in at your identity provider with that address, **verified**, and is bound to the invitation: they become the tenant's administrator. An unverified address never binds. Anyone else needs an invitation from that administrator (`POST /api/v1/users`) before they can sign in: nobody signs themselves in (`Identity:AutoProvision` is off).
+
+Your identity provider must put the tenant's id into that person's tokens as the `tenant_id` claim; the host logs the id of the tenant it created. A host operator (set `HOST_OPERATOR_ISSUER` and `HOST_OPERATOR_SUBJECT` once) creates further tenants with `POST /api/v1/tenants`.
+
+## 6. Upgrades and rollbacks
+
+```bash
+cd app && git pull
+cd deploy
+# change APP_VERSION in .env to a new tag (for example the date), then:
+docker compose up -d --build
+```
+
+`migrate` runs first and applies the new migrations; then the host is replaced. **The host is down for the few seconds of its restart.** Take a backup before an upgrade (step 7).
+
+To go back to the previous code, set `APP_VERSION` to the previous tag and `up -d` again; the images of both tags stay on the machine. **Migrations only go forward.** If a migration has to be undone, restore the backup you took before it (`restore.sh`) with the previous version.
+
+## 7. Backups, and proof that they can be restored
+
+Run these in `deploy/` (with `bash`, because the files may not be executable after generation).
+
+```bash
+bash backup.sh                      # deploy/backups/app-<time>.dump, .counts (the manifest) and .sha256; 14 days kept
+bash restore-drill.sh               # restores the newest dump into a scratch database: PASS or FAIL
+```
+
+- **`backup.sh`** takes a consistent dump while the application runs: the dump and the row counts of the manifest come from one snapshot. `--to <folder>` and `--keep <days>` change the folder and the retention; the time stamp in the file name orders the dumps.
+- **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest and a tenant exists. **A backup that was never restored is a hope: run the drill after every backup.**
+- **Schedule them.** For example, in `/etc/cron.d/app-backup` (a backup every night, the drill right after, a failure is mailed by cron or seen in the log):
+
+  ```
+  30 2 * * *  deploy  cd /home/deploy/app/deploy && bash backup.sh >> /var/log/app-backup.log 2>&1 && bash restore-drill.sh >> /var/log/app-backup.log 2>&1
+  ```
+
+- **Copy them off the machine.** A backup on the machine that fails is gone with it. Copy `deploy/backups` somewhere else after the backup, for example `rsync -a deploy/backups/ backup-host:/srv/app-backups/` or `rclone copy deploy/backups remote:app-backups`. The dumps hold all your tenants' data: encrypt them in transit and at rest (for example `age` or your storage's own encryption), and limit who can read the folder.
+- **Point-in-time recovery** (WAL archiving) is not part of this kit. If losing a day of data is too much, add it at the PostgreSQL level (pgBackRest or WAL-G) and keep these dumps as the simple second line.
+- **Recovering** (a lost disk, a bad change, a new machine): install the stack as in steps 2 to 4 on the new machine, copy a dump with its `.counts` and `.sha256` there, then
+
+  ```bash
+  docker compose up -d postgres
+  bash restore.sh /path/to/app-<time>.dump     # asks you to type the name of the database; --yes is for scripts
+  ```
+
+  `restore.sh` checks the checksum and that the file is a readable archive, **then** stops the host, drops and recreates the database, restores it, runs the migrations (a current dump needs none; an older one is brought forward) and starts the host again. Practise this once on a spare machine before you need it.
+
+## 8. Logs, health and telemetry
+
+- **Logs** are JSON, one line each, on the container's output: `docker compose logs -f host`. A line written while a request runs carries its `TraceId`, the id that the error response of that request quotes as `traceId`: that is how a support reference becomes the lines of the host. Docker keeps these logs per container; set a log driver or rotation in `compose.yaml` (`logging:`) for a long-running machine, or ship them with your usual agent.
+- **Health**: `/health/live` (the process answers; Compose uses it for the host's own health) and `/health/ready` (the database answers and no migration is pending).
+- **Telemetry**: set `OTEL_EXPORTER_OTLP_ENDPOINT` (and `OTEL_SERVICE_NAME`) in `.env` and the host exports traces and metrics over OTLP; with nothing set, nothing is exported.
+
+## 9. A checklist before you let people in
+
+- [ ] `.env` is not in git and is readable by you only; the database password is long and random.
+- [ ] `AUTHENTICATION_AUTHORITY` is **https**; nothing from the reference setup is in use (its host operator, its test users, `Identity:Seed`: the host refuses to start with the seed enabled in Production).
+- [ ] `Identity:AutoProvision` is off (it is, unless you set it): people are invited.
+- [ ] Only ports 80 and 443 are open at the firewall; the database is not published (it is not, in `compose.yaml`).
+- [ ] The refresh token's lifetime and rotation are set at your provider as "Sign in in production" in AGENTS.md says.
+- [ ] A backup ran, **the drill said PASS**, and a copy is somewhere else.
+- [ ] You know who gets the log line when a backup or the drill fails.
+
+## When something is wrong
+
+| What you see | Likely cause |
+|---|---|
+| `migrate` exits 1, "has no migration yet" | step 1 was skipped: create the first migration and rebuild |
+| `migrate` exits 1, "created from the model" | the database was made by a Development host (`EnsureCreated`): drop it (`docker compose down -v` on a new machine) and migrate the empty one |
+| the host is not ready, `migrations_pending` | `migrate` did not run or failed: `docker compose run --rm migrate` |
+| the host exits at start, "Set Authentication:Authority" | `AUTHENTICATION_AUTHORITY` or `AUTHENTICATION_AUDIENCE` is empty in `.env` |
+| every call answers 401 after sign-in | the token has no `tenant_id`, the audience is wrong, or the person has no invitation (see step 5) |
+| Caddy has no certificate | the domain does not point at this machine, or ports 80 and 443 are not reachable |
+| the web page loads but sign-in fails at once | `WEB_CLIENT_ID` or `WEB_SCOPE` is wrong, or the redirect URIs at the provider differ from `https://<domain>/callback` |
+
+## What this does not cover
+
+Several host instances or a high-availability database; zero-downtime upgrades; a secrets manager (the `.env` file is the secret store here); deploying the identity provider (use its own guide); point-in-time recovery and off-host copies (described above, not scripted); Kubernetes; Windows containers. The design and the reasons are in `docs/plans/deployment-kit.md` of the Eolent repository.
