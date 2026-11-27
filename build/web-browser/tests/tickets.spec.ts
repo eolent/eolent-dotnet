@@ -33,6 +33,7 @@ async function signIn(page: Page, email: string, password: string): Promise<void
   await loginStep(page, "password", password);
 }
 
+// Serial on purpose: the reader test reads the ticket that the administrator test creates, so when the administrator test fails the reader test is reported as skipped, not as a reader-side fault.
 test.describe.configure({ mode: "serial" });
 
 test("a wrong password does not sign in", async ({ page }) => {
@@ -40,9 +41,9 @@ test("a wrong password does not sign in", async ({ page }) => {
   await page.getByRole("button", { name: /sign in/i }).click();
   await loginStep(page, "loginName", env("ADMIN_EMAIL"));
   await loginStep(page, "password", "not-the-password");
-  // The provider says so and keeps the person at its password page: no code comes back to the application.
-  await expect(page.getByText(/could not (create session|verify password)/i).first()).toBeVisible();
-  expect(new URL(page.url()).origin).toBe("http://localhost:8080");
+  // The person stays at the provider's password step (no code goes back to the application); the text of its error is its own wording, so it is not matched.
+  await expect(page.locator('input[name="password"]')).toBeVisible();
+  expect(new URL(page.url()).origin).toBe(new URL(env("IDP_URL")).origin);
 });
 
 test("the administrator creates a ticket and finds it again", async ({ page }) => {
