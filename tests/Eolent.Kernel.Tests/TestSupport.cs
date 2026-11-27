@@ -72,6 +72,8 @@ internal sealed class InMemoryOutboxStore : IOutboxStore
 
     public int FailMarkDelivered { get; set; }
 
+    public int FailPruneAfterCalls { get; set; } = int.MaxValue;
+
     public void Add(IEnumerable<OutboxMessage> messages)
     {
         Rows.AddRange(messages.Select(m => new Row { Message = m, DueAt = m.CreatedAt }));
@@ -99,6 +101,11 @@ internal sealed class InMemoryOutboxStore : IOutboxStore
 
     public Task<int> PruneDeliveredAsync(DateTimeOffset deliveredBefore, int batchSize, CancellationToken cancellationToken)
     {
+        if (Calls >= FailPruneAfterCalls)
+        {
+            throw new InvalidOperationException("store down");
+        }
+
         var doomed = Rows.Where(r => !r.Dead && r.Delivered && r.DeliveredAt < deliveredBefore).OrderBy(static r => r.DeliveredAt).Take(batchSize).ToList();
         foreach (var row in doomed)
         {

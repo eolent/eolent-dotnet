@@ -499,6 +499,39 @@ public sealed class OutboxTests
         Assert.Equal(3, f.Store.Calls);
     }
 
+    [Fact]
+    public async Task A_failing_later_batch_still_logs_what_the_earlier_batches_deleted()
+    {
+        using var f = new Fixture();
+        var old = f.Time.GetUtcNow() - TimeSpan.FromDays(9);
+        for (var i = 0; i < 6; i++)
+        {
+            f.Store.Rows.Add(PrunableRow(old, true, old));
+        }
+
+        f.Store.FailPruneAfterCalls = 1;
+        var logger = new ListLogger<OutboxPruner>();
+        var pruner = new OutboxPruner(f.Provider.GetRequiredService<IServiceScopeFactory>(), new OutboxOptions { PruneBatchSize = 2 }, f.Time, logger);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => pruner.PruneAsync(CancellationToken.None));
+
+        Assert.Equal(4, f.Store.Rows.Count);
+        Assert.Contains(logger.Messages, m => m.Contains("Pruned 2 delivered", StringComparison.Ordinal));
+    }
+
+    private sealed class ListLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

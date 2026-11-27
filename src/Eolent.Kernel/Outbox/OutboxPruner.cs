@@ -48,23 +48,29 @@ public sealed partial class OutboxPruner
 
         var before = _time.GetUtcNow() - _options.RetainDelivered;
         var total = 0;
-        int deleted;
-        do
+        try
         {
-            var round = _scopes.CreateAsyncScope();
-            await using (round.ConfigureAwait(false))
+            int deleted;
+            do
             {
-                var store = round.ServiceProvider.GetRequiredService<IOutboxStore>();
-                deleted = await store.PruneDeliveredAsync(before, _options.PruneBatchSize, cancellationToken).ConfigureAwait(false);
+                var round = _scopes.CreateAsyncScope();
+                await using (round.ConfigureAwait(false))
+                {
+                    var store = round.ServiceProvider.GetRequiredService<IOutboxStore>();
+                    deleted = await store.PruneDeliveredAsync(before, _options.PruneBatchSize, cancellationToken).ConfigureAwait(false);
+                }
+
+                total += deleted;
             }
-
-            total += deleted;
+            while (deleted >= _options.PruneBatchSize);
         }
-        while (deleted >= _options.PruneBatchSize);
-
-        if (total > 0)
+        finally
         {
-            LogPruned(total, _options.RetainDelivered);
+            // Written even when a later batch throws: the batches that were committed before it are deleted for good, and the log says so.
+            if (total > 0)
+            {
+                LogPruned(total, _options.RetainDelivered);
+            }
         }
 
         return total;
