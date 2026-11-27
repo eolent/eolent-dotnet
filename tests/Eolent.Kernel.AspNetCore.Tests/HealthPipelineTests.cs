@@ -46,6 +46,16 @@ public sealed class HealthPipelineTests
         }
     }
 
+    private sealed class Deaf : IReadinessCheck
+    {
+        // Ignores its cancellation token: only the endpoint's own wait can end it.
+        public async Task<string?> CheckAsync(CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, CancellationToken.None);
+            return null;
+        }
+    }
+
     private sealed class Check(Func<Task<string?>> answer) : IReadinessCheck
     {
         public Task<string?> CheckAsync(CancellationToken cancellationToken) => answer();
@@ -242,5 +252,17 @@ public sealed class HealthPipelineTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal([ReadinessReasons.NotReady], body.GetProperty("reasons").EnumerateArray().Select(static r => r.GetString()));
         Assert.True(DateTimeOffset.UtcNow - started < TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task A_check_that_ignores_its_cancellation_token_is_cut_off_as_well_and_the_next_probe_is_not_blocked_by_it()
+    {
+        using var host = await StartCoreAsync(TimeSpan.Zero, TimeSpan.FromMilliseconds(200), null, new Deaf());
+
+        var first = await GetAsync(host, "/health/ready");
+        var second = await GetAsync(host, "/health/ready");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, first.Response.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, second.Response.StatusCode);
     }
 }

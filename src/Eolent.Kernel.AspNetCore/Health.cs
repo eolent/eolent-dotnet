@@ -86,7 +86,8 @@ public static class HealthEndpointExtensions
                 logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Eolent.Kernel.Health");
                 foreach (var check in scope.ServiceProvider.GetServices<IReadinessCheck>())
                 {
-                    var reason = await check.CheckAsync(limit.Token).ConfigureAwait(false);
+                    // WaitAsync with the same token: the limit holds also for a check that ignores its cancellation token (the token is a request, not a guarantee).
+                    var reason = await check.CheckAsync(limit.Token).WaitAsync(limit.Token).ConfigureAwait(false);
                     if (reason is not null)
                     {
                         // Only the closed list leaves the host; a check that returns anything else is reported as plain "not ready".
