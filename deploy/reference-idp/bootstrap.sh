@@ -34,7 +34,14 @@ fi
 write_secret "$SECRETS/client-id" "$CLIENT_ID"
 # The web application renews its session with a refresh token (scope offline_access) and returns to its own address after a sign-out (the post-logout redirect URI is the origin of each redirect URI): an application made before that was added gets both now
 # (the rest of its configuration is sent back unchanged).
-APP="$(api "$ADMIN" POST "/management/v1/projects/$PROJECT_ID/apps/_search" '{"queries":[{"nameQuery":{"name":"eolent-web","method":"TEXT_QUERY_METHOD_EQUALS"}}]}' | jq -c '.result[0]')"
+# (ZITADEL's search reads a projection that lags behind a write: an application that was created a moment ago is found after a few tries.)
+APP=null
+for _ in $(seq 1 30); do
+  APP="$(api "$ADMIN" POST "/management/v1/projects/$PROJECT_ID/apps/_search" '{"queries":[{"nameQuery":{"name":"eolent-web","method":"TEXT_QUERY_METHOD_EQUALS"}}]}' | jq -c '.result[0] // null')"
+  [ "$APP" != null ] && break
+  sleep 1
+done
+[ "$APP" != null ] || die "the application eolent-web was created but ZITADEL does not list it after 30 seconds"
 WANT_LOGOUT="$(jq -c '.oidcConfig.redirectUris | map(sub("/callback$"; ""))' <<<"$APP")"
 if ! jq -e --argjson want "$WANT_LOGOUT" '(.oidcConfig.grantTypes | index("OIDC_GRANT_TYPE_REFRESH_TOKEN")) != null and ($want - .oidcConfig.postLogoutRedirectUris | length) == 0' <<<"$APP" >/dev/null; then
   api "$ADMIN" PUT "/management/v1/projects/$PROJECT_ID/apps/$(jq -r .id <<<"$APP")/oidc_config" "$(jq -c --argjson want "$WANT_LOGOUT" '.oidcConfig | {redirectUris, responseTypes, grantTypes: ((.grantTypes + ["OIDC_GRANT_TYPE_REFRESH_TOKEN"]) | unique), appType, authMethodType, postLogoutRedirectUris: ((.postLogoutRedirectUris + $want) | unique), devMode, accessTokenType, accessTokenRoleAssertion, idTokenRoleAssertion, idTokenUserinfoAssertion, clockSkew, additionalOrigins}' <<<"$APP")" >/dev/null

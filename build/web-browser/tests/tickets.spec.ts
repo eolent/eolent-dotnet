@@ -67,8 +67,23 @@ test("the administrator creates a ticket and finds it again", async ({ page }) =
   await page.getByRole("link", { name: "Tickets" }).first().click();
   await expect(page).toHaveURL(/\/tickets$/);
   await page.getByRole("button", { name: "New ticket" }).first().click();
+  // The rules of the form are checked in the browser first: an empty required field sends nothing, says so under the field, and takes the focus.
+  let creates = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/tickets") {
+      creates += 1;
+    }
+  });
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(dialog.getByText("This field is required.")).toBeVisible();
+  await expect(page.getByLabel("Name")).toBeFocused();
+  // A request the click started may still be on its way: a negative assertion needs a bounded wait, so give it time to be sent before the count is read.
+  await page.waitForTimeout(1000);
+  expect(creates).toBe(0);
   await page.getByLabel("Name").fill("First ticket");
-  await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
+  await expect(dialog.getByText("This field is required.")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
   // The new ticket is open in its detail, and its address is linkable.
   await expect(page.getByRole("heading", { name: "First ticket" })).toBeVisible();
   await expect(page).toHaveURL(/\/tickets\/[0-9a-f-]{36}$/);
@@ -76,6 +91,22 @@ test("the administrator creates a ticket and finds it again", async ({ page }) =
   // A reload keeps the session and the record: the address opens the same ticket.
   await page.reload();
   await expect(page.getByRole("heading", { name: "First ticket" })).toBeVisible();
+  expect(creates).toBe(1);
+});
+
+test("the header names the tenant and the person's menu says who is signed in", async ({ page }) => {
+  await signIn(page, env("ADMIN_EMAIL"), env("ADMIN_PASSWORD"));
+  await expect(page.getByRole("link", { name: "Tickets" }).first()).toBeVisible();
+  // The tenant's name comes from GET /api/v1/me/access (tenantName).
+  await expect(page.getByRole("banner")).toContainText("Acme");
+  const menu = page.getByRole("button", { name: /^Account menu/ });
+  await menu.click();
+  const panel = page.getByRole("group", { name: /^Account menu/ });
+  await expect(panel).toContainText(env("ADMIN_EMAIL"));
+  await expect(panel).toContainText("Tenant: Acme");
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(menu).toBeFocused();
 });
 
 test("the user with the read permission sees the ticket and cannot create or change", async ({ page }) => {
