@@ -76,7 +76,7 @@ public sealed class DirectoryTests
         s.Store.Rows.Add(tenant);
 
         var byId = await s.Directory.FindByIdAsync(tenant.Id, default);
-        Assert.Equal(new TenantInfo(tenant.Id, "acme", TenantStatus.Active), byId);
+        Assert.Equal(new TenantInfo(tenant.Id, "acme", TenantStatus.Active, "acme"), byId);
         Assert.Equal(byId, await s.Directory.FindBySlugAsync("acme", default));
         Assert.Equal(1, s.Store.Reads);
 

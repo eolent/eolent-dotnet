@@ -31,7 +31,7 @@ public sealed class AuthorizationPipelineTests
 
     private sealed class Directory : ITenantDirectory
     {
-        public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(id == TenantA || id == TenantB ? new TenantInfo(id, id == TenantA ? "acme" : "globex", TenantStatus.Active) : null);
+        public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(id == TenantA || id == TenantB ? new TenantInfo(id, id == TenantA ? "acme" : "globex", TenantStatus.Active, id == TenantA ? "Acme Inc." : null) : null);
 
         public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(null);
     }
@@ -281,9 +281,26 @@ public sealed class AuthorizationPipelineTests
             Assert.True(response.Headers.CacheControl?.Private);
             Assert.True(response.Headers.CacheControl?.NoStore);
             Assert.Equal(TenantA.ToString(), body.GetProperty("tenantId").GetString());
+            Assert.Equal("Acme Inc.", body.GetProperty("tenantName").GetString());
             Assert.Equal(["Shop.Orders", "Shop.Orders.Read"], body.GetProperty("permissions").EnumerateArray().Select(static p => p.GetString()));
             Assert.False(body.GetProperty("features").GetProperty("Shop.Premium").GetBoolean());
             Assert.Equal(9, body.GetProperty("features").GetProperty("Shop.Limit").GetInt32());
+        }
+    }
+
+    [Fact]
+    public async Task The_access_endpoint_leaves_the_tenant_name_out_when_the_directory_knows_none()
+    {
+        var (host, stores) = await StartAsync();
+        using (host)
+        {
+            stores.Grants.Set(Jana, TenantB, false, "Shop.Orders.Read");
+
+            var (response, body) = await Get(host, "/api/v1/me/access", AsUser(Jana, TenantB));
+
+            Assert.Equal(200, (int)response.StatusCode);
+            Assert.Equal(TenantB.ToString(), body.GetProperty("tenantId").GetString());
+            Assert.False(body.TryGetProperty("tenantName", out _));
         }
     }
 

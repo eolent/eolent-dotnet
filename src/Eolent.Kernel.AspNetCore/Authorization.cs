@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading;
@@ -380,7 +381,7 @@ public static class AuthorizationExtensions
     }
 
     /// <summary>
-    /// Maps <c>GET /api/v1/me/access</c> (operationId <c>identityMeAccessGet</c>, spec/permissions.md section 4): the caller's tenant, every permission it holds (the
+    /// Maps <c>GET /api/v1/me/access</c> (operationId <c>identityMeAccessGet</c>, spec/permissions.md section 4): the caller's tenant (and its display name, when the tenant directory knows one), every permission it holds (the
     /// tenant administrator's computed set included), sorted, and the value of every feature. Tenant-scoped, authenticated, no permission, never cached.
     /// The identity module (D14) takes the endpoint over.
     /// </summary>
@@ -398,7 +399,19 @@ public static class AuthorizationExtensions
             var permissions = await services.GetRequiredService<IPermissionChecker>().GetEffectivePermissionsAsync(caller, context.RequestAborted).ConfigureAwait(false);
             var features = await services.GetRequiredService<IFeatureChecker>().GetAllAsync(tenant, context.RequestAborted).ConfigureAwait(false);
             context.Response.Headers.CacheControl = "private, no-store";
-            return Results.Json(new { tenantId = tenant, permissions = permissions.Order(StringComparer.Ordinal).ToArray(), features }, statusCode: StatusCodes.Status200OK);
+
+            // The tenant's display name, when the directory knows one (optional in the response: spec/permissions.md section 4).
+            var directory = services.GetService<ITenantDirectory>();
+            var name = directory is null ? null : (await directory.FindByIdAsync(tenant, context.RequestAborted).ConfigureAwait(false))?.Name;
+            var body = new Dictionary<string, object?> { ["tenantId"] = tenant };
+            if (!string.IsNullOrEmpty(name))
+            {
+                body["tenantName"] = name;
+            }
+
+            body["permissions"] = permissions.Order(StringComparer.Ordinal).ToArray();
+            body["features"] = features;
+            return Results.Json(body, statusCode: StatusCodes.Status200OK);
         }).RequireAuthenticatedCaller().EolentOperation(module, Kernel.Manifests.ManifestNaming.CamelModule(module) + "MeAccessGet", Kernel.Manifests.Tenancy.TenantScoped, summary: "What the current caller may do in the current tenant: the permissions and the features.");
     }
 

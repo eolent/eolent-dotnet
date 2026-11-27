@@ -78,7 +78,7 @@ public sealed class TenantDirectory : ITenantDirectory, ITenantCacheInvalidator
         await using (var scope = _scopes.CreateAsyncScope())
         {
             var tenant = await load(scope.ServiceProvider.GetRequiredService<ITenantStore>(), cancellationToken).ConfigureAwait(false);
-            found = tenant is null ? null : new TenantInfo(tenant.Id, tenant.Slug, tenant.Status);
+            found = tenant is null ? null : new TenantInfo(tenant.Id, tenant.Slug, tenant.Status, tenant.Name);
         }
 
         // A change that committed while this read was running bumped the generation: the result may be stale and is not kept.
