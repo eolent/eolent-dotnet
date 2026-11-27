@@ -10,7 +10,9 @@ set -euo pipefail
 root="$(pwd)"
 tarballs="$(cd "${1:?usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]}" && pwd)"
 browser=no
+[ -z "${2:-}" ] || [ "${2:-}" = "--browser" ] || { echo "Unknown argument: ${2}. Usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]" >&2; exit 2; }
 [ "${2:-}" != "--browser" ] || browser=yes
+[ $# -le 2 ] || { echo "Too many arguments. Usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]" >&2; exit 2; }
 work="$(mktemp -d)"
 uninstall() { dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-web" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
 trap 'rm -rf "$work"; uninstall' EXIT

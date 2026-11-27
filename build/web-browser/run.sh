@@ -13,7 +13,6 @@ work="$(mktemp -d)"
 pg="eolent-browser-pg-$$"
 hostpid=""
 webpid=""
-failed=0
 hostlog="$work/host.log"
 weblog="$work/web.log"
 cleanup() {
@@ -60,11 +59,13 @@ cd "$app"
 ) >"$hostlog" 2>&1 &
 hostpid=$!
 api="http://127.0.0.1:5189"
+answered=0
 for _ in $(seq 1 90); do
-  curl -fsS -o /dev/null "$api/openapi/v1.json" 2>/dev/null && break
+  if curl -fsS -o /dev/null "$api/openapi/v1.json" 2>/dev/null; then answered=1; break; fi
   kill -0 "$hostpid" 2>/dev/null || { echo "the host exited while starting" >&2; exit 1; }
   sleep 1
 done
+[ "$answered" = 1 ] || { echo "The host did not answer at $api within 90 seconds" >&2; exit 1; }
 
 # --- the tenant's data: a read-only role and a user with it ---------------------------------------------------------------------------------------------------------------------------------------
 call() { # call TOKEN METHOD PATH [JSON]: prints the status, leaves the body in $work/body
@@ -99,11 +100,13 @@ cd "$app/web"
 "$idp/web-env.sh" > .env.local
 EOLENT_API_URL="$api" npx vite --host localhost --port 5173 --strictPort >"$weblog" 2>&1 &
 webpid=$!
+answered=0
 for _ in $(seq 1 60); do
-  curl -fsS -o /dev/null "http://localhost:5173/" 2>/dev/null && break
+  if curl -fsS -o /dev/null "http://localhost:5173/" 2>/dev/null; then answered=1; break; fi
   kill -0 "$webpid" 2>/dev/null || { echo "the web server exited while starting" >&2; exit 1; }
   sleep 1
 done
+[ "$answered" = 1 ] || { echo "The web server did not answer at http://localhost:5173/ within 60 seconds" >&2; exit 1; }
 
 # --- the browser ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 cd "$here"
