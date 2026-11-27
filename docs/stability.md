@@ -15,9 +15,9 @@ All `Eolent.*` packages share one version (ADR 0004, lockstep), and so do all `@
 
 ## 2. The surfaces, and how far each is stable
 
-*Stable at 1.0* means: from 1.0, SemVer and the deprecation rule apply. *Internal* means: no promise, ever; do not build on it. Before 1.0 every row may change, with a record.
+*Stable at 1.0* means: from 1.0, SemVer and the deprecation rule apply. *Internal* means: no promise, ever; do not build on it. Before 1.0 every row may change, with a record. **Every cell of the "At 1.0" column is a proposal**, except where it rests on an ADR (ADR 0004 for the names, the deprecation rule and the versions; ADR 0007 for the manifest): a cell that says *stable at 1.0* is what the maintainer is asked to confirm, not what has been promised.
 
-| Surface | What it is | Where it is defined | At 1.0 | Before 1.0 |
+| Surface | What it is | Where it is defined | At 1.0 (*proposed*) | Before 1.0 |
 |---|---|---|---|---|
 | **The HTTP contract** | paths, the OpenAPI profile, the paging, `Idempotency-Key`, `ETag`/`If-Match`, the problem-details error format and its **error codes**, the headers | the hub's `spec/` (`api-conventions.md`, `error-format.md`, `tenancy.md`) | stable at 1.0; an error **code** is never reused for another meaning | spec `0.x` changes are recorded in `spec/README.md`'s changelog (an ADR when significant) |
 | **The module manifest** | `module.json`, its schema, `manifestVersion` | `spec/module.schema.json`, ADR 0007 | stable at 1.0 (its version is `MAJOR.MINOR`, not SemVer) | `0.2` today; a new `0.x` is a recorded break |
@@ -52,7 +52,7 @@ What is true today: a migration is never applied outside Development unless you 
 
 ## 4. The code you generated is yours
 
-`eolent new`, `module add` and `entity add` write ordinary source files into your repository; after that nothing links them to the template. A new version of the templates does not update them. For a change in the generated output that is worth having, the release notes name the files and the change, and (*proposed*) `eolent entity add --dry-run` of the same definition in a scratch folder is the way to see what the current generator would write: diff it against yours. The architecture tests and the manifest check (`--manifests=check`) in your repository keep telling you when the code and the packages disagree.
+`eolent new`, `module add` and `entity add` write ordinary source files into your repository; after that nothing links them to the template. A new version of the templates does not update them. For a change in the generated output that is worth having, the release notes name the files and the change, and (*proposed*) the way to see what the current generator would write is to run `eolent module add` and `eolent entity add` with the same definition in a scratch folder (not `--dry-run`, which only lists the steps) and diff the files against yours. The architecture tests and the manifest check (`--manifests=check`) in your repository keep telling you when the code and the packages disagree.
 
 ## 5. Deprecation (proposed, in force from 1.0, followed earlier where it costs nothing)
 
