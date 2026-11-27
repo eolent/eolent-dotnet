@@ -10,7 +10,7 @@ ZITADEL is AGPL-3.0, so it is **a separate service of the reference setup and ne
 
 ## Provenance (GL4b, done)
 
-The check is recorded in `briefs/gl4b-zitadel-provenance-2026-11-26.md` of the strategy repository. In short: nothing in `ap-lightauth`'s ZITADEL setup is GT2-derived, but this plan copies **no file** from it. The scripts here are written afresh from the method (ZITADEL's own compose files fetched at a pinned release tag, an override for a bootstrap machine user, objects created through the management API) and use Eolent names. ZITADEL's own deployment files are fetched at start-up and are not vendored into this repository.
+The provenance of the setup was checked before it was written: nothing in the earlier internal ZITADEL setup of the maintainers' group is taken over here, and this plan copies **no file** from it. The scripts here are written afresh from the method (ZITADEL's own compose files fetched at a pinned release tag, an override for a bootstrap machine user, objects created through the management API) and use Eolent names. ZITADEL's own deployment files are fetched at start-up and are not vendored into this repository.
 
 ## What it is
 
