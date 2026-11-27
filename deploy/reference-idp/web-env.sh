@@ -9,5 +9,5 @@ refuse_unless_local
 cat <<VARS
 VITE_AUTHORITY=$(base_url)
 VITE_CLIENT_ID=$(cat "$SECRETS/client-id")
-VITE_SCOPE="openid profile email urn:zitadel:iam:org:project:id:$(cat "$SECRETS/project-id"):aud"
+VITE_SCOPE="openid profile email urn:zitadel:iam:org:project:id:$(cat "$SECRETS/project-id"):aud offline_access"
 VARS

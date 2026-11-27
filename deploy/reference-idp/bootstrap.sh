@@ -27,10 +27,24 @@ write_secret "$SECRETS/project-id" "$PROJECT_ID"
 CLIENT_ID="$(api "$ADMIN" POST "/management/v1/projects/$PROJECT_ID/apps/_search" '{"queries":[{"nameQuery":{"name":"eolent-web","method":"TEXT_QUERY_METHOD_EQUALS"}}]}' | jq -r '.result[0].oidcConfig.clientId // empty')"
 if [ -z "$CLIENT_ID" ]; then
   URIS="$(printf '%s' "$REDIRECTS" | jq -R 'split(",")')"
-  CLIENT_ID="$(api "$ADMIN" POST "/management/v1/projects/$PROJECT_ID/apps/oidc" "{\"name\":\"eolent-web\",\"redirectUris\":$URIS,\"postLogoutRedirectUris\":$URIS,\"responseTypes\":[\"OIDC_RESPONSE_TYPE_CODE\"],\"grantTypes\":[\"OIDC_GRANT_TYPE_AUTHORIZATION_CODE\"],\"appType\":\"OIDC_APP_TYPE_USER_AGENT\",\"authMethodType\":\"OIDC_AUTH_METHOD_TYPE_NONE\",\"accessTokenType\":\"OIDC_TOKEN_TYPE_JWT\",\"devMode\":true,\"idTokenUserinfoAssertion\":true}" | jq -r .clientId)"
+  LOGOUT_URIS="$(printf '%s' "$REDIRECTS" | jq -R 'split(",") | map(sub("/callback$"; ""))')"
+  CLIENT_ID="$(api "$ADMIN" POST "/management/v1/projects/$PROJECT_ID/apps/oidc" "{\"name\":\"eolent-web\",\"redirectUris\":$URIS,\"postLogoutRedirectUris\":$LOGOUT_URIS,\"responseTypes\":[\"OIDC_RESPONSE_TYPE_CODE\"],\"grantTypes\":[\"OIDC_GRANT_TYPE_AUTHORIZATION_CODE\",\"OIDC_GRANT_TYPE_REFRESH_TOKEN\"],\"appType\":\"OIDC_APP_TYPE_USER_AGENT\",\"authMethodType\":\"OIDC_AUTH_METHOD_TYPE_NONE\",\"accessTokenType\":\"OIDC_TOKEN_TYPE_JWT\",\"devMode\":true,\"idTokenUserinfoAssertion\":true}" | jq -r .clientId)"
   echo "created application eolent-web ($CLIENT_ID)"
 fi
 write_secret "$SECRETS/client-id" "$CLIENT_ID"
+# The web application renews its session with a refresh token (scope offline_access) and returns to its own address after a sign-out (the post-logout redirect URI is the origin of each redirect URI): an application made before that was added gets both now
+# (the rest of its configuration is sent back unchanged).
+APP="$(api "$ADMIN" POST "/management/v1/projects/$PROJECT_ID/apps/_search" '{"queries":[{"nameQuery":{"name":"eolent-web","method":"TEXT_QUERY_METHOD_EQUALS"}}]}' | jq -c '.result[0]')"
+WANT_LOGOUT="$(jq -c '.oidcConfig.redirectUris | map(sub("/callback$"; ""))' <<<"$APP")"
+if ! jq -e --argjson want "$WANT_LOGOUT" '(.oidcConfig.grantTypes | index("OIDC_GRANT_TYPE_REFRESH_TOKEN")) != null and ($want - .oidcConfig.postLogoutRedirectUris | length) == 0' <<<"$APP" >/dev/null; then
+  api "$ADMIN" PUT "/management/v1/projects/$PROJECT_ID/apps/$(jq -r .id <<<"$APP")/oidc_config" "$(jq -c --argjson want "$WANT_LOGOUT" '.oidcConfig | {redirectUris, responseTypes, grantTypes: ((.grantTypes + ["OIDC_GRANT_TYPE_REFRESH_TOKEN"]) | unique), appType, authMethodType, postLogoutRedirectUris: ((.postLogoutRedirectUris + $want) | unique), devMode, accessTokenType, accessTokenRoleAssertion, idTokenRoleAssertion, idTokenUserinfoAssertion, clockSkew, additionalOrigins}' <<<"$APP")" >/dev/null
+  echo "gave the application eolent-web the refresh token grant and the post-logout redirect URIs"
+fi
+# Lifetimes of the tokens, finite and short for a browser: an access token of one hour, a refresh token that is dropped after a week without use and after thirty days in any case. (Instance settings of ZITADEL: they apply to every application of this local instance.)
+# (ZITADEL answers 400 "No changes" when the values are the ones it has already: that is the idempotent case.)
+if ! LIFETIMES_ERROR="$(api "$ADMIN" PUT /admin/v1/settings/oidc '{"accessTokenLifetime":"3600s","idTokenLifetime":"3600s","refreshTokenIdleExpiration":"604800s","refreshTokenExpiration":"2592000s"}' 2>&1 >/dev/null)"; then
+  grep -q "No changes" <<<"$LIFETIMES_ERROR" || die "could not set the token lifetimes: $LIFETIMES_ERROR"
+fi
 # The login test helper authorises with the first redirect URI
 write_secret "$SECRETS/redirect-uri" "${REDIRECTS%%,*}"
 write_secret "$SECRETS/login-client.pat" "$(read_volume_file login-client.pat | tr -d '[:space:]')"

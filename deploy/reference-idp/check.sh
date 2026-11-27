@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Asserts what the Eolent kernel and identity module rely on in a token of the reference identity provider. LOCAL USE ONLY.
-#   ./check.sh          a token of admin@acme.test carries iss, aud, sub, tenant_id (the Acme tenant), email and email_verified, in the access token, the id token (tenant_id) and the userinfo response
+#   ./check.sh          a token of admin@acme.test carries iss, aud, sub, tenant_id (the Acme tenant), email and email_verified, in the access token, the id token (tenant_id) and the userinfo response; the web application has the refresh token grant, the token lifetimes are finite, a refresh token is rotated and used once
 #   ./check.sh --full   also: a second tenant gets its own tenant_id; an organisation WITHOUT tenant metadata and one that REPEATS Acme's tenant get no tenant_id (and otherwise a normal token); a call to the
 #                       claim target without a signature is refused (401)
 # shellcheck source=lib.sh
@@ -25,6 +25,20 @@ expect "access token has the e-mail"                 '.email == "admin@acme.test
 expect "access token has email_verified true"        '.email_verified == true' "$A"
 expect "id token tenant_id is the Acme tenant"       ".id_token.tenant_id == \"$ACME\"" "$CLAIMS"
 expect "userinfo tenant_id is the Acme tenant"       ".userinfo.tenant_id == \"$ACME\"" "$CLAIMS"
+
+# the session of a web application renews with a refresh token (docs/plans/ui-gaps.md in eolent-react, GL2a): the application has the grant, the lifetimes are finite, a refresh token is rotated at every use and an old one is refused
+ADMIN_FOR_SESSION="$(admin_token)"
+APP="$(api "$ADMIN_FOR_SESSION" POST "/management/v1/projects/$PROJECT_ID/apps/_search" '{"queries":[{"nameQuery":{"name":"eolent-web","method":"TEXT_QUERY_METHOD_EQUALS"}}]}' | jq -c '.result[0]')"
+expect "the web application has the refresh token grant" '.oidcConfig.grantTypes | index("OIDC_GRANT_TYPE_REFRESH_TOKEN") != null' "$APP"
+OIDC_SETTINGS="$(api "$ADMIN_FOR_SESSION" GET /admin/v1/settings/oidc | jq -c .settings)"
+expect "the post-logout redirect URIs include the origin of each redirect URI" '(.oidcConfig.redirectUris | map(sub("/callback$"; ""))) - .oidcConfig.postLogoutRedirectUris | length == 0' "$APP"
+expect "the lifetimes of the tokens are finite (access, refresh idle, refresh absolute)" '(.accessTokenLifetime | rtrimstr("s") | tonumber) > 0 and (.refreshTokenIdleExpiration | rtrimstr("s") | tonumber) > 0 and (.refreshTokenExpiration | rtrimstr("s") | tonumber) > 0 and (.accessTokenLifetime | rtrimstr("s") | tonumber) <= 3600' "$OIDC_SETTINGS"
+CLIENT_ID="$(cat "$SECRETS/client-id")"
+refresh() { curl -sS -X POST "$BASE/oauth/v2/token" -d grant_type=refresh_token --data-urlencode "refresh_token=$1" --data-urlencode "client_id=$CLIENT_ID"; }
+FIRST_REFRESH="$("$IDP_DIR/login.sh" admin@acme.test --refresh-token)"
+RENEWED="$(refresh "$FIRST_REFRESH")"
+expect "a refresh token renews the access token and issues a different refresh token" ".access_token != null and .refresh_token != null and .refresh_token != \"$FIRST_REFRESH\"" "$RENEWED"
+expect "a refresh token that was used once is refused" '.error == "invalid_request"' "$(refresh "$FIRST_REFRESH")"
 
 if [ "${1:-}" = "--full" ]; then
   ADMIN="$(admin_token)"
