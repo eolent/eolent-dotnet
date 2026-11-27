@@ -1,0 +1,43 @@
+# Shared by backup.sh, restore.sh and restore-drill.sh (docs/plans/deployment-kit.md of eolent-dotnet, K4). Run the scripts from this folder (the compose project directory) on the machine that runs the stack.
+# The database is the service `postgres` of compose.yaml: database `app`, user `app`.
+
+# Paths the caller names are relative to where the caller is, so that is remembered before this folder (the compose project directory) becomes the working directory.
+CALLER_DIR="$PWD"
+DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$DEPLOY_DIR"
+# EOLENT_FAIL_PREFIX is set by the drill ("FAIL: "), whose every way out but PASS starts with that word.
+[ -f .env ] || { echo "${EOLENT_FAIL_PREFIX:-}deploy/.env is missing: copy .env.example to .env and fill it in." >&2; exit 1; }
+DB=app
+DB_USER=app
+BACKUP_DIR_DEFAULT="$DEPLOY_DIR/backups"
+
+dc() { docker compose --env-file .env "$@"; }
+# psql in the database container, as the application's database user; extra arguments are psql's.
+psql_in() { dc exec -T postgres psql -U "$DB_USER" -v ON_ERROR_STOP=1 "$@"; }
+
+die() { echo "$*" >&2; exit 1; }
+abspath() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$CALLER_DIR/$1" ;; esac; }
+
+# A SHA-256 of a file on this machine (Linux has sha256sum, macOS shasum).
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+
+# The newest dump in a folder (names carry a UTC time stamp, so the name order is the time order; the file's own time is not used, a copy of the folder may have reset it).
+newest_dump() { ls -1 "$1"/app-*.dump 2>/dev/null | sort | tail -n 1; }
+
+# The time stamp (UTC, as in the names) of the moment N days ago, for retention: dumps whose name is older than this go.
+cutoff_stamp() {
+  if date -u -d "-$1 days" +%Y%m%dT%H%M%SZ 2>/dev/null; then return 0; fi
+  date -u -v-"$1"d +%Y%m%dT%H%M%SZ
+}
+
+# Checks a dump against the SHA-256 that was written next to it.
+verify_dump() {
+  local dump="$1"
+  [ -f "$dump" ] || { echo "The dump $dump does not exist." >&2; return 1; }
+  [ -f "$dump.sha256" ] || { echo "The checksum $dump.sha256 is missing: a dump without it is not trusted." >&2; return 1; }
+  [ "$(sha256_of "$dump")" = "$(cut -d' ' -f1 < "$dump.sha256")" ] || { echo "The checksum of $dump does not match $dump.sha256: the file was changed or damaged." >&2; return 1; }
+}
+
+# What a restore is checked against: the rows of every table of the public schema and the latest migration, as one text (lines `migration|<id>` and `table|<name>|<rows>`), read in the session of the caller.
+COUNTS_SQL="SELECT 'migration|' || CASE WHEN to_regclass('public.__eolent_migrations') IS NULL THEN 'none' ELSE (SELECT coalesce(max(\"MigrationId\"), 'none') FROM public.__eolent_migrations) END;
+SELECT 'table|' || table_name || '|' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name;"
