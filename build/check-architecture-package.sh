@@ -6,7 +6,8 @@ set -euo pipefail
 
 root="$(pwd)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
+trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }' EXIT
 feed="$work/feed"
 mkdir -p "$feed"
 

@@ -17,7 +17,8 @@ cleanup() {
   docker network rm "$net" >/dev/null 2>&1 || true
   docker image rm -f "eolent-image-check:$$" >/dev/null 2>&1 || true
   dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
-  rm -rf "$work"
+  # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
+  rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
 }
 trap cleanup EXIT
 dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
