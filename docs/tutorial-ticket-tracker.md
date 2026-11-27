@@ -236,9 +236,67 @@ dotnet test tests/Tickets.Tracker.Tests --nologo 2>&1 | grep -c '^Passed!'
 
 Run all of them with `dotnet test` from the solution folder; add your own rules to `CommentService` and a test beside the generated ones.
 
-The other half of step 8, the **conformance suite** of the hub, which checks a backend against the specification from outside (tenant isolation, the error format, paging, idempotency, the audit log), runs against the sample hosts of this repository in CI. Running it against *your* application needs a token for each of its five principals (two tenants, a limited user, the host operator) in the suite's fixtures file; that is **an open gap**: the reference provider can issue them, but the glue is not written. See the status table in the plan.
+## 8. The conformance suite (step 8, second half)
 
-## 8. Putting it on a server (step 9)
+The hub of Eolent ([`eolent/eolent`](https://github.com/eolent/eolent)) has a **conformance suite**: black-box tests that call a running backend and check it against the specification: tenant isolation, the error format, permissions, paging and sorting, `If-Match`, idempotency, localization and the audit log. It needs Node.js 22 or later and a clone of the hub at the commit this release documents. Documented only (CI checks the hub out at that commit; the clone is not something a script of this repository can do for you):
+
+```bash documented
+: "${HUB:=$HOME/src/eolent}"                       # your clone of eolent/eolent
+git clone https://github.com/eolent/eolent.git "$HUB"
+git -C "$HUB" checkout "$(cat "$EOLENT_DOTNET/build/hub-ref.txt")"
+```
+
+The suite is told about your deployment by a **fixtures file**: two tenants that exist (Acme and Initech, from part 3), the people who call it (a user of each tenant who holds every permission of the collection and of the audit log: the two administrators, and a user of Acme who holds **none** of them), and one tenant-scoped collection that can be created, read and changed, here the tickets. The limited user is the reader of part 4, so first take their role away. The host caches a person's permissions for up to 30 seconds, so wait before the suite runs:
+
+```bash run
+: "${HUB:=$HOME/src/eolent}"                       # your clone of eolent/eolent
+ACME=$(api "$ADMIN" "$BASE/api/v1/me/access" | jq -r .tenantId)
+api "$ADMIN" -X DELETE "$BASE/api/v1/users/$USER_ID/roles/$ROLE"
+sleep 35
+cat > "$WORK/fixtures.json" <<JSON
+{
+  "fixturesVersion": "0.1",
+  "tenants": { "a": { "id": "$ACME", "slug": "acme" }, "b": { "id": "$INITECH", "slug": "initech" } },
+  "principals": {
+    "tenantA": { "tokenEnv": "EOLENT_TOKEN_TENANT_A" },
+    "tenantB": { "tokenEnv": "EOLENT_TOKEN_TENANT_B" },
+    "tenantALimited": { "tokenEnv": "EOLENT_TOKEN_TENANT_A_LIMITED" }
+  },
+  "resource": {
+    "collectionPath": "/api/v1/tickets",
+    "createBody": { "title": "conformance ticket", "status": "open" },
+    "updateBody": { "title": "conformance ticket, changed" },
+    "permission": "Tracker.Tickets.Create",
+    "sortProperty": "createdAt"
+  },
+  "deployment": { "fixedTenant": false, "capabilities": ["concurrency", "idempotency", "localization", "audit"], "culture": "cs" }
+}
+JSON
+```
+
+Run it. The tokens are passed in the environment variables the fixtures name; the audit tests wait up to 30 seconds for an entry (audit is asynchronous). `node --test` exits with a failure when a test fails, and the lines that are kept are the counts, which this page checks against the numbers below (a run in which the fixtures were misread and every test was skipped would not match them):
+
+```bash run
+EOLENT_BASE_URL="$BASE" EOLENT_FIXTURES="$WORK/fixtures.json" EOLENT_AUDIT_WAIT_MS=30000 \
+  EOLENT_TOKEN_TENANT_A="$ADMIN" EOLENT_TOKEN_TENANT_B="$INITECH_ADMIN" EOLENT_TOKEN_TENANT_A_LIMITED="$("$IDP/login.sh" user@acme.test)" \
+  node --test --test-reporter=spec "$HUB"/conformance/tests/*.test.mjs 2>&1 | grep -E '^ℹ (pass|fail|cancelled|skipped)'
+```
+
+```text output
+ℹ pass 40
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 9
+```
+
+What ran: 40 tests passed, none failed. What did **not** run, and why (the suite skips a test whose principal or deployment it does not have, and says so):
+
+- **The fixed-tenant tests** (3): this application has no fixed tenant.
+- **The tests of a host principal** (6): the suite's `host` and `hostSwitch` principals are people of the host organisation. In Eolent a host principal that acts within a tenant holds **host permissions only** (the specification, `permissions.md`), so it cannot be given `Tracker.Tickets.Read`, which the suite's `hostSwitch` test needs to read the collection; and a host operator of the reference provider holds the switching permission, so the `host` principal (one without it) does not exist in this setup. That is an **open question for the specification and the suite**, not a defect that this page can work around: either the suite names a collection that a host principal may read, or the specification says what a host principal holds within a tenant. Until it is answered, the second half of step 8 is passed for everything except the host principal.
+
+The fixtures file and the tokens are yours; to run it against a deployed application, change `EOLENT_BASE_URL` and the three tokens.
+
+## 9. Putting it on a server (step 9)
 
 The [deployment guide](../templates/eolent-saas/content/DEPLOYMENT.md) is in the application (`DEPLOYMENT.md`): one `docker compose` stack with PostgreSQL, the migration step, the host, and Caddy serving the web project over TLS; backups and a restore drill; upgrades and rollbacks. CI proves the stack on a generated application (the image, the compose stack with the first tenant, the backup and the restore); a real server and a real TLS certificate have not been tried.
 

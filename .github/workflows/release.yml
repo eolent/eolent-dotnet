@@ -40,6 +40,13 @@ jobs:
             echo "The tag $GITHUB_REF_NAME does not match the version $version in Directory.Build.props."
             exit 1
           fi
+      # The trademark gate: until the maintainer records the clearance (the repository variable TRADEMARK_CLEARED is "true"), only X.Y.Z-alpha.N is packed. This stops a stable version at the first step, not at the publication.
+      - name: The trademark gate
+        env:
+          TRADEMARK_CLEARED: ${{ vars.TRADEMARK_CLEARED }}
+          # Through the environment, not spliced into the script: the version is read from the tagged commit.
+          VERSION: ${{ steps.version.outputs.version }}
+        run: build/check-release-version.sh "$VERSION"
       - run: dotnet tool restore
       - run: dotnet restore --locked-mode
       # The documents of the hub travel in the command line tool (eolent mcp, search_docs): the checkout's commit is written next to them, so a package says which documents it holds.

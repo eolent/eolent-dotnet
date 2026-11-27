@@ -27,6 +27,29 @@ jobs:
           ls artifacts/*.nupkg
       - name: Check the packages (metadata, readme, icon, licence, symbols, prefix)
         run: python3 build/check-packages.py artifacts
+      # The trademark gate of the release workflow (docs/releasing.md): the rule is tested here, and the workflow must call it, and must call it before it packs.
+      - name: The release gate refuses what it should, and the release workflow calls it
+        env:
+          TRADEMARK_CLEARED: ${{ vars.TRADEMARK_CLEARED }}
+        run: |
+          build/check-release-version.sh --self-test
+          build/check-release-version.sh "$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)"
+          # The line is exactly the call: nothing after it (no `|| true`, no `; exit 0`) may keep the gate from failing the job.
+          gate=$(awk '/- name: The trademark gate/ {f=1; next} f && /^      - / {exit} f && /^ *run: build\/check-release-version.sh "\$VERSION"$/ {print NR; exit}' .github/workflows/release.yml)
+          pack=$(grep -nE '^ *(- )?run: dotnet pack' .github/workflows/release.yml | head -n 1 | cut -d: -f1)
+          # The gate must be able to run and must read the real clearance and version: no `if:` and no `continue-on-error:` in the pack job (job level or step level), and the gate step's two values come from the repository variable and
+          # the version step, not from a literal. This is a review aid: a person who may change the workflow could change this check too, which is why the docs name review of workflow changes as the control.
+          disabled=$(awk '/^  pack:/ {f=1; next} f && /^  [a-z]/ {exit} f && /^ *(if|continue-on-error|defaults|shell|working-directory):/ {print}' .github/workflows/release.yml)
+          [[ -z "$disabled" ]] || { echo "The pack job of the release workflow must not have if:, continue-on-error:, defaults:, shell: or working-directory: ($disabled)."; exit 1; }
+          # Nor may the workflow set defaults for every job.
+          ! grep -qE '^defaults:' .github/workflows/release.yml || { echo "The release workflow must not set workflow-level defaults:."; exit 1; }
+          step=$(awk '/- name: The trademark gate/ {f=1; next} f && /^      - / {exit} f {print}' .github/workflows/release.yml)
+          # (The expression is written in two pieces: the workflow engine would replace a whole one in this very file.)
+          grep -qxF '          TRADEMARK_CLEARED: $''{{ vars.TRADEMARK_CLEARED }}' <<< "$step" || { echo "The trademark gate must take TRADEMARK_CLEARED from vars."; exit 1; }
+          grep -qxF '          VERSION: $''{{ steps.version.outputs.version }}' <<< "$step" || { echo "The trademark gate must take the version from the version step."; exit 1; }
+          # Nothing in the gate step may change how its script runs or where.
+          ! grep -qE '^ *(shell|working-directory|continue-on-error|if):' <<< "$step" || { echo "The trademark gate step must not set shell:, working-directory:, if: or continue-on-error:."; exit 1; }
+          [[ -n "$gate" && -n "$pack" && "$gate" -lt "$pack" ]] || { echo "The release workflow must call build/check-release-version.sh before it packs."; exit 1; }
 
   data:
     name: data (${{ matrix.database }})
@@ -238,7 +261,24 @@ jobs:
       - run: build/check-reference-idp-e2e.sh
       # The documents (docs/getting-started.md, docs/tutorial-ticket-tracker.md) are run as written (plan GL5, build/check-tutorial.sh): a command in them either runs here and prints what the text shows, or the text says it is documented only.
       # It creates the organisation Initech in this same stack (the e2e check created Globex).
+      # The tutorial's conformance part runs the hub's suite: the hub at the commit of build/hub-ref.txt, and Node.js.
+      - name: The commit of the hub that this version documents
+        id: hubref
+        run: |
+          ref=$(tr -d '[:space:]' < build/hub-ref.txt)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "build/hub-ref.txt must hold the 40 character commit of eolent/eolent."; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: eolent/eolent
+          ref: ${{ steps.hubref.outputs.ref }}
+          path: hub
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: build/check-tutorial.sh
+        env:
+          HUB: ${{ github.workspace }}/hub
       - name: The logs of the stack
         if: failure()
         run: deploy/reference-idp/up.sh logs
