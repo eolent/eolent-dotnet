@@ -34,7 +34,8 @@ jobs:
         run: |
           build/check-release-version.sh --self-test
           build/check-release-version.sh "$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)"
-          gate=$(grep -nE '^ *(- )?run: build/check-release-version.sh' .github/workflows/release.yml | head -n 1 | cut -d: -f1)
+          # The line is exactly the call: nothing after it (no `|| true`, no `; exit 0`) may keep the gate from failing the job.
+          gate=$(grep -nE '^ *(- )?run: build/check-release-version.sh "\$VERSION"$' .github/workflows/release.yml | head -n 1 | cut -d: -f1)
           pack=$(grep -nE '^ *(- )?run: dotnet pack' .github/workflows/release.yml | head -n 1 | cut -d: -f1)
           # The gate step must be able to run: no `if:` and no `continue-on-error:` between its name and the next step.
           disabled=$(awk '/- name: The trademark gate/ {f=1; next} f && /^      - / {exit} f && /^ *(if|continue-on-error):/ {print}' .github/workflows/release.yml)
