@@ -78,6 +78,8 @@ test("the administrator creates a ticket and finds it again", async ({ page }) =
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(dialog.getByText("This field is required.")).toBeVisible();
   await expect(page.getByLabel("Name")).toBeFocused();
+  // Let anything the click started reach the network before the count is read.
+  await page.waitForLoadState("networkidle");
   expect(creates).toBe(0);
   await page.getByLabel("Name").fill("First ticket");
   await expect(dialog.getByText("This field is required.")).toHaveCount(0);
