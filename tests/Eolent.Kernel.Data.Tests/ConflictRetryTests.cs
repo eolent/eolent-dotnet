@@ -85,6 +85,8 @@ public sealed class ConflictRetryTests
         return services.BuildServiceProvider(validateScopes: true);
     }
 
+    private static ConcurrencyConflictException Lost() => new("a versioned row changed", new DbUpdateConcurrencyException());
+
     private static readonly ConflictRetryOptions Instant = new() { InitialDelay = TimeSpan.Zero, MaxDelay = TimeSpan.Zero };
 
     private static ConflictRetryOptions Instantly(int attempts) => new() { MaxAttempts = attempts, InitialDelay = TimeSpan.Zero, MaxDelay = TimeSpan.Zero };
@@ -121,7 +123,7 @@ public sealed class ConflictRetryTests
         var result = await ConflictRetry.RunAsync(provider.GetRequiredService<IServiceScopeFactory>(), (_, _) =>
         {
             attempts++;
-            return attempts < 3 ? throw new ConcurrencyConflictException() : Task.FromResult("done");
+            return attempts < 3 ? throw Lost() : Task.FromResult("done");
         }, Instant);
 
         Assert.Equal(("done", 3), (result, attempts));
@@ -169,7 +171,7 @@ public sealed class ConflictRetryTests
         {
             Assert.All(seen, static s => Assert.True(s.Disposed));
             seen.Add(services.GetRequiredService<Scoped>());
-            return seen.Count < 3 ? throw new ConcurrencyConflictException() : Task.CompletedTask;
+            return seen.Count < 3 ? throw Lost() : Task.CompletedTask;
         }, Instant);
 
         Assert.Equal(3, seen.Distinct().Count());
@@ -186,7 +188,7 @@ public sealed class ConflictRetryTests
         var error = await Assert.ThrowsAsync<EolentUnavailableException>(() => ConflictRetry.RunAsync(provider.GetRequiredService<IServiceScopeFactory>(), (_, _) =>
         {
             attempts++;
-            var conflict = new ConcurrencyConflictException();
+            var conflict = Lost();
             last.Add(conflict);
             throw conflict;
         }, Instantly(4)));
@@ -205,7 +207,7 @@ public sealed class ConflictRetryTests
         await Assert.ThrowsAsync<EolentUnavailableException>(() => ConflictRetry.RunAsync(provider.GetRequiredService<IServiceScopeFactory>(), (_, _) =>
         {
             attempts++;
-            throw new ConcurrencyConflictException();
+            throw Lost();
         }, Instantly(1)));
 
         Assert.Equal(1, attempts);
@@ -218,7 +220,7 @@ public sealed class ConflictRetryTests
         var time = new RecordingTime();
         var options = new ConflictRetryOptions { MaxAttempts = 6, InitialDelay = TimeSpan.FromMilliseconds(100), MaxDelay = TimeSpan.FromMilliseconds(350), TimeProvider = time };
 
-        await Assert.ThrowsAsync<EolentUnavailableException>(() => ConflictRetry.RunAsync(provider.GetRequiredService<IServiceScopeFactory>(), (_, _) => throw new ConcurrencyConflictException(), options));
+        await Assert.ThrowsAsync<EolentUnavailableException>(() => ConflictRetry.RunAsync(provider.GetRequiredService<IServiceScopeFactory>(), (_, _) => throw Lost(), options));
 
         // Five waits for six attempts; the steps are 100, 200, 350 (capped), 350, 350.
         double[] steps = [100, 200, 350, 350, 350];
@@ -239,7 +241,7 @@ public sealed class ConflictRetryTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ConflictRetry.RunAsync(provider.GetRequiredService<IServiceScopeFactory>(), (_, _) =>
         {
             cancel.Cancel();
-            throw new ConcurrencyConflictException();
+            throw Lost();
         }, options, cancel.Token));
     }
 

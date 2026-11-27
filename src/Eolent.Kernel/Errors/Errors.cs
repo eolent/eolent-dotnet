@@ -143,23 +143,12 @@ public sealed class EolentUnavailableException : EolentException
 /// </summary>
 public sealed class ConcurrencyConflictException : EolentException
 {
-    /// <summary>Creates the exception.</summary>
+    /// <summary>Creates the exception; the cause (the provider's concurrency exception) is kept for the log and never sent to a client.</summary>
     public ConcurrencyConflictException(string message, Exception innerException)
         : base("Eolent.PreconditionFailed", 412, message, innerException)
     {
     }
 
-    /// <summary>Creates the exception.</summary>
-    public ConcurrencyConflictException()
-        : base("Eolent.PreconditionFailed", 412, "A row changed after it was read.")
-    {
-    }
-
-    /// <summary>Creates the exception.</summary>
-    public ConcurrencyConflictException(string message)
-        : base("Eolent.PreconditionFailed", 412, message)
-    {
-    }
 }
 
 /// <summary>One violation of a validation error (spec/error-format.md section 4).</summary>
