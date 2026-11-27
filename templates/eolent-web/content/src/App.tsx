@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { ApiError } from "@eolent/api-client";
-import type { Problem } from "@eolent/api-client";
+import type { Client, ClientOptions, Problem } from "@eolent/api-client";
+import { AuditClientProvider } from "@eolent/audit";
 import { loadAccess } from "@eolent/core";
 import type { Access } from "@eolent/core";
 import { createOidcSession } from "@eolent/core/oidc";
@@ -18,8 +19,10 @@ import {
 } from "@eolent/shell";
 import type { NavigateOptions, Translator } from "@eolent/shell";
 import { Alert, AlertDescription, AlertTitle, Button, Card, CardContent, CardHeader, CardTitle, Spinner, applyTheme } from "@eolent/ui";
-import { createAppClient } from "./client.ts";
+import { createAppClient, createPlatformClient } from "./client.ts";
 import type { AppClient } from "./client.ts";
+import { IdentityClientProvider } from "@eolent/identity";
+import { TenantsClientProvider } from "@eolent/tenants";
 import { AppClientProvider } from "./client-context.tsx";
 import { catalog, registry } from "./modules/index.ts";
 
@@ -114,7 +117,7 @@ type Phase =
   | { readonly kind: "starting" }
   | { readonly kind: "signedOut"; readonly problem?: Problem | undefined; readonly ended?: boolean }
   | { readonly kind: "loading" }
-  | { readonly kind: "ready"; readonly access: Access; readonly client: AppClient };
+  | { readonly kind: "ready"; readonly access: Access; readonly client: AppClient; readonly platform: Client };
 
 export function App(): ReactNode {
   const user = useSyncExternalStore(session.subscribe, session.getUser);
@@ -196,7 +199,7 @@ export function App(): ReactNode {
       return;
     }
     let current = true;
-    const client = createAppClient({
+    const options: ClientOptions = {
       baseUrl: "",
       getToken: session.getToken,
       getLanguage: () => culture,
@@ -206,11 +209,14 @@ export function App(): ReactNode {
           void invalidate();
         }
       },
-    });
+    };
+    const client = createAppClient(options);
+    // The screens of the platform modules (users, roles, tenants, the audit log) have a client of their own with the same options.
+    const platform = createPlatformClient(options);
     loadAccess(() => client.get("/api/v1/me/access", {})).then(
       (access) => {
         if (current) {
-          setPhase({ kind: "ready", access, client });
+          setPhase({ kind: "ready", access, client, platform });
         }
       },
       (error: unknown) => {
@@ -250,6 +256,9 @@ export function App(): ReactNode {
         <AuthProvider session={session}>
           <AccessProvider access={phase.access}>
             <AppClientProvider client={phase.client}>
+              <IdentityClientProvider client={phase.platform}>
+                <TenantsClientProvider client={phase.platform}>
+                  <AuditClientProvider client={phase.platform}>
               <Shell
                 registry={registry}
                 access={phase.access}
@@ -262,6 +271,9 @@ export function App(): ReactNode {
                   void session.signOut();
                 }}
               />
+                  </AuditClientProvider>
+                </TenantsClientProvider>
+              </IdentityClientProvider>
             </AppClientProvider>
           </AccessProvider>
         </AuthProvider>

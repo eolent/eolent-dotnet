@@ -66,7 +66,7 @@ dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2
 
 echo "3. Install the web project's dependencies, the kit from the tarballs."
 cd web
-for package in api-client core shell ui; do
+for package in api-client audit core identity shell tenants ui; do
   file="$(ls "$tarballs"/eolent-"$package"-*.tgz | head -n 1)"
   npm pkg set "dependencies.@eolent/$package=file:$file" >/dev/null
 done
@@ -77,13 +77,20 @@ echo "4. eolent web sync: the host writes web/openapi/v1.json and the typed clie
 "$eolent" web sync --json > "$work/sync.json" || { cat "$work/sync.json"; exit 1; }
 test -s web/openapi/v1.json && test -s web/src/generated/schema.d.ts && test -s web/src/generated/filterable.ts || { echo "web sync did not write the description and the generated files."; exit 1; }
 grep -q '"/api/v1/me/access"' web/openapi/v1.json || { echo "The description does not hold /api/v1/me/access."; exit 1; }
+# The screens of the platform modules (@eolent/identity, @eolent/tenants, @eolent/audit) are typed with the kit's own description of the platform operations: this host's must be the same, byte for byte once it is sorted (the paths,
+# methods, operation ids, parameters with their names, schemas and permission annotations). A host that drifted from the kit, or a kit that drifted from the host, fails here and not in a browser.
+kit="$(ls "$tarballs"/eolent-api-client-*.tgz | head -n 1)"
+tar -xzOf "$kit" package/openapi/platform.v1.json | jq -S . > "$work/kit-platform.json" || { echo "The api-client package has no openapi/platform.v1.json."; exit 1; }
+jq -S '{paths: (.paths | with_entries(select(.key | test("^/api/v1/(users|roles|permissions|tenants|audit-logs)(/|$)"))))}' web/openapi/v1.json > "$work/host-platform.json"
+test "$(jq '.paths | length' "$work/host-platform.json")" -ge 10 || { echo "The host's description holds fewer platform operations than expected."; exit 1; }
+diff -u "$work/kit-platform.json" "$work/host-platform.json" > "$work/platform.diff" || { head -n 40 "$work/platform.diff"; echo "The platform operations of the host are not the ones the kit's screens were written for (the diff above: - the kit, + the host)."; exit 1; }
 
 echo "5. The web project type-checks, passes its tests and builds."
 cd web
 npm run typecheck
 # no colour codes in the output: on a CI runner vitest colours it and the count below would not be found
 NO_COLOR=1 FORCE_COLOR=0 npm test 2>&1 | tee "$work/web-test.txt" | tail -8
-sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +11 passed" || { echo "Expected 11 passing tests (the smoke test and the generated tests of two entities, each with its test of the empty required field)."; exit 1; }
+sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +15 passed" || { echo "Expected 15 passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of two entities, each with its test of the empty required field)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."
 
