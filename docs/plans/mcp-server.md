@@ -42,7 +42,7 @@ Write tools (each takes `dryRun`, and its result is the CLI's JSON report plus `
 | Tool | Parameters | Calls |
 |---|---|---|
 | `new_application` | `name`, `eolentVersion?` | `eolent new` |
-| `add_module` | `name`, `entity`, `plural?`, `prefix?` | `eolent module add` |
+| `add_module` | `name`, `entity`, `plural?`, `prefix?`, `fields?` (those of the first entity, as `add_entity`) | `eolent module add` |
 | `add_entity` | `entity`, `module`, `plural?`, `prefix?`, `fields[]` (each `{name, type, required?, length?, precision?, scale?}`) | `eolent entity add`; the structured fields replace the `name:type:option` text, which is built by the tool |
 | `add_migration` | `name`, `provider?` | `eolent migrations add` |
 | `apply_migrations` | none | `eolent migrations apply`; **off unless the server was started with `--allow-database`** (open question 3) |

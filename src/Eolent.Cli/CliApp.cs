@@ -23,8 +23,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             Creates the web project (web/) of an existing application from the eolent-web template.
         eolent web sync [--host <Host.csproj>]
             Writes the host's OpenAPI description to web/openapi/v1.json (the host runs with --openapi and exits) and generates the typed client from it (npm run api:generate). Needs npm install in web/.
-        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
-            Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --ui also writes the screens of its first entity in the web project.
+        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S]]... [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
+            Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
+            --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project.
         eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S]]... [--prefix <Prefix>] [--ui] [--web <folder>]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
@@ -91,7 +92,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         };
         if (usage is not null)
         {
-            var bad = new Report(key, false, dryRun, [], usage + "\n" + Usage);
+            // The usage text is for a person at a terminal; a report for a program (--json, so also every MCP tool) carries the one line that says what is wrong.
+            var bad = new Report(key, false, dryRun, [], json ? usage.Split('\n')[0] : usage + "\n" + Usage);
             Write(bad, json);
             return 2;
         }
@@ -193,7 +195,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
     private static async Task<string?> ModuleAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["entity", "plural", "prefix", "external", "host", "ui", "web"], 3);
+        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web"], 3);
         if (problem is not null)
         {
             return problem;
@@ -210,6 +212,18 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (!PascalName().IsMatch(plural))
         {
             return "--plural starts with a capital letter (letters and digits only)";
+        }
+
+        var givenFields = args.GetAll("field");
+        var (fields, fieldProblem) = EntityDefinition.ParseFields(givenFields);
+        if (fieldProblem is not null)
+        {
+            return fieldProblem;
+        }
+
+        if (fields.Any(f => string.Equals(f.Name, entity, StringComparison.OrdinalIgnoreCase)))
+        {
+            return $"the field \"{entity}\" has the name of the entity, which C# does not allow for a member; choose another name";
         }
 
         var root = HostWiring.FindRoot(session.WorkingDirectory);
@@ -249,7 +263,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         }
 
         var projectFolder = Path.Combine(root, "src", prefix + "." + module);
-        if (Directory.Exists(projectFolder))
+        var created = !Directory.Exists(projectFolder);
+        if (!created)
         {
             session.Skip("check", projectFolder, "the module already exists");
         }
@@ -264,9 +279,16 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return null;
         }
 
+        // The template gives its first entity the one field name. Other fields are written with the generator of `entity add`, over the files the template has just written (or, for a module that exists, they must already be so).
+        if (givenFields.Count > 0 && !WriteFirstEntity(session, projectFolder, prefix, module, new EntityDefinition(entity, plural, fields), created))
+        {
+            return null;
+        }
+
         if (host is null)
         {
             session.Skip("edit", "host project", "no *.Host project under src: the module is created but not wired; add the reference, the registration and the endpoint mapping by hand");
+            AddModuleNext(session, module);
             return null;
         }
 
@@ -282,13 +304,53 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             session.Fail($"{program} does not exist; wire the module by hand.");
         }
 
+        if (!session.Failed)
+        {
+            AddModuleNext(session, module);
+        }
+
         if (web is not null && !session.Failed)
         {
-            // The module's first entity has one required text field, Name (the template's placeholder entity).
-            AddWebScreens(session, web, module, new EntityDefinition(entity, plural, EntityDefinition.ParseFields([]).Fields));
+            // The module's first entity has the fields given, or one required text field, Name (the template's placeholder entity).
+            AddWebScreens(session, web, module, new EntityDefinition(entity, plural, fields));
         }
 
         return null;
+    }
+
+    /// <summary>What follows a module: more entities, its migration, the manifest check. (The web steps of <c>--ui</c> are added after them.)</summary>
+    private static void AddModuleNext(Session session, string module)
+    {
+        session.Next.Add($"eolent entity add <Entity> --module {module} --field name:type[:required] ...   (further entities; --dry-run shows the steps)");
+        session.Next.Add($"eolent migrations add Add{module}   (the application owns the migrations)");
+        session.Next.Add("dotnet run --project src/<Host> -- --manifests=check   (the manifest operations match the endpoints; needs no database)");
+    }
+
+    /// <summary>
+    /// Gives the first entity of a module the fields that were asked for: the generator of <c>entity add</c> writes its files over the ones the template wrote a moment ago. A module that already exists is left alone
+    /// and must already have these files; one whose first entity differs is refused, as <c>entity add</c> refuses an entity that exists with another definition.
+    /// </summary>
+    private static bool WriteFirstEntity(Session session, string projectFolder, string prefix, string module, EntityDefinition entity, bool created)
+    {
+        var files = EntityGenerator.Files(prefix, module, entity).Select(f => (Path: Path.GetFullPath(Path.Combine(projectFolder, f.Path)), f.Text)).ToList();
+        foreach (var (path, text) in files)
+        {
+            if (created)
+            {
+                session.ReplaceFile(path, text, "the fields of " + entity.Name);
+            }
+            else if (!File.Exists(path) || Session.Differs(path, text))
+            {
+                session.Fail($"the module exists and its first entity has another definition: {path} differs from what --field would write. Change it by hand, or leave out --field.");
+                return false;
+            }
+            else
+            {
+                session.Skip("create", path, "already so");
+            }
+        }
+
+        return true;
     }
 
     private static async Task<string?> MigrationsAddAsync(Session session, Args args)

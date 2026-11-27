@@ -33,7 +33,13 @@ cd Acme
 "$eolent" module add Billing --entity Invoice --plural Invoices >/dev/null
 again=$("$eolent" module add Billing --entity Invoice --plural Invoices --json) || { echo "The second module add failed: $again"; exit 1; }
 if echo "$again" | grep -q '"status": "done"'; then echo "The second module add changed something."; exit 1; fi
-for project in Acme.Billing Acme.Billing.Domain Acme.Billing.Contracts Acme.Billing.Application Acme.Billing.Infrastructure Acme.Billing.Api Acme.Billing.Tests; do
+# A module whose first entity has fields of its own (the template alone gives it the one field name): the same command line as `entity add`, written over the template's files.
+"$eolent" module add Orders --entity Order --plural Orders --field number:string:required:20 --field total:decimal:required:precision=12,2 --field paid:bool --field placedOn:date >/dev/null
+grep -q 'public decimal Total' src/Acme.Orders/Acme.Orders.Domain/Order.cs || { echo "The first entity of Orders has no fields of its own."; exit 1; }
+again=$("$eolent" module add Orders --entity Order --plural Orders --field number:string:required:20 --field total:decimal:required:precision=12,2 --field paid:bool --field placedOn:date --json) || { echo "The second module add with fields failed: $again"; exit 1; }
+if echo "$again" | grep -q '"status": "done"'; then echo "The second module add with fields changed something."; exit 1; fi
+echo "$again" | grep -q '"next"' || { echo "module add says nothing about what follows."; exit 1; }
+for project in Acme.Billing Acme.Orders Acme.Billing.Domain Acme.Billing.Contracts Acme.Billing.Application Acme.Billing.Infrastructure Acme.Billing.Api Acme.Billing.Tests; do
   grep -q "$project.csproj" Acme.slnx || { echo "$project is not in Acme.slnx"; exit 1; }
 done
 
@@ -63,6 +69,7 @@ dotnet build Acme.slnx --no-restore -c Release 2>&1 | grep -E "error|warn|Build 
 tests=$(dotnet test Acme.slnx --no-build -c Release 2>&1) || { echo "$tests"; exit 1; }
 echo "$tests" | grep -E "Passed!|Failed"
 echo "$tests" | grep -qE "Passed!.* Passed: +13,.*Acme.Billing.Tests" || { echo "Expected 13 module tests."; exit 1; }
+echo "$tests" | grep -qE "Passed!.*Acme.Orders.Tests" || { echo "The module with fields did not pass its tests."; exit 1; }
 echo "$tests" | grep -qE "Passed!.* Passed: +6,.*Acme.Architecture.Tests" || { echo "Expected 6 architecture tests."; exit 1; }
 
 echo "4. The module's lock files exist (a developer commits them)."
