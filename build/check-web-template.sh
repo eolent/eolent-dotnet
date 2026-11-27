@@ -80,8 +80,9 @@ grep -q '"/api/v1/me/access"' web/openapi/v1.json || { echo "The description doe
 echo "5. The web project type-checks, passes its tests and builds."
 cd web
 npm run typecheck
-npm test 2>&1 | tee "$work/web-test.txt" | tail -8
-grep -qE "Tests +9 passed" "$work/web-test.txt" || { echo "Expected 9 passing tests (the smoke test and the generated tests of two entities)."; exit 1; }
+# no colour codes in the output: on a CI runner vitest colours it and the count below would not be found
+NO_COLOR=1 FORCE_COLOR=0 npm test 2>&1 | tee "$work/web-test.txt" | tail -8
+sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +9 passed" || { echo "Expected 9 passing tests (the smoke test and the generated tests of two entities)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."
 
