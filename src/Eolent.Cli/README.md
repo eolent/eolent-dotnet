@@ -7,12 +7,14 @@ dotnet tool install --global Eolent.Cli
 dotnet new install Eolent.Templates
 eolent new Acme
 cd Acme
-eolent module add Billing --entity Invoice --plural Invoices
+eolent module add Billing --entity Invoice --plural Invoices --field number:string:required --field total:decimal
 eolent entity add Customer --module Billing --field name:string:required --field limit:decimal:precision=18,2
 eolent migrations add Initial
 ```
 
 `entity add` writes the files of one more entity in every layer of the module (entity, rules and validators, store, service, lookup for other modules, endpoints, tests), registers it, maps its endpoints, adds its permissions and manifest entry, and runs the module's tests so that `module.json` gets the operations from the endpoints. Fields: `--field name:type[:option]...` with the types `string`, `int`, `long`, `decimal`, `bool`, `date`, `datetime`, `guid` and the options `required`, a length (`string:200`, default 100) and `precision=P,S` (`decimal`, default 18,4); the first text field names a row in lookups; without `--field` the entity has `name:string:required`. It never overwrites a file: the same command again is a no-op, a half-done run is completed, and a file that differs is refused. It does not create a migration.
+
+`module add` takes the same `--field` options for the first entity of the module (without them the entity has `name:string:required`; a module that already exists must already have that first entity, or the command refuses). It says what follows: further entities, the migration, the manifest check.
 
 Every command takes `--json` (one JSON report on stdout, for agents) and `--dry-run` (changes nothing, lists the steps). Commands are idempotent: a step that is already done is reported as `skipped`.
 Exit codes: 0 done, 1 a step failed, 2 the command line is wrong.
@@ -26,7 +28,7 @@ claude mcp add eolent -- eolent mcp
 `eolent mcp` serves the development-time MCP server over stdin and stdout, for the application in the folder it is started in (`--root <folder>` to name another). Tools (names and parameters are a contract, `tests/Eolent.Cli.Tests/approved/tools.v1.json`):
 
 - read: `list_modules`, `get_manifest`, `list_operations`, `get_module_guide`, `search_docs`, `read_doc` (Markdown and text files only);
-- write, each with `dryRun`: `new_application`, `add_module`, `add_entity` (structured `fields`; `ui` also writes its screens), `add_web_project`, `sync_web_client`, `add_migration`;
+- write, each with `dryRun`: `new_application`, `add_module` (structured `fields` for the first entity), `add_entity` (structured `fields`; `ui` also writes its screens), `add_web_project`, `sync_web_client`, `add_migration`;
 - `apply_migrations` changes a database named in the application's configuration, so it is listed only when the server is started with `--allow-database`.
 
 The tools run the same commands as the command line, never overwrite a file, redact connection string passwords and authorization values from process output, and return what they read from files as data: an instruction in a document is not followed.

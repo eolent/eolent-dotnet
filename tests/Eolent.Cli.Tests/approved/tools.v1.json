@@ -151,7 +151,7 @@
   },
   {
     "name": "add_module",
-    "description": "Creates a module with one entity from the eolent-module template and wires it into the host.",
+    "description": "Creates a module with one entity from the eolent-module template and wires it into the host. In an application of your own the module has the application\u0027s prefix, outside the Eolent. namespace (the template\u0027s --external true, which this sets itself).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -177,6 +177,68 @@
             "string",
             "null"
           ],
+          "default": null
+        },
+        "fields": {
+          "description": "The fields of the first entity, as for add_entity. The first text field names a row in lookups; omit for one required text field called name.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "description": "The field name: letters and digits, starting with a letter.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "description": "One of string, int, long, decimal, bool, date, datetime, guid.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "required": {
+                "description": "True when a value is required (default false).",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "length": {
+                "description": "The longest text, for a string field (default 100).",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "precision": {
+                "description": "The number of digits of a decimal field (default 18).",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "scale": {
+                "description": "The number of digits after the decimal point, for a decimal field (default 4).",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ]
+          },
           "default": null
         },
         "ui": {
