@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -171,7 +172,10 @@ internal static partial class WebEntityGenerator
             _ => null,
         };
         var required = field.Required && field.Type != FieldType.Bool ? ", required: true" : string.Empty;
-        return $"{{ name: \"{field.Wire}\", label: t(\"{key}.field.{field.Wire}\"){(type is null ? string.Empty : $", type: \"{type}\"")}{required} }},";
+        // The rules of the client are the declarations the backend's validators are written from: the longest text, and the form of an identifier (the form of the other types is the field's type).
+        var maxLength = field.Type == FieldType.String && field.Length > 0 ? $", maxLength: {field.Length.ToString(CultureInfo.InvariantCulture)}" : string.Empty;
+        var format = field.Type == FieldType.Guid ? ", format: \"guid\"" : string.Empty;
+        return $"{{ name: \"{field.Wire}\", label: t(\"{key}.field.{field.Wire}\"){(type is null ? string.Empty : $", type: \"{type}\"")}{required}{maxLength}{format} }},";
     }
 
     private static string Cell(Names names, EntityField field, bool isDisplay, string key)
@@ -265,14 +269,52 @@ internal static partial class WebEntityGenerator
         record.AddRange(e.Fields.Select(f => $"  {f.Wire}: {JsonSample(f, display)},"));
         record.AddRange(["  version: \"v1\",", "  createdAt: \"2026-11-26T10:00:00Z\",", "  updatedAt: \"2026-11-26T10:00:00Z\","]);
         var number = e.Fields.FirstOrDefault(static f => f.Type is FieldType.Int or FieldType.Long);
+        // The create form is filled in with a value that passes the client's rules in every required field (and the first whole number, which the test checks is sent as a number), so the first request is the one the backend refuses.
+        var filled = e.Fields.Where(f => f != display && ((f.Required && f.Type != FieldType.Bool) || f == number)).ToList();
+        var fill = new StringBuilder();
+        foreach (var f in filled)
+        {
+            fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(Humanize(f.Name))}/), {{ target: {{ value: \"{TypedSample(f)}\" }} }});\n");
+        }
+
+        var requiredField = e.Fields.FirstOrDefault(static f => f.Required && f.Type != FieldType.Bool);
+        var clientStep = requiredField is null
+            ? string.Empty
+            : string.Join(
+                '\n',
+                "  it(\"sends nothing while a required field is empty, and says so under the field\", async () => {",
+                "    const { client, calls } = fakeClient({ \"GET /api/v1/@plural@\": list([]) });",
+                "    page(client, readAndCreate);",
+                "    fireEvent.click((await screen.findAllByRole(\"button\", { name: \"New @entityword@\" }))[0] as HTMLElement);",
+                "    fireEvent.click(screen.getByRole(\"button\", { name: \"Create\" }));",
+                "    expect((await screen.findAllByText(\"This field is required.\")).length).toBeGreaterThan(0);",
+                "    expect(screen.getByLabelText(/^" + Regex.Escape(Humanize(requiredField.Name)) + "/).getAttribute(\"aria-invalid\")).toBe(\"true\");",
+                "    expect(calls.filter((c) => c.method === \"POST\")).toHaveLength(0);",
+                "  });",
+                string.Empty,
+                string.Empty);
         var tokens = new Dictionary<string, string>
         {
             ["@@SAMPLE_RECORD@@"] = string.Join('\n', record),
-            ["@@NUMBER_STEP@@"] = number is null ? string.Empty : $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(Humanize(number.Name))}/), {{ target: {{ value: \"4\" }} }});\n",
+            ["@@CLIENT_STEP@@"] = clientStep,
+            ["@@FILL_STEP@@"] = fill.ToString() + $"    fireEvent.change(screen.getByLabelText(/^{Regex.Escape(Humanize(display.Name))}/), {{ target: {{ value: \"First\" }} }});\n",
             ["@@NUMBER_ASSERT@@"] = number is null ? string.Empty : $"    expect(first.body.{number.Wire}).toBe(4);\n",
         };
         return Fill(Resource("test.tsx"), names, tokens);
     }
+
+    /// <summary>A value typed into the form of a field that passes the client's rules (a number is 4, which the test asserts for the first whole number field).</summary>
+    private static string TypedSample(EntityField field) => field.Type switch
+    {
+        FieldType.Int or FieldType.Long => "4",
+        FieldType.Decimal => "12.5",
+        FieldType.Date => "2026-01-31",
+        FieldType.DateTime => "2026-01-31T12:00",
+        FieldType.Guid => "11111111-1111-4111-8111-111111111111",
+        // A field called Email is an e-mail field on the screen (its rule is the e-mail form); any other text is short enough for the shortest length a field can declare.
+        FieldType.String when string.Equals(field.Name, "Email", StringComparison.OrdinalIgnoreCase) => field.Length >= 18 ? "sample@example.com" : "a@b.co",
+        _ => new string('x', Math.Min(6, Math.Max(1, field.Length))),
+    };
 
     private static string JsonSample(EntityField field, EntityField display) => field.Type switch
     {

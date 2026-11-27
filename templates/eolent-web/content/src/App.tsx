@@ -13,6 +13,7 @@ import {
   createTranslator,
   loadTranslator,
   shellMessages,
+  shellMessagesCs,
   useT,
 } from "@eolent/shell";
 import type { NavigateOptions, Translator } from "@eolent/shell";
@@ -130,7 +131,10 @@ export function App(): ReactNode {
   }, []);
 
   // The texts: the backend's localization resources, over the texts of the modules.
-  const fallback = useMemo(() => ({ ...shellMessages, ...catalog.forCulture(culture) }), [culture]);
+  const fallback = useMemo(
+    () => ({ ...shellMessages, ...(culture === "cs" ? shellMessagesCs : {}), ...catalog.forCulture(culture) }),
+    [culture],
+  );
   useEffect(() => {
     let current = true;
     loadTranslator(async (c) => (await fetch(`/api/v1/localization/resources/${c}`)).json(), culture, fallback).then(
