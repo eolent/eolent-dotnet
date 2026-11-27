@@ -64,8 +64,11 @@ def build(documents, out):
         "set -eo pipefail",
         f'OUT="{out}"',
         "BG=()",
-        'killtree() { local p; for p in $(pgrep -P "$1" 2>/dev/null); do killtree "$p"; done; kill "$1" 2>/dev/null || true; }',
-        'stopbg() { local p; for p in ${BG[@]+"${BG[@]}"}; do killtree "$p"; wait "$p" 2>/dev/null || true; done; BG=(); }',
+        'tree() { local p; echo "$1"; for p in $(pgrep -P "$1" 2>/dev/null); do tree "$p"; done; }',
+        # Stops every background block and waits until each process of its tree is gone (a host shuts down gracefully, so it can hold its port for a moment after the signal): the next block must not start while the old host still listens.
+        'stopbg() { local p all=() q i; for p in ${BG[@]+"${BG[@]}"}; do all+=($(tree "$p")); done; for q in ${all[@]+"${all[@]}"}; do kill "$q" 2>/dev/null || true; done; '
+        'for i in $(seq 1 120); do alive=0; for q in ${all[@]+"${all[@]}"}; do kill -0 "$q" 2>/dev/null && alive=1; done; [ "$alive" = 0 ] && break; sleep 0.5; done; '
+        'for q in ${all[@]+"${all[@]}"}; do kill -9 "$q" 2>/dev/null || true; done; { for p in ${BG[@]+"${BG[@]}"}; do wait "$p" || true; done; } 2>/dev/null; BG=(); }',
         'trap \'status=$?; if [ "$status" != 0 ]; then echo "--- the failing block: $CURRENT" >&2; [ ! -f "$OUT/$N.err" ] || { echo "--- its stderr" >&2; tail -n 40 "$OUT/$N.err" >&2; }; [ ! -f "$OUT/$N.out" ] || { echo "--- its stdout" >&2; tail -n 40 "$OUT/$N.out" >&2; }; for f in "$OUT"/*.log; do [ ! -f "$f" ] || { echo "--- $f" >&2; tail -n 30 "$f" >&2; }; done; fi; stopbg; exit $status\' EXIT',
     ]
     run = 0
