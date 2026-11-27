@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Eolent.Kernel.Manifests;
 
 namespace Eolent.Kernel.Modules;
@@ -17,6 +19,8 @@ namespace Eolent.Kernel.Modules;
 /// </remarks>
 public static class ModuleNamespaces
 {
+    private static readonly ConditionalWeakTable<IModuleCatalog, ConcurrentDictionary<Type, (ModuleManifest, ManifestEntity)?>> Resolved = new();
+
     private static readonly string[] Layers = ["Domain", "Application", "Contracts", "Infrastructure", "Api"];
 
     /// <summary>The root every module had before roots were derived: <c>Eolent.&lt;Module&gt;.</c>.</summary>
@@ -45,11 +49,14 @@ public static class ModuleNamespaces
         return ns[..(dot + 1)];
     }
 
-    /// <summary>The module classes whose derived roots are equal (two modules would share every match), as one message each; empty when the roots are distinct.</summary>
+    /// <summary>
+    /// The roots (derived from a module class, or legacy <c>Eolent.&lt;Module&gt;.</c>) that two different modules claim, as one message each; empty when every root belongs to one module.
+    /// </summary>
     internal static IReadOnlyList<string> DuplicateRoots(IEnumerable<(Type ModuleClass, string ModuleName)> modules)
-        => [.. modules.Select(static m => (Root: DerivedRoot(m.ModuleClass), m.ModuleName)).Where(static m => m.Root is not null)
+        => [.. modules.SelectMany(static m => new[] { (Root: DerivedRoot(m.ModuleClass), m.ModuleName), (Root: LegacyRoot(m.ModuleName), m.ModuleName) })
+            .Where(static m => m.Root is not null)
             .GroupBy(static m => m.Root!, StringComparer.Ordinal).Where(static g => g.Select(static m => m.ModuleName).Distinct(StringComparer.Ordinal).Count() > 1)
-            .Select(static g => $"modules {string.Join(" and ", g.Select(static m => $"\"{m.ModuleName}\"").Distinct(StringComparer.Ordinal))} have the same namespace root \"{g.Key}\" (the namespace of their module classes without the layer name), so their entities could not be told apart; give each module its own namespace")];
+            .Select(static g => $"modules {string.Join(" and ", g.Select(static m => $"\"{m.ModuleName}\"").Distinct(StringComparer.Ordinal))} have the same namespace root \"{g.Key}\" (derived from the namespace of a module class without its layer name, or the legacy Eolent.<Module>. root), so their entities could not be told apart; give each module its own namespace")];
 
     /// <summary>Every root of a module: the one the catalog recorded and the legacy one.</summary>
     public static IReadOnlyList<string> RootsOf(IModuleCatalog catalog, ModuleManifest manifest)
@@ -92,8 +99,13 @@ public static class ModuleNamespaces
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(type);
-        return ModuleOf(catalog, type.Namespace) is { } module && module.Entities.FirstOrDefault(e => e.Name == type.Name) is { } entity ? (module, entity) : null;
+
+        // A catalog never changes after it is built, so the answer for a type is kept: the recorder asks for every tracked entity of every save.
+        return Resolved.GetValue(catalog, static _ => new ConcurrentDictionary<Type, (ModuleManifest, ManifestEntity)?>()).GetOrAdd(type, static (t, c) => Resolve(c, t), catalog);
     }
+
+    private static (ModuleManifest Module, ManifestEntity Entity)? Resolve(IModuleCatalog catalog, Type type)
+        => ModuleOf(catalog, type.Namespace) is { } module && module.Entities.FirstOrDefault(e => e.Name == type.Name) is { } entity ? (module, entity) : null;
 
     /// <summary>
     /// Classes in an assembly of an installed module that are named like an entity of that module but are under no installed module's root: they would be silently

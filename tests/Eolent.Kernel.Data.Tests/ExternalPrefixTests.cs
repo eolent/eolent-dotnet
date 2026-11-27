@@ -43,6 +43,12 @@ namespace Acme.Api
     internal sealed class WholeAppModule(string json) : Eolent.Kernel.Data.Tests.JsonModuleBase(json, "wholeapp");
 }
 
+namespace Eolent.Billing.Api
+{
+    // Its derived root is Eolent.Billing., the legacy root of a module named billing.
+    internal sealed class LedgerModule(string json) : Eolent.Kernel.Data.Tests.JsonModuleBase(json, "ledger");
+}
+
 namespace Acme.Billing.Invoices.Api
 {
     internal sealed class InvoicesModule(string json) : Eolent.Kernel.Data.Tests.JsonModuleBase(json, "invoices");
@@ -234,6 +240,18 @@ namespace Eolent.Kernel.Data.Tests
             var problem = Assert.Single(exception.Problems);
             Assert.Contains("\"billing\" and \"rival\"", problem, StringComparison.Ordinal);
             Assert.Contains("Acme.Billing.", problem, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void A_derived_root_that_is_the_legacy_root_of_another_module_stops_the_application_from_starting()
+        {
+            const string ledger = """{ "manifestVersion": "0.2", "name": "ledger", "version": "0.1.0", "entities": [{ "name": "Entry" }] }""";
+
+            var exception = Assert.Throws<ManifestException>(() => Catalog(new LegacyOnlyModule(BillingManifest, "billing"), new Eolent.Billing.Api.LedgerModule(ledger)));
+
+            var problem = Assert.Single(exception.Problems);
+            Assert.Contains("\"billing\" and \"ledger\"", problem, StringComparison.Ordinal);
+            Assert.Contains("Eolent.Billing.", problem, StringComparison.Ordinal);
         }
 
         [Fact]
