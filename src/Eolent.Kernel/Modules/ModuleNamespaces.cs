@@ -11,8 +11,8 @@ namespace Eolent.Kernel.Modules;
 /// </summary>
 /// <remarks>
 /// The <b>module root</b> of a module is the namespace of its <see cref="IEolentModule"/> class without the last segment, plus a trailing dot, but only when that
-/// segment is a layer name (<c>Domain</c>, <c>Application</c>, <c>Contracts</c>, <c>Infrastructure</c>, <c>Api</c>): <c>Acme.Billing.Api.BillingModule</c> has the root
-/// <c>Acme.Billing.</c>. Any other shape has no derived root. The <b>legacy root</b> is <c>Eolent.&lt;Module&gt;.</c>; it always counts, so nothing that matched before stops matching.
+/// segment is a layer name (<c>Domain</c>, <c>Application</c>, <c>Contracts</c>, <c>Infrastructure</c>, <c>Api</c>) and at least two segments remain (<c>&lt;Prefix&gt;.&lt;Module&gt;</c>):
+/// <c>Acme.Billing.Api.BillingModule</c> has the root <c>Acme.Billing.</c>, <c>Acme.Api.X</c> has none (its root would cover the whole application). Any other shape has no derived root. The <b>legacy root</b> is <c>Eolent.&lt;Module&gt;.</c>; it always counts, so nothing that matched before stops matching.
 /// A type belongs to the module whose root is a prefix of its namespace; when several are, the longest wins.
 /// </remarks>
 public static class ModuleNamespaces
@@ -35,8 +35,9 @@ public static class ModuleNamespaces
             return null;
         }
 
+        // <Prefix>.<Module>.<Layer>: at least two segments must remain before the layer name. With one (Acme.Api) the root would be "Acme.", which is a prefix of the whole application.
         var dot = ns.LastIndexOf('.');
-        if (dot <= 0 || !Layers.Contains(ns[(dot + 1)..], StringComparer.Ordinal))
+        if (dot <= 0 || !Layers.Contains(ns[(dot + 1)..], StringComparer.Ordinal) || !ns.AsSpan(0, dot).Contains('.'))
         {
             return null;
         }

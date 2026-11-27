@@ -35,6 +35,12 @@ namespace Acme.Billing.Api
     internal sealed class BillingModule(string json) : Eolent.Kernel.Data.Tests.JsonModuleBase(json, "billing");
 }
 
+namespace Acme.Api
+{
+    // One segment before the layer name: no derived root.
+    internal sealed class WholeAppModule(string json) : Eolent.Kernel.Data.Tests.JsonModuleBase(json, "wholeapp");
+}
+
 namespace Acme.Billing.Invoices.Api
 {
     internal sealed class InvoicesModule(string json) : Eolent.Kernel.Data.Tests.JsonModuleBase(json, "invoices");
@@ -217,6 +223,14 @@ namespace Eolent.Kernel.Data.Tests
         }
 
         [Fact]
+        public void A_module_class_directly_below_a_one_segment_prefix_has_no_derived_root()
+        {
+            // Acme.Api would give the root "Acme.", a prefix of every namespace of the application.
+            Assert.Null(ModuleNamespaces.DerivedRoot(typeof(Acme.Api.WholeAppModule)));
+            Assert.Null(ModuleNamespaces.DerivedRoot(typeof(Eolent.Kernel.Data.Tests.JsonModuleBase)));
+        }
+
+        [Fact]
         public void Nested_roots_go_to_the_longest_and_a_same_named_entity_goes_to_the_module_of_its_root()
         {
             var catalog = Catalog(new Acme.Billing.Api.BillingModule(BillingManifest), new Acme.Billing.Invoices.Api.InvoicesModule(InvoicesManifest));
@@ -307,6 +321,15 @@ namespace Eolent.Kernel.Data.Tests
             // MyShop.Domain.Invoice is in this assembly but no module has an entity of that name here; System.Uri is in another assembly and the manifest has an entity "Uri".
             Assert.Empty(ModuleNamespaces.Misplaced(catalog, [typeof(MyShop.Domain.Invoice), typeof(Uri)]));
             Assert.Single(ModuleNamespaces.Misplaced(catalog, [typeof(Stray.Domain.Widget)]));
+        }
+
+        [Fact]
+        public void An_application_class_named_like_an_entity_of_a_module_with_another_root_is_not_refused()
+        {
+            // The module has an entity "Invoice" under Acme.Billing.; the class is in this assembly, which is not that module's (its name does not start with Acme.Billing).
+            var catalog = Catalog(new Acme.Billing.Api.BillingModule(BillingManifest));
+
+            Assert.Empty(ModuleNamespaces.Misplaced(catalog, [typeof(MyShop.Domain.Invoice)]));
         }
 
         [Fact]
