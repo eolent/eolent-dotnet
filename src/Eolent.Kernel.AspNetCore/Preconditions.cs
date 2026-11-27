@@ -14,6 +14,10 @@ namespace Eolent.Kernel.AspNetCore;
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
 public sealed class EolentIfMatchAttribute : Attribute;
 
+/// <summary>Declares that an operation repeats its use case when it loses a race and can answer <c>503</c> when the attempts are used up; read by the OpenAPI generator.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
+public sealed class EolentRetriesOnConflictAttribute : Attribute;
+
 /// <summary>Declares that an operation's success responses carry the <c>ETag</c> of the resource; read by the OpenAPI generator.</summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
 public sealed class EolentETagAttribute : Attribute;
@@ -68,6 +72,19 @@ public static class EolentPreconditions
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.WithMetadata(new EolentIfMatchAttribute());
+        return builder;
+    }
+
+    /// <summary>
+    /// Declares that the operation has no precondition and runs its use case through <c>ConflictRetry</c> (<c>Eolent.Kernel.Data</c>), so that a lost race is repeated instead of answered with <c>412</c>:
+    /// when the attempts are used up it answers <c>503 Eolent.Unavailable</c> with <c>Retry-After</c>, which the generated description lists. Not for an operation with <see cref="RequiresIfMatch{TBuilder}"/>:
+    /// there the 412 is the contract.
+    /// </summary>
+    public static TBuilder RetriesOnConflict<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.WithMetadata(new EolentRetriesOnConflictAttribute());
         return builder;
     }
 

@@ -147,6 +147,14 @@ public sealed class SqlServerInvoicingTests(SqlServerFixture fixture) : Eolent.I
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The unconditional update and the retry helper on a real SqlServer: concurrent writers of one row, the rollback of a lost attempt, a concurrent delete.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerConflictRetryTests(SqlServerFixture fixture) : ConflictRetryContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
 /// <summary>The Serializable contract on a real SqlServer.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

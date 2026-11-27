@@ -34,6 +34,14 @@ public sealed class InMemoryVersioningTests : VersioningContract
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseInMemoryDatabase(database);
 }
 
+/// <summary>The unconditional update and the retry helper on the in-memory provider (no transactions: the rollback of a lost attempt is checked on the real databases).</summary>
+public sealed class InMemoryConflictRetryTests : ConflictRetryContract
+{
+    protected override bool RollsBackFailedAttempts => false;
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseInMemoryDatabase(database);
+}
+
 /// <summary>The outbox contract on the in-memory provider. It has no transactions, so the rejected-commit rollback is checked only on PostgreSQL (PostgreSqlOutboxTests).</summary>
 public sealed class InMemoryOutboxTests : OutboxContract
 {

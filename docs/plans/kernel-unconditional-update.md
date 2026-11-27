@@ -1,6 +1,6 @@
 # Plan: updating a versioned entity without a precondition
 
-Status: proposed 2026-11-27. A change to the kernel (`Eolent.Kernel`, `Eolent.Kernel.Data`); nothing here is implemented yet.
+Status: implemented 2026-11-27 (option 2, as recommended). A change to the kernel (`Eolent.Kernel`, `Eolent.Kernel.Data`, `Eolent.Kernel.AspNetCore`): `ConcurrencyConflictException` (Kernel), `ConflictRetry` and `ConflictRetryOptions` (Kernel.Data), `.RetriesOnConflict()` (Kernel.AspNetCore, declares the 503), the message of the failed-commit exception, AGENTS.md "Optimistic concurrency". Two deviations from the tests listed below are named there: the audit entry of a lost attempt is covered through the outbox (an audit entry is an outbox row written by the same save; the contract host has no audit module), and the golden OpenAPI copies did not change because no sample has an unconditional update yet.
 
 ## Problem
 

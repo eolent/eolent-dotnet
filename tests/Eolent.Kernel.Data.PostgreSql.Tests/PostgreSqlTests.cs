@@ -150,6 +150,14 @@ public sealed class PostgreSqlInvoicingTests(PostgreSqlFixture fixture) : Eolent
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The unconditional update and the retry helper on a real PostgreSql: concurrent writers of one row, the rollback of a lost attempt, a concurrent delete.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlConflictRetryTests(PostgreSqlFixture fixture) : ConflictRetryContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
 /// <summary>The Serializable contract on a real PostgreSql.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]

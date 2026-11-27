@@ -335,6 +335,11 @@ public static class OpenApiDocument
             responses["503"] = ProblemResponse("A request with the same Idempotency-Key is still being processed, or the service is unavailable; retry after the number of seconds in the Retry-After header.");
         }
 
+        if (metadata.GetMetadata<EolentRetriesOnConflictAttribute>() is not null && !responses.ContainsKey("503"))
+        {
+            responses["503"] = ProblemResponse("Another writer changed the same resource in each of the attempts the service makes; retry after the number of seconds in the Retry-After header, or the service is unavailable.");
+        }
+
         if (metadata.GetMetadata<EolentIfMatchAttribute>() is not null)
         {
             responses["412"] = ProblemResponse("If-Match does not match the current version of the resource.");
@@ -427,6 +432,18 @@ public static class OpenApiChecks
                 {
                     problems.Add($"the operation \"{declared.OperationId}\" declares its success status more than once (Produces and ProducesSchema for the same code): declare each status once");
                 }
+            }
+
+            // ConflictRetry runs the work in new scopes, so the Idempotency-Key claim taken in the request's scope would not be saved with the work: the key would protect nothing.
+            if (declared is not null && endpoint.Metadata.GetMetadata<EolentRetriesOnConflictAttribute>() is not null && endpoint.Metadata.GetMetadata<EolentIdempotentAttribute>() is not null)
+            {
+                problems.Add($"the operation \"{declared.OperationId}\" is declared with both RetriesOnConflict and Idempotent: the work of a retried attempt runs in a new scope, so the claim of the Idempotency-Key is not saved with it; use one of them");
+            }
+
+            // With If-Match the 412 is the contract of the operation; a retry would hide the very conflict the client asked to be told about.
+            if (declared is not null && endpoint.Metadata.GetMetadata<EolentRetriesOnConflictAttribute>() is not null && endpoint.Metadata.GetMetadata<EolentIfMatchAttribute>() is not null)
+            {
+                problems.Add($"the operation \"{declared.OperationId}\" is declared with both RetriesOnConflict and RequiresIfMatch: with a precondition the 412 is the contract, so use one of them");
             }
 
             if (declared is not null && methods is not { Count: 1 })

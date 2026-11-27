@@ -125,6 +125,20 @@ public sealed class OpenApiChecksTests
     }
 
     [Fact]
+    public void An_operation_that_retries_a_lost_race_cannot_also_be_idempotent()
+    {
+        var operation = new EolentOperationAttribute("shop", "shopThingsUpdate", Tenancy.TenantScoped, "Thing", null);
+        EndpointMetadataCollection Metadata(params object[] more) => new([operation, new HttpMethodMetadata(["PUT"]), new ProducesResponseTypeMetadata(204), .. more]);
+        var both = new DefaultEndpointDataSource(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/api/v1/things/{id}"), 0, Metadata(new EolentRetriesOnConflictAttribute(), new EolentIdempotentAttribute()), null));
+        var retryingOnly = new DefaultEndpointDataSource(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/api/v1/things/{id}"), 0, Metadata(new EolentRetriesOnConflictAttribute()), null));
+
+        Assert.Contains(OpenApiChecks.Check([both], Catalog()), static p => p.Contains("both RetriesOnConflict and Idempotent", StringComparison.Ordinal));
+        Assert.DoesNotContain(OpenApiChecks.Check([retryingOnly], Catalog()), static p => p.Contains("RetriesOnConflict", StringComparison.Ordinal));
+        var guarded = new DefaultEndpointDataSource(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/api/v1/things/{id}"), 0, Metadata(new EolentRetriesOnConflictAttribute(), new EolentIfMatchAttribute()), null));
+        Assert.Contains(OpenApiChecks.Check([guarded], Catalog()), static p => p.Contains("both RetriesOnConflict and RequiresIfMatch", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_status_declared_twice_and_a_path_segment_with_a_dot_are_reported()
     {
         var operation = new EolentOperationAttribute("user-admin", "userAdminUsersGet", Tenancy.TenantScoped, "User", null);
