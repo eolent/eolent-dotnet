@@ -1,6 +1,6 @@
 # Plan: audit recording and the manifest check for modules that do not use the `Eolent.` namespace
 
-Status: proposed 2026-11-27. A change to the kernel (`Eolent.Kernel.Data`); nothing here is implemented yet.
+Status: implemented 2026-11-27 (this plan's recommendation: options 1 and 4). A change to the kernel (`Eolent.Kernel`, `Eolent.Kernel.Data`).
 
 ## Problem
 
