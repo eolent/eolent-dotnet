@@ -42,7 +42,7 @@ If something is not in this table, it is internal.
 
 You own your application's migrations ([`data-layer.md`](data-layer.md)): the platform's tables are part of **your** model, so a release that changes one needs a migration that **you** create. Every release's notes (the [template](upgrade-notes-template.md) has a heading for it) say, in this order:
 
-1. **Do I need a migration?** If yes, the command is `eolent migrations add UpgradeEolent<version>`; review it before you apply it (a destructive operation is called out in the notes).
+1. **Do I need a migration?** If yes, the command is `eolent migrations add UpgradeEolent010Alpha1` (the name is letters and digits only: the version without its dots and hyphens, as in `0.1.0-alpha.1`); review it before you apply it (a destructive operation is called out in the notes).
 2. **Is the migration additive?** The deployment guide's rule for rollbacks applies (an additive migration can be left in place if you roll the host back; a destructive one cannot): the notes say which it is, and whether the release can run against the old schema while `migrate` is running.
 3. **Do I need to change code or settings?** A renamed setting, a changed signature, a new required `.env` key.
 4. **Do I need to change the web project?** The kit's package versions, a regenerated client (`eolent web sync`).

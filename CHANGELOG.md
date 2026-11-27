@@ -6,7 +6,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Breaking changes
 
-Nothing is released yet. From the first `-alpha.N` publication, everything that breaks an application written against the previous version is listed here, with the surface it belongs to (the names in the table of `docs/stability.md`).
+Nothing has been published yet, but the version in `Directory.Build.props` is already `0.1.0-alpha.0`: a change that breaks an application written against the previous commit is listed here from now on, with the surface it belongs to (the names in the table of `docs/stability.md`). There is none yet.
 
 ### Added
 
