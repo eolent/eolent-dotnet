@@ -31,6 +31,8 @@ public static class EolentDataServiceCollectionExtensions
         services.TryAddScoped<EfIdempotencyStore<TContext>>();
         services.TryAddScoped<Eolent.Kernel.Idempotency.IIdempotencyStore>(static sp => sp.GetRequiredService<EfIdempotencyStore<TContext>>());
         services.TryAddSingleton<IOutboxWriter, EfOutboxWriter<TContext>>();
+        // The database is one of the things GET /health/ready asks about.
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<Eolent.Kernel.Health.IReadinessCheck, DatabaseReadinessCheck<TContext>>());
         return services;
     }
 }
