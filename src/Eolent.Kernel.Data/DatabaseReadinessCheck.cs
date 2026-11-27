@@ -56,6 +56,6 @@ internal sealed partial class DatabaseReadinessCheck<TContext>(TContext context,
     [LoggerMessage(Level = LogLevel.Warning, Message = "Not ready: {Count} migration(s) are pending, the first is {First}. Run the host with --migrate.")]
     private static partial void LogPending(ILogger logger, int count, string first);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Not ready: the readiness check of the database failed.")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "Not ready: the readiness check of the database failed: the database could not be reached, or its migration history could not be read (a missing permission, say). The cause is in this entry's exception.")]
     private static partial void LogFailed(ILogger logger, Exception exception);
 }

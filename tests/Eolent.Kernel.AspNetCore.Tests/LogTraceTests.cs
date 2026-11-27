@@ -111,7 +111,9 @@ public sealed class LogTraceTests
         var response = await host.GetTestClient().GetAsync(new Uri("/api/v1/me/access", UriKind.Relative));
         var traceId = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("traceId").GetString();
 
-        Assert.False(string.IsNullOrEmpty(traceId));
+        // 32 hexadecimal digits is the form of an Activity's trace id; the fallback the responder uses without an Activity, HttpContext.TraceIdentifier, looks different. No listener and no telemetry are registered here, so this holds because the hosting layer creates an
+        // Activity of its own whenever logging is enabled, which is also the case in the template host with telemetry off.
+        Assert.Matches("^[0-9a-f]{32}$", traceId);
         List<IReadOnlyList<KeyValuePair<string, object?>>> lines;
         lock (recorder.Lines)
         {

@@ -42,7 +42,9 @@ public sealed class HealthPipelineTests
         public Task<string?> CheckAsync(CancellationToken cancellationToken) => answer();
     }
 
-    private static async Task<IHost> StartAsync(params IReadinessCheck[] checks)
+    private static Task<IHost> StartAsync(params IReadinessCheck[] checks) => StartAsync(null, checks);
+
+    private static async Task<IHost> StartAsync(TimeSpan? cache, params IReadinessCheck[] checks)
     {
         return await new HostBuilder().ConfigureWebHost(web => web
             .UseTestServer()
@@ -58,7 +60,6 @@ public sealed class HealthPipelineTests
                 services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
                 foreach (var check in checks)
                 {
-                    services.AddSingleton(check);
                     services.AddSingleton<IReadinessCheck>(check);
                 }
             })
@@ -71,7 +72,7 @@ public sealed class HealthPipelineTests
                 app.UseEolentAuthorization();
                 app.UseEndpoints(endpoints =>
                 {
-                    endpoints.MapEolentHealth();
+                    endpoints.MapEolentHealth(cache);
                     endpoints.MapEolentAccess("shop");
                     endpoints.MapEolentOpenApi(options => options.CheckManifests = false);
                 });
@@ -164,5 +165,45 @@ public sealed class HealthPipelineTests
         var response = await host.GetTestClient().GetAsync(new Uri("/api/v1/me/access", UriKind.Relative));
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Requests_that_arrive_together_share_one_check_and_a_later_one_within_the_cache_reuses_its_answer()
+    {
+        var calls = 0;
+        var release = new TaskCompletionSource();
+        using var host = await StartAsync(new Check(async () =>
+        {
+            Interlocked.Increment(ref calls);
+            await release.Task;
+            return null;
+        }));
+        var client = host.GetTestClient();
+
+        var together = Enumerable.Range(0, 5).Select(_ => client.GetAsync(new Uri("/health/ready", UriKind.Relative))).ToList();
+        await Task.Delay(100);
+        release.SetResult();
+        var answers = await Task.WhenAll(together);
+        var later = await client.GetAsync(new Uri("/health/ready", UriKind.Relative));
+
+        Assert.All(answers, static a => Assert.Equal(HttpStatusCode.OK, a.StatusCode));
+        Assert.Equal(HttpStatusCode.OK, later.StatusCode);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task A_cache_of_zero_checks_on_every_request()
+    {
+        var calls = 0;
+        using var host = await StartAsync(TimeSpan.Zero, new Check(() =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult<string?>(null);
+        }));
+
+        await host.GetTestClient().GetAsync(new Uri("/health/ready", UriKind.Relative));
+        await host.GetTestClient().GetAsync(new Uri("/health/ready", UriKind.Relative));
+
+        Assert.Equal(2, calls);
     }
 }
