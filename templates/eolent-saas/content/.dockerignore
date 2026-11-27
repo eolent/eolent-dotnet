@@ -1,0 +1,12 @@
+**/bin/
+**/obj/
+**/node_modules/
+.git/
+.vs/
+.idea/
+web/dist/
+web/.env.local
+deploy/.env
+deploy/backups/
+tests/
+*.user

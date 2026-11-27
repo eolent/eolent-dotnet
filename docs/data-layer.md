@@ -20,6 +20,7 @@ EF migrations are provider-specific, so if every module shipped its own for ever
 - The **application** that composes the modules has one `DbContext` derived from `EolentDbContext`, receives every module's model through dependency injection, and owns the migrations of the combined model.
 - Create a migration in the application project: `dotnet ef migrations add <Name> --project <app> --startup-project <app>`, and apply it with `dotnet ef database update`, with `EolentDatabase.MigrateAsync<TContext>(services)` at startup, or with the deployment tool of your choice. A generated bundle (`dotnet ef migrations bundle`) works too.
 - Migrations run with no tenant: the schema belongs to the deployment, not to a tenant.
+- The template host applies them with `--migrate` (`dotnet run --project src/<App>.Host -- --migrate`, or the image run with `--migrate`): it needs the database and nothing else, exits 0 when the schema is current and 1 with the reason otherwise. In Development the template host applies the migrations itself once the application has one (`eolent migrations add Initial`) and builds the tables from the model (`EnsureCreated`) while it has none. `EolentDatabase.MigrateAsync` refuses a database that has tables but no migration history (one that `EnsureCreated` made) with a sentence that says to drop it, and changes nothing.
 - The tests of this repository build the schema from the model (`EnsureCreated`) because the sample context has no migrations.
 
 ## The outbox table

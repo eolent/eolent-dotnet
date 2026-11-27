@@ -215,7 +215,7 @@ public sealed class PostgreSqlReadinessTests(PostgreSqlFixture fixture)
     [Fact]
     public async Task A_database_that_is_behind_its_migrations_says_so_and_is_ready_once_they_are_applied()
     {
-        var connection = fixture.ConnectionString("ready-migrations");
+        var connection = fixture.EmptyConnectionString("ready-migrations");
 
         Assert.Equal(Eolent.Kernel.Health.ReadinessReasons.MigrationsPending, await CheckAsync<ReadinessContext>(connection));
 
@@ -235,5 +235,41 @@ public sealed class PostgreSqlReadinessTests(PostgreSqlFixture fixture)
         var reason = await CheckAsync<BillingContext>("Host=127.0.0.1;Port=1;Database=none;Username=u;Password=secret-password;Timeout=2;Command Timeout=2");
 
         Assert.Equal(Eolent.Kernel.Health.ReadinessReasons.DatabaseUnreachable, reason);
+    }
+
+    private static ServiceProvider ProviderFor<TContext>(string connection)
+        where TContext : EolentDbContext
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<Eolent.Kernel.Tenants.ITenantContext, Eolent.Kernel.Tenants.AmbientTenantContext>();
+        services.AddEolentData<TContext>((_, options) => options.UseEolentPostgreSql(connection));
+        return services.BuildServiceProvider();
+    }
+
+    [Fact]
+    public async Task Migrating_an_empty_database_applies_the_migrations_and_migrating_again_changes_nothing()
+    {
+        var connection = fixture.EmptyConnectionString("migrate-empty");
+        await using var provider = ProviderFor<ReadinessContext>(connection);
+
+        await EolentDatabase.MigrateAsync<ReadinessContext>(provider);
+        await EolentDatabase.MigrateAsync<ReadinessContext>(provider);
+
+        Assert.Null(await CheckAsync<ReadinessContext>(connection));
+    }
+
+    [Fact]
+    public async Task A_database_made_from_the_model_is_refused_with_the_sentence_that_says_what_to_do_and_is_left_as_it_was()
+    {
+        var connection = fixture.ConnectionString("migrate-ensure-created");
+        await using var provider = ProviderFor<ReadinessContext>(connection);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => EolentDatabase.MigrateAsync<ReadinessContext>(provider));
+
+        Assert.Contains("created from the model", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("Drop the database", failure.Message, StringComparison.Ordinal);
+        // Nothing was applied: the migration is still pending.
+        Assert.Equal(Eolent.Kernel.Health.ReadinessReasons.MigrationsPending, await CheckAsync<ReadinessContext>(connection));
     }
 }
