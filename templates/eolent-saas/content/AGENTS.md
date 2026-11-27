@@ -50,7 +50,7 @@ Write the PRD and the ERD of a module before its code (the hub's `docs/prd/` and
 
 ### Sign in in production
 
-The web project signs in with `oidc-client-ts` (authorization code with PKCE, no client secret). Settings (`web/.env.local` or the build environment): `VITE_AUTHORITY` (the issuer), `VITE_CLIENT_ID`, `VITE_SCOPE`. At your provider the application is a **public client** (a user-agent or SPA application, no secret) with the redirect URI `https://<your host>/callback` and the same address as post-logout redirect URI.
+The web project signs in with `oidc-client-ts` (authorization code with PKCE, no client secret). Settings (`web/.env.local` or the build environment): `VITE_AUTHORITY` (the issuer), `VITE_CLIENT_ID`, `VITE_SCOPE`. At your provider the application is a **public client** (a user-agent or SPA application, no secret) with the redirect URI `https://<your host>/callback` and the post-logout redirect URI `https://<your host>` (the origin, without a path: the application sends `window.location.origin`, and a provider that does not know the exact address refuses the sign-out; the reference setup registers the origin of each redirect URI).
 
 - **Scopes:** `openid profile email`, the scope that puts your API's audience into the access token (ZITADEL: `urn:zitadel:iam:org:project:id:<project id>:aud`), and `offline_access`.
 - **The session renews itself** with a refresh token (`offline_access`): the provider must allow the refresh token grant for the application. Without it the session ends when the access token expires and the person sees "Your session has ended" and signs in again.

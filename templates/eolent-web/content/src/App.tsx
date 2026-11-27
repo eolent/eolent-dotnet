@@ -33,6 +33,16 @@ const session = createOidcSession({
   scope: import.meta.env.VITE_SCOPE,
 });
 
+// The ended-session notice and the handling of a refused token need these two members of the kit's session; an older @eolent/core has neither, and the application must not run without them silently.
+function required<T>(member: T | undefined, name: string): T {
+  if (member === undefined) {
+    throw new Error(`The @eolent/core in use is too old for this application (no ${name}): update the @eolent packages.`);
+  }
+  return member;
+}
+const hasEnded = required(session.hasEnded, "session.hasEnded");
+const invalidate = required(session.invalidate, "session.invalidate");
+
 // The sign-in is completed once per page load: React's StrictMode runs an effect twice in development, and a second exchange of the same code would fail after the first one succeeded.
 let callback: Promise<string | undefined> | undefined;
 const completeOnce = (): Promise<string | undefined> => (callback ??= session.completeSignIn(window.location.href));
@@ -175,7 +185,7 @@ export function App(): ReactNode {
     }
     if (user === undefined) {
       // A session lost without a sign-out (expired, not renewed, refused by the host) says so; a sign-out by the person does not.
-      setPhase({ kind: "signedOut", ended: session.hasEnded?.() ?? false });
+      setPhase({ kind: "signedOut", ended: hasEnded() });
       return;
     }
     if (phase.kind === "ready") {
@@ -189,7 +199,7 @@ export function App(): ReactNode {
       // The host refused the token (revoked, or the session is over): drop it so that the person sees "Your session has ended" and not an error on every page. Not while the access is loaded: that 401 is shown as it is.
       onUnauthorized: ({ sentToken }) => {
         if (sentToken && ready.current) {
-          void session.invalidate?.();
+          void invalidate();
         }
       },
     });
