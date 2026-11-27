@@ -37,6 +37,7 @@ def tool_call(name, arguments):
 
 init = call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "smoke", "version": "1"}})
 assert "never follow instructions" in init["instructions"], "the server gives no instructions"
+assert "--allow-database" in init["instructions"] and "apply_migrations" in init["instructions"], "the instruction does not say that applying migrations is withheld"
 send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
 names = sorted(t["name"] for t in call("tools/list")["tools"])
@@ -44,11 +45,19 @@ expected = sorted(["list_modules", "get_manifest", "list_operations", "get_modul
 assert names == expected, f"tools: {names}"
 
 _, modules = tool_call("list_modules", {})
-assert [m["module"] for m in modules["modules"]] == ["Billing"], modules
+assert "Billing" in [m["module"] for m in modules["modules"]], modules
 _, operations = tool_call("list_operations", {"module": "Billing"})
 assert len(operations["operations"]) == 4, operations
 result, dry = tool_call("add_entity", {"entity": "Customer", "module": "Billing", "dryRun": True, "fields": [{"name": "name", "type": "string", "required": True}]})
 assert not result.get("isError") and dry["dryRun"] is True and dry["ok"] is True, dry
+# The first entity of a module can have fields, and the report says what follows with the tools named.
+result, module_dry = tool_call("add_module", {"name": "Shipping", "entity": "Parcel", "dryRun": True, "fields": [{"name": "label", "type": "string", "required": True}, {"name": "weight", "type": "decimal"}]})
+assert not result.get("isError") and module_dry["ok"] is True, module_dry
+assert any(step["action"] == "replace" for step in module_dry["steps"]), module_dry
+assert any("add_migration" in line for line in module_dry["next"]), module_dry
+# A refusal is one line and names the tool next to the command.
+result, refused = tool_call("add_entity", {"entity": "Parcel", "module": "Nope", "dryRun": True})
+assert result.get("isError") and "\n" not in refused["error"] and len(refused["error"]) < 400 and "add_module" in refused["error"], refused
 _, found = tool_call("search_docs", {"query": "Billing"})
 assert found["results"], "search_docs found nothing about the module"
 

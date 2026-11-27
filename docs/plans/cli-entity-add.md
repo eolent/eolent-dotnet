@@ -76,6 +76,6 @@ To keep one source of truth, the first entity of `dotnet new eolent-module` stay
 
 ## Open questions for David
 
-1. Should `module add --entity` later use the same generator for the first entity, so the template holds only the module-level files? It removes the duplicated first-entity code in the template and one place to drift, at the cost of a bigger change to a template that is already in use. Recommendation: not now; revisit after C2 is merged and used once.
+1. Should `module add --entity` later use the same generator for the first entity, so the template holds only the module-level files? It removes the duplicated first-entity code in the template and one place to drift, at the cost of a bigger change to a template that is already in use. Recommendation: not now; revisit after C2 is merged and used once. (Update 2026-11-27: `module add --field ...` writes the generator's files over the template's first entity when fields are given, so the first entity can have its fields in one step; without `--field` the template's own first entity stays.)
 2. The first field types (`string`, `int`, `long`, `decimal`, `bool`, `date`, `datetime`, `guid`) and no references. Recommendation: as written; references wait for the first module that needs one in the same module.
 3. Money: a `decimal` field is stored with the provider default precision unless given. Recommendation: `decimal` takes the option `precision=P,S` (for example `decimal:precision=18,2`) and defaults to `18,4`; money-specific handling stays out of the scaffold.

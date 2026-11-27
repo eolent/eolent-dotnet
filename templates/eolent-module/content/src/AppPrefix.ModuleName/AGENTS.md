@@ -4,7 +4,9 @@ Guidance for AI coding agents (and humans) working on this module. Read the repo
 
 ## What the module is
 
-A module of Eolent (ADR 0004 layout). Say here, in two sentences, what it is for and who uses it. Link its PRD (`docs/prd/` in the hub) and its ERD (`docs/erd/`). **The PRD and the ERD come first; the code follows them.**
+A module of an application on Eolent (ADR 0004 layout): a folder `src/AppPrefix.ModuleName/` with five layer projects (Domain, Contracts, Application, Infrastructure, Api) and the package project that references them, plus `tests/AppPrefix.ModuleName.Tests/`. Its first entity is `EntityName` (tenant-scoped, audited, versioned), with its operations under `/api/v1/entityplural`, declared in `EntityNameEndpoints`; `module.json` is the manifest (permissions, entities, operations) and `ModuleNameModule` registers the module's services. A module created with `--external true` (what `eolent module add` does outside the eolent-dotnet repository) has the application's own prefix, `AppPrefix`, and lives outside the `Eolent.` namespace; one created without it belongs to the eolent-dotnet repository and has the prefix `Eolent`.
+
+Say here, in two sentences, what the module is for and who uses it. Link its PRD (`docs/prd/` in the hub) and its ERD (`docs/erd/`). **The PRD and the ERD come first; the code follows them.**
 
 ## Layout
 
@@ -22,7 +24,7 @@ Architecture tests (`tests/Eolent.Architecture.Tests`) and the banned-API analyz
 ## How to add things (do it in this order)
 
 1. **A property of an entity**: Domain (the property), Infrastructure (`EntityNameModel`: type, length, index), Application (the validator and the DTOs), Api (the response record and the endpoint). Update the PRD requirement and the ERD first.
-2. **A new entity**: run `eolent entity add <Entity> --module ModuleName --field name:string:required ...` (it writes the files of all layers, the registration, the endpoint mapping, the permissions and the manifest, and runs the tests; `--dry-run` shows the steps; `--json` for an agent), then `eolent migrations add`. Do it by hand only for what the command cannot do (references, rules, events). The entity name in `module.json` must match the class name; a tenant-scoped entity must implement `ITenantScoped`.
+2. **A new entity**: run `eolent entity add <Entity> --module ModuleName --field name:string:required ...` (MCP tool `add_entity`; it writes the files of all layers, the registration, the endpoint mapping, the permissions and the manifest, and runs the tests; `--dry-run` shows the steps; `--json` for an agent), then `eolent migrations add <Name>` (MCP tool `add_migration`). Do it by hand only for what the command cannot do (references, rules, events). The entity name in `module.json` must match the class name; a tenant-scoped entity must implement `ITenantScoped`.
 3. **An operation**: declare it once with `EolentOperation` in `EntityNameEndpoints`, add its permission to `module.json`, then run the module's tests with `EOLENT_UPDATE_MANIFESTS=1` (they rewrite `operations`), build, and run them again.
 4. **An event**: add it to `module.json` (`events`, direction `publishes`, with `entity`), and create it through `IOutbox.Publish` inside the use case so it is saved with the change.
 5. **A permission or feature**: only in `module.json`, with the module's PascalCase prefix; check it with `RequirePermission` on the endpoint.

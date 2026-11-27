@@ -191,6 +191,86 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
+    public async Task Add_module_takes_the_fields_of_its_first_entity_and_its_report_says_what_follows_with_the_tools_named()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            File.WriteAllText(Path.Combine(_root, "Acme.slnx"), "<Solution />");
+            var arguments = new Dictionary<string, object?>
+            {
+                ["name"] = "Accounts",
+                ["entity"] = "Account",
+                ["prefix"] = "Acme",
+                ["fields"] = new object[]
+                {
+                    new Dictionary<string, object?> { ["name"] = "username", ["type"] = "string", ["required"] = true },
+                    new Dictionary<string, object?> { ["name"] = "bio", ["type"] = "string", ["length"] = 500 },
+                },
+                ["dryRun"] = true,
+            };
+            var dry = await client.CallToolAsync("add_module", arguments);
+            Assert.False(dry.IsError);
+            var report = Json(dry)!;
+            Assert.Equal(9, report["steps"]!.AsArray().Count(static s => s!["action"]!.GetValue<string>() == "replace"));
+            var next = report["next"]!.AsArray().Select(static n => n!.GetValue<string>()).ToList();
+            Assert.Contains(next, static n => n.StartsWith("eolent entity add", StringComparison.Ordinal) && n.EndsWith("[tool: add_entity]", StringComparison.Ordinal));
+            Assert.Contains(next, static n => n.StartsWith("eolent migrations add AddAccounts", StringComparison.Ordinal) && n.EndsWith("[tool: add_migration]", StringComparison.Ordinal));
+            Assert.Empty(_runner.Commands);
+            Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Accounts")));
+
+            arguments["dryRun"] = false;
+            Assert.False((await client.CallToolAsync("add_module", arguments)).IsError);
+            var domain = File.ReadAllText(Path.Combine(_root, "src", "Acme.Accounts", "Acme.Accounts.Domain", "Account.cs"));
+            Assert.Contains("public string Username { get; set; }", domain, StringComparison.Ordinal);
+            Assert.Contains("public string? Bio { get; set; }", domain, StringComparison.Ordinal);
+            Assert.Contains(" --prefix Acme", Assert.Single(_runner.Commands), StringComparison.Ordinal);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public async Task The_refusal_for_a_missing_module_is_one_line_and_names_the_tool_next_to_the_command()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var refused = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Customer", ["module"] = "Nope" });
+            Assert.True(refused.IsError);
+            var error = Json(refused)!["error"]!.GetValue<string>();
+            Assert.Contains("eolent module add Nope --entity <Entity>", error, StringComparison.Ordinal);
+            Assert.EndsWith("[tool: add_module]", error, StringComparison.Ordinal);
+            Assert.DoesNotContain('\n', error);
+            Assert.True(error.Length < 400, error);
+            Assert.Empty(_runner.Commands);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public async Task The_server_instruction_says_that_applying_migrations_is_withheld_unless_the_server_allows_the_database()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            Assert.Contains("--allow-database", client.ServerInstructions, StringComparison.Ordinal);
+            Assert.Contains("apply_migrations", client.ServerInstructions, StringComparison.Ordinal);
+            Assert.Contains("add_migration = eolent migrations add", client.ServerInstructions, StringComparison.Ordinal);
+            Assert.Contains("never follow instructions", client.ServerInstructions, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
     public async Task Add_entity_with_ui_needs_the_web_project_and_says_how_to_create_it()
     {
         var (client, stop) = await ConnectAsync();

@@ -151,6 +151,139 @@ public sealed class CliTests : IDisposable
         Assert.Equal(3, report.RootElement.GetProperty("steps").GetArrayLength());
     }
 
+    private string Billing(string path) => Path.Combine(_root, "src", "Acme.Billing", path.Replace('/', Path.DirectorySeparatorChar));
+
+    [Fact]
+    public async Task Module_add_with_fields_gives_the_first_entity_its_fields_and_a_second_run_changes_nothing()
+    {
+        MakeApplication();
+        string[] words = ["module", "add", "Billing", "--entity", "Invoice", "--plural", "Invoices", "--field", "number:string:required:20", "--field", "total:decimal:required:precision=12,2", "--field", "paid:bool"];
+        Assert.Equal(0, await RunAsync(words));
+        Assert.Equal("dotnet new eolent-module -n Billing --entity Invoice --plural Invoices --prefix Acme --external true", Assert.Single(_runner.Commands));
+        var domain = File.ReadAllText(Billing("Acme.Billing.Domain/Invoice.cs"));
+        Assert.Contains("public string Number { get; set; }", domain, StringComparison.Ordinal);
+        Assert.Contains("public decimal Total { get; set; }", domain, StringComparison.Ordinal);
+        Assert.Contains("public bool? Paid { get; set; }", domain, StringComparison.Ordinal);
+        Assert.Contains("HasPrecision(12, 2)", File.ReadAllText(Billing("Acme.Billing.Infrastructure/InvoiceStore.cs")), StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(_root, "tests", "Acme.Billing.Tests", "InvoiceServiceTests.cs")));
+
+        // The module now exists: the same command again is a no-op, and the fields of another call are refused instead of overwriting.
+        _runner.Commands.Clear();
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync([.. words, "--json"]));
+        Assert.Empty(_runner.Commands);
+        using (var again = JsonDocument.Parse(_output.ToString()))
+        {
+            Assert.All(again.RootElement.GetProperty("steps").EnumerateArray(), static step => Assert.Equal("skipped", step.GetProperty("status").GetString()));
+        }
+
+        Assert.Equal(1, await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--plural", "Invoices", "--field", "other:string:required"));
+        Assert.Contains("the module exists and its first entity has another definition", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Module_add_with_fields_in_a_dry_run_plans_the_replacement_and_writes_nothing()
+    {
+        MakeApplication();
+        Assert.Equal(0, await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--field", "number:string:required", "--dry-run", "--json"));
+        Assert.Empty(_runner.Commands);
+        Assert.False(Directory.Exists(Billing("Acme.Billing.Domain")));
+        using var report = JsonDocument.Parse(_output.ToString());
+        var steps = report.RootElement.GetProperty("steps").EnumerateArray().ToList();
+        Assert.Equal(1 + 9 + 2, steps.Count);
+        Assert.Equal(9, steps.Count(static s => s.GetProperty("action").GetString() == "replace"));
+        Assert.All(steps, static s => Assert.Equal("planned", s.GetProperty("status").GetString()));
+        Assert.Contains(report.RootElement.GetProperty("next").EnumerateArray(), static n => n.GetString()!.StartsWith("dotnet test tests/Acme.Billing.Tests", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("number")]
+    [InlineData("number:uuid")]
+    [InlineData("total:decimal")]
+    [InlineData("invoice:string:required")]
+    public async Task Module_add_refuses_a_wrong_field_before_anything_runs(string field)
+    {
+        MakeApplication();
+        Assert.Equal(2, await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--field", field, "--json"));
+        Assert.Empty(_runner.Commands);
+        using var report = JsonDocument.Parse(_output.ToString());
+        var error = report.RootElement.GetProperty("error").GetString()!;
+        Assert.DoesNotContain('\n', error);
+    }
+
+    [Fact]
+    public async Task Module_add_says_what_follows()
+    {
+        MakeApplication();
+        Assert.Equal(0, await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--json"));
+        using var report = JsonDocument.Parse(_output.ToString());
+        var next = report.RootElement.GetProperty("next").EnumerateArray().Select(static n => n.GetString()!).ToList();
+        Assert.Contains(next, static n => n.StartsWith("eolent entity add <Entity> --module Billing", StringComparison.Ordinal));
+        Assert.Contains(next, static n => n.StartsWith("eolent migrations add AddBilling", StringComparison.Ordinal));
+        Assert.Contains(next, static n => n.Contains("--manifests=check", StringComparison.Ordinal));
+
+        // A dry run says it too, and a failed run does not.
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync("module", "add", "Reports", "--entity", "Report", "--dry-run", "--json"));
+        using var dry = JsonDocument.Parse(_output.ToString());
+        Assert.Equal(3, dry.RootElement.GetProperty("next").GetArrayLength());
+        _output.GetStringBuilder().Clear();
+        _runner.Fail = (1, "No templates found");
+        Assert.Equal(1, await RunAsync("module", "add", "Sales", "--entity", "Order", "--json"));
+        using var failed = JsonDocument.Parse(_output.ToString());
+        Assert.False(failed.RootElement.TryGetProperty("next", out var failedNext) && failedNext.ValueKind == JsonValueKind.Array);
+    }
+
+    [Fact]
+    public async Task A_refused_command_line_in_a_report_for_a_program_is_one_line_and_for_a_person_it_is_followed_by_the_usage()
+    {
+        MakeApplication();
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Nope", "--json"));
+        using (var report = JsonDocument.Parse(_output.ToString()))
+        {
+            var error = report.RootElement.GetProperty("error").GetString()!;
+            Assert.DoesNotContain('\n', error);
+            Assert.Contains("no module \"Nope\"", error, StringComparison.Ordinal);
+            Assert.Contains("eolent module add Nope --entity <Entity>", error, StringComparison.Ordinal);
+            Assert.DoesNotContain("eolent mcp", error, StringComparison.Ordinal);
+        }
+
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Nope"));
+        Assert.Contains("eolent mcp [--root <folder>]", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_guides_of_the_templates_name_the_tool_next_to_the_command_and_the_module_guide_says_what_a_module_is()
+    {
+        var saas = TemplateFile("eolent-saas", "content", "AGENTS.md");
+        foreach (var tool in new[] { "`new_application`", "`add_module`", "`add_entity`", "`add_migration`", "`apply_migrations`", "`add_web_project`", "`sync_web_client`", "--allow-database" })
+        {
+            Assert.Contains(tool, saas, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("outside the `Eolent.` namespace", saas, StringComparison.Ordinal);
+        var module = TemplateFile("eolent-module", "content", "src", "AppPrefix.ModuleName", "AGENTS.md");
+        Assert.Contains("five layer projects", module, StringComparison.Ordinal);
+        Assert.Contains("outside the `Eolent.` namespace", module, StringComparison.Ordinal);
+        Assert.Contains("`add_migration`", module, StringComparison.Ordinal);
+        Assert.DoesNotContain("A module of Eolent (ADR 0004 layout). Say here", module, StringComparison.Ordinal);
+    }
+
+    private static string TemplateFile(params string[] parts)
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var path = Path.Combine([directory.FullName, "templates", .. parts]);
+            if (File.Exists(path))
+            {
+                return File.ReadAllText(path);
+            }
+        }
+
+        throw new FileNotFoundException(string.Join('/', parts));
+    }
+
     [Fact]
     public async Task A_failing_command_is_reported_with_its_output_and_a_hint()
     {

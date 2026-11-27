@@ -115,6 +115,18 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
         return FileOutcome.Created;
     }
 
+    /// <summary>Writes a file over one that this run has just written (the template's), or plans to (in a dry run it does not exist yet).</summary>
+    public void ReplaceFile(string path, string text, string description)
+    {
+        if (!DryRun)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+        }
+
+        _steps.Add(new ReportStep("replace", path, DryRun ? "planned" : "done", description));
+    }
+
     /// <summary>Changes a file with a function from the old text to the new; no change means the step was already done.</summary>
     public bool Edit(string path, string description, Func<string, string> change)
     {
