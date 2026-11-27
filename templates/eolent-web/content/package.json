@@ -13,8 +13,11 @@
   },
   "dependencies": {
     "@eolent/api-client": "EOLENT_VERSION",
+    "@eolent/audit": "EOLENT_VERSION",
     "@eolent/core": "EOLENT_VERSION",
+    "@eolent/identity": "EOLENT_VERSION",
     "@eolent/shell": "EOLENT_VERSION",
+    "@eolent/tenants": "EOLENT_VERSION",
     "@eolent/ui": "EOLENT_VERSION",
     "oidc-client-ts": "3.5.0",
     "react": "19.3.1",

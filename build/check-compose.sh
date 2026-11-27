@@ -63,7 +63,7 @@ if [ -n "$tarballs" ]; then
   # The web project against the kit's tarballs (the kit is not on npm yet), its lock file for `npm ci`, and the typed client from the host's description.
   mkdir web/kit && cp "$tarballs"/eolent-*.tgz web/kit/
   (cd web
-    for package in api-client core shell ui; do
+    for package in api-client audit core identity shell tenants ui; do
       file="$(ls kit/eolent-"$package"-*.tgz | head -n 1)"
       npm pkg set "dependencies.@eolent/$package=file:./$file" >/dev/null
     done

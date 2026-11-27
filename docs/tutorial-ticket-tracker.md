@@ -196,6 +196,8 @@ cd web
 EOLENT_API_URL=http://127.0.0.1:5190 npm run dev    # http://localhost:5173
 ```
 
+The same project has the **platform screens** from the start, so the parts of this tutorial that you did with `curl` (a role, a user, the audit entry) can also be done in the browser: *Users* invites a person and gives them roles, *Roles* has the grid of permissions (a tick is a grant), and *Audit log* finds the entry of the ticket's creation (filter the operation `trackerTicketsCreate`). *Tenants* appears only for a host operator. The browser proof of the project does exactly those steps.
+
 Open `http://localhost:5173`, sign in as `admin@acme.test` (the password of the test users is in `$IDP/.stack/secrets/users.tsv`), open *Tickets*, create one, open it and add a comment. Then sign out and in as `user@acme.test`: the list is there, and the *Create* button is not.
 
 ## 6. The audit entry (step 7)
