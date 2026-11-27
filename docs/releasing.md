@@ -12,6 +12,10 @@ Every `Eolent.*` package of this repository is released together, with one versi
 | Pack, check, SBOM, attestation | `release.yml`, job `pack`, on a `v*` tag or a manual run | the tag equals the version in `Directory.Build.props`; the software bill of materials (CycloneDX, JSON) is built; where the repository is public, GitHub attests where each package was built (a signature without a key of ours) |
 | Publish | `release.yml`, job `publish` | see below |
 
+## The trademark gate
+
+While no trademark clearance is recorded, **only an alpha prerelease can be released**: `build/check-release-version.sh` (the first step of the `pack` job, so a tag of any other version fails there, long before the publication) accepts `X.Y.Z-alpha.N` and nothing else. Only when the maintainer has recorded the clearance (a dated line headed "Clearance" at the end of the names and trademark issue in the planning repository) and sets the repository variable **`TRADEMARK_CLEARED`** to `true` does a beta, a release candidate or a stable version pass. The variable is read from the repository's settings by the workflow; a person who can push a tag cannot change it. The rule has a self-test that CI runs on every pull request, and CI also checks that the workflow calls the gate before it packs.
+
 ## The two switches that guard publication
 
 1. The repository variable **`PUBLISH_ENABLED`** is `true`. It stays unset until the trademark clearance of the release checklist is done.
