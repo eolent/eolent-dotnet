@@ -18,12 +18,31 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using OpenTelemetry;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 
 // A starting host: tenants, identity, tenancy, permissions, audit with its read API, localization and the OpenAPI description, with an empty list of your own modules.
 // Authentication validates the tokens of your identity provider (Authentication:Authority and :Audience in the configuration); the identity module maps each token to a user of the tenant it names. The tenants and
 // the users, roles and grants are in the database (set Tenants:Bootstrap for the first tenant and Identity:Bootstrap:HostOperators for the first host operator); the stores for settings and features are in memory.
 var builder = WebApplication.CreateBuilder(args);
 var connection = builder.Configuration["APP_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=app_dev";
+
+// Logs: a line written while a request runs carries its trace id (the one the problem details quote). In Production the console writes JSON (appsettings.Production.json).
+builder.Logging.Configure(options => options.ActivityTrackingOptions = ActivityTrackingOptions.SpanId | ActivityTrackingOptions.TraceId | ActivityTrackingOptions.ParentId);
+
+// Telemetry is off until an OTLP endpoint is configured (OTEL_EXPORTER_OTLP_ENDPOINT, and OTEL_SERVICE_NAME to rename the service): then traces and metrics of the requests, the outgoing HTTP calls and the database are exported.
+if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+{
+    builder.Services.AddOpenTelemetry()
+        .ConfigureResource(resource => resource.AddService("AppPrefix"))
+        .WithTracing(tracing => tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddNpgsql())
+        .WithMetrics(metrics => metrics.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddNpgsqlInstrumentation())
+        .UseOtlpExporter();
+}
 
 builder.Services.AddEolent(modules =>
 {
@@ -62,6 +81,8 @@ app.UseAuthentication();
 app.UseEolentAuthenticationCheck();
 app.UseEolentTenancy();
 app.UseEolentAuthorization();
+// /health/live and /health/ready: for the proxy, the container runtime and the operator (no token, no tenant, a fixed body).
+app.MapEolentHealth();
 app.MapEolentTenants();
 app.MapEolentIdentity();
 app.MapEolentLocalization();

@@ -1,6 +1,9 @@
+using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Kernel.Data.Contract;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Data.PostgreSql.Tests;
 
@@ -169,4 +172,68 @@ public sealed class PostgreSqlUniqueViolationTests(PostgreSqlFixture fixture) : 
 public sealed class PostgreSqlAfterNumberingTests(PostgreSqlFixture fixture) : AfterNumberingContract
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
+/// <summary>A context of its own with one migration (EF builds the model once per context type): its history table does not exist until the migration is applied.</summary>
+public sealed class ReadinessContext(DbContextOptions<ReadinessContext> options, Eolent.Kernel.Tenants.ITenantContext tenant) : EolentDbContext(options, tenant);
+
+/// <summary>The one migration of <see cref="ReadinessContext"/>: it changes nothing, the tests only need it to be pending or applied.</summary>
+[Microsoft.EntityFrameworkCore.Infrastructure.DbContext(typeof(ReadinessContext))]
+[Microsoft.EntityFrameworkCore.Migrations.Migration("20260101000000_Init")]
+public sealed class ReadinessInit : Microsoft.EntityFrameworkCore.Migrations.Migration
+{
+    protected override void Up(Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder migrationBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql("select 1");
+    }
+}
+
+/// <summary>What <c>GET /health/ready</c> asks of the database (docs/plans/deployment-kit.md, K1), on a real PostgreSQL: a database that answers and has nothing pending is ready, one that is behind its migrations says so by a reason code, and one that does not answer says that.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlReadinessTests(PostgreSqlFixture fixture)
+{
+    private static async Task<string?> CheckAsync<TContext>(string connection)
+        where TContext : EolentDbContext
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<Eolent.Kernel.Tenants.ITenantContext, Eolent.Kernel.Tenants.AmbientTenantContext>();
+        services.AddEolentData<TContext>((_, options) => options.UseEolentPostgreSql(connection));
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var checks = scope.ServiceProvider.GetServices<Eolent.Kernel.Health.IReadinessCheck>().ToList();
+        Assert.Single(checks);
+        return await checks[0].CheckAsync(default);
+    }
+
+    [Fact]
+    public async Task A_database_that_answers_and_whose_application_has_no_migrations_is_ready()
+        => Assert.Null(await CheckAsync<BillingContext>(fixture.ConnectionString("ready-no-migrations")));
+
+    [Fact]
+    public async Task A_database_that_is_behind_its_migrations_says_so_and_is_ready_once_they_are_applied()
+    {
+        var connection = fixture.ConnectionString("ready-migrations");
+
+        Assert.Equal(Eolent.Kernel.Health.ReadinessReasons.MigrationsPending, await CheckAsync<ReadinessContext>(connection));
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<Eolent.Kernel.Tenants.ITenantContext, Eolent.Kernel.Tenants.AmbientTenantContext>();
+        services.AddEolentData<ReadinessContext>((_, options) => options.UseEolentPostgreSql(connection));
+        await using var provider = services.BuildServiceProvider();
+        await EolentDatabase.MigrateAsync<ReadinessContext>(provider);
+
+        Assert.Null(await CheckAsync<ReadinessContext>(connection));
+    }
+
+    [Fact]
+    public async Task A_database_that_does_not_answer_is_reported_as_unreachable_and_its_connection_string_is_nowhere_in_the_reason()
+    {
+        var reason = await CheckAsync<BillingContext>("Host=127.0.0.1;Port=1;Database=none;Username=u;Password=secret-password;Timeout=2;Command Timeout=2");
+
+        Assert.Equal(Eolent.Kernel.Health.ReadinessReasons.DatabaseUnreachable, reason);
+    }
 }

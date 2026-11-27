@@ -73,6 +73,8 @@ settings="$("$idp/host-env.sh")"
 export $settings
 export APP_CONNECTION="Host=127.0.0.1;Port=$port;Username=postgres;Password=postgres;Database=tickets_e2e"
 export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5189
+# Telemetry is on for this host (nothing listens at the endpoint: the exporter must not get in the way of the host).
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317
 hostlog="$work/host.log"
 dotnet run --project src/Tickets.Host --no-build -c Release >"$hostlog" 2>&1 &
 hostpid=$!
@@ -92,6 +94,11 @@ call() {
   [ -z "$data" ] || args+=(-d "$data")
   curl "${args[@]}" "$@" "$base$path"
 }
+
+echo "-- the health endpoints (no token, no tenant)"
+expect "$(curl -sS -o "$work/body" -w '%{http_code}' "$base/health/live")" 200 "GET /health/live"
+expect "$(curl -sS -o "$work/body" -w '%{http_code}' "$base/health/ready")" 200 "GET /health/ready"
+[ "$(jq -r .status "$work/body")" = ready ] && ok "the readiness body says ready" || bad "unexpected readiness body: $(cat "$work/body")"
 
 acme_admin="$("$idp/login.sh" admin@acme.test)"
 acme_user="$("$idp/login.sh" user@acme.test)"

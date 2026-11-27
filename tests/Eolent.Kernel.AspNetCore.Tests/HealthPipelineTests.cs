@@ -1,0 +1,168 @@
+using System;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Health;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Tenants;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Eolent.Kernel.AspNetCore.Tests;
+
+/// <summary>The health endpoints through the real pipeline: reachable without a token, a tenant or a permission, never cached, and the bodies leave nothing but a status and reason codes from the closed list (docs/plans/deployment-kit.md, K1).</summary>
+public sealed class HealthPipelineTests
+{
+    private sealed class Named : IEolentModule
+    {
+        public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load("""{ "manifestVersion": "0.2", "name": "shop", "version": "0.1.0" }""", "shop", options);
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+    }
+
+    private sealed class Directory : ITenantDirectory
+    {
+        public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(null);
+
+        public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(null);
+    }
+
+    private sealed class Check(Func<Task<string?>> answer) : IReadinessCheck
+    {
+        public Task<string?> CheckAsync(CancellationToken cancellationToken) => answer();
+    }
+
+    private static async Task<IHost> StartAsync(params IReadinessCheck[] checks)
+    {
+        return await new HostBuilder().ConfigureWebHost(web => web
+            .UseTestServer()
+            .ConfigureServices(services =>
+            {
+                services.AddLogging();
+                services.AddRouting();
+                services.AddEolent(b => b.AddModule(new Named()));
+                services.AddEolentTenancy();
+                services.AddEolentAuthorization();
+                services.AddSingleton<ITenantDirectory, Directory>();
+                services.AddSingleton<IGrantStore, InMemoryGrantStore>();
+                services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
+                foreach (var check in checks)
+                {
+                    services.AddSingleton(check);
+                    services.AddSingleton<IReadinessCheck>(check);
+                }
+            })
+            .Configure(app =>
+            {
+                app.UseEolentProblemDetails();
+                app.UseRouting();
+                app.UseEolentAuthenticationCheck();
+                app.UseEolentTenancy();
+                app.UseEolentAuthorization();
+                app.UseEndpoints(endpoints =>
+                {
+                    endpoints.MapEolentHealth();
+                    endpoints.MapEolentAccess("shop");
+                    endpoints.MapEolentOpenApi(options => options.CheckManifests = false);
+                });
+            })).StartAsync();
+    }
+
+    private static async Task<(HttpResponseMessage Response, JsonElement Body)> GetAsync(IHost host, string path)
+    {
+        var response = await host.GetTestClient().GetAsync(new Uri(path, UriKind.Relative));
+        return (response, JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement);
+    }
+
+    [Fact]
+    public async Task Live_answers_200_without_a_token_a_tenant_or_any_check_and_is_never_cached()
+    {
+        using var host = await StartAsync(new Check(() => Task.FromResult<string?>(ReadinessReasons.DatabaseUnreachable)));
+
+        var (response, body) = await GetAsync(host, "/health/live");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("live", body.GetProperty("status").GetString());
+        Assert.True(response.Headers.CacheControl?.NoStore);
+    }
+
+    [Fact]
+    public async Task Ready_answers_200_when_there_is_no_check_and_when_every_check_is_satisfied()
+    {
+        using var none = await StartAsync();
+        using var satisfied = await StartAsync(new Check(() => Task.FromResult<string?>(null)));
+
+        foreach (var host in new[] { none, satisfied })
+        {
+            var (response, body) = await GetAsync(host, "/health/ready");
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("ready", body.GetProperty("status").GetString());
+            Assert.True(response.Headers.CacheControl?.NoStore);
+        }
+    }
+
+    [Fact]
+    public async Task Ready_answers_503_with_the_reason_codes_of_the_checks_that_are_not_satisfied()
+    {
+        using var host = await StartAsync(
+            new Check(() => Task.FromResult<string?>(ReadinessReasons.MigrationsPending)),
+            new Check(() => Task.FromResult<string?>(null)),
+            new Check(() => Task.FromResult<string?>(ReadinessReasons.DatabaseUnreachable)));
+
+        var (response, body) = await GetAsync(host, "/health/ready");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("not_ready", body.GetProperty("status").GetString());
+        Assert.Equal([ReadinessReasons.DatabaseUnreachable, ReadinessReasons.MigrationsPending], body.GetProperty("reasons").EnumerateArray().Select(static r => r.GetString()));
+    }
+
+    [Fact]
+    public async Task A_check_that_throws_or_answers_with_something_else_is_reported_as_not_ready_and_nothing_of_it_is_shown()
+    {
+        using var host = await StartAsync(
+            new Check(() => throw new InvalidOperationException("Host=db.internal;Password=hunter2")),
+            new Check(() => Task.FromResult<string?>("Npgsql said: relation \"tenants\" does not exist")));
+
+        var (response, body) = await GetAsync(host, "/health/ready");
+        var text = body.GetRawText();
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal([ReadinessReasons.NotReady], body.GetProperty("reasons").EnumerateArray().Select(static r => r.GetString()));
+        Assert.DoesNotContain("hunter2", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Npgsql", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("db.internal", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_health_endpoints_are_infrastructure_and_not_in_the_api_description()
+    {
+        using var host = await StartAsync();
+
+        var response = await host.GetTestClient().GetAsync(new Uri("/openapi/v1.json", UriKind.Relative));
+        var text = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain("/health", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_operations_of_the_api_still_need_a_caller_next_to_the_health_endpoints()
+    {
+        using var host = await StartAsync();
+
+        var response = await host.GetTestClient().GetAsync(new Uri("/api/v1/me/access", UriKind.Relative));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+}
