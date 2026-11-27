@@ -18,8 +18,16 @@ done
 [ -n "$dump" ] || dump="$(newest_dump "$folder" || true)"
 [ -n "$dump" ] || die "FAIL: there is no dump in $folder."
 scratch="eolent_drill_$(date -u +%Y%m%d%H%M%S)_$$"
-fail() { echo "FAIL: $*"; exit 1; }
-cleanup() { psql_in -d postgres -c "DROP DATABASE IF EXISTS $scratch WITH (FORCE)" >/dev/null 2>&1 || true; dc exec -T postgres rm -f /tmp/eolent-drill.dump >/dev/null 2>&1 || true; }
+# Every way out other than PASS ends in a line that starts with FAIL: a failure reported by the script, a refusal of lib.sh (die), and anything unexpected that `set -e` stops the script for.
+reported=0
+fail() { reported=1; echo "FAIL: $*"; exit 1; }
+die() { reported=1; echo "FAIL: $*"; exit 1; }
+cleanup() {
+  local code=$?
+  if [ "$code" != 0 ] && [ "$reported" != 1 ]; then echo "FAIL: the drill stopped unexpectedly (exit $code)."; fi
+  psql_in -d postgres -c "DROP DATABASE IF EXISTS $scratch WITH (FORCE)" >/dev/null 2>&1 || true
+  dc exec -T postgres rm -f /tmp/eolent-drill.dump >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 
 verify_dump "$dump" || fail "the dump is not what was written (see above)."

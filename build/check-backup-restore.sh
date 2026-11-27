@@ -91,6 +91,11 @@ written="$(sed -n 's/^table|writes|//p' "$dump.counts")"
 live="$(sql 'select count(*) from writes')"
 [ "$live" -ge "$written" ] || { echo "The live table has fewer rows ($live) than the manifest ($written)."; exit 1; }
 
+# The guarantee of retention: with --keep 0 every earlier dump is older than the limit and goes, and the dump just taken stays.
+touch -t 202001010000 "$backups/app-20200103T000000Z.dump" "$backups/app-20200103T000000Z.dump.counts" "$backups/app-20200103T000000Z.dump.sha256"
+second="$(deploy backup.sh --to "$backups" --keep 0 | tail -n 1)"
+[ -s "$second" ] && [ -s "$second.sha256" ] && [ ! -e "$backups/app-20200103T000000Z.dump" ] || { echo "Retention with --keep 0 did not keep the newest dump and remove the old one."; exit 1; }
+
 echo "3. The drill: PASS for the dump, FAIL for a changed manifest and for a damaged dump."
 out="$(deploy restore-drill.sh "$dump" 2>&1)" || { echo "$out"; echo "The drill did not pass."; exit 1; }
 grep -q '^PASS:' <<<"$out" || { echo "$out"; echo "The drill did not say PASS."; exit 1; }

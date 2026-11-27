@@ -24,6 +24,9 @@ dump="$dir/app-$stamp.dump"
 
 dc ps --status running --services 2>/dev/null | grep -qx postgres || die "The database is not running (docker compose up -d postgres)."
 
+# What an earlier run left in the container (a run that failed half way) must not be mistaken for this run's dump.
+dc exec -T postgres rm -f /tmp/eolent-backup.dump /tmp/eolent-backup.counts
+
 # One session: the snapshot, the dump of that snapshot, the counts of that snapshot.
 psql_in -d "$DB" -tA -f - >/dev/null <<SQL
 BEGIN ISOLATION LEVEL REPEATABLE READ;
