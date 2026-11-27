@@ -149,6 +149,20 @@ jobs:
       - run: dotnet build --no-restore -c Release
       - run: build/check-compose.sh
 
+  # Backup, the restore drill and the restore (docs/plans/deployment-kit.md, K4): a dump taken while writes arrive, PASS for it and FAIL for a changed manifest and a damaged dump, retention, and the data back after the database volume is deleted.
+  deployment-backup:
+    name: backup and restore of a generated application
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore -c Release
+      - run: build/check-backup-restore.sh
+
   # The sales-invoicing host of the frontend kit (samples/erp: Parties and Invoicing): it builds, its manifests match its code, it starts on a real PostgreSQL and its OpenAPI description equals the golden file,
   # which eolent-react generates the types of @eolent/parties and @eolent/invoicing from.
   erp-sample:

@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Proves backup, the restore drill and the restore of a generated application (docs/plans/deployment-kit.md, K4), on the compose stack of deploy/compose.yaml:
+#  - backup.sh takes a dump while writes keep arriving, with a manifest from the same snapshot and a checksum; retention removes old dumps and keeps the newest;
+#  - restore-drill.sh says PASS for that dump (the writes that arrived during the dump cannot make it differ), and FAIL for a manifest that was changed and for a dump that was damaged;
+#  - restore.sh refuses without the confirmation, and after the database volume is DELETED it restores the dump into the new empty database, runs the migrations and starts the host: the host is ready again and the tenant
+#    that Tenants:Bootstrap created has the id and the slug it had before, and the table that was written to during the backup has the rows the manifest recorded.
+# Usage: build/check-backup-restore.sh   (from the repository root, after `dotnet build Eolent.sln -c Release`; needs Docker with compose)
+set -euo pipefail
+
+root="$(pwd)"
+work="$(mktemp -d)"
+project="eolent-k4-$$"
+app="$work/Tickets"
+compose() { (cd "$app/deploy" && COMPOSE_PROJECT_NAME="$project" docker compose --env-file .env "$@"); }
+deploy() { (cd "$app/deploy" && COMPOSE_PROJECT_NAME="$project" bash "$@"); }
+cleanup() {
+  local status=$?
+  if [ "$status" != 0 ] && [ -d "$app/deploy" ]; then { echo "--- compose ps"; compose ps -a; echo "--- logs"; compose logs --tail 20; } >&2 || true; fi
+  [ ! -d "$app/deploy" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
+  docker image rm -f "tickets-host:$project" >/dev/null 2>&1 || true
+  dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
+export NUGET_PACKAGES="$work/packages"
+
+version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
+dotnet pack Eolent.sln -c Release -o "$work/feed" --no-build > "$work/pack.log" 2>&1 || { tail -n 20 "$work/pack.log"; echo "dotnet pack failed."; exit 1; }
+dotnet new install "$root/templates/eolent-saas" >/dev/null
+cd "$work"
+dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$work/feed" --version "$version" >/dev/null
+dotnet tool install dotnet-ef --tool-path "$work/tools" >/dev/null
+export PATH="$work/tools:$PATH"
+
+echo "1. Generate the application, bring the stack up."
+"$work/tools/eolent" new Tickets >/dev/null
+cd Tickets
+mkdir .nuget-feed && cp "$work/feed"/*.nupkg .nuget-feed/
+cat > nuget.config <<'NUGET'
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="./.nuget-feed" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+NUGET
+dotnet restore src/Tickets.Host >/dev/null
+"$work/tools/eolent" migrations add Initial >/dev/null 2>&1 || { echo "eolent migrations add Initial failed."; exit 1; }
+cat > deploy/.env <<ENV
+SITE_ADDRESS=:80
+APP_VERSION=$project
+POSTGRES_PASSWORD=$(openssl rand -hex 12)
+AUTHENTICATION_AUTHORITY=https://idp.invalid
+AUTHENTICATION_AUDIENCE=tickets
+TENANT_BOOTSTRAP_ENABLED=true
+TENANT_SLUG=acme
+TENANT_NAME=Acme
+TENANT_ADMINISTRATOR_EMAIL=admin@acme.test
+ENV
+compose up -d --build > "$work/up.log" 2>&1 || { tail -n 30 "$work/up.log"; echo "compose up failed."; exit 1; }
+ready() {
+  for _ in $(seq 1 90); do
+    if compose exec -T host wget -q -O - http://localhost:8080/health/ready 2>/dev/null | grep -q '"status":"ready"'; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+ready || { echo "The host did not become ready."; exit 1; }
+sql() { compose exec -T postgres psql -U app -d app -tAc "$1"; }
+before="$(sql 'select "Id" || chr(124) || "Slug" from tenants_tenants')"
+[ -n "$before" ] || { echo "No tenant was bootstrapped."; exit 1; }
+
+echo "2. A backup while writes keep arriving: one snapshot for the dump and the counts."
+sql 'create table writes (id serial primary key, at timestamptz default now())' >/dev/null
+sql 'insert into writes default values' >/dev/null
+compose exec -d postgres sh -c 'while [ ! -f /tmp/stop-writing ]; do psql -U app -d app -qc "insert into writes default values" >/dev/null 2>&1; done'
+sleep 2
+backups="$work/backups"; mkdir "$backups"
+# old dumps that retention must remove, and the new one it must keep
+for old in app-20200101T000000Z app-20200102T000000Z; do touch "$backups/$old.dump" "$backups/$old.dump.counts" "$backups/$old.dump.sha256"; done
+dump="$(deploy backup.sh --to "$backups" --keep 14 | tail -n 1)"
+compose exec -T postgres touch /tmp/stop-writing
+[ -s "$dump" ] && [ -s "$dump.counts" ] && [ -s "$dump.sha256" ] || { echo "The backup did not write the dump, the manifest and the checksum."; exit 1; }
+[ ! -e "$backups/app-20200101T000000Z.dump" ] && [ ! -e "$backups/app-20200102T000000Z.dump.counts" ] || { echo "Retention kept dumps older than --keep."; exit 1; }
+grep -q '^migration|' "$dump.counts" && grep -q '^table|writes|' "$dump.counts" || { echo "The manifest is incomplete: $(cat "$dump.counts")"; exit 1; }
+written="$(sed -n 's/^table|writes|//p' "$dump.counts")"
+[ "$written" -ge 2 ] || { echo "The manifest saw $written rows of writes: the writer did not run."; exit 1; }
+live="$(sql 'select count(*) from writes')"
+[ "$live" -ge "$written" ] || { echo "The live table has fewer rows ($live) than the manifest ($written)."; exit 1; }
+
+# A pg_dump that fails: the backup fails, writes nothing new, and the older dumps are not pruned (the scheduler must see a failure, not a broken file that looks like a backup).
+before_files="$(ls "$backups" | sort | tr '\n' ' ')"
+touch "$backups/app-20200104T000000Z.dump" "$backups/app-20200104T000000Z.dump.counts" "$backups/app-20200104T000000Z.dump.sha256"
+set +e; out="$(EOLENT_PG_DUMP_ARGS=--no-such-option deploy backup.sh --to "$backups" --keep 0 2>&1)"; code=$?; set -e
+[ "$code" != 0 ] && grep -q 'pg_dump failed' <<<"$out" || { echo "$out"; echo "backup.sh did not fail when pg_dump failed (exit $code)."; exit 1; }
+[ "$(ls "$backups" | sort | tr '\n' ' ')" = "$(echo "$before_files app-20200104T000000Z.dump app-20200104T000000Z.dump.counts app-20200104T000000Z.dump.sha256" | tr ' ' '\n' | grep . | sort | tr '\n' ' ')" ] || { echo "A failed backup changed the backup folder (a new file, or pruning): $(ls "$backups")"; exit 1; }
+rm -f "$backups"/app-20200104T000000Z.dump*
+[ "$(compose exec -T postgres sh -c 'ls /tmp/eolent-backup.* 2>/dev/null | wc -l' | tr -d '[:space:]')" = 0 ] || { echo "A failed backup left files in the database container."; exit 1; }
+
+echo "3. The drill: PASS for the dump, FAIL for a changed manifest and for a damaged dump."
+out="$(deploy restore-drill.sh "$dump" 2>&1)" || { echo "$out"; echo "The drill did not pass."; exit 1; }
+grep -q '^PASS:' <<<"$out" || { echo "$out"; echo "The drill did not say PASS."; exit 1; }
+mkdir "$work/tampered" && cp "$dump" "$dump.sha256" "$work/tampered/" && sed 's/^table|writes|.*/table|writes|999999/' "$dump.counts" > "$work/tampered/$(basename "$dump").counts"
+set +e; out="$(deploy restore-drill.sh "$work/tampered/$(basename "$dump")" 2>&1)"; code=$?; set -e
+[ "$code" = 1 ] && grep -q '^FAIL:.*differs from the manifest' <<<"$out" || { echo "$out"; echo "The drill accepted a manifest that was changed (exit $code)."; exit 1; }
+mkdir "$work/damaged" && cp "$dump" "$dump.counts" "$dump.sha256" "$work/damaged/" && printf 'x' >> "$work/damaged/$(basename "$dump")"
+set +e; out="$(deploy restore-drill.sh "$work/damaged/$(basename "$dump")" 2>&1)"; code=$?; set -e
+[ "$code" = 1 ] && grep -q '^FAIL:' <<<"$out" || { echo "$out"; echo "The drill accepted a damaged dump (exit $code)."; exit 1; }
+# Without deploy/.env the drill still says FAIL.
+mv "$app/deploy/.env" "$app/deploy/.env.moved"
+set +e; out="$(cd "$app/deploy" && bash restore-drill.sh 2>&1)"; code=$?; set -e
+mv "$app/deploy/.env.moved" "$app/deploy/.env"
+[ "$code" = 1 ] && grep -q '^FAIL: deploy/.env is missing' <<<"$out" || { echo "$out"; echo "The drill without deploy/.env did not say FAIL (exit $code)."; exit 1; }
+mkdir "$work/empty-folder"
+set +e; out="$(deploy restore-drill.sh --folder "$work/empty-folder" 2>&1)"; code=$?; set -e
+[ "$code" = 1 ] && grep -q '^FAIL: there is no dump' <<<"$out" || { echo "$out"; echo "The drill without a dump did not say FAIL (exit $code)."; exit 1; }
+[ "$(sql "select count(*) from pg_database where datname like 'eolent_drill_%'")" = 0 ] || { echo "A scratch database of the drill was left behind."; exit 1; }
+
+echo "4. restore.sh asks first, and after the volume is deleted it brings the data back."
+set +e; out="$(echo wrong | deploy restore.sh "$dump" 2>&1)"; code=$?; set -e
+[ "$code" != 0 ] && grep -q 'Not confirmed' <<<"$out" || { echo "$out"; echo "restore.sh went on without the confirmation (exit $code)."; exit 1; }
+[ "$(sql 'select "Id" || chr(124) || "Slug" from tenants_tenants')" = "$before" ] || { echo "The refused restore changed the database."; exit 1; }
+# A dump that matches its checksum but is not an archive changes nothing: the database is not dropped.
+mkdir "$work/notarchive" && head -c 4096 /dev/urandom > "$work/notarchive/app-20990101T000000Z.dump" && sha256sum "$work/notarchive/app-20990101T000000Z.dump" 2>/dev/null | cut -d' ' -f1 > "$work/notarchive/app-20990101T000000Z.dump.sha256" || shasum -a 256 "$work/notarchive/app-20990101T000000Z.dump" | cut -d' ' -f1 > "$work/notarchive/app-20990101T000000Z.dump.sha256"
+set +e; out="$(deploy restore.sh "$work/notarchive/app-20990101T000000Z.dump" --yes 2>&1)"; code=$?; set -e
+[ "$code" != 0 ] && grep -q 'not a readable archive: nothing was changed' <<<"$out" || { echo "$out"; echo "restore.sh went on with a file that is not an archive (exit $code)."; exit 1; }
+[ "$(sql 'select "Id" || chr(124) || "Slug" from tenants_tenants')" = "$before" ] || { echo "The refused restore of a non-archive changed the database."; exit 1; }
+compose down >/dev/null 2>&1
+docker volume rm "${project}_postgres-data" >/dev/null
+compose up -d postgres >/dev/null 2>&1
+for _ in $(seq 1 60); do compose exec -T postgres psql -h 127.0.0.1 -U app -d app -tAc "select 1" >/dev/null 2>&1 && break; sleep 1; done
+[ "$(sql "select count(*) from information_schema.tables where table_schema = 'public'")" = 0 ] || { echo "The new database is not empty."; exit 1; }
+deploy restore.sh "$dump" --yes > "$work/restore.log" 2>&1 || { cat "$work/restore.log"; echo "restore.sh failed."; exit 1; }
+ready || { echo "The host did not become ready after the restore."; exit 1; }
+[ "$(sql 'select "Id" || chr(124) || "Slug" from tenants_tenants')" = "$before" ] || { echo "The tenant is not back with its id and slug."; exit 1; }
+[ "$(sql 'select count(*) from writes')" = "$written" ] || { echo "The restored table has $(sql 'select count(*) from writes') rows, the manifest said $written."; exit 1; }
+
+echo "5. Retention keeps the newest dump even when every dump is older than the limit; the backup folder is ignored by git."
+touch "$backups/app-20200105T000000Z.dump" "$backups/app-20200105T000000Z.dump.counts" "$backups/app-20200105T000000Z.dump.sha256"
+latest="$(deploy backup.sh --to "$backups" --keep 0 | tail -n 1)"
+[ -s "$latest" ] && [ -s "$latest.sha256" ] && [ ! -e "$dump" ] && [ ! -e "$backups/app-20200105T000000Z.dump" ] || { echo "Retention with --keep 0 did not keep exactly the newest dump: $(ls "$backups")"; exit 1; }
+(cd "$app" && git init -q . && mkdir -p deploy/backups && : > deploy/backups/app-x.dump && git check-ignore -q deploy/backups/app-x.dump) || { echo "deploy/backups is not ignored by git."; exit 1; }
+echo "Backup, the restore drill and the restore work."

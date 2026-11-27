@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Restores a dump into the LIVE database (docs/plans/deployment-kit.md of eolent-dotnet, K4): the recovery after a lost volume, a bad change or a new machine.
+#   bash restore.sh <dump> [--yes]
+# It stops the host, DROPS the database `app` and creates it empty again (it asks you to type the name of the database; --yes is for a script), restores the dump (pg_restore --no-owner --exit-on-error), runs `migrate` (nothing to do when the dump is
+# current, it brings an older dump forward) and starts the host again. The dump is checked against its checksum first. Run restore-drill.sh on the dump before you rely on it.
+set -euo pipefail
+# shellcheck source=lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+
+dump=""; yes=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --yes) yes=1; shift ;;
+    -*) die "Unknown argument: $1. Usage: bash restore.sh <dump> [--yes]" ;;
+    *) dump="$(abspath "$1")"; shift ;;
+  esac
+done
+[ -n "$dump" ] || die "Usage: bash restore.sh <dump> [--yes]"
+verify_dump "$dump" || exit 1
+dc ps --status running --services 2>/dev/null | grep -qx postgres || die "The database is not running (docker compose up -d postgres)."
+
+if [ "$yes" != 1 ]; then
+  echo "This DROPS the database $DB on this machine and restores $(basename "$dump") into it."
+  read -r -p "Type the name of the database ($DB) to continue: " answer
+  [ "$answer" = "$DB" ] || die "Not confirmed: nothing was changed."
+fi
+
+# Nothing is dropped until the dump is known to be a readable archive: it is copied into the container and listed first.
+dc cp "$dump" postgres:/tmp/eolent-restore.dump >/dev/null 2>&1 || die "Could not copy the dump into the database container: nothing was changed."
+dc exec -T postgres pg_restore --list /tmp/eolent-restore.dump >/dev/null 2>&1 || { dc exec -T postgres rm -f /tmp/eolent-restore.dump >/dev/null 2>&1 || true; die "$(basename "$dump") is not a readable archive: nothing was changed."; }
+
+echo "Stopping the host (and the proxy, when it runs)."
+dc stop host caddy >/dev/null 2>&1 || true
+psql_in -d postgres -c "DROP DATABASE IF EXISTS $DB WITH (FORCE)" >/dev/null
+psql_in -d postgres -c "CREATE DATABASE $DB OWNER $DB_USER" >/dev/null
+echo "Restoring."
+dc exec -T postgres pg_restore -U "$DB_USER" -d "$DB" --no-owner --exit-on-error /tmp/eolent-restore.dump || die "The restore failed: the database $DB is partly restored. Fix the cause and run restore.sh again (it starts from an empty database)."
+dc exec -T postgres rm -f /tmp/eolent-restore.dump
+echo "Migrating (a no-op for a current dump)."
+dc run --rm migrate || die "The migration failed: the database $DB is restored but the host is NOT started. Fix the cause, then run: docker compose up -d (in deploy/)."
+echo "Starting the host."
+dc up -d
+echo "Restored $(basename "$dump")."
