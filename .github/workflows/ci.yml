@@ -35,7 +35,7 @@ jobs:
           build/check-release-version.sh --self-test
           build/check-release-version.sh "$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)"
           # The line is exactly the call: nothing after it (no `|| true`, no `; exit 0`) may keep the gate from failing the job.
-          gate=$(grep -nE '^ *(- )?run: build/check-release-version.sh "\$VERSION"$' .github/workflows/release.yml | head -n 1 | cut -d: -f1)
+          gate=$(awk '/- name: The trademark gate/ {f=1; next} f && /^      - / {exit} f && /^ *run: build\/check-release-version.sh "\$VERSION"$/ {print NR; exit}' .github/workflows/release.yml)
           pack=$(grep -nE '^ *(- )?run: dotnet pack' .github/workflows/release.yml | head -n 1 | cut -d: -f1)
           # The gate must be able to run and must read the real clearance and version: no `if:` and no `continue-on-error:` in the pack job (job level or step level), and the gate step's two values come from the repository variable and
           # the version step, not from a literal. This is a review aid: a person who may change the workflow could change this check too, which is why the docs name review of workflow changes as the control.
@@ -45,6 +45,8 @@ jobs:
           # (The expression is written in two pieces: the workflow engine would replace a whole one in this very file.)
           grep -qxF '          TRADEMARK_CLEARED: $''{{ vars.TRADEMARK_CLEARED }}' <<< "$step" || { echo "The trademark gate must take TRADEMARK_CLEARED from vars."; exit 1; }
           grep -qxF '          VERSION: $''{{ steps.version.outputs.version }}' <<< "$step" || { echo "The trademark gate must take the version from the version step."; exit 1; }
+          # Nothing in the gate step may change how its script runs or where.
+          ! grep -qE '^ *(shell|working-directory|continue-on-error|if):' <<< "$step" || { echo "The trademark gate step must not set shell:, working-directory:, if: or continue-on-error:."; exit 1; }
           [[ -n "$gate" && -n "$pack" && "$gate" -lt "$pack" ]] || { echo "The release workflow must call build/check-release-version.sh before it packs."; exit 1; }
 
   data:
