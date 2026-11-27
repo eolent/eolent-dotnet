@@ -124,7 +124,7 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 ## 8. Logs, health and telemetry
 
 - **Logs** are JSON, one line each, on the container's output: `docker compose logs -f host`. A line written while a request runs carries its `TraceId`, the id that the error response of that request quotes as `traceId`: that is how a support reference becomes the lines of the host. Docker keeps these logs per container; set a log driver or rotation in `compose.yaml` (`logging:`) for a long-running machine, or ship them with your usual agent.
-- **Health**: `/health/live` (the process answers; Compose uses it for the host's own health) and `/health/ready` (the database answers and no migration is pending).
+- **Health**: `/health/live` (the process answers; the image's `HEALTHCHECK` calls it, so `docker compose ps` shows the host as `healthy`; Compose needs no `healthcheck:` block of its own for the host) and `/health/ready` (the database answers and no migration is pending).
 - **Telemetry**: set `OTEL_EXPORTER_OTLP_ENDPOINT` (and `OTEL_SERVICE_NAME`) in `.env` and the host exports traces and metrics over OTLP; with nothing set, nothing is exported.
 
 ## 9. A checklist before you let people in
