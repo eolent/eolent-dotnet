@@ -160,7 +160,9 @@ public sealed class WebEntityTests : IDisposable
     public async Task The_create_test_fills_an_email_field_with_an_address_and_a_short_field_with_a_value_that_fits()
     {
         MakeWebProject();
-        Assert.Equal(0, await RunAsync("entity", "add", "Item", "--module", "Billing", "--field", "title:string:required", "--field", "email:string:required", "--field", "code:string:required:len=3", "--ui"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Item", "--module", "Billing", "--field", "title:string:required", "--field", "email:string:required", "--field", "code:string:required:len=3", "--field", "mail:string:required", "--ui"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Contact", "--module", "Billing", "--field", "name:string:required", "--field", "email:string:required:len=10", "--ui"));
+        Assert.Contains("value: \"a@b.co\"", File.ReadAllText(Web("billing", "contact.test.tsx")), StringComparison.Ordinal);
         var test = File.ReadAllText(Web("billing", "item.test.tsx"));
         Assert.Contains("value: \"sample@example.com\"", test, StringComparison.Ordinal);
         Assert.Contains("value: \"xxx\"", test, StringComparison.Ordinal);
