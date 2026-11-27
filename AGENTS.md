@@ -270,6 +270,7 @@ CI generates a module in this repository from the template and builds and tests 
 5. Sign off every commit (`git commit -s`); the DCO check rejects unsigned commits.
 6. Never commit secrets, credentials, tokens or personal data.
 7. Keep pull requests small and tied to one plan item.
+8. This repository is built to be public. No file, test, fixture, document or commit message names a customer, an employer, an internal project or a private repository, or holds the path of a machine; sample data uses invented names and the domains `example.com`, `*.example` and `*.test`. A reference to a plan that lives elsewhere says what the plan decided, not where it is kept.
 
 ## Standards
 
