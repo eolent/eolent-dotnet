@@ -15,7 +15,7 @@ while [ $# -gt 0 ]; do
     *) dump="$(abspath "$1")"; shift ;;
   esac
 done
-[ -n "$dump" ] || dump="$(newest_dump "$folder")"
+[ -n "$dump" ] || dump="$(newest_dump "$folder" || true)"
 [ -n "$dump" ] || die "FAIL: there is no dump in $folder."
 scratch="eolent_drill_$(date -u +%Y%m%d%H%M%S)_$$"
 fail() { echo "FAIL: $*"; exit 1; }
@@ -26,13 +26,13 @@ verify_dump "$dump" || fail "the dump is not what was written (see above)."
 [ -f "$dump.counts" ] || fail "the manifest $dump.counts is missing."
 dc ps --status running --services 2>/dev/null | grep -qx postgres || die "The database is not running (docker compose up -d postgres)."
 
-psql_in -d postgres -c "CREATE DATABASE $scratch" >/dev/null
+psql_in -d postgres -c "CREATE DATABASE $scratch" >/dev/null || fail "the scratch database could not be created."
 dc cp "$dump" postgres:/tmp/eolent-drill.dump >/dev/null 2>&1 || fail "the dump could not be copied into the database container."
 log="$(mktemp)"
 dc exec -T postgres pg_restore -U "$DB_USER" -d "$scratch" --no-owner --exit-on-error /tmp/eolent-drill.dump >/dev/null 2>"$log" || { reason="$(head -n 3 "$log" | tr '\n' ' ')"; rm -f "$log"; fail "the restore did not succeed: $reason"; }
 rm -f "$log"
 
-restored="$(printf '%s\n' "$COUNTS_SQL" | psql_in -d "$scratch" -tA -f -)"
+restored="$(printf '%s\n' "$COUNTS_SQL" | psql_in -d "$scratch" -tA -f -)" || fail "the rows of the restored database could not be counted."
 expected="$(grep -E '^(migration|table)\|' "$dump.counts")"
 if [ "$restored" != "$expected" ]; then
   # (diff exits 1 when they differ, which is the point: the status of the pipe is not looked at.)

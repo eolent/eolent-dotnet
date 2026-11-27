@@ -34,7 +34,7 @@ echo "Restoring."
 dc exec -T postgres pg_restore -U "$DB_USER" -d "$DB" --no-owner --exit-on-error /tmp/eolent-restore.dump || die "The restore failed: the database $DB is partly restored. Fix the cause and run restore.sh again (it starts from an empty database)."
 dc exec -T postgres rm -f /tmp/eolent-restore.dump
 echo "Migrating (a no-op for a current dump)."
-dc run --rm migrate
+dc run --rm migrate || die "The migration failed: the database $DB is restored but the host is NOT started. Fix the cause, then run: docker compose up -d (in deploy/)."
 echo "Starting the host."
 dc up -d
 echo "Restored $(basename "$dump")."

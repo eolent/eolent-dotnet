@@ -100,6 +100,9 @@ set +e; out="$(deploy restore-drill.sh "$work/tampered/$(basename "$dump")" 2>&1
 mkdir "$work/damaged" && cp "$dump" "$dump.counts" "$dump.sha256" "$work/damaged/" && printf 'x' >> "$work/damaged/$(basename "$dump")"
 set +e; out="$(deploy restore-drill.sh "$work/damaged/$(basename "$dump")" 2>&1)"; code=$?; set -e
 [ "$code" = 1 ] && grep -q '^FAIL:' <<<"$out" || { echo "$out"; echo "The drill accepted a damaged dump (exit $code)."; exit 1; }
+mkdir "$work/empty-folder"
+set +e; out="$(deploy restore-drill.sh --folder "$work/empty-folder" 2>&1)"; code=$?; set -e
+[ "$code" = 1 ] && grep -q '^FAIL: there is no dump' <<<"$out" || { echo "$out"; echo "The drill without a dump did not say FAIL (exit $code)."; exit 1; }
 [ "$(sql "select count(*) from pg_database where datname like 'eolent_drill_%'")" = 0 ] || { echo "A scratch database of the drill was left behind."; exit 1; }
 
 echo "4. restore.sh asks first, and after the volume is deleted it brings the data back."
