@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# A backup of the application's database (docs/plans/deployment-kit.md of eolent-dotnet, K4).
+#   bash backup.sh [--to <folder>] [--keep <days>]      the default folder is deploy/backups, the default retention 14 days
+# It writes app-<UTC time>.dump (pg_dump, custom format), app-<UTC time>.dump.counts (the manifest: the latest migration and the rows of every table) and app-<UTC time>.dump.sha256.
+# The dump and the counts come from ONE snapshot: one psql session begins REPEATABLE READ, exports its snapshot, runs pg_dump --snapshot from inside the session and counts the rows before it commits, so writes that arrive while the dump runs
+# cannot make the counts differ from the dump (the restore drill compares them). The application keeps running.
+set -euo pipefail
+# shellcheck source=lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+
+dir="$BACKUP_DIR_DEFAULT"; keep=14
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --to) dir="$(abspath "${2:?--to needs a folder}")"; shift 2 ;;
+    --keep) keep="${2:?--keep needs a number of days}"; shift 2 ;;
+    *) die "Unknown argument: $1. Usage: bash backup.sh [--to <folder>] [--keep <days>]" ;;
+  esac
+done
+[[ "$keep" =~ ^[0-9]+$ ]] || die "--keep is a number of days."
+mkdir -p "$dir"
+dir="$(cd "$dir" && pwd)"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+dump="$dir/app-$stamp.dump"
+
+dc ps --status running --services 2>/dev/null | grep -qx postgres || die "The database is not running (docker compose up -d postgres)."
+
+# One session: the snapshot, the dump of that snapshot, the counts of that snapshot.
+psql_in -d "$DB" -tA -f - >/dev/null <<SQL
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+SELECT pg_export_snapshot() AS snapshot \gset
+\setenv EOLENT_SNAPSHOT :snapshot
+\! pg_dump -U $DB_USER -d $DB -Fc --snapshot="\$EOLENT_SNAPSHOT" -f /tmp/eolent-backup.dump
+\o /tmp/eolent-backup.counts
+$COUNTS_SQL
+\o
+COMMIT;
+SQL
+dc cp postgres:/tmp/eolent-backup.dump "$dump" >/dev/null 2>&1 || die "Could not copy the dump out of the database container."
+dc cp postgres:/tmp/eolent-backup.counts "$dump.counts" >/dev/null 2>&1 || die "Could not copy the manifest out of the database container."
+dc exec -T postgres rm -f /tmp/eolent-backup.dump /tmp/eolent-backup.counts
+[ -s "$dump" ] && [ -s "$dump.counts" ] || { rm -f "$dump" "$dump.counts"; die "The backup is empty: nothing was written."; }
+sha256_of "$dump" > "$dump.sha256"
+
+# Retention: dumps (and their companions) older than --keep days go; the newest one always stays.
+newest="$(newest_dump "$dir")"
+find "$dir" -maxdepth 1 -name 'app-*.dump' -mtime +"$keep" ! -path "$newest" | while read -r old; do rm -f "$old" "$old.counts" "$old.sha256"; done
+
+echo "$dump"
