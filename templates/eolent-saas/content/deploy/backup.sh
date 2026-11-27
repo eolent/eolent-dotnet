@@ -4,6 +4,8 @@
 # It writes app-<UTC time>.dump (pg_dump, custom format), app-<UTC time>.dump.counts (the manifest: the latest migration and the rows of every table) and app-<UTC time>.dump.sha256.
 # The dump and the counts come from ONE snapshot: one psql session begins REPEATABLE READ, exports its snapshot, runs pg_dump --snapshot from inside the session and counts the rows before it commits, so writes that arrive while the dump runs
 # cannot make the counts differ from the dump (the restore drill compares them). The application keeps running.
+# The time stamp in a dump's name is what orders dumps and decides retention (and which one is the newest): keep the names as they are written; a dump that is copied or renamed by hand is ordered by its new name.
+# EOLENT_PG_DUMP_ARGS (extra pg_dump options such as --exclude-table=audit_log) is TRUSTED input of the operator: it is placed in a shell command inside the database container, so set it only from your own shell or scheduler, never from data.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
