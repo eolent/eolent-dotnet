@@ -97,11 +97,16 @@ test("a token that the host refuses ends the session with a notice, and the sign
   await page.unroute("**/api/v1/tickets?*");
   // The sign-in comes back to the page the person was on (the provider still has its own session, so this may need no password).
   await page.getByRole("button", { name: /sign in/i }).click();
-  await page.waitForURL((url) => url.origin === new URL(env("WEB_URL")).origin && url.pathname !== "/callback", { timeout: 30_000 }).catch(() => undefined);
-  if (new URL(page.url()).origin !== new URL(env("WEB_URL")).origin || new URL(page.url()).pathname === "/") {
-    // The provider asked for the account or the password again.
+  // Wait for an observable state: the provider's login field (it may ask again) or the signed-in shell's Tickets link, which the sign-in page does not have.
+  const loginName = page.locator('input[name="loginName"]');
+  const password = page.locator('input[name="password"]');
+  await expect(loginName.or(password).or(page.getByRole("link", { name: "Tickets" }).first())).toBeVisible({ timeout: 30_000 });
+  if (await loginName.isVisible()) {
     await loginStep(page, "loginName", env("ADMIN_EMAIL"));
+  }
+  if (await password.isVisible()) {
     await loginStep(page, "password", env("ADMIN_PASSWORD"));
   }
+  await expect(page.getByRole("link", { name: "Tickets" }).first()).toBeVisible({ timeout: 30_000 });
   await expect(page).toHaveURL(/\/tickets$/);
 });
