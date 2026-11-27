@@ -80,7 +80,7 @@ compose exec -d postgres sh -c 'while [ ! -f /tmp/stop-writing ]; do psql -U app
 sleep 2
 backups="$work/backups"; mkdir "$backups"
 # old dumps that retention must remove, and the new one it must keep
-for old in app-20200101T000000Z app-20200102T000000Z; do touch -t 202001010000 "$backups/$old.dump" "$backups/$old.dump.counts" "$backups/$old.dump.sha256"; done
+for old in app-20200101T000000Z app-20200102T000000Z; do touch "$backups/$old.dump" "$backups/$old.dump.counts" "$backups/$old.dump.sha256"; done
 dump="$(deploy backup.sh --to "$backups" --keep 14 | tail -n 1)"
 compose exec -T postgres touch /tmp/stop-writing
 [ -s "$dump" ] && [ -s "$dump.counts" ] && [ -s "$dump.sha256" ] || { echo "The backup did not write the dump, the manifest and the checksum."; exit 1; }
@@ -91,10 +91,14 @@ written="$(sed -n 's/^table|writes|//p' "$dump.counts")"
 live="$(sql 'select count(*) from writes')"
 [ "$live" -ge "$written" ] || { echo "The live table has fewer rows ($live) than the manifest ($written)."; exit 1; }
 
-# The guarantee of retention: with --keep 0 every earlier dump is older than the limit and goes, and the dump just taken stays.
-touch -t 202001010000 "$backups/app-20200103T000000Z.dump" "$backups/app-20200103T000000Z.dump.counts" "$backups/app-20200103T000000Z.dump.sha256"
-second="$(deploy backup.sh --to "$backups" --keep 0 | tail -n 1)"
-[ -s "$second" ] && [ -s "$second.sha256" ] && [ ! -e "$backups/app-20200103T000000Z.dump" ] || { echo "Retention with --keep 0 did not keep the newest dump and remove the old one."; exit 1; }
+# A pg_dump that fails: the backup fails, writes nothing new, and the older dumps are not pruned (the scheduler must see a failure, not a broken file that looks like a backup).
+before_files="$(ls "$backups" | sort | tr '\n' ' ')"
+touch "$backups/app-20200104T000000Z.dump" "$backups/app-20200104T000000Z.dump.counts" "$backups/app-20200104T000000Z.dump.sha256"
+set +e; out="$(EOLENT_PG_DUMP_ARGS=--no-such-option deploy backup.sh --to "$backups" --keep 0 2>&1)"; code=$?; set -e
+[ "$code" != 0 ] && grep -q 'pg_dump failed' <<<"$out" || { echo "$out"; echo "backup.sh did not fail when pg_dump failed (exit $code)."; exit 1; }
+[ "$(ls "$backups" | sort | tr '\n' ' ')" = "$(echo "$before_files app-20200104T000000Z.dump app-20200104T000000Z.dump.counts app-20200104T000000Z.dump.sha256" | tr ' ' '\n' | grep . | sort | tr '\n' ' ')" ] || { echo "A failed backup changed the backup folder (a new file, or pruning): $(ls "$backups")"; exit 1; }
+rm -f "$backups"/app-20200104T000000Z.dump*
+[ "$(compose exec -T postgres sh -c 'ls /tmp/eolent-backup.* 2>/dev/null | wc -l' | tr -d '[:space:]')" = 0 ] || { echo "A failed backup left files in the database container."; exit 1; }
 
 echo "3. The drill: PASS for the dump, FAIL for a changed manifest and for a damaged dump."
 out="$(deploy restore-drill.sh "$dump" 2>&1)" || { echo "$out"; echo "The drill did not pass."; exit 1; }
@@ -114,13 +118,24 @@ echo "4. restore.sh asks first, and after the volume is deleted it brings the da
 set +e; out="$(echo wrong | deploy restore.sh "$dump" 2>&1)"; code=$?; set -e
 [ "$code" != 0 ] && grep -q 'Not confirmed' <<<"$out" || { echo "$out"; echo "restore.sh went on without the confirmation (exit $code)."; exit 1; }
 [ "$(sql 'select "Id" || chr(124) || "Slug" from tenants_tenants')" = "$before" ] || { echo "The refused restore changed the database."; exit 1; }
+# A dump that matches its checksum but is not an archive changes nothing: the database is not dropped.
+mkdir "$work/notarchive" && head -c 4096 /dev/urandom > "$work/notarchive/app-20990101T000000Z.dump" && sha256sum "$work/notarchive/app-20990101T000000Z.dump" 2>/dev/null | cut -d' ' -f1 > "$work/notarchive/app-20990101T000000Z.dump.sha256" || shasum -a 256 "$work/notarchive/app-20990101T000000Z.dump" | cut -d' ' -f1 > "$work/notarchive/app-20990101T000000Z.dump.sha256"
+set +e; out="$(deploy restore.sh "$work/notarchive/app-20990101T000000Z.dump" --yes 2>&1)"; code=$?; set -e
+[ "$code" != 0 ] && grep -q 'not a readable archive: nothing was changed' <<<"$out" || { echo "$out"; echo "restore.sh went on with a file that is not an archive (exit $code)."; exit 1; }
+[ "$(sql 'select "Id" || chr(124) || "Slug" from tenants_tenants')" = "$before" ] || { echo "The refused restore of a non-archive changed the database."; exit 1; }
 compose down >/dev/null 2>&1
 docker volume rm "${project}_postgres-data" >/dev/null
 compose up -d postgres >/dev/null 2>&1
-for _ in $(seq 1 60); do compose exec -T postgres pg_isready -U app -d app >/dev/null 2>&1 && break; sleep 1; done
+for _ in $(seq 1 60); do compose exec -T postgres psql -h 127.0.0.1 -U app -d app -tAc "select 1" >/dev/null 2>&1 && break; sleep 1; done
 [ "$(sql "select count(*) from information_schema.tables where table_schema = 'public'")" = 0 ] || { echo "The new database is not empty."; exit 1; }
 deploy restore.sh "$dump" --yes > "$work/restore.log" 2>&1 || { cat "$work/restore.log"; echo "restore.sh failed."; exit 1; }
 ready || { echo "The host did not become ready after the restore."; exit 1; }
 [ "$(sql 'select "Id" || chr(124) || "Slug" from tenants_tenants')" = "$before" ] || { echo "The tenant is not back with its id and slug."; exit 1; }
 [ "$(sql 'select count(*) from writes')" = "$written" ] || { echo "The restored table has $(sql 'select count(*) from writes') rows, the manifest said $written."; exit 1; }
+
+echo "5. Retention keeps the newest dump even when every dump is older than the limit; the backup folder is ignored by git."
+touch "$backups/app-20200105T000000Z.dump" "$backups/app-20200105T000000Z.dump.counts" "$backups/app-20200105T000000Z.dump.sha256"
+latest="$(deploy backup.sh --to "$backups" --keep 0 | tail -n 1)"
+[ -s "$latest" ] && [ -s "$latest.sha256" ] && [ ! -e "$dump" ] && [ ! -e "$backups/app-20200105T000000Z.dump" ] || { echo "Retention with --keep 0 did not keep exactly the newest dump: $(ls "$backups")"; exit 1; }
+(cd "$app" && git init -q . && mkdir -p deploy/backups && : > deploy/backups/app-x.dump && git check-ignore -q deploy/backups/app-x.dump) || { echo "deploy/backups is not ignored by git."; exit 1; }
 echo "Backup, the restore drill and the restore work."

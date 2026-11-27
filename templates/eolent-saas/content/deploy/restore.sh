@@ -25,11 +25,14 @@ if [ "$yes" != 1 ]; then
   [ "$answer" = "$DB" ] || die "Not confirmed: nothing was changed."
 fi
 
+# Nothing is dropped until the dump is known to be a readable archive: it is copied into the container and listed first.
+dc cp "$dump" postgres:/tmp/eolent-restore.dump >/dev/null 2>&1 || die "Could not copy the dump into the database container: nothing was changed."
+dc exec -T postgres pg_restore --list /tmp/eolent-restore.dump >/dev/null 2>&1 || { dc exec -T postgres rm -f /tmp/eolent-restore.dump >/dev/null 2>&1 || true; die "$(basename "$dump") is not a readable archive: nothing was changed."; }
+
 echo "Stopping the host (and the proxy, when it runs)."
 dc stop host caddy >/dev/null 2>&1 || true
 psql_in -d postgres -c "DROP DATABASE IF EXISTS $DB WITH (FORCE)" >/dev/null
 psql_in -d postgres -c "CREATE DATABASE $DB OWNER $DB_USER" >/dev/null
-dc cp "$dump" postgres:/tmp/eolent-restore.dump >/dev/null 2>&1 || die "Could not copy the dump into the database container (the database $DB is empty now: run restore.sh again)."
 echo "Restoring."
 dc exec -T postgres pg_restore -U "$DB_USER" -d "$DB" --no-owner --exit-on-error /tmp/eolent-restore.dump || die "The restore failed: the database $DB is partly restored. Fix the cause and run restore.sh again (it starts from an empty database)."
 dc exec -T postgres rm -f /tmp/eolent-restore.dump

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A backup of the application's database (docs/plans/deployment-kit.md of eolent-dotnet, K4).
-#   bash backup.sh [--to <folder>] [--keep <days>]      the default folder is deploy/backups, the default retention 14 days
+#   bash backup.sh [--to <folder>] [--keep <days>]      the default folder is deploy/backups (it holds personal data: it is git-ignored), the default retention 14 days
 # It writes app-<UTC time>.dump (pg_dump, custom format), app-<UTC time>.dump.counts (the manifest: the latest migration and the rows of every table) and app-<UTC time>.dump.sha256.
 # The dump and the counts come from ONE snapshot: one psql session begins REPEATABLE READ, exports its snapshot, runs pg_dump --snapshot from inside the session and counts the rows before it commits, so writes that arrive while the dump runs
 # cannot make the counts differ from the dump (the restore drill compares them). The application keeps running.
@@ -25,27 +25,36 @@ dump="$dir/app-$stamp.dump"
 dc ps --status running --services 2>/dev/null | grep -qx postgres || die "The database is not running (docker compose up -d postgres)."
 
 # What an earlier run left in the container (a run that failed half way) must not be mistaken for this run's dump.
-dc exec -T postgres rm -f /tmp/eolent-backup.dump /tmp/eolent-backup.counts
+dc exec -T postgres rm -f /tmp/eolent-backup.dump /tmp/eolent-backup.counts /tmp/eolent-backup.failed
 
-# One session: the snapshot, the dump of that snapshot, the counts of that snapshot.
+# One session: the snapshot, the dump of that snapshot, the counts of that snapshot. A pg_dump that fails leaves a marker (ON_ERROR_STOP does not see the exit status of a shell escape). EOLENT_PG_DUMP_ARGS adds options to pg_dump (--exclude-table, --exclude-schema).
 psql_in -d "$DB" -tA -f - >/dev/null <<SQL
 BEGIN ISOLATION LEVEL REPEATABLE READ;
 SELECT pg_export_snapshot() AS snapshot \gset
 \setenv EOLENT_SNAPSHOT :snapshot
-\! pg_dump -U $DB_USER -d $DB -Fc --snapshot="\$EOLENT_SNAPSHOT" -f /tmp/eolent-backup.dump
+\! pg_dump -U $DB_USER -d $DB -Fc --snapshot="\$EOLENT_SNAPSHOT" ${EOLENT_PG_DUMP_ARGS:-} -f /tmp/eolent-backup.dump || touch /tmp/eolent-backup.failed
 \o /tmp/eolent-backup.counts
 $COUNTS_SQL
 \o
 COMMIT;
 SQL
+cleanup_container() { dc exec -T postgres rm -f /tmp/eolent-backup.dump /tmp/eolent-backup.counts /tmp/eolent-backup.failed >/dev/null 2>&1 || true; }
+# Nothing is copied out, checksummed or pruned unless pg_dump succeeded and what it wrote is a readable archive.
+if dc exec -T postgres test -f /tmp/eolent-backup.failed; then cleanup_container; die "pg_dump failed: no backup was made (older backups are untouched)."; fi
+dc exec -T postgres pg_restore --list /tmp/eolent-backup.dump >/dev/null 2>&1 || { cleanup_container; die "The dump is not a readable archive: no backup was made (older backups are untouched)."; }
 dc cp postgres:/tmp/eolent-backup.dump "$dump" >/dev/null 2>&1 || die "Could not copy the dump out of the database container."
-dc cp postgres:/tmp/eolent-backup.counts "$dump.counts" >/dev/null 2>&1 || die "Could not copy the manifest out of the database container."
-dc exec -T postgres rm -f /tmp/eolent-backup.dump /tmp/eolent-backup.counts
+dc cp postgres:/tmp/eolent-backup.counts "$dump.counts" >/dev/null 2>&1 || { rm -f "$dump"; die "Could not copy the manifest out of the database container."; }
+cleanup_container
 [ -s "$dump" ] && [ -s "$dump.counts" ] || { rm -f "$dump" "$dump.counts"; die "The backup is empty: nothing was written."; }
 sha256_of "$dump" > "$dump.sha256"
 
-# Retention: dumps (and their companions) older than --keep days go; the newest one always stays.
+# Retention: dumps (and their companions) whose time stamp is older than --keep days go; the newest one always stays. The stamp in the name is used, not the file's own time.
+cutoff="app-$(cutoff_stamp "$keep").dump"
 newest="$(newest_dump "$dir")"
-find "$dir" -maxdepth 1 -name 'app-*.dump' -mtime +"$keep" ! -path "$newest" | while read -r old; do rm -f "$old" "$old.counts" "$old.sha256"; done
+for old in "$dir"/app-*.dump; do
+  [ "$old" != "$newest" ] || continue
+  [[ "$(basename "$old")" < "$cutoff" ]] || continue
+  rm -f "$old" "$old.counts" "$old.sha256"
+done
 
 echo "$dump"

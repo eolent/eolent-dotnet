@@ -20,8 +20,14 @@ abspath() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$CALLER_DIR
 # A SHA-256 of a file on this machine (Linux has sha256sum, macOS shasum).
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
-# The newest dump in a folder (names carry a UTC time stamp, so the name order is the time order).
+# The newest dump in a folder (names carry a UTC time stamp, so the name order is the time order; the file's own time is not used, a copy of the folder may have reset it).
 newest_dump() { ls -1 "$1"/app-*.dump 2>/dev/null | sort | tail -n 1; }
+
+# The time stamp (UTC, as in the names) of the moment N days ago, for retention: dumps whose name is older than this go.
+cutoff_stamp() {
+  if date -u -d "-$1 days" +%Y%m%dT%H%M%SZ 2>/dev/null; then return 0; fi
+  date -u -v-"$1"d +%Y%m%dT%H%M%SZ
+}
 
 # Checks a dump against the SHA-256 that was written next to it.
 verify_dump() {
