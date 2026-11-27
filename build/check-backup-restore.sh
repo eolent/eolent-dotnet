@@ -26,7 +26,7 @@ dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
 export NUGET_PACKAGES="$work/packages"
 
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
-dotnet pack Eolent.sln -c Release -o "$work/feed" --no-build >/dev/null 2>&1
+dotnet pack Eolent.sln -c Release -o "$work/feed" --no-build > "$work/pack.log" 2>&1 || { tail -n 20 "$work/pack.log"; echo "dotnet pack failed."; exit 1; }
 dotnet new install "$root/templates/eolent-saas" >/dev/null
 cd "$work"
 dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$work/feed" --version "$version" >/dev/null
