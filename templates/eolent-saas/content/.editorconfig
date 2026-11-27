@@ -24,3 +24,7 @@ dotnet_diagnostic.IDE0005.severity = warning
 # Test methods are named as sentences with underscores.
 [tests/**.cs]
 dotnet_diagnostic.CA1707.severity = none
+
+# What `dotnet ef migrations add` writes is generated code: the analyzers (warnings are errors here) do not judge it.
+[**/Migrations/**.cs]
+generated_code = true

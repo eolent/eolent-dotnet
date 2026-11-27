@@ -29,6 +29,20 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
         return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = database, MaxPoolSize = 10, ConnectionIdleLifetime = 2, ConnectionPruningInterval = 1 }.ConnectionString;
     }
 
+    /// <summary>The connection string of an empty database (nothing created in it) for <paramref name="name"/>.</summary>
+    public string EmptyConnectionString(string name)
+    {
+        var database = "e" + name.Replace("-", string.Empty, StringComparison.Ordinal);
+        using (var admin = new NpgsqlConnection(_container.GetConnectionString()))
+        {
+            admin.Open();
+            using var command = new NpgsqlCommand($"CREATE DATABASE \"{database}\"", admin);
+            command.ExecuteNonQuery();
+        }
+
+        return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = database, MaxPoolSize = 10, ConnectionIdleLifetime = 2, ConnectionPruningInterval = 1 }.ConnectionString;
+    }
+
     private bool Create(string database)
     {
         using (var admin = new NpgsqlConnection(_container.GetConnectionString()))

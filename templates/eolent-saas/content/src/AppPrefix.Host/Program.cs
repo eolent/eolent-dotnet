@@ -16,6 +16,7 @@ using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -117,17 +118,55 @@ if (args.FirstOrDefault(static a => a.StartsWith("--openapi=", StringComparison.
     return 0;
 }
 
+// `dotnet run -- --migrate` (the deployment runs the image with it before the host starts) applies the application's migrations to the database and exits: 0 when the schema is current, 1 with the reason when it cannot be (no migration yet,
+// a database that was made from the model, a database that does not answer). It needs the database and nothing else: no identity provider settings, and none of the hosted services start.
+if (args.Contains("--migrate", StringComparer.Ordinal))
+{
+    await using (var scope = app.Services.CreateAsyncScope())
+    {
+        // No migration yet would "succeed" without creating a table: that is a failed deployment, not a current schema.
+        if (!scope.ServiceProvider.GetRequiredService<HostContext>().Database.GetMigrations().Any())
+        {
+            Console.Error.WriteLine("The migrations were not applied: the application has no migration yet (run `eolent migrations add Initial`).");
+            return 1;
+        }
+    }
+
+    try
+    {
+        await EolentDatabase.MigrateAsync<HostContext>(app.Services);
+        Console.WriteLine("The database is up to date.");
+        return 0;
+    }
+#pragma warning disable CA1031 // The reason goes to the operator whatever it is.
+    catch (Exception exception)
+#pragma warning restore CA1031
+    {
+        Console.Error.WriteLine("The migrations were not applied: " + exception.Message);
+        return 1;
+    }
+}
+
 // A host that cannot validate tokens would answer every request with 401: say so at startup.
 if (!Uri.TryCreate(builder.Configuration["Authentication:Authority"], UriKind.Absolute, out _) || string.IsNullOrWhiteSpace(builder.Configuration["Authentication:Audience"]))
 {
     throw new InvalidOperationException("Set Authentication:Authority (an absolute URL) and Authentication:Audience (appsettings.json or the environment) to the issuer and the audience of your identity provider.");
 }
 
-// In development the host creates its tables from the model; elsewhere an application owns its migrations (docs/data-layer.md of eolent-dotnet).
+// In development the host builds its schema the way a deployment does as soon as the application has a migration (`eolent migrations add Initial`), and from the model (EnsureCreated) while it has none. A database that EnsureCreated made
+// cannot be migrated: drop it once after adding the first migration. Elsewhere the schema comes from `--migrate` (docs/data-layer.md and docs/plans/deployment-kit.md of eolent-dotnet).
 if (app.Environment.IsDevelopment())
 {
     await using var scope = app.Services.CreateAsyncScope();
-    await scope.ServiceProvider.GetRequiredService<HostContext>().Database.EnsureCreatedAsync();
+    var context = scope.ServiceProvider.GetRequiredService<HostContext>();
+    if (context.Database.GetMigrations().Any())
+    {
+        await EolentDatabase.MigrateAsync<HostContext>(app.Services);
+    }
+    else
+    {
+        await context.Database.EnsureCreatedAsync();
+    }
 }
 
 await app.RunAsync();

@@ -1,9 +1,12 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Kernel.Audit;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -72,7 +75,11 @@ public static class EolentAuditServiceCollectionExtensions
 /// <summary>Applies the application's migrations. The application owns them (modules ship only model configuration).</summary>
 public static class EolentDatabase
 {
-    /// <summary>Applies pending migrations of <typeparamref name="TContext"/> in a new scope. Call it at startup, or run the same migrations from your deployment tool instead.</summary>
+    /// <summary>
+    /// Applies pending migrations of <typeparamref name="TContext"/> in a new scope. Call it at startup, or run the same migrations from your deployment tool instead (the template host does it with <c>--migrate</c>).
+    /// A database that has tables but no migration history was made from the model (<c>EnsureCreated</c>, which the template host does in Development while the application has no migration): it cannot be migrated, and this method says so and
+    /// changes nothing instead of failing half way with "relation already exists".
+    /// </summary>
     public static async Task MigrateAsync<TContext>(IServiceProvider services, System.Threading.CancellationToken cancellationToken = default)
         where TContext : EolentDbContext
     {
@@ -81,7 +88,16 @@ public static class EolentDatabase
         await using (scope.ConfigureAwait(false))
         {
             // Migrations run with no tenant: the schema belongs to the deployment, not to a tenant.
-            await scope.ServiceProvider.GetRequiredService<TContext>().Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
+            var context = scope.ServiceProvider.GetRequiredService<TContext>();
+            if (await context.Database.CanConnectAsync(cancellationToken).ConfigureAwait(false)
+                && !(await context.Database.GetAppliedMigrationsAsync(cancellationToken).ConfigureAwait(false)).Any()
+                && context.Database.GetService<IRelationalDatabaseCreator>() is { } creator
+                && await creator.HasTablesAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("The database has tables but no migration history: it was created from the model (EnsureCreated, which the template host does in Development until the application has its first migration), so it cannot be migrated. Drop the database and run the migrations on an empty one, or use another database.");
+            }
+
+            await context.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 }
