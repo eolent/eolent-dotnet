@@ -51,6 +51,7 @@ services:
       Identity__Bootstrap__HostOperators__0__Issuer: ${HOST_OPERATOR_ISSUER:-}
       Identity__Bootstrap__HostOperators__0__Subject: ${HOST_OPERATOR_SUBJECT:-}
       Identity__Bootstrap__HostOperators__0__DisplayName: ${HOST_OPERATOR_NAME:-}
+      Outbox__RetainDelivered: ${OUTBOX_RETAIN_DELIVERED:-7.00:00:00}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-}
     depends_on:
