@@ -276,7 +276,7 @@ Run it. The tokens are passed in the environment variables the fixtures name; th
 ```bash run
 EOLENT_BASE_URL="$BASE" EOLENT_FIXTURES="$WORK/fixtures.json" EOLENT_AUDIT_WAIT_MS=30000 \
   EOLENT_TOKEN_TENANT_A="$ADMIN" EOLENT_TOKEN_TENANT_B="$INITECH_ADMIN" EOLENT_TOKEN_TENANT_A_LIMITED="$("$IDP/login.sh" user@acme.test)" \
-  node --test "$HUB"/conformance/tests/*.test.mjs 2>&1 | grep -E '^ℹ (pass|fail|cancelled|skipped)'
+  node --test --test-reporter=spec "$HUB"/conformance/tests/*.test.mjs 2>&1 | grep -E '^ℹ (pass|fail|cancelled|skipped)'
 ```
 
 ```text output
