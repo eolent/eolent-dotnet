@@ -1,11 +1,18 @@
 # The image of the AppPrefix host (docs/plans/deployment-kit.md of eolent-dotnet). Build it from the folder of the solution:  docker build -t appprefix-host .
 # The Eolent packages come from the sources of nuget.config (nuget.org, or a local feed that is inside this folder when the packages are not published yet).
 
+# The files that decide a restore (projects, lock files, Directory.*.props, nuget.config, the local feed folder) are picked out first, so that an edit of code does not restore the packages again.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS inputs
+WORKDIR /ctx
+COPY . .
+RUN mkdir /inputs && find . -type f \( -name '*.csproj' -o -name 'packages.lock.json' -o -name 'Directory.*.props' -o -name 'Directory.*.targets' -o -name 'global.json' -o -name 'nuget.config' -o -path './.nuget-feed/*' \) -exec cp --parents {} /inputs \;
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-# The whole folder (see .dockerignore for what is left out). Lock files are committed (`dotnet restore` writes them) and the restore holds to them. When the Eolent packages are not published yet, nuget.config names a feed folder inside this folder (.nuget-feed).
-COPY . .
+# Lock files are committed (`dotnet restore` writes them) and the restore holds to them. When the Eolent packages are not published yet, nuget.config names a feed folder inside this folder (.nuget-feed).
+COPY --from=inputs /inputs ./
 RUN dotnet restore src/AppPrefix.Host -p:RestoreLockedMode=true
+COPY . .
 RUN dotnet publish src/AppPrefix.Host -c Release -o /out --no-restore
 
 # Alpine: its busybox has the wget that the health check below uses. The host runs as the image's own unprivileged user.
