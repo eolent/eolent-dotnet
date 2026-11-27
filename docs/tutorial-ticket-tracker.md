@@ -1,0 +1,251 @@
+# Tutorial: a ticket tracker
+
+A multi-tenant ticket tracker on Eolent: a module with two entities, permissions, a second tenant that cannot see the first one's data, a user who may only read, the audit entry of what happened, the application's tests, and the screens. About an hour.
+
+It continues [Getting started](getting-started.md): you are in `Tickets/`, the database is running, the host is running in a second terminal (`http://127.0.0.1:5190`), and `$ADMIN` holds the administrator's token. The same commands, in the same order, are run by [`build/check-tutorial.sh`](../build/check-tutorial.sh) in CI. A block that says **Documented only** is not run there, and says why.
+
+The tutorial follows the nine steps of the *stranger test*, the task that an outside developer is asked to do before Eolent is called ready; a heading that says "(step N)" is that step. Step 1 and 2 are Getting started, step 9 is the [deployment guide](../templates/eolent-saas/content/DEPLOYMENT.md).
+
+## 1. A module with two entities
+
+A module is five projects (Domain, Application, Contracts, Infrastructure, Api) with the rules between them enforced by the build (a project may only reference the layers below it). The `Tracker` module has a `Ticket` and, belonging to it, a `Comment`. `eolent module add` makes the module with its first entity and wires it into the host; `eolent entity add` adds the second. Each field is `name:type[:option...]`; `--ui` also writes the entity's screens into `web/` (part 5 below):
+
+```bash run
+eolent module add Tracker --entity Ticket --plural Tickets --ui \
+  --field title:string:required --field status:string:20:required --field description:string:2000 > /dev/null
+eolent entity add Comment --module Tracker --ui \
+  --field ticketId:guid:required --field body:string:2000:required > /dev/null
+```
+
+Each entity got its model class, its validation, its store, its service (the use cases), its lookup contract for other modules, its endpoints, its tests, and four permissions (the group, Read, Create, Update) in the module's manifest, `module.json`. Nothing was copied by hand and nothing needs editing to work. Look at the permissions:
+
+```bash run
+jq -r '.permissions[].name' src/Tickets.Tracker/Tickets.Tracker.Api/module.json
+```
+
+```text output
+Tracker.Tickets
+Tracker.Tickets.Read
+Tracker.Tickets.Create
+Tracker.Tickets.Update
+Tracker.Comments
+Tracker.Comments.Read
+Tracker.Comments.Create
+Tracker.Comments.Update
+```
+
+The group (`Tracker.Tickets`) holds the three below it; a role that holds a group holds them all. A `Comment` belongs to a ticket through `ticketId`; the generated code does not check that the ticket exists, because that is a rule of *your* module. The way to ask is the ticket's lookup contract (`ITicketLookup` in `Tickets.Tracker.Contracts`), which is also what another module would use, since a module never reaches into another's tables.
+
+Two more things the generator did not do, on purpose: it did not create a migration (a migration names a change to *your* database, so you make it), and it did not start anything. Make the migration and restart the host (stop it with Ctrl-C in its terminal first; in Development it applies the migration at start):
+
+```bash run
+eolent migrations add AddTracker > /dev/null
+```
+
+<!-- check: stop-background -->
+
+```bash background
+export $("$IDP/host-env.sh")
+export APP_CONNECTION="Host=127.0.0.1;Port=5433;Username=postgres;Password=postgres;Database=tickets"
+export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5190
+dotnet run --project src/Tickets.Host
+```
+
+<!-- check: wait-for http://127.0.0.1:5190/health/ready -->
+
+Check that the host and its manifest agree. The operations in `module.json` are *generated from the code* by the build (`--manifests=check` fails when they differ), never written by hand:
+
+```bash run
+dotnet run --project src/Tickets.Host --no-build -- --manifests=check | tail -n 1
+```
+
+```text output
+The manifest operations match the code.
+```
+
+## 2. A ticket and a comment
+
+Two helpers keep the calls short. `api` is `curl` with the token and JSON; `status` prints only the HTTP status:
+
+```bash run
+api() { curl -sS -H "Authorization: Bearer $1" -H 'Content-Type: application/json' "${@:2}"; }
+status() { curl -sS -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $1" "${@:2}"; }
+ADMIN=$("$IDP/login.sh" admin@acme.test)
+TICKET=$(api "$ADMIN" -X POST "$BASE/api/v1/tickets" -H 'Idempotency-Key: tutorial-ticket-1' -d '{"title":"Printer is on fire","status":"open"}' | jq -r .id)
+api "$ADMIN" -X POST "$BASE/api/v1/comments" -H 'Idempotency-Key: tutorial-comment-1' -d "{\"ticketId\":\"$TICKET\",\"body\":\"On it.\"}" | jq -r .body
+api "$ADMIN" "$BASE/api/v1/tickets" | jq -r '.items[].title'
+```
+
+```text output
+On it.
+Printer is on fire
+```
+
+The conventions you just used, which every Eolent endpoint follows ([the specification](https://github.com/eolent/eolent) has the full list):
+
+- **`Idempotency-Key`** on a create: send the same call again with the same key and you get the first answer, not a second ticket. Use a new key for a new ticket.
+- **A page, not an array**: a list is `{"items": [...], "nextCursor": ...}`, newest first; the cursor is opaque.
+- **`version` and `If-Match`**: every record carries a `version` (also its `ETag`). A change is a JSON merge patch and must say which version it is based on, or it is refused (428); a stale version is refused too (412), so two people editing the same ticket never overwrite each other silently:
+
+```bash run
+patch() { curl -sS -o /dev/null -w '%{http_code}\n' -X PATCH -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/merge-patch+json' "$@"; }
+VERSION=$(api "$ADMIN" "$BASE/api/v1/tickets/$TICKET" | jq -r .version)
+patch "$BASE/api/v1/tickets/$TICKET" -d '{"status":"in progress"}'
+patch "$BASE/api/v1/tickets/$TICKET" -H "If-Match: \"$VERSION\"" -d '{"status":"in progress"}'
+patch "$BASE/api/v1/tickets/$TICKET" -H "If-Match: \"$VERSION\"" -d '{"status":"closed"}'
+```
+
+```text output
+428
+200
+412
+```
+
+(The third call used the version from before the second one. To go on, read the ticket again for its new version.)
+
+- **Errors are one format**: `application/problem+json` with a stable `code`, a `traceId` that is also in the host's log lines, and for a bad request the `pointer` of each wrong field:
+
+```bash run
+api "$ADMIN" -X POST "$BASE/api/v1/tickets" -H 'Idempotency-Key: tutorial-bad-1' -d '{"title":"","status":"open"}' | jq -r '.code, .errors[0].pointer'
+```
+
+```text output
+Eolent.Validation
+/title
+```
+
+## 3. A second tenant (step 3 of the stranger test)
+
+A tenant is one customer's slice of the application. The host operator (a person of the identity provider's *host* organisation, who has no tenant of their own) creates it, and names its first administrator by e-mail. The identity provider needs an organisation for the new tenant's people, bound to the tenant's id: `add-tenant.sh` creates it.
+
+```bash run
+OPERATOR=$("$IDP/login.sh" zitadel-admin@eolent-host.localhost)
+INITECH=$(api "$OPERATOR" -X POST "$BASE/api/v1/tenants" -d '{"slug":"initech","name":"Initech","administrator":{"email":"admin@initech.test"}}' | jq -r .id)
+"$IDP/add-tenant.sh" "$INITECH" Initech admin@initech.test > /dev/null
+INITECH_ADMIN=$("$IDP/login.sh" admin@initech.test)
+for _ in $(seq 1 30); do [ "$(status "$INITECH_ADMIN" "$BASE/api/v1/me/access")" = 200 ] && break; sleep 1; done
+api "$INITECH_ADMIN" "$BASE/api/v1/me/access" | jq -r .tenantName
+```
+
+```text output
+Initech
+```
+
+(`add-tenant.sh` refuses to create an organisation that already exists, so run this part once per `up.sh reset`.) Now the isolation. The administrator of Initech sees no ticket of Acme, whatever they ask for, and cannot choose another tenant:
+
+```bash run
+api "$INITECH_ADMIN" "$BASE/api/v1/tickets" | jq -r '.items | length'
+status "$INITECH_ADMIN" "$BASE/api/v1/tickets/$TICKET"
+status "$INITECH_ADMIN" "$BASE/api/v1/tickets" -H "X-Eolent-Tenant: $(api "$ADMIN" "$BASE/api/v1/me/access" | jq -r .tenantId)"
+status "$ADMIN" "$BASE/api/v1/tenants"
+```
+
+```text output
+0
+404
+403
+403
+```
+
+An id of another tenant is a `404`, the same as an id that does not exist: the answer does not say that the ticket exists somewhere else. Naming another tenant in the `X-Eolent-Tenant` header is refused (`403`) because the tenant is the one in the token. And the tenant operations are for the host operator only. The kernel does this below the application's code: every query of a tenant-scoped entity is filtered by the tenant of the call, and a missing tenant is an error, not "all rows".
+
+## 4. Permissions: a user who may only read (step 6)
+
+A person holds no permission until a role gives it to them. The tenant administrator role holds everything. Make a role that only reads the tracker, invite a user, and give the user the role:
+
+```bash run
+ROLE=$(api "$ADMIN" -X POST "$BASE/api/v1/roles" -d '{"name":"Ticket reader","description":"Reads tickets and comments"}' | jq -r .id)
+api "$ADMIN" -X POST "$BASE/api/v1/roles/$ROLE/grants" -d '{"permissions":["Tracker.Tickets.Read","Tracker.Comments.Read"]}' | jq -r '.permissions | join(",")'
+USER_ID=$(api "$ADMIN" -X POST "$BASE/api/v1/users" -H 'Idempotency-Key: tutorial-user-1' -d '{"email":"user@acme.test","displayName":"Acme user"}' | jq -r .id)
+api "$ADMIN" -X PUT "$BASE/api/v1/users/$USER_ID/roles/$ROLE" | jq -r .status
+```
+
+```text output
+Tracker.Comments.Read,Tracker.Tickets.Read
+invited
+```
+
+The user is `invited` until their first sign-in binds the invitation. Sign in as them and try:
+
+```bash run
+READER=$("$IDP/login.sh" user@acme.test)
+api "$READER" "$BASE/api/v1/me/access" | jq -r '.permissions | join(",")'
+status "$READER" "$BASE/api/v1/tickets"
+status "$READER" -X POST "$BASE/api/v1/tickets" -H 'Content-Type: application/json' -H 'Idempotency-Key: tutorial-denied-1' -d '{"title":"Not allowed","status":"open"}'
+```
+
+```text output
+Tracker.Comments.Read,Tracker.Tickets.Read
+200
+403
+```
+
+The access response lists exactly what the user may do, which is what the web project uses to hide a button; the host refuses the call itself (`403`) whatever the web project shows. Checking permissions in the interface only is not a control, and the generated endpoints do not rely on it.
+
+## 5. The screens (step 5)
+
+`--ui` in part 1 wrote, for each entity, a list page, a create form, a detail page, its texts (Czech and English) and tests, into `web/src/modules/tracker/`, and registered the module in `web/src/modules/index.ts`. Documented only (the kit packages the web project depends on, `@eolent/*`, are not on npm until plan item GL3, and the sign-in needs a browser; a CI job of the `eolent-react` repository runs these same commands with the kit's tarballs and a browser that signs in, creates a record and checks a read-only user, on an application generated like this one):
+
+```bash documented
+cd web
+npm install                          # until the kit is published, its packages are tarballs: see the eolent-react repository (pnpm check:packages)
+"$IDP/web-env.sh" > .env.local       # the issuer, the client and the scopes of the reference provider
+cd ..
+eolent web sync                      # the host's OpenAPI description -> web/openapi/v1.json -> the typed client
+cd web
+EOLENT_API_URL=http://127.0.0.1:5190 npm run dev    # http://localhost:5173
+```
+
+Open `http://localhost:5173`, sign in as `admin@acme.test` (the password of the test users is in `$IDP/.stack/secrets/users.tsv`), open *Tickets*, create one, open it and add a comment. Then sign out and in as `user@acme.test`: the list is there, and the *Create* button is not.
+
+## 6. The audit entry (step 7)
+
+Every change that goes through the kernel writes an audit entry in the same transaction as the change: who, when, what, which fields, and whether it succeeded, was refused, or failed. Find the entry of the ticket's creation:
+
+```bash run
+api "$ADMIN" "$BASE/api/v1/audit-logs?limit=50" | jq -r --arg id "$TICKET" '.items[] | select(.resource.id == $id and .kind == "create") | [.operation, .outcome, (.changes[] | select(.path == "/title") | .new)] | @tsv'
+```
+
+```text output
+trackerTicketsCreate	succeeded	Printer is on fire
+```
+
+The refusal of part 4 is in the log too: a call that was denied is audited with the outcome `denied`, and the user who made it:
+
+```bash run
+api "$ADMIN" "$BASE/api/v1/audit-logs?limit=50" | jq -r --arg id "$USER_ID" '.items[] | select(.actor.id == $id and .outcome == "denied") | .operation' | head -n 1
+```
+
+```text output
+trackerTicketsCreate
+```
+
+## 7. Tests (step 8, first half)
+
+The module has its tests, written by the generator: the service rules (validation, the version precondition, the audit and idempotency behaviour) with a fake unit of work, the store on the in-memory database provider (tenant isolation, paging), and the manifest check of part 1. What a real database enforces (unique indexes, transactions) is tested in the data tests of the Eolent repository, not in yours. The application has the architecture tests. Run the module's, and count the line that says it passed:
+
+```bash run
+dotnet test tests/Tickets.Tracker.Tests --nologo 2>&1 | grep -c '^Passed!'
+```
+
+```text output
+1
+```
+
+Run all of them with `dotnet test` from the solution folder; add your own rules to `CommentService` and a test beside the generated ones.
+
+The other half of step 8, the **conformance suite** of the hub, which checks a backend against the specification from outside (tenant isolation, the error format, paging, idempotency, the audit log), runs against the sample hosts of this repository in CI. Running it against *your* application needs a token for each of its five principals (two tenants, a limited user, the host operator) in the suite's fixtures file; that is **an open gap**: the reference provider can issue them, but the glue is not written. See the status table in the plan.
+
+## 8. Putting it on a server (step 9)
+
+The [deployment guide](../templates/eolent-saas/content/DEPLOYMENT.md) is in the application (`DEPLOYMENT.md`): one `docker compose` stack with PostgreSQL, the migration step, the host, and Caddy serving the web project over TLS; backups and a restore drill; upgrades and rollbacks. CI proves the stack on a generated application (the image, the compose stack with the first tenant, the backup and the restore); a real server and a real TLS certificate have not been tried.
+
+## Clean up
+
+```bash run
+docker rm -f tickets-pg > /dev/null
+```
+
+<!-- check: stop-background -->
+
+Stop the host with Ctrl-C if it is still running. `"$IDP/up.sh" reset` deletes the reference provider and everything in it.

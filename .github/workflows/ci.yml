@@ -236,6 +236,9 @@ jobs:
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore -c Release
       - run: build/check-reference-idp-e2e.sh
+      # The documents (docs/getting-started.md, docs/tutorial-ticket-tracker.md) are run as written (plan GL5, build/check-tutorial.sh): a command in them either runs here and prints what the text shows, or the text says it is documented only.
+      # It creates the organisation Initech in this same stack (the e2e check created Globex).
+      - run: build/check-tutorial.sh
       - name: The logs of the stack
         if: failure()
         run: deploy/reference-idp/up.sh logs

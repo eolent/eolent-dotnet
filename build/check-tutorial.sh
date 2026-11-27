@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Runs the documents (docs/getting-started.md, then docs/tutorial-ticket-tracker.md) the way a reader follows them (plan GL5): every command in a block marked `bash run` is executed in order on a clean folder,
+# against the reference identity provider, and where a document shows the output of a command the script compares it. build/run-tutorial.py says what the blocks are and which ones are documented only.
+# The packages and the templates come from this checkout (the documents' own step 2 packs and installs them), into a work folder; the global state it touches (the installed templates) is removed at the end.
+# Needs: Docker, jq, curl, python3, the .NET SDK of global.json, and the reference identity provider up and bootstrapped (deploy/reference-idp/up.sh and bootstrap.sh) and not used by the second part of this script before:
+# the tutorial creates the organisation Initech, which add-tenant.sh refuses to create twice (up.sh reset, up.sh, bootstrap.sh for another run).
+# Usage: build/check-tutorial.sh   (from the repository root)
+set -euo pipefail
+
+root="$(pwd)"
+[ -f "$root/docs/getting-started.md" ] && [ -d "$root/deploy/reference-idp" ] || { echo "Run build/check-tutorial.sh from the repository root." >&2; exit 2; }
+work="$(mktemp -d)"
+cleanup() {
+  docker rm -f tickets-pg >/dev/null 2>&1 || true
+  for template in eolent-saas eolent-module eolent-web; do dotnet new uninstall "$root/templates/$template" >/dev/null 2>&1 || true; done
+  rm -rf "$work"
+}
+trap cleanup EXIT
+for template in eolent-saas eolent-module eolent-web; do dotnet new uninstall "$root/templates/$template" >/dev/null 2>&1 || true; done
+
+export EOLENT_DOTNET="$root"
+export WORK="$work"
+# The reference provider's folder may be another checkout's (the one whose stack is up): IDP says so.
+export IDP="${IDP:-$root/deploy/reference-idp}"
+# A package cache of this run only: the feed is packed under a version that an earlier run may have packed too, and NuGet would keep the old copy.
+export NUGET_PACKAGES="$work/packages"
+
+"$IDP/login.sh" admin@acme.test >/dev/null 2>&1 || { echo "The reference identity provider is not up and bootstrapped (deploy/reference-idp/up.sh, bootstrap.sh)." >&2; exit 1; }
+docker info >/dev/null 2>&1 || { echo "Docker is not running." >&2; exit 1; }
+if ss -ltn 2>/dev/null | grep -q ':5190 ' || (command -v lsof >/dev/null && lsof -iTCP:5190 -sTCP:LISTEN >/dev/null 2>&1); then echo "Port 5190 is in use: the documents run their host there." >&2; exit 1; fi
+
+python3 build/run-tutorial.py docs/getting-started.md docs/tutorial-ticket-tracker.md

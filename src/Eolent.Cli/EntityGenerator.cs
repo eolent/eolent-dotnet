@@ -122,9 +122,10 @@ internal static class EntityGenerator
             }
         }
 
+        // System is needed for Math (decimal), Guid, DateOnly and DateTimeOffset; with only text, whole numbers and booleans the directive would be unused, which the analyzers refuse.
+        var system = entity.Fields.Any(static f => f.Type is FieldType.Decimal or FieldType.Guid or FieldType.Date or FieldType.DateTime) ? "using System;\n" : string.Empty;
         return $$"""
-            using System;
-            using FluentValidation;
+            {{system}}using FluentValidation;
 
             namespace @Ns@.Application;
 
