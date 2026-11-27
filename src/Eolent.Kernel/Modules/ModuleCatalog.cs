@@ -58,6 +58,7 @@ internal sealed class ModuleCatalog : IModuleCatalog
         if (problems.Count == 0)
         {
             problems.AddRange(CheckSet(loaded.Select(static item => item.Manifest).ToList()));
+            problems.AddRange(ModuleNamespaces.DuplicateRoots(loaded.Select(static item => (item.Module.GetType(), item.Manifest.Name))));
         }
 
         foreach (var (module, manifest) in loaded)

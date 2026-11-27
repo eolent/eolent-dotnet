@@ -33,6 +33,8 @@ namespace Eolent.Kernel.Data.Tests
 namespace Acme.Billing.Api
 {
     internal sealed class BillingModule(string json) : Eolent.Kernel.Data.Tests.JsonModuleBase(json, "billing");
+
+    internal sealed class RivalModule(string json) : Eolent.Kernel.Data.Tests.JsonModuleBase(json, "rival");
 }
 
 namespace Acme.Api
@@ -46,10 +48,10 @@ namespace Acme.Billing.Invoices.Api
     internal sealed class InvoicesModule(string json) : Eolent.Kernel.Data.Tests.JsonModuleBase(json, "invoices");
 }
 
-namespace Eolent.Kernel.Data.Api
+namespace Eolent.Kernel.Data.Tests.Api
 {
-    // Its root is Eolent.Kernel.Data., a prefix of the name of this test assembly, which is what makes a class outside it "misplaced".
-    internal sealed class DataxModule(string json) : Eolent.Kernel.Data.Tests.JsonModuleBase(json, "datax");
+    // Its root is Eolent.Kernel.Data.Tests., and the name of this test assembly is that root without the dot: the assembly is the module's, which is what makes a class outside the root "misplaced".
+    internal sealed class DataxModule(string json) : JsonModuleBase(json, "datax");
 }
 
 namespace Acme.Billing.Domain
@@ -223,6 +225,18 @@ namespace Eolent.Kernel.Data.Tests
         }
 
         [Fact]
+        public void Two_modules_with_the_same_namespace_root_stop_the_application_from_starting()
+        {
+            const string rival = """{ "manifestVersion": "0.2", "name": "rival", "version": "0.1.0", "entities": [{ "name": "Invoice" }] }""";
+
+            var exception = Assert.Throws<ManifestException>(() => Catalog(new Acme.Billing.Api.BillingModule(BillingManifest), new Acme.Billing.Api.RivalModule(rival)));
+
+            var problem = Assert.Single(exception.Problems);
+            Assert.Contains("\"billing\" and \"rival\"", problem, StringComparison.Ordinal);
+            Assert.Contains("Acme.Billing.", problem, StringComparison.Ordinal);
+        }
+
+        [Fact]
         public void A_module_class_directly_below_a_one_segment_prefix_has_no_derived_root()
         {
             // Acme.Api would give the root "Acme.", a prefix of every namespace of the application.
@@ -302,7 +316,7 @@ namespace Eolent.Kernel.Data.Tests
         [Fact]
         public void A_class_of_a_module_assembly_named_like_its_entity_but_under_no_root_stops_the_model_from_building()
         {
-            var catalog = Catalog(new Eolent.Kernel.Data.Api.DataxModule(DataxManifest));
+            var catalog = Catalog(new Eolent.Kernel.Data.Tests.Api.DataxModule(DataxManifest));
             using var db = new StrayContext(Options<StrayContext>(), new AmbientTenantContext(), catalog);
 
             var exception = Assert.Throws<ManifestException>(() => db.Model);
@@ -310,13 +324,13 @@ namespace Eolent.Kernel.Data.Tests
             var problem = Assert.Single(exception.Problems);
             Assert.Contains("Stray.Domain.Widget", problem, StringComparison.Ordinal);
             Assert.Contains("\"datax\"", problem, StringComparison.Ordinal);
-            Assert.Contains("Eolent.Kernel.Data.", problem, StringComparison.Ordinal);
+            Assert.Contains("Eolent.Kernel.Data.Tests.", problem, StringComparison.Ordinal);
         }
 
         [Fact]
         public void A_class_of_the_application_or_of_another_assembly_is_never_refused_by_name()
         {
-            var catalog = Catalog(new Eolent.Kernel.Data.Api.DataxModule(DataxManifest));
+            var catalog = Catalog(new Eolent.Kernel.Data.Tests.Api.DataxModule(DataxManifest));
 
             // MyShop.Domain.Invoice is in this assembly but no module has an entity of that name here; System.Uri is in another assembly and the manifest has an entity "Uri".
             Assert.Empty(ModuleNamespaces.Misplaced(catalog, [typeof(MyShop.Domain.Invoice), typeof(Uri)]));

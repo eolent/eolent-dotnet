@@ -45,6 +45,12 @@ public static class ModuleNamespaces
         return ns[..(dot + 1)];
     }
 
+    /// <summary>The module classes whose derived roots are equal (two modules would share every match), as one message each; empty when the roots are distinct.</summary>
+    internal static IReadOnlyList<string> DuplicateRoots(IEnumerable<(Type ModuleClass, string ModuleName)> modules)
+        => [.. modules.Select(static m => (Root: DerivedRoot(m.ModuleClass), m.ModuleName)).Where(static m => m.Root is not null)
+            .GroupBy(static m => m.Root!, StringComparer.Ordinal).Where(static g => g.Select(static m => m.ModuleName).Distinct(StringComparer.Ordinal).Count() > 1)
+            .Select(static g => $"modules {string.Join(" and ", g.Select(static m => $"\"{m.ModuleName}\"").Distinct(StringComparer.Ordinal))} have the same namespace root \"{g.Key}\" (the namespace of their module classes without the layer name), so their entities could not be told apart; give each module its own namespace")];
+
     /// <summary>Every root of a module: the one the catalog recorded and the legacy one.</summary>
     public static IReadOnlyList<string> RootsOf(IModuleCatalog catalog, ModuleManifest manifest)
     {
@@ -91,7 +97,7 @@ public static class ModuleNamespaces
 
     /// <summary>
     /// Classes in an assembly of an installed module that are named like an entity of that module but are under no installed module's root: they would be silently
-    /// unaudited and unchecked, so they are reported. An assembly is the module's when its name is the root without the trailing dot, or starts with it and a dot.
+    /// unaudited and unchecked, so they are reported. An assembly is the module's when its name is the root without the trailing dot, or that and one layer name (<c>Acme.Billing.Domain</c>); an application project such as <c>Acme.Billing.Reporting</c> is not.
     /// A class of the application's own assemblies is never looked at.
     /// </summary>
     public static IReadOnlyList<string> Misplaced(IModuleCatalog catalog, IEnumerable<Type> types)
@@ -125,9 +131,11 @@ public static class ModuleNamespaces
         return problems;
     }
 
+    // The module's own assemblies: the root without its dot (a single-assembly module) or the root plus a layer name (Acme.Billing.Domain). An application project that merely
+    // starts with the root (Acme.Billing.Reporting) is not the module's.
     private static bool InAssembly(string assembly, string root)
     {
         var name = root[..^1];
-        return assembly.Equals(name, StringComparison.Ordinal) || assembly.StartsWith(root, StringComparison.Ordinal);
+        return assembly.Equals(name, StringComparison.Ordinal) || Layers.Any(layer => assembly.Equals(name + "." + layer, StringComparison.Ordinal));
     }
 }
