@@ -37,10 +37,12 @@ async function signIn(page: Page, email: string, password: string): Promise<void
 async function signOut(page: Page): Promise<void> {
   const signOutButton = page.getByRole("button", { name: "Sign out" });
   const menu = page.getByRole("button", { name: /^Account menu/ });
+  // A kit has one of the two (the button in the header, or the menu that holds it), never both, so once either is there the menu tells which kit this is.
   await expect(signOutButton.or(menu)).toBeVisible();
-  if (!(await signOutButton.isVisible())) {
+  if (await menu.isVisible()) {
     await menu.click();
   }
+  await expect(signOutButton).toBeVisible();
   await signOutButton.click();
 }
 
