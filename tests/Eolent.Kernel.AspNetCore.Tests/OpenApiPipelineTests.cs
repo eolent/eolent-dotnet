@@ -9,6 +9,7 @@ using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -67,6 +68,53 @@ public sealed class OpenApiPipelineTests
                     endpoints.MapEolentOpenApi(options => options.CheckManifests = false);
                 });
             })).StartAsync();
+    }
+
+    // An update without a precondition declares that it repeats a lost race and then answers 503; one with If-Match keeps its 412 and does not.
+    private static async Task<JsonElement> DescribeUpdatesAsync()
+    {
+        using var host = await new HostBuilder().ConfigureWebHost(web => web
+            .UseTestServer()
+            .ConfigureServices(services =>
+            {
+                services.AddLogging();
+                services.AddRouting();
+                services.AddEolent(b => b.AddModule(new Named("shop")));
+                services.AddEolentTenancy();
+                services.AddEolentAuthorization();
+                services.AddSingleton<ITenantDirectory, Directory>();
+                services.AddSingleton<IGrantStore, InMemoryGrantStore>();
+                services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
+            })
+            .Configure(app =>
+            {
+                app.UseEolentProblemDetails();
+                app.UseRouting();
+                app.UseEndpoints(endpoints =>
+                {
+                    endpoints.MapPut("/api/v1/things/{id}", (string id) => Results.NoContent()).Produces(204).EolentOperation("shop", "shopThingsUpdate", Tenancy.None).RetriesOnConflict();
+                    endpoints.MapPut("/api/v1/guarded/{id}", (string id) => Results.NoContent()).Produces(204).EolentOperation("shop", "shopGuardedUpdate", Tenancy.None).RequiresIfMatch();
+                    endpoints.MapEolentOpenApi(options => options.CheckManifests = false);
+                });
+            })).StartAsync();
+        var response = await host.GetTestClient().GetAsync(new Uri("/openapi/v1.json", UriKind.Relative));
+        Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
+    }
+
+    [Fact]
+    public async Task An_update_that_retries_a_lost_race_declares_the_503_and_a_guarded_one_declares_the_412_instead()
+    {
+        var doc = await DescribeUpdatesAsync();
+
+        var retrying = doc.GetProperty("paths").GetProperty("/api/v1/things/{id}").GetProperty("put").GetProperty("responses");
+        Assert.True(retrying.TryGetProperty("503", out var unavailable));
+        Assert.Contains("Retry-After", unavailable.GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.False(retrying.TryGetProperty("412", out _));
+
+        var guarded = doc.GetProperty("paths").GetProperty("/api/v1/guarded/{id}").GetProperty("put").GetProperty("responses");
+        Assert.True(guarded.TryGetProperty("412", out _));
+        Assert.False(guarded.TryGetProperty("503", out _));
     }
 
     [Fact]

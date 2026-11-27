@@ -108,6 +108,8 @@ public sealed class ProblemDetailsPipelineTests
                         throw EolentException.NotFound();
                     });
                     endpoints.MapGet("/api/v1/orders/unavailable", (HttpContext _) => throw new EolentUnavailableException("the database is down", new TimeoutException()));
+                    endpoints.MapGet("/api/v1/orders/lost-race", (HttpContext _) => throw new ConcurrencyConflictException("a versioned row changed", new TimeoutException("cause kept for the log")));
+                    endpoints.MapGet("/api/v1/orders/stale-tag", (HttpContext _) => throw EolentException.PreconditionFailed());
                     endpoints.MapGet("/api/v1/orders/missing", (HttpContext _) => throw EolentException.NotFound());
                     endpoints.MapGet("/api/v1/orders/invalid", (HttpContext _) => throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", "/email"), ValidationItem.InvalidParameter("sort")]));
                     endpoints.MapGet("/api/v1/orders/many", (HttpContext _) => throw new EolentValidationException([.. Enumerable.Range(0, 150).Select(i => new ValidationItem("Eolent.Validation.Invalid", "/items/" + i))]));
@@ -162,6 +164,24 @@ public sealed class ProblemDetailsPipelineTests
         Assert.Equal("2", string.Join(",", response.Headers.GetValues("Retry-After")));
         Assert.Equal("Eolent.Unavailable", body.GetProperty("code").GetString());
         Assert.DoesNotContain("the database is down", body.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_lost_race_answers_exactly_like_a_stale_If_Match_and_does_not_leak_its_cause()
+    {
+        using var host = await StartAsync();
+        using var client = host.GetTestClient();
+
+        var (lost, lostBody) = await Send(client, HttpMethod.Get, "/api/v1/orders/lost-race");
+        var (stale, staleBody) = await Send(client, HttpMethod.Get, "/api/v1/orders/stale-tag");
+
+        Assert.Equal(HttpStatusCode.PreconditionFailed, lost.StatusCode);
+        Assert.Equal(stale.StatusCode, lost.StatusCode);
+        Assert.Equal("Eolent.PreconditionFailed", lostBody.GetProperty("code").GetString());
+        Assert.Equal(staleBody.GetProperty("code").GetString(), lostBody.GetProperty("code").GetString());
+        Assert.Equal(staleBody.GetProperty("title").GetString(), lostBody.GetProperty("title").GetString());
+        Assert.Equal(staleBody.GetProperty("type").GetString(), lostBody.GetProperty("type").GetString());
+        Assert.DoesNotContain("cause kept for the log", lostBody.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

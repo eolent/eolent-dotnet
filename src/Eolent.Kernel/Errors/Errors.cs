@@ -136,6 +136,32 @@ public sealed class EolentUnavailableException : EolentException
     }
 }
 
+/// <summary>
+/// <c>412 Eolent.PreconditionFailed</c> raised by the data layer when a save lost a race against a concurrency token: the row was changed or deleted after this unit of work read it. It answers like the plain
+/// <see cref="EolentException.PreconditionFailed"/> (same code, status and body); the type lets a caller that has no precondition of its own tell a lost race from a stale <c>If-Match</c> and repeat the use case
+/// (<c>ConflictRetry</c> in <c>Eolent.Kernel.Data</c>). <c>CheckIfMatch</c> keeps throwing the plain exception, so a client's own stale tag is never retried.
+/// </summary>
+public sealed class ConcurrencyConflictException : EolentException
+{
+    /// <summary>Creates the exception.</summary>
+    public ConcurrencyConflictException(string message, Exception innerException)
+        : base("Eolent.PreconditionFailed", 412, message, innerException)
+    {
+    }
+
+    /// <summary>Creates the exception.</summary>
+    public ConcurrencyConflictException()
+        : base("Eolent.PreconditionFailed", 412, "A row changed after it was read.")
+    {
+    }
+
+    /// <summary>Creates the exception.</summary>
+    public ConcurrencyConflictException(string message)
+        : base("Eolent.PreconditionFailed", 412, message)
+    {
+    }
+}
+
 /// <summary>One violation of a validation error (spec/error-format.md section 4).</summary>
 /// <param name="Code">The violated rule: <c>Eolent.Validation.Required</c> or a module code.</param>
 /// <param name="BodyPath">A JSON Pointer (RFC 6901) to the offending value in the request body, or null; sent as <c>pointer</c>.</param>

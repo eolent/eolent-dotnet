@@ -138,7 +138,7 @@ public abstract class UnitOfWorkBase : IUnitOfWork
         {
             // The domain events of the failed attempt were already dispatched and cleared, so a second commit would save
             // the handlers' changes without the events that announce them. Start a new unit of work instead.
-            throw new InvalidOperationException("A previous commit of this unit of work failed; discard it and start a new one.");
+            throw new InvalidOperationException("A previous commit of this unit of work failed; discard it and start a new one: a new DI scope per attempt, or ConflictRetry (Eolent.Kernel.Data) when the failure was a lost race (ConcurrencyConflictException).");
         }
 
         try

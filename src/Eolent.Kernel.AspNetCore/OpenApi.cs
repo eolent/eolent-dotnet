@@ -335,6 +335,11 @@ public static class OpenApiDocument
             responses["503"] = ProblemResponse("A request with the same Idempotency-Key is still being processed, or the service is unavailable; retry after the number of seconds in the Retry-After header.");
         }
 
+        if (metadata.GetMetadata<EolentRetriesOnConflictAttribute>() is not null && !responses.ContainsKey("503"))
+        {
+            responses["503"] = ProblemResponse("Another writer changed the same resource in each of the attempts the service makes; retry after the number of seconds in the Retry-After header, or the service is unavailable.");
+        }
+
         if (metadata.GetMetadata<EolentIfMatchAttribute>() is not null)
         {
             responses["412"] = ProblemResponse("If-Match does not match the current version of the resource.");

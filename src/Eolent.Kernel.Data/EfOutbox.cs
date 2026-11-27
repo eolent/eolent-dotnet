@@ -162,7 +162,8 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         catch (DbUpdateConcurrencyException exception) when (exception.Entries.Any(static e => e.Entity is Eolent.Kernel.Domain.IVersioned))
         {
             // Somebody changed or deleted a versioned row after this request read it: the version the caller named is stale (spec/api-conventions.md section 7).
-            throw EolentException.PreconditionFailed();
+            // The typed exception answers exactly like the plain one; ConflictRetry repeats the use case for it.
+            throw new ConcurrencyConflictException("A versioned row changed or was deleted after it was read.", exception);
         }
         catch (Exception exception) when ((exception is DbUpdateException || exception is UniqueViolationException) && _idempotency is not null && claims.Count > 0)
         {
