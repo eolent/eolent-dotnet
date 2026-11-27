@@ -78,10 +78,10 @@ echo "4. eolent web sync: the host writes web/openapi/v1.json and the typed clie
 test -s web/openapi/v1.json && test -s web/src/generated/schema.d.ts && test -s web/src/generated/filterable.ts || { echo "web sync did not write the description and the generated files."; exit 1; }
 grep -q '"/api/v1/me/access"' web/openapi/v1.json || { echo "The description does not hold /api/v1/me/access."; exit 1; }
 # The screens of the platform modules (@eolent/identity, @eolent/tenants, @eolent/audit) are typed with the kit's own description of the platform operations: this host's must be the same, byte for byte once it is sorted (the paths,
-# methods, operation ids, parameters with their names, schemas and permission annotations). A host that drifted from the kit, or a kit that drifted from the host, fails here and not in a browser.
+# methods, operation ids, parameters with their names, the request and response schemas, which the description writes inline, the permission annotations, and the one shared schema the operations refer to: the error format, components.schemas.Problem). A host that drifted from the kit, or a kit that drifted from the host, fails here and not in a browser.
 kit="$(ls "$tarballs"/eolent-api-client-*.tgz | head -n 1)"
-tar -xzOf "$kit" package/openapi/platform.v1.json | jq -S '{paths: .paths}' > "$work/kit-platform.json" || { echo "The api-client package has no openapi/platform.v1.json."; exit 1; }
-jq -S '{paths: (.paths | with_entries(select(.key | test("^/api/v1/(users|roles|permissions|tenants|audit-logs)(/|$)"))))}' web/openapi/v1.json > "$work/host-platform.json"
+tar -xzOf "$kit" package/openapi/platform.v1.json | jq -S '{paths: .paths, problem: .components.schemas.Problem}' > "$work/kit-platform.json" || { echo "The api-client package has no openapi/platform.v1.json."; exit 1; }
+jq -S '{paths: (.paths | with_entries(select(.key | test("^/api/v1/(users|roles|permissions|tenants|audit-logs)(/|$)")))), problem: .components.schemas.Problem}' web/openapi/v1.json > "$work/host-platform.json"
 test "$(jq '.paths | length' "$work/host-platform.json")" -ge 10 || { echo "The host's description holds fewer platform operations than expected."; exit 1; }
 diff -u "$work/kit-platform.json" "$work/host-platform.json" > "$work/platform.diff" || { head -n 40 "$work/platform.diff"; echo "The platform operations of the host are not the ones the kit's screens were written for (the diff above: - the kit, + the host)."; exit 1; }
 
