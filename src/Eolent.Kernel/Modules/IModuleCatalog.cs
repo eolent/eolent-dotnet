@@ -14,4 +14,11 @@ public interface IModuleCatalog
 
     /// <summary>Finds the manifest of the module with the given manifest name, or null when it is not part of the application.</summary>
     ModuleManifest? Find(string name);
+
+    /// <summary>
+    /// The namespace root of a module, with a trailing dot: derived from the namespace of its <see cref="IEolentModule"/> class when that ends in a layer name
+    /// (<c>Acme.Billing.Api</c> gives <c>Acme.Billing.</c>), otherwise <c>Eolent.&lt;Module&gt;.</c>. The legacy root always counts as well (see <see cref="ModuleNamespaces"/>).
+    /// A catalog that does not record roots returns the legacy one.
+    /// </summary>
+    string RootOf(string moduleName) => ModuleNamespaces.LegacyRoot(moduleName);
 }

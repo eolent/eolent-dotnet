@@ -64,20 +64,8 @@ public sealed class AuditChangeRecorder
         return events;
     }
 
-    // The same rule as the model check: a class named like a manifest entity in Eolent.<Module>.*; an entity of no manifest is not audited.
-    private (ModuleManifest Module, ManifestEntity Entity)? Find(Type type)
-    {
-        foreach (var manifest in _catalog.Manifests)
-        {
-            var prefix = "Eolent." + ManifestNaming.PascalModule(manifest.Name) + ".";
-            if (type.Namespace is { } ns && ns.StartsWith(prefix, StringComparison.Ordinal) && manifest.Entities.FirstOrDefault(e => e.Name == type.Name) is { } entity)
-            {
-                return (manifest, entity);
-            }
-        }
-
-        return null;
-    }
+    // The same rule as the model check (ModuleNamespaces): a class named like a manifest entity in the namespace root of its module; an entity of no manifest is not audited.
+    private (ModuleManifest Module, ManifestEntity Entity)? Find(Type type) => ModuleNamespaces.Find(_catalog, type);
 
     // The tenant of the entry: the current tenant, which is the one the save stamps on an added row and the only one a row may belong to (EnforceTenancy); no tenant at all is TenantRequiredException.
     private Guid? TenantOf(EntityEntry entry, ManifestEntity entity)

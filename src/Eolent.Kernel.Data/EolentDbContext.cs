@@ -347,31 +347,30 @@ internal sealed class VersionModelConvention : IModelFinalizingConvention
 
 internal static class ManifestTenancy
 {
-    /// <summary>Compares entity classes with the manifests: a class in <c>Eolent.&lt;Module&gt;.Domain</c> named like a manifest entity must implement <see cref="ITenantScoped"/> exactly when the entity is tenant-scoped.</summary>
+    /// <summary>
+    /// Compares entity classes with the manifests: a class in the namespace root of its module (<see cref="ModuleNamespaces"/>) named like a manifest entity must implement
+    /// <see cref="ITenantScoped"/> exactly when the entity is tenant-scoped. A class in an assembly of a module that is named like its entity but is under no module root is refused.
+    /// </summary>
     public static IReadOnlyList<string> Check(IEnumerable<Type> clrTypes, IModuleCatalog catalog)
     {
         var problems = new List<string>();
         var types = clrTypes.ToList();
-        foreach (var manifest in catalog.Manifests)
+        problems.AddRange(ModuleNamespaces.Misplaced(catalog, types));
+        foreach (var type in types)
         {
-            var prefix = "Eolent." + ManifestNaming.PascalModule(manifest.Name) + ".";
-            foreach (var entity in manifest.Entities)
+            if (ModuleNamespaces.Find(catalog, type) is not var (manifest, entity))
             {
-                var type = types.FirstOrDefault(t => t.Name == entity.Name && t.Namespace is { } ns && ns.StartsWith(prefix, StringComparison.Ordinal));
-                if (type is null)
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                var scoped = typeof(ITenantScoped).IsAssignableFrom(type);
-                if (entity.Tenancy == Tenancy.TenantScoped && !scoped)
-                {
-                    problems.Add($"{type.FullName} is tenantScoped in the manifest of \"{manifest.Name}\" but does not implement ITenantScoped, so its rows would not be isolated by tenant");
-                }
-                else if (entity.Tenancy == Tenancy.None && scoped)
-                {
-                    problems.Add($"{type.FullName} has tenancy none in the manifest of \"{manifest.Name}\" but implements ITenantScoped");
-                }
+            var scoped = typeof(ITenantScoped).IsAssignableFrom(type);
+            if (entity.Tenancy == Tenancy.TenantScoped && !scoped)
+            {
+                problems.Add($"{type.FullName} is tenantScoped in the manifest of \"{manifest.Name}\" but does not implement ITenantScoped, so its rows would not be isolated by tenant");
+            }
+            else if (entity.Tenancy == Tenancy.None && scoped)
+            {
+                problems.Add($"{type.FullName} has tenancy none in the manifest of \"{manifest.Name}\" but implements ITenantScoped");
             }
         }
 

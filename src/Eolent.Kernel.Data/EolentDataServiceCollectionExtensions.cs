@@ -64,6 +64,7 @@ public static class EolentAuditServiceCollectionExtensions
         services.TryAddScoped<IDeniedAuditRecorder, DeniedAuditRecorder>();
         services.TryAddScoped<ITenantSwitchAuditor, TenantSwitchAuditor>();
         services.TryAddScoped<IAuditTrail, AuditTrail>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, ModuleRootsLogger>());
         return services;
     }
 }

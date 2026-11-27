@@ -12,16 +12,20 @@ namespace Eolent.Kernel.Modules;
 internal sealed class ModuleCatalog : IModuleCatalog
 {
     private readonly Dictionary<string, ModuleManifest> _byName;
+    private readonly Dictionary<string, string> _roots;
 
-    private ModuleCatalog(IReadOnlyList<ModuleManifest> ordered)
+    private ModuleCatalog(IReadOnlyList<ModuleManifest> ordered, Dictionary<string, string> roots)
     {
         Manifests = ordered;
         _byName = ordered.ToDictionary(static manifest => manifest.Name, StringComparer.Ordinal);
+        _roots = roots;
     }
 
     public IReadOnlyList<ModuleManifest> Manifests { get; }
 
     public ModuleManifest? Find(string name) => _byName.GetValueOrDefault(name);
+
+    public string RootOf(string moduleName) => _roots.GetValueOrDefault(moduleName) ?? ModuleNamespaces.LegacyRoot(moduleName);
 
     /// <summary>
     /// Loads every module's manifest and checks the set. Collects the problems of all modules, and throws one
@@ -54,6 +58,7 @@ internal sealed class ModuleCatalog : IModuleCatalog
         if (problems.Count == 0)
         {
             problems.AddRange(CheckSet(loaded.Select(static item => item.Manifest).ToList()));
+            problems.AddRange(ModuleNamespaces.DuplicateRoots(loaded.Select(static item => (item.Module.GetType(), item.Manifest.Name))));
         }
 
         foreach (var (module, manifest) in loaded)
@@ -97,7 +102,13 @@ internal sealed class ModuleCatalog : IModuleCatalog
         }
 
         var ordered = Order(loaded);
-        return (new ModuleCatalog([.. ordered.Select(static item => item.Manifest)]), [.. ordered.Select(static item => item.Module)], new MessageCatalog(resources));
+        var roots = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (module, manifest) in ordered)
+        {
+            roots[manifest.Name] = ModuleNamespaces.DerivedRoot(module.GetType()) ?? ModuleNamespaces.LegacyRoot(manifest.Name);
+        }
+
+        return (new ModuleCatalog([.. ordered.Select(static item => item.Manifest)], roots), [.. ordered.Select(static item => item.Module)], new MessageCatalog(resources));
     }
 
     // The messages of the platform, one file per culture (platform/en.json, platform/cs.json, ...); English is the default and must exist.
