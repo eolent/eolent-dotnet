@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -63,7 +64,8 @@ builder.Services.AddEolentSettings();
 builder.Services.AddEolentListQueries();
 builder.Services.AddEolentData<HostContext>((_, options) => options.UseEolentPostgreSql(connection));
 builder.Services.AddEolentAudit();
-builder.Services.AddEolentOutbox();
+// The outbox keeps what it delivered for Outbox:RetainDelivered (7 days by default; zero keeps it for ever) and then deletes it, so the table does not grow without limit; Outbox:PruneInterval and Outbox:PruneBatchSize tune it.
+builder.Services.AddEolentOutbox(options => builder.Configuration.GetSection("Outbox").Bind(options));
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
 {
     // The claims keep the names of the token (sub, tenant_id, ...): the kernel reads them as they are.

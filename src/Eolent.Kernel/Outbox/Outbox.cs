@@ -135,6 +135,13 @@ public interface IOutboxStore
 
     /// <summary>Records a failed delivery with its <paramref name="reason"/>. The message is due again at <paramref name="retryAt"/>, or never when <paramref name="dead"/> is true.</summary>
     Task MarkFailedAsync(Guid id, string reason, DateTimeOffset retryAt, bool dead, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes at most <paramref name="batchSize"/> messages that were delivered before <paramref name="deliveredBefore"/>, oldest first, and returns how many it deleted. It never deletes a message that is waiting,
+    /// failed, or dead (a dead message is kept for an operator, however old). Two instances that prune at the same time never delete a row twice: each row is deleted by one of them. A store that cannot prune keeps the default,
+    /// which deletes nothing.
+    /// </summary>
+    Task<int> PruneDeliveredAsync(DateTimeOffset deliveredBefore, int batchSize, CancellationToken cancellationToken) => Task.FromResult(0);
 }
 
 /// <summary>Handles delivered events of the types it names. Delivery is at least once, so a subscriber must be idempotent: detect a repeat by <c>source</c> and <c>id</c>.</summary>
@@ -174,4 +181,16 @@ public sealed class OutboxOptions
 
     /// <summary>The longest wait between attempts.</summary>
     public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How long a delivered message is kept before the pruning service deletes it (setting <c>Outbox:RetainDelivered</c>). Seven days by default. Zero or less turns pruning off: delivered messages are kept for ever.
+    /// A message that is waiting, failed or dead is never deleted, whatever its age.
+    /// </summary>
+    public TimeSpan RetainDelivered { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>How many delivered messages one delete removes; a round repeats until a delete removes fewer (setting <c>Outbox:PruneBatchSize</c>). The default is 500.</summary>
+    public int PruneBatchSize { get; set; } = 500;
+
+    /// <summary>How long the pruning service waits between rounds (setting <c>Outbox:PruneInterval</c>). One hour by default.</summary>
+    public TimeSpan PruneInterval { get; set; } = TimeSpan.FromHours(1);
 }

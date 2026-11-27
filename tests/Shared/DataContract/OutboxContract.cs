@@ -174,6 +174,111 @@ public abstract class OutboxContract
         Assert.NotNull(Assert.Single(await OutboxRowsAsync(host)).DeliveredAt);
     }
 
+    private static async Task<List<Guid>> SeedRowsAsync(Host host, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            await CreateInvoiceAsync(host, "P-" + i);
+        }
+
+        return [.. (await OutboxRowsAsync(host)).Select(static r => r.Id).Order()];
+    }
+
+    private static async Task ChangeRowAsync(Host host, Guid id, Action<OutboxRow> change)
+    {
+        await using var scope = host.Provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BillingContext>();
+        change(await db.Outbox.SingleAsync(r => r.Id == id));
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task<int> PruneAsync(Host host, DateTimeOffset before, int batchSize)
+    {
+        await using var scope = host.Provider.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<IOutboxStore>().PruneDeliveredAsync(before, batchSize, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Pruning_deletes_delivered_rows_past_the_limit_and_never_a_waiting_failed_dead_or_recent_one()
+    {
+        using var host = new Host(this, Guid.NewGuid().ToString());
+        var ids = await SeedRowsAsync(host, 6);
+        var now = host.Clock.GetUtcNow();
+        var limit = now - TimeSpan.FromDays(7);
+        await ChangeRowAsync(host, ids[0], r => r.DeliveredAt = now - TimeSpan.FromDays(8));
+        await ChangeRowAsync(host, ids[1], r => r.DeliveredAt = now - TimeSpan.FromDays(30));
+        await ChangeRowAsync(host, ids[2], r => r.DeliveredAt = now - TimeSpan.FromDays(6));
+        // Waiting (never delivered) however old, one that failed twice and waits for its retry, and a dead one.
+        await ChangeRowAsync(host, ids[3], r => r.CreatedAt = now - TimeSpan.FromDays(90));
+        await ChangeRowAsync(host, ids[4], r => { r.Attempts = 2; r.LastError = "failed"; r.CreatedAt = now - TimeSpan.FromDays(90); });
+        await ChangeRowAsync(host, ids[5], r => { r.Dead = true; r.Attempts = 10; r.CreatedAt = now - TimeSpan.FromDays(90); });
+
+        var deleted = await PruneAsync(host, limit, 100);
+
+        Assert.Equal(2, deleted);
+        Assert.Equal([ids[2], ids[3], ids[4], ids[5]], (await OutboxRowsAsync(host)).Select(static r => r.Id).Order().ToList());
+        Assert.Equal(0, await PruneAsync(host, limit, 100));
+    }
+
+    [Fact]
+    public async Task Pruning_removes_one_batch_at_a_time_oldest_delivery_first()
+    {
+        using var host = new Host(this, Guid.NewGuid().ToString());
+        var ids = await SeedRowsAsync(host, 5);
+        var now = host.Clock.GetUtcNow();
+        for (var i = 0; i < ids.Count; i++)
+        {
+            var age = TimeSpan.FromDays(20 - i);
+            await ChangeRowAsync(host, ids[i], r => r.DeliveredAt = now - age);
+        }
+
+        var limit = now - TimeSpan.FromDays(7);
+
+        Assert.Equal(2, await PruneAsync(host, limit, 2));
+        // The two oldest deliveries went (ids[0] 20 days, ids[1] 19 days).
+        Assert.Equal([ids[2], ids[3], ids[4]], (await OutboxRowsAsync(host)).Select(static r => r.Id).Order().ToList());
+        Assert.Equal(2, await PruneAsync(host, limit, 2));
+        Assert.Equal(1, await PruneAsync(host, limit, 2));
+        Assert.Equal(0, await PruneAsync(host, limit, 2));
+        Assert.Empty(await OutboxRowsAsync(host));
+    }
+
+    /// <summary>Two prunes at once over a database with real statements (the in-memory provider has no set-based delete and no isolation, so only the real providers run this).</summary>
+    protected async Task TwoInstancesPruneEveryRowOnceAsync()
+    {
+        using var host = new Host(this, Guid.NewGuid().ToString());
+        var ids = await SeedRowsAsync(host, 12);
+        var now = host.Clock.GetUtcNow();
+        foreach (var id in ids)
+        {
+            await ChangeRowAsync(host, id, r => r.DeliveredAt = now - TimeSpan.FromDays(10));
+        }
+
+        var counts = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() => PruneAsync(host, now - TimeSpan.FromDays(7), 12))));
+
+        // Every row is deleted by exactly one statement, so the counts add up to the rows there were, however the two interleaved.
+        Assert.Equal(12, counts.Sum());
+        Assert.Empty(await OutboxRowsAsync(host));
+    }
+
+    [Fact]
+    public async Task The_pruner_runs_over_the_real_store_until_a_short_batch_and_logs_nothing_when_there_is_nothing()
+    {
+        using var host = new Host(this, Guid.NewGuid().ToString());
+        var ids = await SeedRowsAsync(host, 5);
+        var now = host.Clock.GetUtcNow();
+        foreach (var id in ids.Take(4))
+        {
+            await ChangeRowAsync(host, id, r => r.DeliveredAt = now - TimeSpan.FromDays(10));
+        }
+
+        var pruner = new OutboxPruner(host.Provider.GetRequiredService<IServiceScopeFactory>(), new OutboxOptions { PruneBatchSize = 3 }, host.Clock, NullLogger<OutboxPruner>.Instance);
+
+        Assert.Equal(4, await pruner.PruneAsync(CancellationToken.None));
+        Assert.Equal(ids[4], Assert.Single(await OutboxRowsAsync(host)).Id);
+        Assert.Equal(0, await pruner.PruneAsync(CancellationToken.None));
+    }
+
     /// <summary>Runs a commit that the database rejects (the same key twice) and checks that neither the change nor its event was saved. Needs a provider with transactions.</summary>
     protected async Task RejectedCommitSavesNothingAsync()
     {
