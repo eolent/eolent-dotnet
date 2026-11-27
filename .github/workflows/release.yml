@@ -44,7 +44,9 @@ jobs:
       - name: The trademark gate
         env:
           TRADEMARK_CLEARED: ${{ vars.TRADEMARK_CLEARED }}
-        run: build/check-release-version.sh "${{ steps.version.outputs.version }}"
+          # Through the environment, not spliced into the script: the version is read from the tagged commit.
+          VERSION: ${{ steps.version.outputs.version }}
+        run: build/check-release-version.sh "$VERSION"
       - run: dotnet tool restore
       - run: dotnet restore --locked-mode
       # The documents of the hub travel in the command line tool (eolent mcp, search_docs): the checkout's commit is written next to them, so a package says which documents it holds.
