@@ -15,7 +15,8 @@ browser=no
 [ $# -le 2 ] || { echo "Too many arguments. Usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]" >&2; exit 2; }
 work="$(mktemp -d)"
 uninstall() { dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-web" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
-trap 'rm -rf "$work"; uninstall' EXIT
+# A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
+trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
 uninstall
 feed="$work/feed"; mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"
