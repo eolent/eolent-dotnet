@@ -48,6 +48,7 @@ While the Eolent packages are not on nuget.org, the build needs them from somewh
 | `HOST_OPERATOR_ISSUER`, `HOST_OPERATOR_SUBJECT` | the `iss` and `sub` of your own token, to create further tenants through the API (optional) | the provider |
 | `COMPOSE_PROFILES` | `web` (the public service with the web project); remove the line if the application has no `web/` folder | |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | where to send traces and metrics, or nothing | your collector |
+| `OTEL_SERVICE_NAME` | the service name in the telemetry (the application's name when empty) | you |
 
 ## 4. Start it
 
@@ -101,12 +102,14 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 
 - **`backup.sh`** takes a consistent dump while the application runs: the dump and the row counts of the manifest come from one snapshot. `--to <folder>` and `--keep <days>` change the folder and the retention; the time stamp in the file name orders the dumps.
 - **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest and a tenant exists. **A backup that was never restored is a hope: run the drill after every backup.**
-- **Schedule them.** For example, in `/etc/cron.d/app-backup` (a backup every night, the drill right after, a failure is mailed by cron or seen in the log):
+- **Schedule them.** For example, in `/etc/cron.d/app-backup` (a backup every night and the drill right after). Both write to a log, and the `||` part prints one line **only when something failed**, which is the one thing cron mails (to the address in `MAILTO`, if the machine can send mail) or you see in a monitoring of cron's output:
 
   ```
-  30 2 * * *  deploy  cd /home/deploy/app/deploy && bash backup.sh >> /var/log/app-backup.log 2>&1 && bash restore-drill.sh >> /var/log/app-backup.log 2>&1
+  MAILTO=you@example.com
+  30 2 * * *  deploy  cd /home/deploy/app/deploy && { bash backup.sh && bash restore-drill.sh; } >> /var/log/app-backup.log 2>&1 || echo "The backup or the restore drill FAILED on $(hostname): see /var/log/app-backup.log"
   ```
 
+  Without a mailer, watch the log yourself (`grep FAIL /var/log/app-backup.log`) or have your monitoring read the exit status of that command. A failure nobody is told about is no better than no backup.
 - **Copy them off the machine.** A backup on the machine that fails is gone with it. Copy `deploy/backups` somewhere else after the backup, for example `rsync -a deploy/backups/ backup-host:/srv/app-backups/` or `rclone copy deploy/backups remote:app-backups`. The dumps hold all your tenants' data: encrypt them in transit and at rest (for example `age` or your storage's own encryption), and limit who can read the folder.
 - **Point-in-time recovery** (WAL archiving) is not part of this kit. If losing a day of data is too much, add it at the PostgreSQL level (pgBackRest or WAL-G) and keep these dumps as the simple second line.
 - **Recovering** (a lost disk, a bad change, a new machine): install the stack as in steps 2 to 4 on the new machine, copy a dump with its `.counts` and `.sha256` there, then
@@ -141,7 +144,8 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 | `migrate` exits 1, "has no migration yet" | step 1 was skipped: create the first migration and rebuild |
 | `migrate` exits 1, "created from the model" | the database was made by a Development host (`EnsureCreated`): drop it (`docker compose down -v` on a new machine) and migrate the empty one |
 | the host is not ready, `migrations_pending` | `migrate` did not run or failed: `docker compose run --rm migrate` |
-| the host exits at start, "Set Authentication:Authority" | `AUTHENTICATION_AUTHORITY` or `AUTHENTICATION_AUDIENCE` is empty in `.env` |
+| `docker compose up` stops at once with "set AUTHENTICATION_AUTHORITY in .env" (or `AUTHENTICATION_AUDIENCE`, `POSTGRES_PASSWORD`) | that variable is empty or missing in `.env`: compose refuses it before any container starts |
+| the host exits at start, "Set Authentication:Authority (an absolute URL)" | `AUTHENTICATION_AUTHORITY` is set but is not an absolute URL (for example it has no `https://`) |
 | every call answers 401 after sign-in | the token has no `tenant_id`, the audience is wrong, or the person has no invitation (see step 5) |
 | Caddy has no certificate | the domain does not point at this machine, or ports 80 and 443 are not reachable |
 | the web page loads but sign-in fails at once | `WEB_CLIENT_ID` or `WEB_SCOPE` is wrong, or the redirect URIs at the provider differ from `https://<domain>/callback` |
