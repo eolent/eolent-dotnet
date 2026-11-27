@@ -91,6 +91,28 @@ public sealed class OpenApiChecksTests
         Assert.DoesNotContain(problems, static p => p.Contains("userAdminUsersList", StringComparison.Ordinal));
     }
 
+    // The check is about /api/v1/ only. An application may map ordinary endpoints beside it (another API with its own contract,
+    // under /api/ or anywhere else) with the kernel's own security helpers and no EolentOperation: the check does not report them.
+    // A change that widens the prefix (to /api/, say) fails this test.
+    [Fact]
+    public void The_check_covers_api_v1_only_so_undeclared_endpoints_beside_it_are_not_reported()
+    {
+        var source = new DefaultEndpointDataSource(
+            Endpoint("/api/users", ["POST"], null),
+            Endpoint("/api/users/login", ["POST"], null),
+            Endpoint("/api/articles/{slug}", ["GET", "PUT"], null),
+            Endpoint("/api/user", ["GET"], null),
+            Endpoint("/api/v1x/other", ["GET"], null),
+            Endpoint("/api/v10/other", ["GET"], null),
+            Endpoint("/api/v1/x", ["GET"], null));
+
+        var problems = OpenApiChecks.Check([source], Catalog());
+
+        var problem = Assert.Single(problems);
+        Assert.Contains("\"/api/v1/x\"", problem, StringComparison.Ordinal);
+        Assert.Contains("not declared", problem, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_non_get_operation_must_say_what_it_answers()
     {
