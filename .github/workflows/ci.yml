@@ -39,8 +39,10 @@ jobs:
           pack=$(grep -nE '^ *(- )?run: dotnet pack' .github/workflows/release.yml | head -n 1 | cut -d: -f1)
           # The gate must be able to run and must read the real clearance and version: no `if:` and no `continue-on-error:` in the pack job (job level or step level), and the gate step's two values come from the repository variable and
           # the version step, not from a literal. This is a review aid: a person who may change the workflow could change this check too, which is why the docs name review of workflow changes as the control.
-          disabled=$(awk '/^  pack:/ {f=1; next} f && /^  [a-z]/ {exit} f && /^ *(if|continue-on-error):/ {print}' .github/workflows/release.yml)
-          [[ -z "$disabled" ]] || { echo "The pack job of the release workflow must not have if: or continue-on-error: ($disabled)."; exit 1; }
+          disabled=$(awk '/^  pack:/ {f=1; next} f && /^  [a-z]/ {exit} f && /^ *(if|continue-on-error|defaults|shell|working-directory):/ {print}' .github/workflows/release.yml)
+          [[ -z "$disabled" ]] || { echo "The pack job of the release workflow must not have if:, continue-on-error:, defaults:, shell: or working-directory: ($disabled)."; exit 1; }
+          # Nor may the workflow set defaults for every job.
+          ! grep -qE '^defaults:' .github/workflows/release.yml || { echo "The release workflow must not set workflow-level defaults:."; exit 1; }
           step=$(awk '/- name: The trademark gate/ {f=1; next} f && /^      - / {exit} f {print}' .github/workflows/release.yml)
           # (The expression is written in two pieces: the workflow engine would replace a whole one in this very file.)
           grep -qxF '          TRADEMARK_CLEARED: $''{{ vars.TRADEMARK_CLEARED }}' <<< "$step" || { echo "The trademark gate must take TRADEMARK_CLEARED from vars."; exit 1; }
