@@ -95,7 +95,8 @@ grep -q "created from the model" <<<"$out" || { echo "$out"; echo "The refusal d
 
 echo "5. The host in the image comes up healthy."
 docker run -d --name "$host" --network "$net" -e APP_CONNECTION="$connection" \
-  -e Authentication__Authority=https://idp.invalid -e Authentication__Audience=tickets "eolent-image-check:$$" >/dev/null
+  -e Authentication__Authority=https://idp.invalid -e Authentication__Audience=tickets \
+  -e Logging__LogLevel__Microsoft.AspNetCore=Information "eolent-image-check:$$" >/dev/null
 healthy=0
 for _ in $(seq 1 60); do
   if docker exec "$host" wget -q -O - http://localhost:8080/health/ready 2>/dev/null | grep -q '"status":"ready"'; then healthy=1; break; fi
@@ -103,9 +104,11 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 [ "$healthy" = 1 ] || { echo "The host did not become ready: $(docker exec "$host" wget -S -q -O - http://localhost:8080/health/ready 2>&1 | tr -d '\n' | cut -c1-300)"; exit 1; }
-# A call without a token is refused, and a JSON log line carries the trace id of its request.
-# (wget exits non-zero on a 401: the status is read from its output.)
-status="$( { docker exec "$host" wget -S -q -O /dev/null http://localhost:8080/api/v1/me/access 2>&1 || true; } | grep -o 'HTTP/[0-9.]* [0-9]*' | tail -n 1 | awk '{print $2}')"
-[ "$status" = 401 ] || { echo "An unauthenticated call answered $status, not 401."; exit 1; }
-docker logs "$host" 2>&1 | grep -q 'TraceId' || { echo "No JSON log line carries a TraceId."; exit 1; }
+# A call without a token is refused (401), and the trace id that its problem details quote is in the JSON log lines of the host.
+body="$(docker run --rm --network "$net" curlimages/curl -s -w '\n%{http_code}' "http://$host:8080/api/v1/me/access")"
+[ "$(tail -n 1 <<<"$body")" = 401 ] || { echo "An unauthenticated call did not answer 401: $body"; exit 1; }
+trace="$(head -n 1 <<<"$body" | sed -n 's/.*"traceId":"\([0-9a-f]\{32\}\)".*/\1/p')"
+[ -n "$trace" ] || { echo "The problem details of the 401 carry no trace id: $body"; exit 1; }
+# (The default level for Microsoft.AspNetCore is Warning, so this host runs with Information to have lines of the request; the JSON console writes the scopes of a line, among them the trace id.)
+docker logs "$host" 2>&1 | grep -q "$trace" || { echo "No JSON log line of the host carries the trace id $trace that the 401 quoted."; exit 1; }
 echo "The image of the generated application works."
