@@ -74,6 +74,32 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("Next: eolent migrations add AddCustomer", _output.ToString(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("title:string:required", false)]
+    [InlineData("title:string:required,qty:int,done:bool", false)]
+    [InlineData("title:string:required,price:decimal:precision=18,2", true)]
+    [InlineData("title:string:required,ticketId:guid:required", true)]
+    [InlineData("title:string:required,due:date", true)]
+    [InlineData("title:string:required,at:datetime", true)]
+    public async Task The_rules_file_imports_System_only_when_a_field_needs_it(string fields, bool needsSystem)
+    {
+        // The analyzers refuse an unused directive (IDE0005), so a text-only entity must not carry it.
+        var arguments = new List<string> { "entity", "add", "Ticket", "--module", "Billing" };
+        foreach (var field in SplitFields(fields))
+        {
+            arguments.Add("--field");
+            arguments.Add(field);
+        }
+
+        Assert.Equal(0, await RunAsync([.. arguments]));
+        var rules = File.ReadAllText(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Application", "TicketRules.cs"));
+        Assert.Equal(needsSystem, rules.Contains("using System;", StringComparison.Ordinal));
+        Assert.StartsWith(needsSystem ? "using System;\nusing FluentValidation;" : "using FluentValidation;", rules, StringComparison.Ordinal);
+    }
+
+    // "a,b:decimal:precision=18,2" has a comma inside a field: split on a comma that is followed by a name and a colon.
+    private static string[] SplitFields(string fields) => System.Text.RegularExpressions.Regex.Split(fields, ",(?=[a-zA-Z]+:)");
+
     [Fact]
     public async Task Running_it_again_changes_nothing_and_reports_every_step_as_skipped()
     {

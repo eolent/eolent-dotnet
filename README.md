@@ -15,6 +15,10 @@ dotnet test
 
 Warnings are errors. The build runs the .NET analyzers at the recommended level and the code style rules in `.editorconfig`.
 
+## Try it
+
+[Getting started](docs/getting-started.md) takes you from an empty folder to an application you can sign in to, and the [tutorial](docs/tutorial-ticket-tracker.md) builds a multi-tenant ticket tracker on it. CI runs the commands of both (`build/check-tutorial.sh`).
+
 ## Layout
 
 See [AGENTS.md](AGENTS.md). In short: `src/` holds the packages, `tests/` the test projects, and every module follows the same folder and project names ([ADR 0004](https://github.com/eolent/eolent/blob/main/docs/adr/0004-naming-and-versioning-conventions.md)).
