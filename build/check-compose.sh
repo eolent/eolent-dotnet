@@ -111,6 +111,8 @@ tenant="$(compose exec -T postgres psql -U app -d app -tAc 'select "Slug" from t
 # A published port shows as "0.0.0.0:80->80/tcp" in the Publishers; a port that is only exposed on the network shows as "8080/tcp".
 published="$(compose ps --format '{{.Service}} {{.Publishers}}' | awk '$1=="postgres" || $1=="host" || $1=="migrate"' | grep -c -e '->' || true)"
 [ "$published" = 0 ] || { echo "The database or the host publishes a port."; exit 1; }
+# And in the file itself, whatever address a port would be bound to: none of the three declares ports.
+compose config --format json | jq -e '[.services.postgres, .services.migrate, .services.host] | all(has("ports") | not)' >/dev/null || { echo "compose.yaml declares ports for postgres, migrate or host."; exit 1; }
 
 if [ -n "$tarballs" ]; then
   echo "4. Caddy serves the web project and proxies the API."
