@@ -37,14 +37,25 @@ public sealed class HealthPipelineTests
         public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(null);
     }
 
+    private sealed class Stalling : IReadinessCheck
+    {
+        public async Task<string?> CheckAsync(CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return null;
+        }
+    }
+
     private sealed class Check(Func<Task<string?>> answer) : IReadinessCheck
     {
         public Task<string?> CheckAsync(CancellationToken cancellationToken) => answer();
     }
 
-    private static Task<IHost> StartAsync(params IReadinessCheck[] checks) => StartAsync(null, checks);
+    private static Task<IHost> StartAsync(params IReadinessCheck[] checks) => StartCoreAsync(null, null, null, checks);
 
-    private static async Task<IHost> StartAsync(TimeSpan? cache, params IReadinessCheck[] checks)
+    private static Task<IHost> StartAsync(TimeSpan cache, params IReadinessCheck[] checks) => StartCoreAsync(cache, null, null, checks);
+
+    private static async Task<IHost> StartCoreAsync(TimeSpan? cache, TimeSpan? timeout, Action<IServiceCollection>? extra, params IReadinessCheck[] checks)
     {
         return await new HostBuilder().ConfigureWebHost(web => web
             .UseTestServer()
@@ -58,6 +69,7 @@ public sealed class HealthPipelineTests
                 services.AddSingleton<ITenantDirectory, Directory>();
                 services.AddSingleton<IGrantStore, InMemoryGrantStore>();
                 services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
+                extra?.Invoke(services);
                 foreach (var check in checks)
                 {
                     services.AddSingleton<IReadinessCheck>(check);
@@ -72,7 +84,7 @@ public sealed class HealthPipelineTests
                 app.UseEolentAuthorization();
                 app.UseEndpoints(endpoints =>
                 {
-                    endpoints.MapEolentHealth(cache);
+                    endpoints.MapEolentHealth(cache, timeout);
                     endpoints.MapEolentAccess("shop");
                     endpoints.MapEolentOpenApi(options => options.CheckManifests = false);
                 });
@@ -205,5 +217,30 @@ public sealed class HealthPipelineTests
         await host.GetTestClient().GetAsync(new Uri("/health/ready", UriKind.Relative));
 
         Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task A_check_that_cannot_even_be_built_is_reported_as_not_ready_and_not_as_a_500()
+    {
+        using var host = await StartCoreAsync(null, null, static services => services.AddScoped<IReadinessCheck>(static _ => throw new InvalidOperationException("Host=db.internal;Password=hunter2")));
+
+        var (response, body) = await GetAsync(host, "/health/ready");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal([ReadinessReasons.NotReady], body.GetProperty("reasons").EnumerateArray().Select(static r => r.GetString()));
+        Assert.DoesNotContain("hunter2", body.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_check_that_stalls_is_cut_off_by_the_time_limit_and_the_probe_gets_a_503_and_not_a_hang()
+    {
+        using var host = await StartCoreAsync(null, TimeSpan.FromMilliseconds(200), null, new Stalling());
+
+        var started = DateTimeOffset.UtcNow;
+        var (response, body) = await GetAsync(host, "/health/ready");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal([ReadinessReasons.NotReady], body.GetProperty("reasons").EnumerateArray().Select(static r => r.GetString()));
+        Assert.True(DateTimeOffset.UtcNow - started < TimeSpan.FromSeconds(10));
     }
 }
