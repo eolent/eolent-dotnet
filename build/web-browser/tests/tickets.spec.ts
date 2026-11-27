@@ -41,6 +41,8 @@ test("a wrong password does not sign in", async ({ page }) => {
   await page.getByRole("button", { name: /sign in/i }).click();
   await loginStep(page, "loginName", env("ADMIN_EMAIL"));
   await loginStep(page, "password", "not-the-password");
+  // Let the provider answer the wrong password before judging the page: a regression that let it through would redirect to the application's callback, which the settled page would show.
+  await page.waitForLoadState("networkidle");
   // The person stays at the provider's password step (no code goes back to the application); the text of its error is its own wording, so it is not matched.
   await expect(page.locator('input[name="password"]')).toBeVisible();
   expect(new URL(page.url()).origin).toBe(new URL(env("IDP_URL")).origin);
