@@ -9,7 +9,7 @@ namespace Eolent.Kernel.Health;
 /// </summary>
 public static class ReadinessReasons
 {
-    /// <summary>The database does not answer.</summary>
+    /// <summary>The database does not answer, or it answers but its migration history cannot be read (a missing permission, say): the log of the host says which.</summary>
     public const string DatabaseUnreachable = "database_unreachable";
 
     /// <summary>The database answers but the application's schema is behind its migrations (run the host with <c>--migrate</c>).</summary>
