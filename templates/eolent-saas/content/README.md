@@ -11,3 +11,5 @@ dotnet run --project src/AppPrefix.Host     # needs PostgreSQL: set APP_CONNECTI
 To sign in you need an identity provider and a first tenant: "Run it locally" in [AGENTS.md](AGENTS.md) starts a local reference provider (`deploy/reference-idp` of eolent-dotnet) and lists the known gotchas.
 
 See [AGENTS.md](AGENTS.md) for the layout, how to add a module and the rules.
+
+To run it for real on a machine of your own (HTTPS, PostgreSQL, backups and a tested restore), follow [DEPLOYMENT.md](DEPLOYMENT.md).

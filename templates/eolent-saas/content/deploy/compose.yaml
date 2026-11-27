@@ -52,6 +52,7 @@ services:
       Identity__Bootstrap__HostOperators__0__Subject: ${HOST_OPERATOR_SUBJECT:-}
       Identity__Bootstrap__HostOperators__0__DisplayName: ${HOST_OPERATOR_NAME:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-}
     depends_on:
       postgres:
         condition: service_healthy

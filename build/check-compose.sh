@@ -106,6 +106,13 @@ for _ in $(seq 1 90); do
   sleep 1
 done
 [ "$ready" = 1 ] || { echo "The host did not become ready."; exit 1; }
+# The guide says `docker compose ps` shows the host as healthy: the image's HEALTHCHECK on /health/live is what makes it so.
+healthy=0
+for _ in $(seq 1 60); do
+  [ "$(compose ps --format '{{.Service}} {{.Health}}' | awk '$1=="host"{print $2}')" = healthy ] && { healthy=1; break; }
+  sleep 1
+done
+[ "$healthy" = 1 ] || { echo "docker compose ps does not show the host as healthy."; exit 1; }
 tenant="$(compose exec -T postgres psql -U app -d app -tAc 'select "Slug" from tenants_tenants' | tr -d '[:space:]')"
 [ "$tenant" = acme ] || { echo "The first tenant is not in the database (found '$tenant')."; exit 1; }
 # A published port shows as "0.0.0.0:80->80/tcp" in the Publishers; a port that is only exposed on the network shows as "8080/tcp".
