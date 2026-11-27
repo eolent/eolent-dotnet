@@ -35,6 +35,8 @@
       "parameters": {
         "source": "name",
         "steps": [
+          { "regex": "^[^A-Za-z0-9]+", "replacement": "" },
+          { "regex": "[^A-Za-z0-9]+$", "replacement": "" },
           { "regex": "[^A-Za-z0-9]+", "replacement": "-" }
         ]
       }

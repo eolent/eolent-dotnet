@@ -38,6 +38,8 @@ export PATH="$work/tools:$PATH"
 mkdir "$work/slug" && (cd "$work/slug" && dotnet new eolent-saas -n Acme.Tickets >/dev/null)
 grep -q '^name: ${COMPOSE_PROJECT_NAME:-acme-tickets}$' "$work/slug/Acme.Tickets/deploy/compose.yaml" || { echo "The compose project name of Acme.Tickets is not acme-tickets."; exit 1; }
 grep -q 'image: acme-tickets-host:' "$work/slug/Acme.Tickets/deploy/compose.yaml" || { echo "The image name of Acme.Tickets is not acme-tickets-host."; exit 1; }
+(cd "$work/slug" && dotnet new eolent-saas -n _Odd..Name_ >/dev/null)
+grep -q '^name: ${COMPOSE_PROJECT_NAME:-odd-name}$' "$work/slug"/_Odd..Name_/deploy/compose.yaml || { echo "The compose project name of _Odd..Name_ is not odd-name."; exit 1; }
 rm -rf "$work/slug"
 
 echo "1. Generate the application${tarballs:+ with its web project}, give it its first migration."
@@ -73,6 +75,7 @@ echo "2. deploy/compose.yaml is valid and refuses an empty secret."
 httpport=18080; httpsport=18443
 cat > deploy/.env <<ENV
 SITE_ADDRESS=:80
+${tarballs:+COMPOSE_PROFILES=web}
 HTTP_PORT=$httpport
 HTTPS_PORT=$httpsport
 APP_VERSION=$project
@@ -93,10 +96,8 @@ refusal="$(cd deploy && COMPOSE_PROJECT_NAME="$project" docker compose --env-fil
 rm -f deploy/.env.empty
 grep -q 'set POSTGRES_PASSWORD' <<<"$refusal" || { echo "compose does not refuse an empty POSTGRES_PASSWORD with its message: $refusal"; exit 1; }
 
-services="postgres migrate host"
-[ -z "$tarballs" ] || services="$services caddy"
-echo "3. Bring up: $services."
-compose up -d --build $services > "$work/up.log" 2>&1 || { tail -n 40 "$work/up.log"; echo "compose up failed."; exit 1; }
+echo "3. docker compose up -d --build (the services of the profile: postgres, migrate, host${tarballs:+, caddy})."
+compose up -d --build > "$work/up.log" 2>&1 || { tail -n 40 "$work/up.log"; echo "compose up failed."; exit 1; }
 migrated="$(compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | awk '$1=="migrate"{print $2" "$3}')"
 [ "$migrated" = "exited 0" ] || { echo "migrate did not finish successfully: $migrated"; exit 1; }
 ready=0

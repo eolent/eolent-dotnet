@@ -17,6 +17,8 @@ ARG VITE_AUTHORITY
 ARG VITE_CLIENT_ID
 ARG VITE_SCOPE
 ENV VITE_AUTHORITY=$VITE_AUTHORITY VITE_CLIENT_ID=$VITE_CLIENT_ID VITE_SCOPE=$VITE_SCOPE
+# The sign-in settings are in the files the browser gets: a build without them would give a page that cannot sign in.
+RUN [ -n "$VITE_AUTHORITY" ] && [ -n "$VITE_CLIENT_ID" ] && [ -n "$VITE_SCOPE" ] || { echo 'Set VITE_AUTHORITY, VITE_CLIENT_ID and VITE_SCOPE (WEB_CLIENT_ID and WEB_SCOPE in deploy/.env): the web project cannot sign in without them.' >&2; exit 1; }
 RUN npm run build
 
 FROM caddy:2-alpine
