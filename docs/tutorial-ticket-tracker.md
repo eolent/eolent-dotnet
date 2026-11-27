@@ -271,17 +271,19 @@ cat > "$WORK/fixtures.json" <<JSON
 JSON
 ```
 
-Run it. The tokens are passed in the environment variables the fixtures name; the audit tests wait up to 30 seconds for an entry (audit is asynchronous). `node --test` exits with a failure when a test fails, and the line that is kept says how many did:
+Run it. The tokens are passed in the environment variables the fixtures name; the audit tests wait up to 30 seconds for an entry (audit is asynchronous). `node --test` exits with a failure when a test fails, and the lines that are kept are the counts, which this page checks against the numbers below (a run in which the fixtures were misread and every test was skipped would not match them):
 
 ```bash run
 EOLENT_BASE_URL="$BASE" EOLENT_FIXTURES="$WORK/fixtures.json" EOLENT_AUDIT_WAIT_MS=30000 \
   EOLENT_TOKEN_TENANT_A="$ADMIN" EOLENT_TOKEN_TENANT_B="$INITECH_ADMIN" EOLENT_TOKEN_TENANT_A_LIMITED="$("$IDP/login.sh" user@acme.test)" \
-  node --test "$HUB"/conformance/tests/*.test.mjs 2>&1 | grep -E '^ℹ (fail|cancelled)'
+  node --test "$HUB"/conformance/tests/*.test.mjs 2>&1 | grep -E '^ℹ (pass|fail|cancelled|skipped)'
 ```
 
 ```text output
+ℹ pass 40
 ℹ fail 0
 ℹ cancelled 0
+ℹ skipped 9
 ```
 
 What ran: 40 tests passed, none failed. What did **not** run, and why (the suite skips a test whose principal or deployment it does not have, and says so):
