@@ -2,6 +2,7 @@
 # A token of the reference identity provider for tests and manual calls. LOCAL USE ONLY.
 #   ./login.sh <login name>             sign in as a user of .stack/secrets/users.tsv (authorization code with PKCE, without a browser) and print the ACCESS token
 #   ./login.sh <login name> --claims    print the decoded claims of the access token, the id token and the userinfo response as JSON
+#   ./login.sh <login name> --refresh-token   print the REFRESH token (asks for the scope offline_access)
 #   ./login.sh --service <slug>         the access token of an organisation's machine user (client credentials), for example: ./login.sh --service acme
 # shellcheck source=lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -10,6 +11,7 @@ command -v jq >/dev/null || die "jq is required"
 [ -f "$SECRETS/project-id" ] || die "run ./bootstrap.sh first"
 BASE="$(base_url)"; PROJECT_ID="$(cat "$SECRETS/project-id")"; CLIENT_ID="$(cat "$SECRETS/client-id")"; REDIRECT="$(cat "$SECRETS/redirect-uri")"
 SCOPE="openid profile email urn:zitadel:iam:org:project:id:$PROJECT_ID:aud urn:zitadel:iam:user:resourceowner"
+[ "${2:-}" != "--refresh-token" ] || SCOPE="$SCOPE offline_access"
 urlencode() { jq -rn --arg v "$1" '$v|@uri'; }
 decode_jwt() { cut -d. -f2 <<<"$1" | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' | base64 -d | jq -c .; }
 
@@ -44,7 +46,9 @@ CODE="$(jq -r .callbackUrl <<<"$FINAL" | sed 's/.*[?&]code=\([^&]*\).*/\1/')"
 TOKENS="$(curl -fsS -X POST "$BASE/oauth/v2/token" -d grant_type=authorization_code --data-urlencode "code=$CODE" --data-urlencode "redirect_uri=$REDIRECT" \
   --data-urlencode "client_id=$CLIENT_ID" --data-urlencode "code_verifier=$VERIFIER")"
 ACCESS="$(jq -r .access_token <<<"$TOKENS")"
-if [ "${2:-}" = "--claims" ]; then
+if [ "${2:-}" = "--refresh-token" ]; then
+  jq -er .refresh_token <<<"$TOKENS" || die "no refresh token in the token response (does the application have the refresh token grant? run ./bootstrap.sh)"
+elif [ "${2:-}" = "--claims" ]; then
   jq -n --argjson access "$(decode_jwt "$ACCESS")" --argjson id "$(decode_jwt "$(jq -r .id_token <<<"$TOKENS")")" \
     --argjson userinfo "$(curl -fsS -H "Authorization: Bearer $ACCESS" "$BASE/oidc/v1/userinfo")" '{access_token:$access,id_token:$id,userinfo:$userinfo}'
 else

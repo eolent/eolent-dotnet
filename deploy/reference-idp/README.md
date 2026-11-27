@@ -35,6 +35,10 @@ Everything generated lives in the git-ignored `.stack/`: ZITADEL's own compose f
 
 ZITADEL project roles are **not** used: Eolent's permissions come from its own identity module, so the project asserts no roles into tokens.
 
+## The session: renewal and lifetimes
+
+The web application has the refresh token grant and the instance's token lifetimes are set by `bootstrap.sh`: an access token and an id token of one hour, a refresh token that is dropped after a week without use and after thirty days at most. `./check.sh` asserts the grant, the finite lifetimes, that a refresh token is **rotated** at every use (the response carries a different refresh token) and that a used one is **refused** (`invalid_request`, `RefreshTokenInvalid`). What was measured on v4.20.6 and is **not** asserted: a refused reuse of an old token does not end the chain, the newer token keeps working (no reuse detection that revokes the session). `./login.sh <login name> --refresh-token` prints a refresh token (it asks for `offline_access`); `web-env.sh` puts `offline_access` into the web project's scope.
+
 ## What a token carries
 
 For a person of an organisation that is bound to a tenant (checked by `./check.sh`, which `./bootstrap.sh` runs):

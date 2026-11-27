@@ -75,3 +75,33 @@ test("the user with the read permission sees the ticket and cannot create or cha
   await expect(page.getByLabel("Name")).toBeDisabled();
   await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
 });
+
+test("signing out returns to the application's sign-in page", async ({ page }) => {
+  await signIn(page, env("ADMIN_EMAIL"), env("ADMIN_PASSWORD"));
+  await expect(page.getByRole("link", { name: "Tickets" }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: /sign in/i })).toBeVisible();
+  expect(new URL(page.url()).origin).toBe(new URL(env("WEB_URL")).origin);
+  // The session is gone: a reload stays at the sign-in page.
+  await page.reload();
+  await expect(page.getByRole("button", { name: /sign in/i })).toBeVisible();
+});
+
+test("a token that the host refuses ends the session with a notice, and the sign-in returns to the page", async ({ page }) => {
+  await signIn(page, env("ADMIN_EMAIL"), env("ADMIN_PASSWORD"));
+  await expect(page.getByRole("link", { name: "Tickets" }).first()).toBeVisible();
+  const refused = { type: "urn:eolent:error:Eolent.Unauthenticated", title: "Authentication is required", status: 401, code: "Eolent.Unauthenticated", traceId: "browser-test" };
+  await page.route("**/api/v1/tickets?*", (route) => route.fulfill({ status: 401, contentType: "application/problem+json", body: JSON.stringify(refused) }));
+  await page.getByRole("link", { name: "Tickets" }).first().click();
+  await expect(page.getByText("Your session has ended")).toBeVisible();
+  await page.unroute("**/api/v1/tickets?*");
+  // The sign-in comes back to the page the person was on (the provider still has its own session, so this may need no password).
+  await page.getByRole("button", { name: /sign in/i }).click();
+  await page.waitForURL((url) => url.origin === new URL(env("WEB_URL")).origin && url.pathname !== "/callback", { timeout: 30_000 }).catch(() => undefined);
+  if (new URL(page.url()).origin !== new URL(env("WEB_URL")).origin || new URL(page.url()).pathname === "/") {
+    // The provider asked for the account or the password again.
+    await loginStep(page, "loginName", env("ADMIN_EMAIL"));
+    await loginStep(page, "password", env("ADMIN_PASSWORD"));
+  }
+  await expect(page).toHaveURL(/\/tickets$/);
+});

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { ApiError } from "@eolent/api-client";
 import type { Problem } from "@eolent/api-client";
@@ -13,9 +13,10 @@ import {
   createTranslator,
   loadTranslator,
   shellMessages,
+  useT,
 } from "@eolent/shell";
 import type { NavigateOptions, Translator } from "@eolent/shell";
-import { Button, Card, CardContent, CardHeader, CardTitle, Spinner, applyTheme } from "@eolent/ui";
+import { Alert, AlertDescription, AlertTitle, Button, Card, CardContent, CardHeader, CardTitle, Spinner, applyTheme } from "@eolent/ui";
 import { createAppClient } from "./client.ts";
 import type { AppClient } from "./client.ts";
 import { AppClientProvider } from "./client-context.tsx";
@@ -68,7 +69,8 @@ function problemOf(error: unknown): Problem {
     : { type: "urn:eolent:error:Eolent.Unexpected", title: "", status: 0, code: "Eolent.Unexpected", traceId: "" };
 }
 
-function SignIn(props: { readonly problem: Problem | undefined }): ReactNode {
+function SignIn(props: { readonly problem: Problem | undefined; readonly ended: boolean }): ReactNode {
+  const t = useT();
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-8">
       <Card>
@@ -76,12 +78,19 @@ function SignIn(props: { readonly problem: Problem | undefined }): ReactNode {
           <CardTitle as="h1">{title}</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
+          {props.ended ? (
+            <Alert>
+              <AlertTitle>{t("shell.session.ended.title")}</AlertTitle>
+              <AlertDescription>{t("shell.session.ended.detail")}</AlertDescription>
+            </Alert>
+          ) : null}
+          {/* The sign-in returns to this address: the page the person was on when the session ended. */}
           <Button
             onClick={() => {
               void session.signIn(window.location.pathname + window.location.search);
             }}
           >
-            Sign in
+            {t("shell.session.signIn")}
           </Button>
           {props.problem === undefined ? null : <ProblemAlert problem={props.problem} />}
         </CardContent>
@@ -92,7 +101,7 @@ function SignIn(props: { readonly problem: Problem | undefined }): ReactNode {
 
 type Phase =
   | { readonly kind: "starting" }
-  | { readonly kind: "signedOut"; readonly problem?: Problem | undefined }
+  | { readonly kind: "signedOut"; readonly problem?: Problem | undefined; readonly ended?: boolean }
   | { readonly kind: "loading" }
   | { readonly kind: "ready"; readonly access: Access; readonly client: AppClient };
 
@@ -102,6 +111,9 @@ export function App(): ReactNode {
   const [path, search, navigate] = usePath();
   const culture = useMemo(() => (window.navigator.languages.some((l) => l.startsWith("cs")) ? "cs" : "en"), []);
   const [translator, setTranslator] = useState<Translator | undefined>();
+  // Whether the person is in the application: the host's 401 on the first call is an error to show, a later one ends the session.
+  const ready = useRef(false);
+  ready.current = phase.kind === "ready";
 
   useEffect(() => {
     applyTheme(document.documentElement, "system", window.matchMedia("(prefers-color-scheme: dark)").matches);
@@ -162,14 +174,25 @@ export function App(): ReactNode {
       return;
     }
     if (user === undefined) {
-      setPhase({ kind: "signedOut" });
+      // A session lost without a sign-out (expired, not renewed, refused by the host) says so; a sign-out by the person does not.
+      setPhase({ kind: "signedOut", ended: session.hasEnded?.() ?? false });
       return;
     }
     if (phase.kind === "ready") {
       return;
     }
     let current = true;
-    const client = createAppClient({ baseUrl: "", getToken: session.getToken, getLanguage: () => culture });
+    const client = createAppClient({
+      baseUrl: "",
+      getToken: session.getToken,
+      getLanguage: () => culture,
+      // The host refused the token (revoked, or the session is over): drop it so that the person sees "Your session has ended" and not an error on every page. Not while the access is loaded: that 401 is shown as it is.
+      onUnauthorized: ({ sentToken }) => {
+        if (sentToken && ready.current) {
+          void session.invalidate?.();
+        }
+      },
+    });
     loadAccess(() => client.get("/api/v1/me/access", {})).then(
       (access) => {
         if (current) {
@@ -208,7 +231,7 @@ export function App(): ReactNode {
   return (
     <I18nProvider translator={translator}>
       {phase.kind === "signedOut" ? (
-        <SignIn problem={phase.problem} />
+        <SignIn problem={phase.problem} ended={phase.ended === true} />
       ) : (
         <AuthProvider session={session}>
           <AccessProvider access={phase.access}>
