@@ -101,7 +101,7 @@ def build(documents, out):
         elif kind == "background":
             n += 1
             script.append(f'N={n}; CURRENT="{where}"; echo "[{n}] {where} (in the background)"')
-            script.append(f'( {{\n{text}\n}} ) > "$OUT/{n}.log" 2>&1 &\nBG+=($!)')
+            script.append(f'( {{\n{text}\n}} ) > "$OUT/{n}.log" 2>&1 &\nBG+=($!)\n# Not a job of this shell any more: it is stopped by stopbg, and the shell must not print its "Terminated" notice.\ndisown')
             run += 1
         elif kind == "documented":
             documented.append((where, previous))

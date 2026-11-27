@@ -261,7 +261,24 @@ jobs:
       - run: build/check-reference-idp-e2e.sh
       # The documents (docs/getting-started.md, docs/tutorial-ticket-tracker.md) are run as written (plan GL5, build/check-tutorial.sh): a command in them either runs here and prints what the text shows, or the text says it is documented only.
       # It creates the organisation Initech in this same stack (the e2e check created Globex).
+      # The tutorial's conformance part runs the hub's suite: the hub at the commit of build/hub-ref.txt, and Node.js.
+      - name: The commit of the hub that this version documents
+        id: hubref
+        run: |
+          ref=$(tr -d '[:space:]' < build/hub-ref.txt)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "build/hub-ref.txt must hold the 40 character commit of eolent/eolent."; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: eolent/eolent
+          ref: ${{ steps.hubref.outputs.ref }}
+          path: hub
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: build/check-tutorial.sh
+        env:
+          HUB: ${{ github.workspace }}/hub
       - name: The logs of the stack
         if: failure()
         run: deploy/reference-idp/up.sh logs
