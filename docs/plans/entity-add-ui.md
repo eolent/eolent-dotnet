@@ -1,6 +1,6 @@
 # Plan: `eolent entity add --ui` (GL1)
 
-Status: proposed 2026-11-26; GL1a built in #78, GL1b in #79, GL1c (the proof, in eolent-react's CI as `web`: eolent-react#63; the MCP tools gain `ui` and `web`) 2026-11-26; GL1d (the browser test) is open (the generator; two corrections from building it are marked **As built** below). Item GL1 of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1, blocker B2, decision Q4). Builds on C2 (`eolent entity add`, `docs/plans/cli-entity-add.md`) and the frontend kit (`eolent-react`, the conventions of `@eolent/parties`).
+Status: proposed 2026-11-26; GL1a built in #78, GL1b in #79, GL1c (the proof, in eolent-react's CI as `web`: eolent-react#63; the MCP tools gain `ui` and `web`) 2026-11-26; GL1d (the browser test) built 2026-11-27 (this file, section "GL1d"; the generator; two corrections from building it are marked **As built** below). Item GL1 of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1, blocker B2, decision Q4). Builds on C2 (`eolent entity add`, `docs/plans/cli-entity-add.md`) and the frontend kit (`eolent-react`, the conventions of `@eolent/parties`).
 
 ## Why
 
@@ -15,7 +15,7 @@ An application made with `eolent new` has **no web project at all**. The screens
 | GL1a | The web project: a template `eolent-web` (and `eolent new --web`, **off by default** until the kit is on npm: see the open choice below) | eolent-dotnet (templates, CLI), eolent-react (small kit changes below) |
 | GL1b | The generator: `eolent entity add ... --ui` and `eolent module add ... --ui` | eolent-dotnet (CLI) |
 | GL1c | The proof in CI: generate an application with a web project and two entities, type-check, test and build it | eolent-dotnet (`build/`, CI) |
-| GL1d | The proof in a browser (Playwright): sign in at the reference provider, create a ticket, a read-only user has no create button. After GL1c; to be added to the go-live plan as its own item | eolent-dotnet (`build/`, CI) |
+| GL1d | The proof in a browser (Playwright): sign in at the reference provider, create a ticket, a read-only user has no create button. Built after GL1c: `build/check-web-template.sh <tarballs> --browser`, see the section GL1d | eolent-dotnet (`build/`, CI) |
 
 ## GL1a: the web project
 
@@ -54,6 +54,18 @@ It does not create backend files (that is C2, unchanged) and does not generate a
 
 CI job `web (template, generator and screens)`: pack the .NET packages into a local feed, install the web tarballs of the pinned `eolent-react` commit, `eolent new Tickets --web`, `eolent module add Tracker --entity Ticket --ui`, `eolent entity add Comment --module Tracker --field ticket:guid:required --field text:string:required --ui`, then `eolent web sync`, `npm run typecheck`, `npm test` (the generated tests), `npm run build`. The job fails if a generated page does not compile against the real description. The later end-to-end evidence (sign in at the reference provider, create a ticket in a browser, a read-only user without the create button) is GL1d (a Playwright test, once the reference stack and the web project run together in CI), and the stranger test.
 
+## GL1d: the browser proof
+
+`build/check-web-template.sh <tarballs> --browser` goes on after the checks of GL1c with `build/web-browser/run.sh <the generated application>`, which needs Docker and a reference identity provider that is up and bootstrapped (`deploy/reference-idp/up.sh`, `bootstrap.sh`; the proof creates nothing at the provider, so the stack may be used again):
+
+1. A PostgreSQL in Docker and the generated host (`Release` build, `deploy/reference-idp/host-env.sh` for the settings, `Identity:AutoProvision` off), then the web project's Vite dev server with `web-env.sh` as `.env.local` (the dev server proxies `/api`, so the host needs no CORS setting). The host and the web server listen on `127.0.0.1:5189` and `localhost:5173` (the redirect URI of the reference client).
+2. The tenant's data through the API as the administrator of Acme: a role `Ticket reader` with `Tracker.Tickets.Read` only, and an invitation of `user@acme.test` with that role. The reader's first call binds the invitation, and the script checks that the reader's access holds `Tracker.Tickets.Read` and not `Tracker.Tickets.Create`, so a failing browser test is not a failing setup.
+3. Playwright (`build/web-browser`, its own `package.json` and lock file, Chromium only, one worker, no retries) with three tests in order: a wrong password stays at the identity provider's login page; the administrator signs in through the provider's login pages, creates a ticket in the generated create form, sees it open at `/tickets/<id>` and in the list, and finds it again after a reload (the session and the record survive); the reader signs in, sees the ticket in the list, has **no** "New ticket" button, and in the detail has a disabled name field and no Save button.
+
+Failures keep the Playwright traces, screenshots and the host's and web server's logs in `$EOLENT_BROWSER_RESULTS` (CI uploads that folder). The job that runs it is `web` of eolent-react (it has the kit; eolent-dotnet has no access to it): that repository starts the reference provider before the script and passes `--browser` (the follow-up pull request there, eolent-react `ci/web-browser`; until it is merged the proof runs only when someone passes the flag).
+
+It does not test the second entity (the generated unit tests do), tenants other than Acme (`check-reference-idp-e2e.sh` does), token refresh or sign-out (GL2), or a deployed web project (GL4).
+
 ## Order of work (one pull request each, merged before the next)
 
 1. This plan.
@@ -61,7 +73,7 @@ CI job `web (template, generator and screens)`: pack the .NET packages into a lo
 3. GL1a: the `--openapi` option of the template host, the `eolent-web` template, `eolent new --web`, `eolent web add|sync`, and `build/check-web-template.sh` (generate, install the kit tarballs, sync, type-check, build, with no screens yet).
 4. GL1b: the generator (`entity add --ui`, `module add --ui`) and its approved-text tests; no CI job beyond the unit tests.
 5. GL1c: the CI proof (`check-web-template.sh` gains the module and the two entities, the generated tests, a `guid` field that names the first entity), documentation (template `AGENTS.md`, `eolent --help`, the MCP server's `add_entity` gains `ui`).
-6. GL1d (separate item, after the above): the browser test.
+6. GL1d (separate item, after the above): the browser test, then the line `--browser` and the reference provider's start in eolent-react's job `web`.
 
 ## Open choices (decided here, change by editing this file)
 

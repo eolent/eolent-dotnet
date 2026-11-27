@@ -1,0 +1,12 @@
+{
+  "name": "eolent-web-browser-check",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The browser proof of the web project of an Eolent application (docs/plans/entity-add-ui.md, GL1d). Run by build/check-web-template.sh --browser; not part of any application.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}
