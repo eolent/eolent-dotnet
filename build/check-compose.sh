@@ -34,6 +34,12 @@ dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$work/fee
 dotnet tool install dotnet-ef --tool-path "$work/tools" >/dev/null
 export PATH="$work/tools:$PATH"
 
+# A name with a dot (dotnet new accepts one) must not reach the compose project name or the image names: compose allows lowercase letters, digits, hyphens and underscores only.
+mkdir "$work/slug" && (cd "$work/slug" && dotnet new eolent-saas -n Acme.Tickets >/dev/null)
+grep -q '^name: ${COMPOSE_PROJECT_NAME:-acme-tickets}$' "$work/slug/Acme.Tickets/deploy/compose.yaml" || { echo "The compose project name of Acme.Tickets is not acme-tickets."; exit 1; }
+grep -q 'image: acme-tickets-host:' "$work/slug/Acme.Tickets/deploy/compose.yaml" || { echo "The image name of Acme.Tickets is not acme-tickets-host."; exit 1; }
+rm -rf "$work/slug"
+
 echo "1. Generate the application${tarballs:+ with its web project}, give it its first migration."
 "$work/tools/eolent" new Tickets ${tarballs:+--web} >/dev/null
 cd Tickets
@@ -81,7 +87,11 @@ TENANT_NAME=Acme
 TENANT_ADMINISTRATOR_EMAIL=admin@acme.test
 ENV
 compose config -q || { echo "compose config failed."; exit 1; }
-if (cd deploy && env -u POSTGRES_PASSWORD COMPOSE_PROJECT_NAME="$project" docker compose --env-file /dev/null config -q 2>/dev/null); then echo "compose accepted an empty POSTGRES_PASSWORD."; exit 1; fi
+# The guard of the secret: the real .env with only POSTGRES_PASSWORD emptied must be refused, and the refusal must name it.
+sed 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=/' deploy/.env > deploy/.env.empty
+refusal="$(cd deploy && COMPOSE_PROJECT_NAME="$project" docker compose --env-file .env.empty config -q 2>&1 || true)"
+rm -f deploy/.env.empty
+grep -q 'set POSTGRES_PASSWORD' <<<"$refusal" || { echo "compose does not refuse an empty POSTGRES_PASSWORD with its message: $refusal"; exit 1; }
 
 services="postgres migrate host"
 [ -z "$tarballs" ] || services="$services caddy"

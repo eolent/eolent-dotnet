@@ -28,9 +28,20 @@
   ],
   "preferNameDirectory": true,
   "symbols": {
+    "appSlugRaw": {
+      "type": "generated",
+      "generator": "regex",
+      "datatype": "string",
+      "parameters": {
+        "source": "name",
+        "steps": [
+          { "regex": "[^A-Za-z0-9]+", "replacement": "-" }
+        ]
+      }
+    },
     "appSlug": {
       "type": "derived",
-      "valueSource": "name",
+      "valueSource": "appSlugRaw",
       "valueTransform": "lowerCase",
       "replaces": "eolent-app-slug"
     },
