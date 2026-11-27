@@ -1,6 +1,6 @@
 # Deploying AppPrefix
 
-This is the reference deployment: **one machine with Docker**, PostgreSQL, the host, and Caddy in front of them with HTTPS and the web project. It is what `deploy/` sets up, and every step below is exercised by the checks of the Eolent repository (a generated application is migrated, built into images, brought up, backed up, destroyed and restored). It is not high availability: a restart of the host is a short outage, and there is one database. That is the right size for a first deployment and for many small ones. See "What this does not cover" at the end.
+This is the reference deployment: **one machine with Docker**, PostgreSQL, the host, and Caddy in front of them with HTTPS and the web project. It is what `deploy/` sets up. What the checks of the Eolent repository run on a generated application is: the first migration, the images, the start of the stack in order, readiness, the first tenant in the database, the proxy and the web project (plain http), a backup taken while the application writes, the restore drill, and the recovery after the database volume is deleted. What they do **not** run, and you should try once on your machine before you rely on it: a real domain and its certificate, the cron example, an upgrade and a rollback, signing in at your identity provider, and the host operator steps. It is not high availability: a restart of the host is a short outage, and there is one database. That is the right size for a first deployment and for many small ones. See "What this does not cover" at the end.
 
 ## What you need
 
@@ -87,7 +87,7 @@ cd deploy
 docker compose up -d --build
 ```
 
-`migrate` runs first and applies the new migrations; then the host is replaced. **The host is down for the few seconds of its restart.** Take a backup before an upgrade (step 7).
+`migrate` runs first and applies the new migrations; then the host is replaced. **While the new image builds and `migrate` runs, the old host keeps serving against the schema as it is being changed**, so a migration that the old code cannot live with (a column it still reads is dropped, a required column is added) fails requests during that window: split such a change over two upgrades (add first, remove later). **The host is down for the few seconds of its restart.** Take a backup before an upgrade (step 7).
 
 To go back to the previous code, check out the previous tag (`git checkout <previous tag>` in `app/`), set `APP_VERSION` in `.env` to that tag, and run `docker compose up -d --build` in `deploy/`: the image is built from the checked-out source, so the code and the tag must match (Compose builds from whatever is checked out, so a rollback that only changes `APP_VERSION` would build the new code under the old tag). **Migrations only go forward.** If a migration has to be undone, restore the backup you took before it (`restore.sh`) with the previous version.
 
@@ -142,7 +142,7 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 | What you see | Likely cause |
 |---|---|
 | `migrate` exits 1, "has no migration yet" | step 1 was skipped: create the first migration and rebuild |
-| `migrate` exits 1, "created from the model" | the database was made by a Development host (`EnsureCreated`): drop it (`docker compose down -v` on a new machine) and migrate the empty one |
+| `migrate` exits 1, "created from the model" | the database was made by a Development host (`EnsureCreated`) and cannot be migrated: **if it holds nothing you need**, remove just the database volume (`docker compose down`, then `docker volume rm <project>_postgres-data`, the project being the name in `compose.yaml`) and start again; **if it holds data**, take a backup first and treat it as a restore into an empty database |
 | the host is not ready, `migrations_pending` | `migrate` did not run or failed: `docker compose run --rm migrate` |
 | `docker compose up` stops at once with "set AUTHENTICATION_AUTHORITY in .env" (or `AUTHENTICATION_AUDIENCE`, `POSTGRES_PASSWORD`) | that variable is empty or missing in `.env`: compose refuses it before any container starts |
 | the host exits at start, "Set Authentication:Authority (an absolute URL)" | `AUTHENTICATION_AUTHORITY` is set but is not an absolute URL (for example it has no `https://`) |
