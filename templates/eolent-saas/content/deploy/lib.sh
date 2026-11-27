@@ -5,7 +5,8 @@
 CALLER_DIR="$PWD"
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DEPLOY_DIR"
-[ -f .env ] || { echo "deploy/.env is missing: copy .env.example to .env and fill it in." >&2; exit 1; }
+# EOLENT_FAIL_PREFIX is set by the drill ("FAIL: "), whose every way out but PASS starts with that word.
+[ -f .env ] || { echo "${EOLENT_FAIL_PREFIX:-}deploy/.env is missing: copy .env.example to .env and fill it in." >&2; exit 1; }
 DB=app
 DB_USER=app
 BACKUP_DIR_DEFAULT="$DEPLOY_DIR/backups"

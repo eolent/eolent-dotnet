@@ -4,6 +4,7 @@
 # It restores the dump into a scratch database next to the live one and prints PASS only when all of this holds: the checksum matches, the restore exits 0, the latest migration is the one the manifest names, every table has the row count
 # the manifest recorded (taken from the same snapshot as the dump), and the tenants table has at least one row. Otherwise it prints FAIL and the first difference, and exits 1. The scratch database is dropped either way. Run it on a schedule.
 set -euo pipefail
+EOLENT_FAIL_PREFIX="FAIL: "
 # shellcheck source=lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
