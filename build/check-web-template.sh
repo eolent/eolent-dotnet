@@ -2,11 +2,15 @@
 # Proves the web project of an application (docs/plans/entity-add-ui.md, GL1): an application is generated with `eolent new --web`, its host describes its API with --openapi, `eolent web sync` types the
 # client from that description, and the web project type-checks, passes its tests and builds against the kit packages.
 # The kit (@eolent/*) is not on npm yet (GL3), so the packages are the tarballs that `pnpm check:packages` of eolent-react writes (artifacts/*.tgz).
-# Usage: build/check-web-template.sh <folder with the kit tarballs>   (run from the repository root, after `dotnet build Eolent.sln -c Release`; needs node 22 or later, npm and network for the other npm packages)
+# With --browser it goes on (GL1d): the application runs against a PostgreSQL and the reference identity provider, and a browser (Playwright) signs in, creates a record and checks a read-only user (build/web-browser).
+# Usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]   (run from the repository root, after `dotnet build Eolent.sln -c Release`; needs node 22 or later, npm and network for the other npm packages;
+#        --browser also needs Docker and a reference identity provider that is up and bootstrapped: deploy/reference-idp/up.sh, bootstrap.sh)
 set -euo pipefail
 
 root="$(pwd)"
-tarballs="$(cd "${1:?usage: build/check-web-template.sh <folder with the kit tarballs>}" && pwd)"
+tarballs="$(cd "${1:?usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]}" && pwd)"
+browser=no
+[ "${2:-}" != "--browser" ] || browser=yes
 work="$(mktemp -d)"
 uninstall() { dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-web" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
 trap 'rm -rf "$work"; uninstall' EXIT
@@ -78,3 +82,9 @@ npm test 2>&1 | tee "$work/web-test.txt" | tail -8
 grep -qE "Tests +9 passed" "$work/web-test.txt" || { echo "Expected 9 passing tests (the smoke test and the generated tests of two entities)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."
+
+if [ "$browser" = yes ]; then
+  cd "$root"
+  echo "6. The browser proof: sign in at the reference identity provider, create a ticket, a read-only user has no create button."
+  build/web-browser/run.sh "$work/Tickets"
+fi

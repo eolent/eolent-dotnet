@@ -8,3 +8,5 @@ artifacts/
 *.nupkg
 *.snupkg
 .DS_Store
+build/web-browser/node_modules/
+build/web-browser/test-results/
