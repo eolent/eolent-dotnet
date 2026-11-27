@@ -145,17 +145,21 @@ public static class EolentServiceCollectionExtensions
 
     /// <summary>
     /// Adds the in-process outbox dispatcher: a background service that delivers committed events to the registered
-    /// <see cref="IEventSubscriber"/>s. The data layer registers the <see cref="IOutboxStore"/> it reads from.
+    /// <see cref="IEventSubscriber"/>s, and a second one that deletes delivered events older than <see cref="OutboxOptions.RetainDelivered"/>. The data layer registers the <see cref="IOutboxStore"/> they use.
     /// </summary>
     public static IServiceCollection AddEolentOutbox(this IServiceCollection services, Action<OutboxOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         var options = new OutboxOptions();
         configure?.Invoke(options);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.PruneBatchSize, 1, nameof(options.PruneBatchSize));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.PruneInterval, TimeSpan.Zero, nameof(options.PruneInterval));
         services.AddSingleton(options);
         services.TryAddSingleton<OutboxSignal>();
         services.TryAddSingleton<OutboxDispatcher>();
         services.AddHostedService<OutboxDispatcherService>();
+        services.TryAddSingleton<OutboxPruner>();
+        services.AddHostedService<OutboxPruneService>();
         return services;
     }
 }

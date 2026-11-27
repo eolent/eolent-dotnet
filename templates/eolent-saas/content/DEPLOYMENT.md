@@ -47,6 +47,7 @@ While the Eolent packages are not on nuget.org, the build needs them from somewh
 | `TENANT_BOOTSTRAP_ENABLED`, `TENANT_SLUG`, `TENANT_NAME`, `TENANT_ADMINISTRATOR_EMAIL` | the first tenant and the **verified** e-mail address of its administrator (see step 5) | you |
 | `HOST_OPERATOR_ISSUER`, `HOST_OPERATOR_SUBJECT` | the `iss` and `sub` of your own token, to create further tenants through the API (optional) | the provider |
 | `COMPOSE_PROFILES` | `web` (the public service with the web project); remove the line if the application has no `web/` folder | |
+| `OUTBOX_RETAIN_DELIVERED` | how long the host keeps the events it has delivered before it deletes them (`7.00:00:00`, seven days, when empty; `0` keeps them for ever) | you |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | where to send traces and metrics, or nothing | your collector |
 | `OTEL_SERVICE_NAME` | the service name in the telemetry (the application's name when empty) | you |
 
@@ -125,6 +126,7 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 
 - **Logs** are JSON, one line each, on the container's output: `docker compose logs -f host`. A line written while a request runs carries its `TraceId`, the id that the error response of that request quotes as `traceId`: that is how a support reference becomes the lines of the host. Docker keeps these logs per container; set a log driver or rotation in `compose.yaml` (`logging:`) for a long-running machine, or ship them with your usual agent.
 - **Health**: `/health/live` (the process answers; the image's `HEALTHCHECK` calls it, so `docker compose ps` shows the host as `healthy`; Compose needs no `healthcheck:` block of its own for the host) and `/health/ready` (the database answers and no migration is pending).
+- **The outbox does not grow for ever**: every event the application publishes is a row in `eolent_outbox` until it is delivered, and delivered rows are deleted by the host after `OUTBOX_RETAIN_DELIVERED` (seven days) in batches, once an hour; a log line says how many went. A row that is waiting, has failed or is **dead** is never deleted: a dead one is logged as an error when it dies and stays for you to look at (`select id, type, attempts, last_error from eolent_outbox where dead`).
 - **Telemetry**: set `OTEL_EXPORTER_OTLP_ENDPOINT` (and `OTEL_SERVICE_NAME`) in `.env` and the host exports traces and metrics over OTLP; with nothing set, nothing is exported.
 
 ## 9. A checklist before you let people in

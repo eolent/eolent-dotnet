@@ -25,7 +25,7 @@ EF migrations are provider-specific, so if every module shipped its own for ever
 
 ## The outbox table
 
-`eolent_outbox` holds one row per event, written in the same `SaveChanges` as the change that caused it (so in the same transaction), and read by the dispatcher. It is the only table the framework itself owns. It is not tenant-filtered (the dispatcher runs with no tenant); each row carries its event's tenant id. Rows are never deleted by the framework: delivered rows can be pruned by a job (planned with the background jobs, D18).
+`eolent_outbox` holds one row per event, written in the same `SaveChanges` as the change that caused it (so in the same transaction), and read by the dispatcher. It is the only table the framework itself owns. It is not tenant-filtered (the dispatcher runs with no tenant); each row carries its event's tenant id. The host's pruning service deletes **delivered** rows older than `Outbox:RetainDelivered` (seven days by default; zero or less keeps them for ever), in batches of `Outbox:PruneBatchSize` every `Outbox:PruneInterval` (500 and one hour); it never deletes a row that is waiting, has failed, or is dead. The rest of the background jobs (D18) are still planned.
 
 ## Tenant isolation in the SQL
 

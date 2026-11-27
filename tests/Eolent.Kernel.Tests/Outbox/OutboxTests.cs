@@ -453,6 +453,149 @@ public sealed class OutboxTests
         Assert.Equal(2, resolved);
     }
 
+    private static InMemoryOutboxStore.Row PrunableRow(DateTimeOffset at, bool delivered, DateTimeOffset? deliveredAt = null, bool dead = false)
+        => new() { Message = new OutboxMessage(Guid.NewGuid(), "identity.user.created", null, "{}", at, 0), Delivered = delivered, DeliveredAt = deliveredAt, Dead = dead };
+
+    private static OutboxPruner Pruner(Fixture f, OutboxOptions options) => new(f.Provider.GetRequiredService<IServiceScopeFactory>(), options, f.Time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OutboxPruner>.Instance);
+
+    [Fact]
+    public async Task The_pruner_deletes_delivered_rows_past_the_retention_in_batches_and_nothing_else()
+    {
+        using var f = new Fixture();
+        var now = f.Time.GetUtcNow();
+        var old = now - TimeSpan.FromDays(8);
+        for (var i = 0; i < 5; i++)
+        {
+            f.Store.Rows.Add(PrunableRow(old, true, old + TimeSpan.FromMinutes(i)));
+        }
+
+        var recent = PrunableRow(old, true, now - TimeSpan.FromDays(6));
+        var waiting = PrunableRow(old, false);
+        var dead = PrunableRow(old, false, dead: true);
+        var failed = PrunableRow(old, false);
+        failed.Attempts = 3;
+        f.Store.Rows.AddRange([recent, waiting, dead, failed]);
+
+        var pruned = await Pruner(f, new OutboxOptions { PruneBatchSize = 2 }).PruneAsync(CancellationToken.None);
+
+        Assert.Equal(5, pruned);
+        Assert.Equal(4, f.Store.Rows.Count);
+        Assert.All(new[] { recent, waiting, dead, failed }, row => Assert.Contains(row, f.Store.Rows));
+        // 2 + 2 + 1: the round stops at the first batch that is not full.
+        Assert.Equal(3, f.Store.Calls);
+    }
+
+    [Fact]
+    public async Task A_full_last_batch_is_followed_by_one_more_to_see_that_nothing_is_left()
+    {
+        using var f = new Fixture();
+        var old = f.Time.GetUtcNow() - TimeSpan.FromDays(9);
+        for (var i = 0; i < 4; i++)
+        {
+            f.Store.Rows.Add(PrunableRow(old, true, old));
+        }
+
+        Assert.Equal(4, await Pruner(f, new OutboxOptions { PruneBatchSize = 2 }).PruneAsync(CancellationToken.None));
+        Assert.Equal(3, f.Store.Calls);
+    }
+
+    [Fact]
+    public async Task A_failing_later_batch_still_logs_what_the_earlier_batches_deleted()
+    {
+        using var f = new Fixture();
+        var old = f.Time.GetUtcNow() - TimeSpan.FromDays(9);
+        for (var i = 0; i < 6; i++)
+        {
+            f.Store.Rows.Add(PrunableRow(old, true, old));
+        }
+
+        f.Store.FailPruneAfterCalls = 1;
+        var logger = new ListLogger<OutboxPruner>();
+        var pruner = new OutboxPruner(f.Provider.GetRequiredService<IServiceScopeFactory>(), new OutboxOptions { PruneBatchSize = 2 }, f.Time, logger);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => pruner.PruneAsync(CancellationToken.None));
+
+        Assert.Equal(4, f.Store.Rows.Count);
+        Assert.Contains(logger.Messages, m => m.Contains("Pruned 2 delivered", StringComparison.Ordinal));
+    }
+
+    private sealed class ListLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task A_retention_of_zero_or_less_turns_pruning_off(int days)
+    {
+        using var f = new Fixture();
+        var old = f.Time.GetUtcNow() - TimeSpan.FromDays(400);
+        f.Store.Rows.Add(PrunableRow(old, true, old));
+        var pruner = Pruner(f, new OutboxOptions { RetainDelivered = TimeSpan.FromDays(days) });
+
+        Assert.False(pruner.Enabled);
+        Assert.Equal(0, await pruner.PruneAsync(CancellationToken.None));
+        Assert.Single(f.Store.Rows);
+        Assert.Equal(0, f.Store.Calls);
+    }
+
+    [Fact]
+    public void The_defaults_keep_delivered_messages_a_week_and_prune_hourly_in_batches_of_500()
+    {
+        var options = new OutboxOptions();
+
+        Assert.Equal(TimeSpan.FromDays(7), options.RetainDelivered);
+        Assert.Equal(500, options.PruneBatchSize);
+        Assert.Equal(TimeSpan.FromHours(1), options.PruneInterval);
+    }
+
+    [Fact]
+    public void AddEolentOutbox_refuses_a_batch_or_an_interval_that_cannot_work()
+    {
+        var services = new ServiceCollection();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => services.AddEolentOutbox(o => o.PruneBatchSize = 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => services.AddEolentOutbox(o => o.PruneInterval = TimeSpan.Zero));
+    }
+
+    [Fact]
+    public async Task The_prune_service_prunes_at_start_and_then_after_every_interval()
+    {
+        using var f = new Fixture();
+        // The manual clock does not move timers, so the wait between rounds is real time: short.
+        var options = new OutboxOptions { PruneInterval = TimeSpan.FromMilliseconds(50) };
+        var old = f.Time.GetUtcNow() - TimeSpan.FromDays(9);
+        f.Store.Rows.Add(PrunableRow(old, true, old));
+        var service = new OutboxPruneService(Pruner(f, options), options, f.Time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OutboxPruneService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(() => f.Store.Calls >= 1);
+        Assert.Empty(f.Store.Rows);
+
+        f.Store.Rows.Add(PrunableRow(old, true, old));
+        await WaitUntilAsync(() => f.Store.Rows.Count == 0);
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 500 && !condition(); i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(condition());
+    }
+
     [Fact]
     public void AddEolentOutbox_registers_the_dispatcher_and_its_background_service()
     {

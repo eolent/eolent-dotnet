@@ -59,6 +59,8 @@ internal sealed class InMemoryOutboxStore : IOutboxStore
 
         public bool Delivered { get; set; }
 
+        public DateTimeOffset? DeliveredAt { get; set; }
+
         public bool Dead { get; set; }
 
         public int Attempts { get; set; }
@@ -69,6 +71,8 @@ internal sealed class InMemoryOutboxStore : IOutboxStore
     public List<Row> Rows { get; } = [];
 
     public int FailMarkDelivered { get; set; }
+
+    public int FailPruneAfterCalls { get; set; } = int.MaxValue;
 
     public void Add(IEnumerable<OutboxMessage> messages)
     {
@@ -89,9 +93,30 @@ internal sealed class InMemoryOutboxStore : IOutboxStore
             throw new InvalidOperationException("store down");
         }
 
-        Rows.Single(r => r.Message.Id == id).Delivered = true;
+        var row = Rows.Single(r => r.Message.Id == id);
+        row.Delivered = true;
+        row.DeliveredAt = at;
         return Task.CompletedTask;
     }
+
+    public Task<int> PruneDeliveredAsync(DateTimeOffset deliveredBefore, int batchSize, CancellationToken cancellationToken)
+    {
+        if (Calls >= FailPruneAfterCalls)
+        {
+            throw new InvalidOperationException("store down");
+        }
+
+        var doomed = Rows.Where(r => !r.Dead && r.Delivered && r.DeliveredAt < deliveredBefore).OrderBy(static r => r.DeliveredAt).Take(batchSize).ToList();
+        foreach (var row in doomed)
+        {
+            Rows.Remove(row);
+        }
+
+        Calls++;
+        return Task.FromResult(doomed.Count);
+    }
+
+    public int Calls { get; private set; }
 
     public Task MarkFailedAsync(Guid id, string reason, DateTimeOffset retryAt, bool dead, CancellationToken cancellationToken)
     {

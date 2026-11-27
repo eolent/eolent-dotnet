@@ -286,4 +286,38 @@ public sealed class EfOutboxStore<TContext> : IOutboxStore
         row.Dead = dead;
         await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    /// <inheritdoc />
+    public async Task<int> PruneDeliveredAsync(DateTimeOffset deliveredBefore, int batchSize, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
+        // The ids first (oldest delivery first, at most one batch), then a delete of exactly those rows that re-checks the condition. A row another instance deleted in between is simply not there: each row is
+        // deleted by one statement, so the counts of two instances that prune at once add up to the number of rows, never more.
+        var ids = await _context.Outbox
+            .AsNoTracking()
+            .Where(r => !r.Dead && r.DeliveredAt != null && r.DeliveredAt < deliveredBefore)
+            .OrderBy(static r => r.DeliveredAt)
+            .Select(static r => r.Id)
+            .Take(batchSize)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (ids.Count == 0)
+        {
+            return 0;
+        }
+
+        if (_context.Database.ProviderName?.Contains("InMemory", StringComparison.Ordinal) == true)
+        {
+            // The in-memory provider has no set-based delete.
+            var rows = await _context.Outbox.Where(r => ids.Contains(r.Id) && !r.Dead && r.DeliveredAt != null && r.DeliveredAt < deliveredBefore).ToListAsync(cancellationToken).ConfigureAwait(false);
+            _context.Outbox.RemoveRange(rows);
+            await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return rows.Count;
+        }
+
+        return await _context.Outbox
+            .Where(r => ids.Contains(r.Id) && !r.Dead && r.DeliveredAt != null && r.DeliveredAt < deliveredBefore)
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
 }
