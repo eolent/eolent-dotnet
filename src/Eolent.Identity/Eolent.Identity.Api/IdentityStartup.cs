@@ -58,7 +58,8 @@ public sealed class IdentityStartup : IHostedService
     // The first host operators of a new installation, only while there is none. Several instances starting together: the one whose insert committed creates them, the others meet the unique index and carry on.
     private async Task BootstrapHostOperatorsAsync(CancellationToken cancellationToken)
     {
-        if (_options.Bootstrap.HostOperators.Count == 0)
+        var operators = _options.Bootstrap.ConfiguredOperators();
+        if (operators.Count == 0)
         {
             return;
         }
@@ -66,7 +67,7 @@ public sealed class IdentityStartup : IHostedService
         try
         {
             await using var scope = _scopes.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<HostService>().BootstrapAsync([.. _options.Bootstrap.HostOperators], cancellationToken).ConfigureAwait(false);
+            await scope.ServiceProvider.GetRequiredService<HostService>().BootstrapAsync([.. operators], cancellationToken).ConfigureAwait(false);
         }
         catch (UniqueViolationException)
         {

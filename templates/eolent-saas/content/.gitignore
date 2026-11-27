@@ -4,3 +4,7 @@ obj/
 .vs/
 .idea/
 artifacts/
+
+# Deployment: secrets and backups stay on the machine.
+deploy/.env
+deploy/backups/

@@ -15,6 +15,11 @@
     "type": "solution"
   },
   "sourceName": "AppPrefix",
+  "forms": {
+    "lowerCase": {
+      "identifier": "lowerCase"
+    }
+  },
   "sources": [
     {
       "source": "./content/",
@@ -23,6 +28,25 @@
   ],
   "preferNameDirectory": true,
   "symbols": {
+    "appSlugRaw": {
+      "type": "generated",
+      "generator": "regex",
+      "datatype": "string",
+      "parameters": {
+        "source": "name",
+        "steps": [
+          { "regex": "^[^A-Za-z0-9]+", "replacement": "" },
+          { "regex": "[^A-Za-z0-9]+$", "replacement": "" },
+          { "regex": "[^A-Za-z0-9]+", "replacement": "-" }
+        ]
+      }
+    },
+    "appSlug": {
+      "type": "derived",
+      "valueSource": "appSlugRaw",
+      "valueTransform": "lowerCase",
+      "replaces": "eolent-app-slug"
+    },
     "eolentVersion": {
       "type": "parameter",
       "datatype": "text",
