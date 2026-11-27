@@ -288,7 +288,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (host is null)
         {
             session.Skip("edit", "host project", "no *.Host project under src: the module is created but not wired; add the reference, the registration and the endpoint mapping by hand");
-            AddModuleNext(session, module);
+            AddModuleNext(session, prefix, module, givenFields.Count > 0 && created);
             return null;
         }
 
@@ -304,27 +304,53 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             session.Fail($"{program} does not exist; wire the module by hand.");
         }
 
-        if (!session.Failed)
-        {
-            AddModuleNext(session, module);
-        }
-
         if (web is not null && !session.Failed)
         {
             // The module's first entity has the fields given, or one required text field, Name (the template's placeholder entity).
-            AddWebScreens(session, web, module, new EntityDefinition(entity, plural, fields));
+            if (givenFields.Count == 0 && !created && ExtraProperties(projectFolder, entity) is { Count: > 0 } extra)
+            {
+                session.Fail($"the first entity of the module has fields of its own ({string.Join(", ", extra)}) and --ui would write screens for the default one (name only): give the same --field options, or write the screens with `eolent entity add {entity} --module {module} --field ... --ui`.");
+            }
+            else
+            {
+                AddWebScreens(session, web, module, new EntityDefinition(entity, plural, fields));
+            }
+        }
+
+        if (!session.Failed)
+        {
+            AddModuleNext(session, prefix, module, givenFields.Count > 0 && created);
         }
 
         return null;
     }
 
     /// <summary>What follows a module: more entities, its migration, the manifest check. (The web steps of <c>--ui</c> are added after them.)</summary>
-    private static void AddModuleNext(Session session, string module)
+    private static void AddModuleNext(Session session, string prefix, string module, bool generated)
     {
+        if (generated)
+        {
+            // The template is proven in CI; the files the generator wrote over its first entity were not built by this command.
+            session.Next.Add($"dotnet test tests/{prefix}.{module}.Tests   (this command did not build or test the first entity it generated)");
+        }
+
         session.Next.Add($"eolent entity add <Entity> --module {module} --field name:type[:required] ...   (further entities; --dry-run shows the steps)");
         session.Next.Add($"eolent migrations add Add{module}   (the application owns the migrations)");
         session.Next.Add("dotnet run --project src/<Host> -- --manifests=check   (the manifest operations match the endpoints; needs no database)");
     }
+
+    /// <summary>The properties of an existing first entity beyond those of the template's (the placeholder field name and the standard ones); empty when the file is not there.</summary>
+    private static List<string> ExtraProperties(string projectFolder, string entity)
+    {
+        var standard = new HashSet<string>(["Id", "TenantId", "Name", "CreatedAt", "Version", "UpdatedAt"], StringComparer.Ordinal);
+        var file = Directory.EnumerateFiles(projectFolder, entity + ".cs", SearchOption.AllDirectories).FirstOrDefault(static f => f.Contains(".Domain", StringComparison.Ordinal));
+        return file is null
+            ? []
+            : [.. PropertyName().Matches(File.ReadAllText(file)).Select(static m => m.Groups[1].Value).Where(name => !standard.Contains(name))];
+    }
+
+    [GeneratedRegex(@"public\s+[\w<>?\[\],]+\s+(\w+)\s*\{\s*get;", RegexOptions.None)]
+    private static partial Regex PropertyName();
 
     /// <summary>
     /// Gives the first entity of a module the fields that were asked for: the generator of <c>entity add</c> writes its files over the ones the template wrote a moment ago. A module that already exists is left alone

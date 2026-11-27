@@ -193,6 +193,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal(1 + 9 + 2, steps.Count);
         Assert.Equal(9, steps.Count(static s => s.GetProperty("action").GetString() == "replace"));
         Assert.All(steps, static s => Assert.Equal("planned", s.GetProperty("status").GetString()));
+        Assert.Contains(report.RootElement.GetProperty("next").EnumerateArray(), static n => n.GetString()!.StartsWith("dotnet test tests/Acme.Billing.Tests", StringComparison.Ordinal));
     }
 
     [Theory]

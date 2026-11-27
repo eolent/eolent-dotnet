@@ -230,6 +230,24 @@ public sealed class WebEntityTests : IDisposable
     }
 
     [Fact]
+    public async Task Module_add_with_ui_and_fields_writes_screens_for_those_fields_and_without_them_refuses_a_module_whose_first_entity_has_others()
+    {
+        MakeWebProject();
+        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Host"));
+        File.WriteAllText(Path.Combine(_root, "src", "Acme.Host", "Acme.Host.csproj"), Root("templates", "eolent-saas", "content", "src", "AppPrefix.Host", "AppPrefix.Host.csproj").Replace("AppPrefix", "Acme", StringComparison.Ordinal));
+        File.WriteAllText(Path.Combine(_root, "src", "Acme.Host", "Program.cs"), Root("templates", "eolent-saas", "content", "src", "AppPrefix.Host", "Program.cs").Replace("AppPrefix", "Acme", StringComparison.Ordinal));
+        Assert.Equal(0, await RunAsync("module", "add", "Tracker", "--entity", "Ticket", "--field", "title:string:required", "--field", "points:int", "--ui"));
+        Assert.Contains("points", File.ReadAllText(Web("tracker", "ticket.tsx")), StringComparison.Ordinal);
+
+        // The module now exists with those fields: --ui without them would write the screens of the default entity.
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(1, await RunAsync("module", "add", "Tracker", "--entity", "Ticket", "--ui", "--json"));
+        using var report = System.Text.Json.JsonDocument.Parse(_output.ToString());
+        Assert.Contains("has fields of its own (Title, Points)", report.RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.False(report.RootElement.TryGetProperty("next", out var next) && next.ValueKind == System.Text.Json.JsonValueKind.Array);
+    }
+
+    [Fact]
     public async Task Dry_run_writes_nothing_in_the_web_project()
     {
         MakeWebProject();
