@@ -33,6 +33,19 @@ async function signIn(page: Page, email: string, password: string): Promise<void
   await loginStep(page, "password", password);
 }
 
+/** Signs out: the button is in the person's menu (kit 0.1 shows it in the header, later kits behind the "Account menu" button), so the menu is opened when the button is not there. */
+async function signOut(page: Page): Promise<void> {
+  const signOutButton = page.getByRole("button", { name: "Sign out" });
+  const menu = page.getByRole("button", { name: /^Account menu/ });
+  // A kit has one of the two (the button in the header, or the menu that holds it), never both, so once either is there the menu tells which kit this is.
+  await expect(signOutButton.or(menu)).toBeVisible();
+  if (await menu.isVisible()) {
+    await menu.click();
+  }
+  await expect(signOutButton).toBeVisible();
+  await signOutButton.click();
+}
+
 // Serial on purpose: the reader test reads the ticket that the administrator test creates, so when the administrator test fails the reader test is reported as skipped, not as a reader-side fault.
 test.describe.configure({ mode: "serial" });
 
@@ -79,7 +92,7 @@ test("the user with the read permission sees the ticket and cannot create or cha
 test("signing out returns to the application's sign-in page", async ({ page }) => {
   await signIn(page, env("ADMIN_EMAIL"), env("ADMIN_PASSWORD"));
   await expect(page.getByRole("link", { name: "Tickets" }).first()).toBeVisible();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signOut(page);
   await expect(page.getByRole("button", { name: /sign in/i })).toBeVisible();
   expect(new URL(page.url()).origin).toBe(new URL(env("WEB_URL")).origin);
   // The session is gone: a reload stays at the sign-in page.
