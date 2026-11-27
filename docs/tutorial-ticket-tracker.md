@@ -239,6 +239,7 @@ Run all of them with `dotnet test` from the solution folder; add your own rules 
 The hub of Eolent ([`eolent/eolent`](https://github.com/eolent/eolent)) has a **conformance suite**: black-box tests that call a running backend and check it against the specification: tenant isolation, the error format, permissions, paging and sorting, `If-Match`, idempotency, localization and the audit log. It needs Node.js 22 or later and a clone of the hub at the commit this release documents. Documented only (CI checks the hub out at that commit; the clone is not something a script of this repository can do for you):
 
 ```bash documented
+: "${HUB:=$HOME/src/eolent}"                       # your clone of eolent/eolent
 git clone https://github.com/eolent/eolent.git "$HUB"
 git -C "$HUB" checkout "$(cat "$EOLENT_DOTNET/build/hub-ref.txt")"
 ```
