@@ -89,7 +89,7 @@ docker compose up -d --build
 
 `migrate` runs first and applies the new migrations; then the host is replaced. **The host is down for the few seconds of its restart.** Take a backup before an upgrade (step 7).
 
-To go back to the previous code, set `APP_VERSION` to the previous tag and `up -d` again; the images of both tags stay on the machine. **Migrations only go forward.** If a migration has to be undone, restore the backup you took before it (`restore.sh`) with the previous version.
+To go back to the previous code, check out the previous tag (`git checkout <previous tag>` in `app/`), set `APP_VERSION` in `.env` to that tag, and run `docker compose up -d --build` in `deploy/`: the image is built from the checked-out source, so the code and the tag must match (Compose builds from whatever is checked out, so a rollback that only changes `APP_VERSION` would build the new code under the old tag). **Migrations only go forward.** If a migration has to be undone, restore the backup you took before it (`restore.sh`) with the previous version.
 
 ## 7. Backups, and proof that they can be restored
 
