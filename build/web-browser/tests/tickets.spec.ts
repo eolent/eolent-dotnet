@@ -103,6 +103,8 @@ test("a token that the host refuses ends the session with a notice, and the sign
   await expect(loginName.or(password).or(page.getByRole("link", { name: "Tickets" }).first())).toBeVisible({ timeout: 30_000 });
   if (await loginName.isVisible()) {
     await loginStep(page, "loginName", env("ADMIN_EMAIL"));
+    // The next page settles before it is looked at: the password page, or the application when the provider needs no password.
+    await expect(password.or(page.getByRole("link", { name: "Tickets" }).first())).toBeVisible({ timeout: 30_000 });
   }
   if (await password.isVisible()) {
     await loginStep(page, "password", env("ADMIN_PASSWORD"));
