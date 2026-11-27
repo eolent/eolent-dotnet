@@ -12,7 +12,7 @@ Two or three sentences: what this release is, and whether the upgrade is **routi
 ## Do I need a migration?
 
 - **No**, or
-- **Yes**: `eolent migrations add UpgradeEolent<Version>` (the version as letters and digits, `010Alpha1` for `0.1.0-alpha.1`: the command accepts no dots or hyphens), then review the file. It is **additive** (a new table, a nullable column, an index: the previous host version keeps working against the new schema and a rollback of the host needs no restore) or **destructive** (it drops, renames or tightens something: say what, say what data is lost or rewritten, and say that a rollback needs the backup taken before the upgrade). Say how long it locks and whether it can run while the old host serves.
+- **Yes**: `eolent migrations add UpgradeEolent<Version> --provider postgresql` (or `sqlserver`: the application's provider) (the version as letters and digits, `010Alpha1` for `0.1.0-alpha.1`: the command accepts no dots or hyphens), then review the file. It is **additive** (a new table, a nullable column, an index: the previous host version keeps working against the new schema and a rollback of the host needs no restore) or **destructive** (it drops, renames or tightens something: say what, say what data is lost or rewritten, and say that a rollback needs the backup taken before the upgrade). Say how long it locks and whether it can run while the old host serves.
 
 ## Breaking changes
 
