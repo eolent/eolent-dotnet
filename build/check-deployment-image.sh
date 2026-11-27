@@ -46,6 +46,13 @@ cat > nuget.config <<'NUGET'
 </configuration>
 NUGET
 dotnet restore src/Tickets.Host >/dev/null
+# Before the first migration exists --migrate must fail, not report a current schema (it needs no database for that: the check comes first).
+dotnet build src/Tickets.Host --no-restore -c Release >/dev/null 2>&1 || { echo "The host does not build."; exit 1; }
+set +e
+out="$(APP_CONNECTION='Host=127.0.0.1;Port=1;Database=none' dotnet run --project src/Tickets.Host --no-build -c Release -- --migrate 2>&1)"
+code=$?
+set -e
+[ "$code" = 1 ] && grep -q "has no migration yet" <<<"$out" || { echo "$out"; echo "--migrate without a migration must exit 1 and say so (exit $code)."; exit 1; }
 "$work/tools/eolent" migrations add Initial > "$work/migrations.log" 2>&1 || { cat "$work/migrations.log"; echo "eolent migrations add Initial failed."; exit 1; }
 ls src/Tickets.Host/Migrations/PostgreSql/*_Initial.cs >/dev/null 2>&1 || { echo "The first migration was not written."; exit 1; }
 # The new migration changed the project's restore inputs (none) and the lock files are there to be committed.

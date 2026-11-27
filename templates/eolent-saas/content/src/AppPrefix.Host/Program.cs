@@ -122,6 +122,16 @@ if (args.FirstOrDefault(static a => a.StartsWith("--openapi=", StringComparison.
 // a database that was made from the model, a database that does not answer). It needs the database and nothing else: no identity provider settings, and none of the hosted services start.
 if (args.Contains("--migrate", StringComparer.Ordinal))
 {
+    await using (var scope = app.Services.CreateAsyncScope())
+    {
+        // No migration yet would "succeed" without creating a table: that is a failed deployment, not a current schema.
+        if (!scope.ServiceProvider.GetRequiredService<HostContext>().Database.GetMigrations().Any())
+        {
+            Console.Error.WriteLine("The migrations were not applied: the application has no migration yet (run `eolent migrations add Initial`).");
+            return 1;
+        }
+    }
+
     try
     {
         await EolentDatabase.MigrateAsync<HostContext>(app.Services);
