@@ -31,8 +31,12 @@
   <Target Name="EolentApiDocs" BeforeTargets="AssignTargetPaths">
     <!-- A fresh clone restores only what the tool references, so the projects of the documentation are restored here when they have not been (the solution restores them all, and then none of this runs and
          the build below is the solution's own build of them, not a second one). After a restore here the build has a property of its own, so that it is evaluated again. -->
+    <!-- The signal is obj/project.assets.json of each project: any one missing is a restore of them all (the restore is incremental for the ones that have it). -->
+    <ItemGroup>
+      <EolentApiUnrestored Include="@(EolentApiProject)" Condition="!Exists('%(RootDir)%(Directory)obj/project.assets.json')" />
+    </ItemGroup>
     <PropertyGroup>
-      <EolentApiNeedsRestore Condition="'$(NoBuild)' != 'true' And '$(NoRestore)' != 'true' And !Exists('$(MSBuildThisFileDirectory)..\Eolent.Kernel\obj\project.assets.json')">true</EolentApiNeedsRestore>
+      <EolentApiNeedsRestore Condition="'$(NoBuild)' != 'true' And '$(NoRestore)' != 'true' And '@(EolentApiUnrestored)' != ''">true</EolentApiNeedsRestore>
     </PropertyGroup>
     <MSBuild Projects="@(EolentApiProject)" Targets="Restore" Properties="Configuration=$(Configuration);MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" Condition="'$(EolentApiNeedsRestore)' == 'true'" />
     <MSBuild Projects="@(EolentApiProject)" Targets="Build" Properties="Configuration=$(Configuration);EolentApiDocsBuild=true" BuildInParallel="true" Condition="'$(NoBuild)' != 'true' And '$(EolentApiNeedsRestore)' == 'true'" />
