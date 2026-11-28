@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -194,6 +195,131 @@ public sealed class WebEntityTests : IDisposable
         Assert.Equal(2, await RunAsync(["entity", "add", "OrderLine", "--module", "Billing", "--ui", .. extra]));
         Assert.Contains(problem, _output.ToString(), StringComparison.Ordinal);
         Assert.False(File.Exists(Web("billing", "order-line.tsx")));
+    }
+
+    [Fact]
+    public async Task Without_a_create_the_screens_have_no_form_dialog_button_menu_entry_or_text_for_it()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "OrderLine", "--module", "Billing", "--field", "title:string:required", "--field", "qty:int", "--ui", "--no-create"));
+        var page = File.ReadAllText(Web("billing", "order-line.tsx"));
+        foreach (var gone in new[] { "CreateBody", "createBodyOf", "useCreateRequest", "creating", "NewOrderLine", "Dialog", "FormActions", ".Create\"", "\"Idempotency-Key\"", "a form to create one", ".new\"" })
+        {
+            Assert.DoesNotContain(gone, page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("function OrderLineForm(", page, StringComparison.Ordinal);
+        Assert.Contains("patchBodyOf", page, StringComparison.Ordinal);
+        Assert.Contains("import { useState } from \"react\";", page, StringComparison.Ordinal);
+        var messages = File.ReadAllText(Web("billing", "order-line.messages.ts"));
+        Assert.DoesNotContain("orderLine.new", messages, StringComparison.Ordinal);
+        Assert.DoesNotContain("orderLine.create", messages, StringComparison.Ordinal);
+        Assert.Contains("orderLine.save", messages, StringComparison.Ordinal);
+        var test = File.ReadAllText(Web("billing", "order-line.test.tsx"));
+        Assert.DoesNotContain("ApiError", test, StringComparison.Ordinal);
+        Assert.DoesNotContain("Billing.OrderLines.Create", test, StringComparison.Ordinal);
+        Assert.DoesNotContain("creates", test, StringComparison.Ordinal);
+        Assert.Contains("changes an order line with If-Match", test, StringComparison.Ordinal);
+        Assert.DoesNotContain("orderLine.create", File.ReadAllText(Web("billing", "index.ts")), StringComparison.Ordinal);
+        Assert.DoesNotContain("@", string.Concat(page, messages, test).Replace("@eolent/", string.Empty, StringComparison.Ordinal).Replace("@testing-library", string.Empty, StringComparison.Ordinal).Replace("@vitest-environment", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_an_update_the_detail_is_a_read_only_view_with_no_save_and_no_unsaved_changes_guard()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "OrderLine", "--module", "Billing", "--field", "title:string:required", "--ui", "--no-update"));
+        var page = File.ReadAllText(Web("billing", "order-line.tsx"));
+        foreach (var gone in new[] { "PatchBody", "patchBodyOf", "useUnsavedChanges", "usePermission", "OrderLineForm", "ifMatch", "StaleNotice", "OrderLines.Update", ".save\"" })
+        {
+            Assert.DoesNotContain(gone, page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("function OrderLineView(", page, StringComparison.Ordinal);
+        Assert.Contains("<OrderLineView orderLine={orderLine} />", page, StringComparison.Ordinal);
+        Assert.Contains("createBodyOf", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("orderLine.save", File.ReadAllText(Web("billing", "order-line.messages.ts")), StringComparison.Ordinal);
+        var test = File.ReadAllText(Web("billing", "order-line.test.tsx"));
+        Assert.DoesNotContain("PATCH", test, StringComparison.Ordinal);
+        Assert.DoesNotContain("OrderLines.Update", test, StringComparison.Ordinal);
+        Assert.Contains("creates an order line", test, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_entity_that_is_only_listed_and_read_uses_nothing_it_does_not_import_and_imports_nothing_it_does_not_use()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "OrderLine", "--module", "Billing", "--field", "title:string:required", "--ui", "--no-create", "--no-update"));
+        var page = File.ReadAllText(Web("billing", "order-line.tsx"));
+        foreach (var gone in new[] { "useState", "Allowed", "usePermission", "useChange", "useValidation", "Values", "Converter", "converters", "ifMatch", "FormActions", "StaleNotice", "useUnsavedChanges", "Dialog", "createBodyOf", "patchBodyOf", "asText" })
+        {
+            Assert.DoesNotContain(gone, page, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("import { Fields } from \"@eolent/shell/forms\";", page, StringComparison.Ordinal);
+        Assert.Contains("import { useList, useResource } from \"@eolent/shell/data\";", page, StringComparison.Ordinal);
+        var test = File.ReadAllText(Web("billing", "order-line.test.tsx"));
+        Assert.Contains("import { cleanup, render, screen } from \"@testing-library/react\";", test, StringComparison.Ordinal);
+        Assert.Contains("const readAndCreate = [\"Billing.OrderLines.Read\"];", test, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_delete_but_no_create_and_no_update_the_detail_is_a_view_with_a_remove_button()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "OrderLine", "--module", "Billing", "--field", "title:string:required", "--ui", "--no-create", "--no-update", "--delete"));
+        var page = File.ReadAllText(Web("billing", "order-line.tsx"));
+        Assert.Contains("import { Allowed } from \"@eolent/core/react\";", page, StringComparison.Ordinal);
+        Assert.Contains("import { ifMatch } from \"@eolent/api-client\";", page, StringComparison.Ordinal);
+        Assert.Contains("import { useChange, useList, useResource } from \"@eolent/shell/data\";", page, StringComparison.Ordinal);
+        Assert.Contains("import { Fields, StaleNotice } from \"@eolent/shell/forms\";", page, StringComparison.Ordinal);
+        Assert.Contains("function OrderLineView(", page, StringComparison.Ordinal);
+        Assert.Contains("function OrderLineRemove(", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("useState", page, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task Every_combination_of_the_operations_writes_pages_with_balanced_brackets_and_no_leftover_marker(bool noCreate, bool noUpdate, bool delete)
+    {
+        MakeWebProject();
+        var words = new List<string> { "entity", "add", "OrderLine", "--module", "Billing", "--field", "title:string:required", "--field", "paid:bool", "--ui" };
+        if (noCreate)
+        {
+            words.Add("--no-create");
+        }
+
+        if (noUpdate)
+        {
+            words.Add("--no-update");
+        }
+
+        if (delete)
+        {
+            words.Add("--delete");
+        }
+
+        Assert.Equal(0, await RunAsync([.. words]));
+        foreach (var file in new[] { "order-line.tsx", "order-line.test.tsx", "order-line.messages.ts" })
+        {
+            var text = File.ReadAllText(Web("billing", file));
+            foreach (var (open, close) in new[] { ('{', '}'), ('(', ')'), ('[', ']') })
+            {
+                Assert.True(text.Count(c => c == open) == text.Count(c => c == close), $"{file}: {open}{close} are not balanced");
+            }
+
+            Assert.DoesNotContain("@@", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Begin@", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("End@", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("\n\n\n", text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

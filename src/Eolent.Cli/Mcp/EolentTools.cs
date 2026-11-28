@@ -239,6 +239,8 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
         [Description("Also write the screens of the entity (list, create form, detail, texts, tests) into the web project and register them; needs web/. Run eolent web sync afterwards.")] bool ui = false,
         [Description("Also write the delete operation (DELETE with If-Match, the Delete permission, the service method and the store's Remove); with ui, the detail screen gets a Remove button.")] bool delete = false,
+        [Description("Leave out the native create (POST): no endpoint, no Create permission, and with ui no create form. The service keeps CreateAsync for the application's own code.")] bool noCreate = false,
+        [Description("Leave out the native update (PATCH): no endpoint, no Update permission, and with ui a read-only detail. The service keeps UpdateAsync.")] bool noUpdate = false,
         [Description("With delete: the permission of the delete operation and of the Remove button, as one word (for example Moderate gives <Module>.<Plural>.Moderate); Delete when omitted.")] string? deletePermission = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
@@ -255,6 +257,16 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         if (delete)
         {
             words.Add("--delete");
+        }
+
+        if (noCreate)
+        {
+            words.Add("--no-create");
+        }
+
+        if (noUpdate)
+        {
+            words.Add("--no-update");
         }
 
         if (deletePermission is not null)
