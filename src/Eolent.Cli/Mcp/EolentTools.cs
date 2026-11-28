@@ -238,7 +238,8 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The plural of the entity.")] string? plural = null,
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
         [Description("Also write the screens of the entity (list, create form, detail, texts, tests) into the web project and register them; needs web/. Run eolent web sync afterwards.")] bool ui = false,
-        [Description("Also write the delete operation (DELETE with If-Match, the Delete permission, the service method and the store's Remove).")] bool delete = false,
+        [Description("Also write the delete operation (DELETE with If-Match, the Delete permission, the service method and the store's Remove); with ui, the detail screen gets a Remove button.")] bool delete = false,
+        [Description("With delete: the permission of the delete operation and of the Remove button, as one word (for example Moderate gives <Module>.<Plural>.Moderate); Delete when omitted.")] string? deletePermission = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
@@ -254,6 +255,12 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         if (delete)
         {
             words.Add("--delete");
+        }
+
+        if (deletePermission is not null)
+        {
+            words.Add("--delete-permission");
+            words.Add(deletePermission);
         }
 
         return RunCliAsync(words, dryRun, cancellationToken);

@@ -97,9 +97,17 @@
           "default": false
         },
         "delete": {
-          "description": "Also write the delete operation (DELETE with If-Match, the Delete permission, the service method and the store\u0027s Remove).",
+          "description": "Also write the delete operation (DELETE with If-Match, the Delete permission, the service method and the store\u0027s Remove); with ui, the detail screen gets a Remove button.",
           "type": "boolean",
           "default": false
+        },
+        "deletePermission": {
+          "description": "With delete: the permission of the delete operation and of the Remove button, as one word (for example Moderate gives \u003CModule\u003E.\u003CPlural\u003E.Moderate); Delete when omitted.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         },
         "dryRun": {
           "description": "List the steps without doing them.",

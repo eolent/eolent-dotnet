@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "delete-permission"], 3);
         if (problem is not null)
         {
             return problem;
@@ -21,6 +21,17 @@ public sealed partial class CliApp
         if (!PascalName().IsMatch(name) || !PascalName().IsMatch(plural))
         {
             return "give the entity name and --plural as one word starting with a capital letter (letters and digits only)";
+        }
+
+        var deletePermission = args.Get("delete-permission") ?? "Delete";
+        if (args.Get("delete-permission") is not null && !args.Flag("delete"))
+        {
+            return "--delete-permission names the permission of the delete operation: give --delete too";
+        }
+
+        if (!PascalName().IsMatch(deletePermission) || deletePermission is "Read" or "Create" or "Update")
+        {
+            return "--delete-permission is one word starting with a capital letter (letters and digits only) that is not Read, Create or Update, for example Moderate";
         }
 
         var (fields, fieldProblem) = EntityDefinition.ParseFields(args.GetAll("field"));
@@ -68,7 +79,7 @@ public sealed partial class CliApp
             return null;
         }
 
-        var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"));
+        var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission);
         var files = EntityGenerator.Files(prefix, module, entity).Select(f => (Path: Path.GetFullPath(Path.Combine(moduleFolder, f.Path)), f.Text)).ToList();
         var differing = files.FirstOrDefault(f => Session.Differs(f.Path, f.Text));
         if (differing.Path is not null)
@@ -84,7 +95,7 @@ public sealed partial class CliApp
 
         session.Edit(moduleClass, "register " + name, code => ModuleWiring.AddRegistration(code, name));
         session.Edit(endpoints, "map the operations of " + name, code => ModuleWiring.AddEndpointMapping(code, name, module));
-        session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete));
+        session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission));
         if (session.Failed)
         {
             return null;

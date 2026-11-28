@@ -54,12 +54,12 @@ cat > nuget.config <<NUGET
 NUGET
 echo "2. A module and two entities, with their screens (module add --ui, entity add --ui), and the host that describes its API (--openapi)."
 "$eolent" module add Tracker --entity Ticket --plural Tickets --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
-"$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticket:guid:required --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --field email:string:required --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
+"$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticket:guid:required --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --field email:string:required --ui --delete --delete-permission Moderate > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 for file in index.ts ticket.tsx ticket.messages.ts ticket.test.tsx comment.tsx comment.messages.ts comment.test.tsx; do
   test -f "web/src/modules/tracker/$file" || { echo "web/src/modules/tracker/$file was not generated."; exit 1; }
 done
 grep -q "trackerModule()" web/src/modules/index.ts || { echo "The Tracker module was not registered in web/src/modules/index.ts."; exit 1; }
-again=$("$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticket:guid:required --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --field email:string:required --ui --json) || { echo "The second entity add failed: $again"; exit 1; }
+again=$("$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticket:guid:required --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --field email:string:required --ui --delete --delete-permission Moderate --json) || { echo "The second entity add failed: $again"; exit 1; }
 echo "$again" | python3 -c 'import json,sys; steps=json.load(sys.stdin)["steps"]; changed=[s["target"] for s in steps if s["action"] in ("create","edit") and s["status"]=="done"]; sys.exit("The second entity add changed: "+", ".join(changed)) if changed else None'
 dotnet restore src/Tickets.Host >/dev/null
 dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2>&1 || { grep -E "error" "$work/host-build.log" | sort -u | head -20; echo "The host does not build."; exit 1; }
@@ -90,7 +90,7 @@ cd web
 npm run typecheck
 # no colour codes in the output: on a CI runner vitest colours it and the count below would not be found
 NO_COLOR=1 FORCE_COLOR=0 npm test 2>&1 | tee "$work/web-test.txt" | tail -8
-sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +15 passed" || { echo "Expected 15 passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of two entities, each with its test of the empty required field)."; exit 1; }
+sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +17 passed" || { echo "Expected 17 passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of two entities, each with its test of the empty required field, and the two tests of the remove action of the second)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."
 
