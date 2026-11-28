@@ -81,8 +81,8 @@ internal sealed partial class DocIndex
         _average = _sections.Count == 0 ? 1 : _sections.Average(static s => s.Length);
     }
 
-    // The web kit's packages are installed in the web projects of the application (<project>/node_modules/@eolent/<package>, a folder of the application root or the root itself) and the README of each is the kit's API reference
-    // (the plan of the web gaps in eolent-react): it is indexed as eolent-docs/kit/<package>.md. node_modules is skipped everywhere else; a package or a README that is a link is skipped; a package found in more than one project is read from the first by folder name.
+    // The web kit's packages are installed in the web projects of the application (<project>/node_modules/@eolent/<package>, a folder of the application root or the root itself) and the README of each is the kit's API reference:
+    // it is indexed as eolent-docs/kit/<package>.md. node_modules is skipped everywhere else; a package or a README that is a link is skipped; a package found in more than one project is read from the first by folder name.
     private void AddKit(string appRoot)
     {
         var options = new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
