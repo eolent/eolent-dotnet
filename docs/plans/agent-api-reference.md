@@ -24,4 +24,4 @@ Not done here: a reference for the module packages (`Eolent.Tenants`, `Eolent.Au
 
 - `McpTests`: `search_docs` for each of `IGrantStore`, `MapEolentAccess`, `FixedTenantId`, `ConflictRetry` and `RetriesOnConflict` returns a result in `eolent-docs/api/`, first for the type's own name; `read_doc` with the heading returns the summary and a member; the answer has no "no snapshot" note when only the API reference is present.
 - A test of the index on a small XML file (a type, a generic method, an inherited-doc member without summary, a type with `<see cref>` and `<c>` markup rendered as text).
-- The package check (`build/check-package*`) fails when the CLI package has no `docs/api/*.md` input, so the reference cannot silently go missing at release.
+- The package check (`build/check-package*`) fails when the CLI package has no `docs/api/*.xml` file, so the reference cannot silently go missing at release.
