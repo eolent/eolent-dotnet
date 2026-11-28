@@ -252,7 +252,11 @@ export function App(): ReactNode {
   useEffect(() => {
     let current = true;
     const start = async (): Promise<void> => {
-      await session.getToken();
+      try {
+        await session.getToken();
+      } catch {
+        // No usable stored session (the kit's session does not reject, but a session of your own may): the sign-in form is shown.
+      }
       if (current) {
         setPhase({ kind: "loading" });
       }

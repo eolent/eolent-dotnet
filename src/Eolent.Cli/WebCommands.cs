@@ -64,7 +64,6 @@ public sealed partial class CliApp
             return null;
         }
 
-
         if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
         {
             session.Fail($"{folder} exists, is not empty and is not a web project of Eolent; move it away or choose another folder.");

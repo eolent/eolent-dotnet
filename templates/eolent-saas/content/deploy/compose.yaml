@@ -113,6 +113,7 @@ services:
     volumes:
       - caddy-data:/data
       - caddy-config:/config
+      # The healthcheck and the dependency that follow the end of this conditional belong to the last public service: the `web` service in this variant (the `caddy` service above has its own), the single `caddy` service in the other.
 #else
   # The only public service: the web project as static files, TLS, and the proxy to the host (web/Dockerfile, web/Caddyfile). It is in the profile `web` (COMPOSE_PROFILES=web in .env.example):
   # an application without a web project (no web/ folder) removes that line and `docker compose up -d --build` starts the database, the migrations and the host only. The image build refuses an empty client id.

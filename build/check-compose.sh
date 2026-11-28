@@ -166,6 +166,10 @@ if [ -n "$tarballs" ]; then
   done
   [ "$healthy" = 1 ] || { echo "docker compose ps does not show $proxy as healthy."; exit 1; }
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/health/ready")" = 404 ] || { echo "/health/ready is reachable from outside."; exit 1; }
+  # the token lives in sessionStorage: no script of the page may be inline, and the policy must not allow one
+  curl -fsS "$base/" | python3 -c 'import re,sys; bad=[t for t in re.findall(r"<script\b([^>]*)>(.*?)</script>", sys.stdin.read(), re.S|re.I) if "src=" not in t[0] or t[1].strip()]; sys.exit("The page has an inline script: " + str(bad[:1])) if bad else None' || { echo "The served index page has an inline script."; exit 1; }
+  ! curl -sI "$base/" | grep -i "^content-security-policy:" | grep -qiE "script-src[^;]*unsafe|default-src[^;]*unsafe" || { echo "The Content-Security-Policy allows inline or eval script."; exit 1; }
+  curl -sI "$base/" | grep -i "^content-security-policy:" | grep -qi "default-src 'self'" || { echo "The Content-Security-Policy has no default-src 'self'."; exit 1; }
   if [[ "$auth" == own ]]; then
     curl -sI "$base/" | grep -qi "^content-security-policy:.*connect-src 'self';" || { echo "The Content-Security-Policy of the own variant does not allow this site only."; exit 1; }
     ! curl -sI "$base/" | grep -qi "idp.invalid" || { echo "The Content-Security-Policy of the own variant names an identity provider."; exit 1; }
