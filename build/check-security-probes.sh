@@ -158,11 +158,17 @@ expect "$(call "$hooli_admin" PUT "/api/v1/users/$hooli_user_id/roles/$role")" 4
 expect "$(call "$acme_admin" PUT "/api/v1/users/$acme_user_id/roles/$hooli_role")" 404 "give a user of Acme a role of Hooli"
 expect "$(call "$hooli_admin" GET "/api/v1/audit-logs/$audit_id")" 404 "read an audit entry"
 
-echo "-- what a list shows"
+echo "-- what a list shows (each query first as the owner, to see that it finds the record at all)"
+call "$acme_admin" GET /api/v1/tickets >/dev/null
+expect "$(jq -r --arg t "$ticket" '[.items[].id] | index($t) | if . == null then "absent" else "present" end' "$work/body")" present "the owner's tickets hold the ticket (control)"
 call "$hooli_admin" GET /api/v1/tickets >/dev/null
 expect "$(jq -r --arg t "$ticket" '[.items[].id] | index($t) | if . == null then "absent" else "present" end' "$work/body")" absent "the ticket of Acme in the tickets of Hooli"
+call "$acme_admin" GET "/api/v1/audit-logs?limit=200" >/dev/null
+expect "$(jq -r --arg t "$ticket" '[.items[] | select(.resource.id == $t)] | length | if . > 0 then "found" else "none" end' "$work/body")" found "the owner's audit log holds entries about the ticket (control)"
 call "$hooli_admin" GET "/api/v1/audit-logs?limit=200" >/dev/null
 expect "$(jq -r --arg t "$ticket" '[.items[] | select(.resource.id == $t)] | length' "$work/body")" 0 "entries about the ticket of Acme in the audit log of Hooli"
+call "$acme_admin" GET /api/v1/users >/dev/null
+expect "$(jq -r '[.items[].email | select(endswith("acme.test"))] | length | if . > 0 then "found" else "none" end' "$work/body")" found "the users of Acme hold users of acme.test (control)"
 call "$hooli_admin" GET /api/v1/users >/dev/null
 expect "$(jq -r '[.items[].email | select(endswith("acme.test"))] | length' "$work/body")" 0 "users of Acme in the users of Hooli"
 
