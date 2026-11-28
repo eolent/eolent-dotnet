@@ -422,6 +422,37 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
+    public void The_readmes_of_the_kit_packages_installed_in_a_web_project_are_searched_and_nothing_else_of_node_modules()
+    {
+        var app = Path.Combine(_root, "kit-app");
+        void Write(string relative, string text)
+        {
+            var path = Path.Combine(app, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+        }
+
+        Write("AGENTS.md", "# The application\n\nWeb sign-in is in web/.\n");
+        Write("admin/node_modules/@eolent/core/README.md", "# @eolent/core\n\n## API\n\n- `AuthSession` (interface): The sign-in of an application, as the kit sees it.\n");
+        Write("admin/node_modules/@eolent/api-client/README.md", "# @eolent/api-client\n\n## API\n\n### parseError\n\n`ClientOptions.parseError` reads the body of a response that was not a success.\n");
+        Write("web/node_modules/@eolent/core/README.md", "# @eolent/core\n\nThe copy of a later project (by folder name) is not read: the first project wins, AuthSessionDuplicate.\n");
+        Write("admin/node_modules/left-pad/README.md", "# left-pad\n\nPads a string, uniquepaddingword.\n");
+        Write("admin/node_modules/@other/thing/README.md", "# thing\n\nNot of the kit, uniqueotherword.\n");
+
+        var index = new DocIndex(app, null);
+        var auth = index.Search("AuthSession", 5)["results"]!.AsArray();
+        Assert.Equal("eolent-docs/kit/core.md", auth[0]!["path"]!.GetValue<string>());
+        Assert.Contains("sign-in of an application", index.Read("eolent-docs/kit/core.md", null), StringComparison.Ordinal);
+        var parse = index.Search("parseError", 5)["results"]!.AsArray();
+        Assert.Equal("eolent-docs/kit/api-client.md", parse[0]!["path"]!.GetValue<string>());
+        Assert.Empty(index.Search("AuthSessionDuplicate", 5)["results"]!.AsArray());
+        Assert.Empty(index.Search("uniquepaddingword", 5)["results"]!.AsArray());
+        Assert.Empty(index.Search("uniqueotherword", 5)["results"]!.AsArray());
+        // the kit's documents are not the hub snapshot: the note about it stays
+        Assert.Contains("no snapshot", index.Search("x", 1)["note"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_api_reference_shows_the_summary_the_remarks_and_the_members_of_a_type_and_the_overloads_of_a_member_together()
     {
         const string Xml = """
