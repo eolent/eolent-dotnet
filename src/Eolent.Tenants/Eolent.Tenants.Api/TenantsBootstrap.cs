@@ -56,9 +56,9 @@ public sealed partial class TenantsBootstrap : IHostedService
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(bootstrap.AdministratorEmail))
+        if (string.IsNullOrWhiteSpace(bootstrap.AdministratorEmail) && bootstrap.RequireAdministrator)
         {
-            throw new InvalidOperationException("Tenants:Bootstrap:AdministratorEmail is required when Tenants:Bootstrap:Enabled is true and the installation has no tenant yet: the first run needs an account to sign in with.");
+            throw new InvalidOperationException("Tenants:Bootstrap:AdministratorEmail is required when Tenants:Bootstrap:Enabled is true and the installation has no tenant yet: the first run needs an account to sign in with. An application that signs people in itself and has no identity module sets Tenants:Bootstrap:RequireAdministrator to false.");
         }
 
         try

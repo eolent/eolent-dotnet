@@ -84,11 +84,11 @@ public sealed class ArchitectureChecks
         {
             if (!test.Name.EndsWith(".Tests", StringComparison.Ordinal))
             {
-                problems.Add($"{test.Name}: a test project is named {prefix}X.Tests");
+                problems.Add($"{test.Name}: a test project is named <source project>.Tests (for example {prefix}X.Tests for the project {prefix}X); a test project that spans the application or several modules is named <name>.Tests and listed in ArchitectureOptions.SolutionTestProjects");
             }
             else if (!_options.SolutionTestProjects.Contains(test.Name) && graph.Sources.All(source => source.Name + ".Tests" != test.Name))
             {
-                problems.Add($"{test.Name}: no source project {test.Name[..^".Tests".Length]}");
+                problems.Add($"{test.Name}: no source project {test.Name[..^".Tests".Length]}; a test project that spans the application or several modules is listed in ArchitectureOptions.SolutionTestProjects");
             }
         }
 
