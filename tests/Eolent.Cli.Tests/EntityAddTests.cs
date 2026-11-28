@@ -88,6 +88,15 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_number_on_a_field_that_is_not_text_is_still_told_it_is_not_a_length_there()
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "qty:int:20"));
+        Assert.Contains("a length is for a string field", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "qty:int:4001"));
+        Assert.DoesNotContain("unbounded", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Without_delete_nothing_of_the_delete_operation_is_written()
     {
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing"));

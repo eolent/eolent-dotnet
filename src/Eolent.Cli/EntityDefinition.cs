@@ -163,7 +163,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             {
                 required = true;
             }
-            else if (length is null && LooksLikeLength(option) && !TryLength(option, out _))
+            else if (length is null && type == FieldType.String && LooksLikeLength(option) && !TryLength(option, out _))
             {
                 return (null, $"the length of \"{name}\" must be a whole number from 1 to {MaxLength} (\"{option}\"); there is no unbounded text type yet: give {MaxLength} and widen it in the validators and the model by hand if the text can be longer");
             }
