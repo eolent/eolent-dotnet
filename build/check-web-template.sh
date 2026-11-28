@@ -3,7 +3,8 @@
 # client from that description, and the web project type-checks, passes its tests and builds against the kit packages.
 # The kit (@eolent/*) is not on npm yet (GL3), so the packages are the tarballs that `pnpm check:packages` of eolent-react writes (artifacts/*.tgz).
 # With --browser it goes on (GL1d): the application runs against a PostgreSQL and the reference identity provider, and a browser (Playwright) signs in, creates a record and checks a read-only user (build/web-browser).
-# Usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]   (run from the repository root, after `dotnet build Eolent.sln -c Release`; needs node 22 or later, npm and network for the other npm packages;
+# With CHECK_AUTH=own the application is generated with `eolent new --auth own --web`: a host with its own tokens and a web project that signs in with a password form (no identity screens; no --browser).
+# Usage: [CHECK_AUTH=own] build/check-web-template.sh <folder with the kit tarballs> [--browser]   (run from the repository root, after `dotnet build Eolent.sln -c Release`; needs node 22 or later, npm and network for the other npm packages;
 #        --browser also needs Docker and a reference identity provider that is up and bootstrapped: deploy/reference-idp/up.sh, bootstrap.sh)
 set -euo pipefail
 
@@ -13,6 +14,9 @@ browser=no
 [ -z "${2:-}" ] || [ "${2:-}" = "--browser" ] || { echo "Unknown argument: ${2}. Usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]" >&2; exit 2; }
 [ "${2:-}" != "--browser" ] || browser=yes
 [ $# -le 2 ] || { echo "Too many arguments. Usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]" >&2; exit 2; }
+auth="${CHECK_AUTH:-oidc}"
+[[ "$auth" == oidc || "$auth" == own ]] || { echo "CHECK_AUTH is oidc or own." >&2; exit 2; }
+[[ "$auth" == oidc || "$browser" == no ]] || { echo "--browser signs in at the reference identity provider: CHECK_AUTH=own has none." >&2; exit 2; }
 work="$(mktemp -d)"
 uninstall() { dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-web" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
 # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
@@ -34,7 +38,7 @@ dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$feed" --
 eolent="$work/tools/eolent"
 
 echo "1. Generate an application with a web project (eolent new --web)."
-"$eolent" new Tickets --web >/dev/null
+"$eolent" new Tickets $([[ "$auth" == own ]] && echo "--auth own") --web >/dev/null
 cd Tickets
 test -f web/package.json && test -f web/src/modules/index.ts || { echo "The web project was not created."; exit 1; }
 grep -q '"name": "tickets-web"' web/package.json || { echo "The package name of the web project is not tickets-web."; exit 1; }
@@ -70,6 +74,7 @@ dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2
 echo "3. Install the web project's dependencies, the kit from the tarballs."
 cd web
 for package in api-client audit core identity shell tenants ui; do
+  [[ "$auth" == oidc || "$package" != identity ]] || continue
   file="$(ls "$tarballs"/eolent-"$package"-*.tgz | head -n 1)"
   npm pkg set "dependencies.@eolent/$package=file:$file" >/dev/null
 done
@@ -79,13 +84,21 @@ cd ..
 echo "4. eolent web sync: the host writes web/openapi/v1.json and the typed client is generated."
 "$eolent" web sync --json > "$work/sync.json" || { cat "$work/sync.json"; exit 1; }
 test -s web/openapi/v1.json && test -s web/src/generated/schema.d.ts && test -s web/src/generated/filterable.ts || { echo "web sync did not write the description and the generated files."; exit 1; }
-grep -q '"/api/v1/me/access"' web/openapi/v1.json || { echo "The description does not hold /api/v1/me/access."; exit 1; }
+# A host with its own tokens has no identity module: its first module serves the access endpoint (app.MapEolentAccess), which this application does not have yet.
+[[ "$auth" == own ]] || grep -q '"/api/v1/me/access"' web/openapi/v1.json || { echo "The description does not hold /api/v1/me/access."; exit 1; }
 # The screens of the platform modules (@eolent/identity, @eolent/tenants, @eolent/audit) are typed with the kit's own description of the platform operations: this host's must be the same, byte for byte once it is sorted (the paths,
 # methods, operation ids, parameters with their names, the request and response schemas, which the description writes inline, the permission annotations, and the one shared schema the operations refer to: the error format, components.schemas.Problem). A host that drifted from the kit, or a kit that drifted from the host, fails here and not in a browser.
 kit="$(ls "$tarballs"/eolent-api-client-*.tgz | head -n 1)"
 tar -xzOf "$kit" package/openapi/platform.v1.json | jq -S '{paths: .paths, problem: .components.schemas.Problem}' > "$work/kit-platform.json" || { echo "The api-client package has no openapi/platform.v1.json."; exit 1; }
 jq -S '{paths: (.paths | with_entries(select(.key | test("^/api/v1/(users|roles|permissions|tenants|audit-logs)(/|$)")))), problem: .components.schemas.Problem}' web/openapi/v1.json > "$work/host-platform.json"
-test "$(jq '.paths | length' "$work/host-platform.json")" -ge 10 || { echo "The host's description holds fewer platform operations than expected."; exit 1; }
+if [[ "$auth" == own ]]; then
+  # No identity module: only the platform operations the host has (the tenants and the audit log) are compared, and the kit's description is cut to those paths.
+  jq -S --slurpfile host "$work/host-platform.json" '{paths: (.paths | with_entries(select(.key as $k | $host[0].paths | has($k)))), problem: .components.schemas.Problem}' <(tar -xzOf "$kit" package/openapi/platform.v1.json) > "$work/kit-platform.json"
+  test "$(jq '.paths | length' "$work/host-platform.json")" -ge 4 || { echo "The host's description holds fewer platform operations than expected."; exit 1; }
+  ! jq -e '.paths | keys[] | select(test("^/api/v1/(users|roles|permissions)"))' "$work/host-platform.json" >/dev/null || { echo "A host with its own tokens describes the identity module's operations."; exit 1; }
+else
+  test "$(jq '.paths | length' "$work/host-platform.json")" -ge 10 || { echo "The host's description holds fewer platform operations than expected."; exit 1; }
+fi
 diff -u "$work/kit-platform.json" "$work/host-platform.json" > "$work/platform.diff" || { head -n 40 "$work/platform.diff"; echo "The platform operations of the host are not the ones the kit's screens were written for (the diff above: - the kit, + the host)."; exit 1; }
 
 echo "5. The web project type-checks, passes its tests and builds."

@@ -49,6 +49,29 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
         return false;
     }
 
+    /// <summary>Runs a command line with extra environment variables (or plans it).</summary>
+    public async Task<bool> RunWithEnvironmentAsync(string folder, string file, IReadOnlyDictionary<string, string> environment, params string[] arguments)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        var line = string.Join(' ', environment.Select(static e => e.Key + "=" + e.Value)) + " " + file + " " + string.Join(' ', arguments.Select(static a => a.Contains(' ', StringComparison.Ordinal) ? "\"" + a + "\"" : a));
+        if (DryRun)
+        {
+            _steps.Add(new ReportStep("run", line, "planned"));
+            return true;
+        }
+
+        var (exit, output) = await runner.RunAsync(file, arguments, folder, environment).ConfigureAwait(false);
+        if (exit == 0)
+        {
+            _steps.Add(new ReportStep("run", line, "done"));
+            return true;
+        }
+
+        _steps.Add(new ReportStep("run", line, "failed", output));
+        Fail($"`{line}` failed (exit code {exit}).");
+        return false;
+    }
+
     /// <summary>
     /// Runs a command line with extra environment variables. A non-zero exit whose output contains <paramref name="expected"/> counts as done: the manifest test of a module fails by design when it has rewritten
     /// <c>module.json</c>, and that is what the caller asked for.

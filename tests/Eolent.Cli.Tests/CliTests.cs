@@ -350,26 +350,35 @@ public sealed class CliTests : IDisposable
         Assert.Equal("dotnet new eolent-saas -n Other", Assert.Single(_runner.Commands));
     }
 
-    [Theory]
-    [InlineData("--auth", "none")]
-    [InlineData("--auth", "own", "--web")]
-    public async Task New_refuses_an_unknown_auth_and_the_web_project_with_own_tokens_before_anything_runs(params string[] extra)
+    [Fact]
+    public async Task New_refuses_an_unknown_auth_before_anything_runs()
     {
-        Assert.Equal(2, await RunAsync(["new", "Acme", .. extra]));
+        Assert.Equal(2, await RunAsync("new", "Acme", "--auth", "none"));
         Assert.Empty(_runner.Commands);
-        Assert.Contains(extra.Contains("--web") ? "does not create a web project yet" : "--auth is oidc", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("--auth is oidc", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Web_add_refuses_a_host_that_issues_its_own_tokens_and_says_why()
+    public async Task New_with_auth_own_and_web_asks_both_templates_for_the_own_variant_and_says_what_is_yours_to_write()
+    {
+        Assert.Equal(0, await RunAsync("new", "Acme", "--auth", "own", "--web"));
+        Assert.Equal(["dotnet new eolent-saas -n Acme --auth own", "dotnet new eolent-web -n Acme -o web --auth own"], _runner.Commands);
+        var said = _output.ToString();
+        Assert.Contains("eolent web sync", said, StringComparison.Ordinal);
+        Assert.Contains("POST /api/v1/login", said, StringComparison.Ordinal);
+        Assert.DoesNotContain(".env.local", said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Web_add_in_a_host_that_issues_its_own_tokens_asks_for_the_own_variant()
     {
         MakeApplication();
         var host = Path.Combine(_root, "src", "Acme.Host");
         Directory.CreateDirectory(host);
         File.WriteAllText(Path.Combine(host, "Program.cs"), "builder.AddEolentOwnTokens(options => options.Issuer = \"Acme\");\n");
-        Assert.Equal(2, await RunAsync("web", "add"));
-        Assert.Empty(_runner.Commands);
-        Assert.Contains("does not create a web project yet", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await RunAsync("web", "add"));
+        Assert.Equal("dotnet new eolent-web -n Acme -o web --auth own", Assert.Single(_runner.Commands));
+        Assert.Contains("MapEolentAccess", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -438,6 +447,19 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, await RunAsync("web", "sync"));
         Assert.Equal(
             [$"dotnet run --project {Path.Combine(host, "Acme.Host.csproj")} -- --openapi={Path.Combine(_root, "web", "openapi", "v1.json")}", "npm run api:generate"],
+            _runner.Commands);
+    }
+
+    [Fact]
+    public async Task Web_sync_asks_a_host_with_its_own_tokens_for_its_description_in_development()
+    {
+        var host = MakeApplication();
+        File.WriteAllText(Path.Combine(host, "Program.cs"), "builder.AddEolentOwnTokens(options => options.Issuer = \"Acme\");\n");
+        Directory.CreateDirectory(Path.Combine(_root, "web", "node_modules", "openapi-typescript"));
+        File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
+        Assert.Equal(0, await RunAsync("web", "sync"));
+        Assert.Equal(
+            [$"ASPNETCORE_ENVIRONMENT=Development dotnet run --project {Path.Combine(host, "Acme.Host.csproj")} -- --openapi={Path.Combine(_root, "web", "openapi", "v1.json")}", "npm run api:generate"],
             _runner.Commands);
     }
 
