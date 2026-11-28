@@ -47,8 +47,11 @@ internal static class EntityGenerator
         ["DeleteStoreTest"] = "\n    [Fact]\n    public async Task A_removed_row_is_gone_after_the_save()\n    {\n        var database = Guid.NewGuid().ToString();\n        await AddAsync(database, TenantA, \"Alpha\", DateTimeOffset.UtcNow);\n        using var scope = AmbientTenantContext.Use(TenantA);\n        await using var context = Create(database);\n        var store = new Ef@Entity@Store(context);\n        var row = Assert.Single(await store.SearchAsync(string.Empty, 10, CancellationToken.None));\n        store.Remove(row);\n        await context.SaveChangesAsync();\n        Assert.Equal(0, await store.CountAsync(CancellationToken.None));\n    }",
     };
 
+    // A block between @CreateBegin@ and @CreateEnd@ (or the same for Update) stays unless the entity is made without that operation (--no-create, --no-update): then the markers and what is between them go.
+    private static readonly System.Text.RegularExpressions.Regex OperationBlock = new(@"^[ \t]*@(Create|Update)Begin@\r?\n(?<body>[\s\S]*?)^[ \t]*@\1End@\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
     private static string Replace(string template, string prefix, string module, EntityDefinition entity)
-        => Marker.Replace(template, match => entity.Delete ? DeleteSnippets[match.Groups[1].Value] + "\n" : string.Empty)
+        => Marker.Replace(OperationBlock.Replace(template, block => (block.Groups[1].Value == "Create" ? entity.Create : entity.Update) ? block.Groups["body"].Value : string.Empty), match => entity.Delete ? DeleteSnippets[match.Groups[1].Value] + "\n" : string.Empty)
             .Replace("@Ns@", prefix + "." + module, StringComparison.Ordinal)
             .Replace("@DeletePermission@", entity.DeletePermission, StringComparison.Ordinal)
             .Replace("@Module@", module, StringComparison.Ordinal)
@@ -523,7 +526,9 @@ internal static class EntityGenerator
             using System;
             using System.Collections.Generic;
             using System.Linq;
+            @UpdateBegin@
             using System.Text.Json;
+            @UpdateEnd@
             using System.Text.Json.Serialization;
             using System.Threading.Tasks;
             using Eolent.Kernel.AspNetCore;
@@ -565,6 +570,7 @@ internal static class EntityGenerator
                         .EolentOperation(Module, "@modulekey@@Plural@List", Tenancy.TenantScoped, "@Entity@", "The @Plural@ of the current tenant.")
                         .EolentList(Spec)
                         .Produces<@Entity@ListResponse>(StatusCodes.Status200OK);
+            @CreateBegin@
                     endpoints.MapPost("/api/v1/@plural@", (Func<HttpContext, @Entity@Service, Task<IResult>>)CreateAsync)
                         .RequirePermission("@Module@.@Plural@.Create")
                         .EolentOperation(Module, "@modulekey@@Plural@Create", Tenancy.TenantScoped, "@Entity@", "Create a @Entity@.")
@@ -572,11 +578,13 @@ internal static class EntityGenerator
                         .Accepts<Create@Entity@>("application/json")
                         .EmitsETag()
                         .Produces<@Entity@Response>(StatusCodes.Status201Created);
+            @CreateEnd@
                     endpoints.MapGet("/api/v1/@plural@/{@entity@Id}", (Func<string, HttpContext, @Entity@Service, Task<IResult>>)GetAsync)
                         .RequirePermission("@Module@.@Plural@.Read")
                         .EolentOperation(Module, "@modulekey@@Plural@Get", Tenancy.TenantScoped, "@Entity@", "One @Entity@ of the current tenant.")
                         .EmitsETag()
                         .Produces<@Entity@Response>(StatusCodes.Status200OK);
+            @UpdateBegin@
                     endpoints.MapPatch("/api/v1/@plural@/{@entity@Id}", (Func<string, HttpContext, @Entity@Service, Task<IResult>>)UpdateAsync)
                         .RequirePermission("@Module@.@Plural@.Update")
                         .EolentOperation(Module, "@modulekey@@Plural@Update", Tenancy.TenantScoped, "@Entity@", "Change a @Entity@ (JSON Merge Patch).")
@@ -584,12 +592,14 @@ internal static class EntityGenerator
                         .RequiresIfMatch()
                         .EmitsETag()
                         .Produces<@Entity@Response>(StatusCodes.Status200OK);
+            @UpdateEnd@
             @DeleteMap@
                     return endpoints;
                 }
 
                 private static @Entity@Response Show(@Entity@ entity) => new(entity.Id, {{show}}, entity.Version, entity.CreatedAt, entity.UpdatedAt);
 
+            @CreateBegin@
                 private static async Task<IResult> CreateAsync(HttpContext context, @Entity@Service service)
                 {
                     // A body that is not JSON is a Malformed validation error (the problem-details middleware); a body that is JSON but not valid is the validator's.
@@ -600,12 +610,14 @@ internal static class EntityGenerator
                     return Results.Created($"/api/v1/@plural@/{entity.Id}", Show(entity));
                 }
 
+            @CreateEnd@
                 private static async Task<IResult> GetAsync(string @entity@Id, HttpContext context, @Entity@Service service)
                 {
                     var entity = await service.GetRequiredAsync(ParseId(@entity@Id), context.RequestAborted).ConfigureAwait(false);
                     context.Response.SetETag(entity);
                     return Results.Ok(Show(entity));
                 }
+            @UpdateBegin@
 
                 private static async Task<IResult> UpdateAsync(string @entity@Id, HttpContext context, @Entity@Service service)
                 {
@@ -632,7 +644,9 @@ internal static class EntityGenerator
                     context.Response.SetETag(entity);
                     return Results.Ok(Show(entity));
                 }
+            @UpdateEnd@
             @DeleteHandler@
+            @UpdateBegin@
 
                 private static string? ReadText(JsonElement patch, string name, HashSet<string> cleared)
                 {
@@ -673,6 +687,7 @@ internal static class EntityGenerator
                         throw new EolentValidationException([ValidationItem.Invalid("/" + name)]);
                     }
                 }
+            @UpdateEnd@
 
                 private static async Task<IResult> ListAsync(HttpContext context, @Entity@Service service, ListCursorCodec codec)
                 {

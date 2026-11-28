@@ -113,6 +113,57 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task Without_a_create_the_endpoint_its_permission_and_its_manifest_row_are_left_out_and_the_service_keeps_its_method()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--no-create"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        Assert.DoesNotContain("MapPost", endpoints, StringComparison.Ordinal);
+        Assert.DoesNotContain("CreateAsync", endpoints, StringComparison.Ordinal);
+        Assert.DoesNotContain("Customers.Create", endpoints, StringComparison.Ordinal);
+        Assert.Contains("MapPatch", endpoints, StringComparison.Ordinal);
+        Assert.Contains("using System.Text.Json;", endpoints, StringComparison.Ordinal);
+        Assert.Contains("public async Task<Customer> CreateAsync(", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
+        var manifest = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "module.json"));
+        Assert.DoesNotContain("Billing.Customers.Create", manifest, StringComparison.Ordinal);
+        Assert.Contains("Billing.Customers.Update", manifest, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_an_update_the_endpoint_the_patch_helpers_the_using_and_the_manifest_row_are_left_out_and_the_service_keeps_its_method()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--no-update"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        foreach (var gone in new[] { "MapPatch", "UpdateAsync", "ReadText", "ReadValue", "using System.Text.Json;", "Customers.Update" })
+        {
+            Assert.DoesNotContain(gone, endpoints, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("using System.Text.Json.Serialization;", endpoints, StringComparison.Ordinal);
+        Assert.Contains("MapPost", endpoints, StringComparison.Ordinal);
+        Assert.Contains("public async Task UpdateAsync(", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
+        var manifest = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "module.json"));
+        Assert.DoesNotContain("Billing.Customers.Update", manifest, StringComparison.Ordinal);
+        Assert.Contains("Billing.Customers.Create", manifest, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Leaving_an_operation_out_adds_no_blank_line_defect_that_the_complete_output_does_not_have()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--no-create", "--no-update"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Supplier", "--module", "Billing", "--field", "name:string:required"));
+        foreach (var file in Directory.GetFiles(Path.Combine(_root, "src", "Acme.Billing"), "Customer*.cs", SearchOption.AllDirectories))
+        {
+            var text = File.ReadAllText(file);
+            Assert.DoesNotContain("@CreateBegin@", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("@UpdateBegin@", text, StringComparison.Ordinal);
+            var plain = file.Replace("Customer", "Supplier", StringComparison.Ordinal);
+            Assert.True(BlankLineDefects(text) <= BlankLineDefects(File.ReadAllText(plain)), $"{Path.GetFileName(file)} has more blank-line defects than {Path.GetFileName(plain)}");
+        }
+    }
+
+    [Fact]
     public async Task The_delete_snippets_add_no_blank_line_defect_that_the_plain_output_does_not_have()
     {
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--delete"));

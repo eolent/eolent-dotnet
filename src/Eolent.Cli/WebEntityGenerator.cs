@@ -59,6 +59,18 @@ internal static partial class WebEntityGenerator
     [GeneratedRegex(@"^[ \t]*@@(REMOVE_\w+)@@\r?\n", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex RemoveMarker();
 
+    // A block between @CreateBegin@ and @CreateEnd@ (and the same for Update, Edit = create or update, NoUpdate = no update) stays only for an entity that has that operation (--no-create, --no-update take it out): the markers always go.
+    [GeneratedRegex(@"^@(Create|Update|Edit|NoUpdate)Begin@\r?\n(?<body>[\s\S]*?)^@\1End@\r?\n", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex OperationBlock();
+
+    private static bool Keeps(string block, EntityDefinition entity) => block switch
+    {
+        "Create" => entity.Create,
+        "Update" => entity.Update,
+        "Edit" => entity.Create || entity.Update,
+        _ => !entity.Update,
+    };
+
     /// <summary>The files of the entity, as paths relative to <c>web/src/modules/&lt;module folder&gt;</c>.</summary>
     public static IReadOnlyList<(string Path, string Text)> Files(string module, EntityDefinition entity)
     {
@@ -90,7 +102,11 @@ internal static partial class WebEntityGenerator
             $"{{ id: \"{key}.{route}\", path: \"/{route}\", component: {entity.Name}Page, permission: \"{module}.{plural}.Read\" }},",
             $"{{ id: \"{key}.{route}.record\", path: \"/{route}/:id\", component: {entity.Name}Page, permission: \"{module}.{plural}.Read\" }},");
         text = InsertBefore(text, "// eolent:menu", $"{{ id: \"{key}.menu.{route}\", label: \"{routeBase}.menu\", route: \"{key}.{route}\", permission: \"{module}.{plural}.Read\" }},");
-        text = InsertBefore(text, "// eolent:create", $"{{ id: \"{key}.create.{route}\", label: \"{routeBase}.new\", route: \"{key}.{route}\", permission: \"{module}.{plural}.Create\" }},");
+        if (entity.Create)
+        {
+            text = InsertBefore(text, "// eolent:create", $"{{ id: \"{key}.create.{route}\", label: \"{routeBase}.new\", route: \"{key}.{route}\", permission: \"{module}.{plural}.Create\" }},");
+        }
+
         text = InsertBefore(text, "// eolent:messages-en", $"...{camel}Messages.en,");
         return InsertBefore(text, "// eolent:messages-cs", $"...{camel}Messages.cs,");
     }
@@ -128,10 +144,25 @@ internal static partial class WebEntityGenerator
     private static string Page(Names names)
     {
         var fields = names.Entity.Fields;
-        var used = new SortedSet<string>(StringComparer.Ordinal) { "createBodyOf", "patchBodyOf", "textOf", "valuesOfRecord" };
-        foreach (var field in fields)
+        var e = names.Entity;
+        var used = new SortedSet<string>(StringComparer.Ordinal) { "textOf", "valuesOfRecord" };
+        if (e.Create)
         {
-            used.Add(Converter(field));
+            used.Add("createBodyOf");
+        }
+
+        if (e.Update)
+        {
+            used.Add("patchBodyOf");
+        }
+
+        if (e.Create || e.Update)
+        {
+            // The converters are what the two bodies are made with.
+            foreach (var field in fields)
+            {
+                used.Add(Converter(field));
+            }
         }
 
         var key = $"{names.ModuleKey}.{names.Camel}";
@@ -141,19 +172,111 @@ internal static partial class WebEntityGenerator
         var cells = string.Join('\n', columns.Select(f => Cell(names, f, f == names.Entity.Display, key)));
         var tokens = new Dictionary<string, string>
         {
-            ["@@FIELDS_IMPORT@@"] = $"import {{ {string.Join(", ", used)} }} from \"../fields.ts\";",
+            ["@@IMPORTS@@"] = Imports(e, used),
+            ["@@A_FORM@@"] = e.Create ? "a form to create one, " : string.Empty,
+            ["@@THE_FORM@@"] = e.Create ? "the form of a new one, " : string.Empty,
             ["@@CONVERTERS@@"] = string.Join('\n', fields.Select(f => $"  {f.Wire}: {Converter(f)},")),
             ["@@KINDS@@"] = string.Join('\n', fields.Select(f => $"  {f.Wire}: \"{(f.Type == FieldType.DateTime ? "datetime" : "text")}\",")),
             ["@@SPECS@@"] = string.Join('\n', fields.Select(f => "    " + Spec(f, key))),
             ["@@HEADS@@"] = heads,
             ["@@CELLS@@"] = cells,
             ["@@DEFAULTS@@"] = fields.Any(static f => f.Type == FieldType.Bool) ? " " + string.Join(", ", fields.Where(static f => f.Type == FieldType.Bool).Select(static f => $"{f.Wire}: \"false\"")) + " " : string.Empty,
-            ["@@REMOVE_ASK@@"] = names.Entity.Delete ? "useAsk, " : string.Empty,
             ["@@REMOVE_PERMISSION@@"] = RemovePermission,
             ["@@REMOVE_PANEL@@"] = RemovePanel,
             ["@@REMOVE_COMPONENT@@"] = RemoveComponent,
         };
         return Fill(Resource("page.tsx"), names, tokens);
+    }
+
+    /// <summary>
+    /// The import lines of the page: for an entity with every operation they are the lines the template always had, and an operation that is left out takes out its imports with it
+    /// (an import nothing uses is an error of the web project's checks).
+    /// </summary>
+    private static string Imports(EntityDefinition e, SortedSet<string> used)
+    {
+        var edit = e.Create || e.Update;
+        var lines = new List<string>();
+        if (edit)
+        {
+            lines.Add("import { useState } from \"react\";");
+        }
+
+        lines.Add("import type { ReactNode } from \"react\";");
+        if (e.Update || e.Delete)
+        {
+            lines.Add("import { ifMatch } from \"@eolent/api-client\";");
+        }
+
+        var core = new List<string>();
+        if (edit || e.Delete)
+        {
+            core.Add("Allowed");
+        }
+
+        if (e.Update)
+        {
+            core.Add("usePermission");
+        }
+
+        if (core.Count > 0)
+        {
+            lines.Add($"import {{ {string.Join(", ", core)} }} from \"@eolent/core/react\";");
+        }
+
+        var shell = new List<string> { "ProblemAlert", "RecordLink" };
+        if (e.Delete)
+        {
+            shell.Add("useAsk");
+        }
+
+        if (e.Create)
+        {
+            shell.Add("useCreateRequest");
+        }
+
+        shell.AddRange(["useSelectedRecord", "useT"]);
+        if (e.Update)
+        {
+            shell.Add("useUnsavedChanges");
+        }
+
+        lines.Add($"import {{ {string.Join(", ", shell)} }} from \"@eolent/shell\";");
+        var forms = new List<string> { "Fields" };
+        if (e.Create)
+        {
+            forms.Add("FormActions");
+        }
+
+        if (e.Update || e.Delete)
+        {
+            forms.Add("StaleNotice");
+        }
+
+        lines.Add($"import {{ {string.Join(", ", forms)} }} from \"@eolent/shell/forms\";");
+        if (edit)
+        {
+            lines.Add("import { useValidation } from \"@eolent/shell/forms\";");
+        }
+
+        lines.Add(edit ? "import type { FieldSpec, Values } from \"@eolent/shell/forms\";" : "import type { FieldSpec } from \"@eolent/shell/forms\";");
+        lines.Add(edit || e.Delete ? "import { useChange, useList, useResource } from \"@eolent/shell/data\";" : "import { useList, useResource } from \"@eolent/shell/data\";");
+        var ui = new List<string> { "Button", "buttonVariants", "Card", "CardContent", "CardHeader", "CardTitle" };
+        if (e.Create)
+        {
+            ui.Add("Dialog");
+        }
+
+        ui.AddRange(["EmptyState", "LoadMore", "Spinner", "Table", "TableBody", "TableCell", "TableHead", "TableHeader", "TableRow"]);
+        lines.Add("import {\n" + string.Join('\n', ui.Select(static n => $"  {n},")) + "\n} from \"@eolent/ui\";");
+        lines.Add("import { useAppClient } from \"../../client-context.tsx\";");
+        lines.Add("import type { operations } from \"../../generated/schema.d.ts\";");
+        lines.Add($"import {{ {string.Join(", ", used)} }} from \"../fields.ts\";");
+        if (edit)
+        {
+            lines.Add("import type { Converter } from \"../fields.ts\";");
+        }
+
+        return string.Join('\n', lines);
     }
 
     private static string Converter(EntityField field) => field.Type switch
@@ -220,14 +343,15 @@ internal static partial class WebEntityGenerator
         {
             ($"{key}.title", title),
             ($"{key}.menu", title),
-            ($"{key}.new", "New " + names.Words),
             ($"{key}.none", $"There are no {names.PluralWords} yet."),
         };
+        if (e.Create)
+        {
+            en.Insert(2, ($"{key}.new", "New " + names.Words));
+        }
         en.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", Humanize(f.Name))));
         en.AddRange(
         [
-            ($"{key}.create", "Create"),
-            ($"{key}.save", "Save"),
             ($"{key}.cancel", "Cancel"),
             ($"{key}.close", "Close"),
             ($"{key}.more", "Load more"),
@@ -237,6 +361,15 @@ internal static partial class WebEntityGenerator
             ($"{key}.stale.detail", "Someone saved a newer version. Load it to see what changed; what you typed stays in the form."),
             ($"{key}.stale.reload", "Load the current version"),
         ]);
+        if (e.Create)
+        {
+            en.Insert(en.FindIndex(i => i.Key == $"{key}.cancel"), ($"{key}.create", "Create"));
+        }
+
+        if (e.Update)
+        {
+            en.Insert(en.FindIndex(i => i.Key == $"{key}.cancel"), ($"{key}.save", "Save"));
+        }
         if (e.Delete)
         {
             en.AddRange(
@@ -251,8 +384,6 @@ internal static partial class WebEntityGenerator
 
         var cs = new List<(string Key, string Text)>
         {
-            ($"{key}.create", "Vytvořit"),
-            ($"{key}.save", "Uložit"),
             ($"{key}.cancel", "Zrušit"),
             ($"{key}.close", "Zavřít"),
             ($"{key}.more", "Načíst další"),
@@ -260,6 +391,16 @@ internal static partial class WebEntityGenerator
             ($"{key}.no", "Ne"),
             ($"{key}.stale.reload", "Načíst aktuální verzi"),
         };
+        if (e.Create)
+        {
+            cs.Insert(0, ($"{key}.create", "Vytvořit"));
+        }
+
+        if (e.Update)
+        {
+            cs.Insert(e.Create ? 1 : 0, ($"{key}.save", "Uložit"));
+        }
+
         if (e.Delete)
         {
             cs.AddRange([($"{key}.remove", "Odstranit"), ($"{key}.removed", "Odstraněno")]);
@@ -323,6 +464,8 @@ internal static partial class WebEntityGenerator
             ["@@FILL_STEP@@"] = fill.ToString() + $"    fireEvent.change(screen.getByLabelText(/^{Regex.Escape(Humanize(display.Name))}/), {{ target: {{ value: \"First\" }} }});\n",
             ["@@NUMBER_ASSERT@@"] = number is null ? string.Empty : $"    expect(first.body.{number.Wire}).toBe(4);\n",
             ["@@REMOVE_TESTS@@"] = RemoveTests,
+            ["@@TEST_IMPORT@@"] = e.Create || e.Update || e.Delete ? "import { cleanup, fireEvent, render, screen, waitFor } from \"@testing-library/react\";" : "import { cleanup, render, screen } from \"@testing-library/react\";",
+            ["@@PERMISSIONS@@"] = "[" + string.Join(", ", new[] { "Read", e.Create ? "Create" : null, e.Update ? "Update" : null }.Where(static p => p is not null).Select(p => $"\"@Module@.@Plural@.{p}\"")) + "]",
         };
         return Fill(Resource("test.tsx"), names, tokens);
     }
@@ -355,7 +498,8 @@ internal static partial class WebEntityGenerator
     {
         var e = names.Entity;
         // A marker stands alone on a line: with the delete operation it becomes its snippet (which starts with a blank line when it is a block), without it the line is gone, so the output without it is what it was.
-        var text = RemoveMarker().Replace(template, match => e.Delete && tokens.TryGetValue("@@" + match.Groups[1].Value + "@@", out var snippet) ? snippet + "\n" : string.Empty);
+        var text = OperationBlock().Replace(template, block => Keeps(block.Groups[1].Value, e) ? block.Groups["body"].Value : string.Empty);
+        text = RemoveMarker().Replace(text, match => e.Delete && tokens.TryGetValue("@@" + match.Groups[1].Value + "@@", out var snippet) ? snippet + "\n" : string.Empty);
         foreach (var (token, value) in tokens)
         {
             text = text.Replace(token, value, StringComparison.Ordinal);

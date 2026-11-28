@@ -84,7 +84,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
 }
 
 /// <summary>The entity <c>eolent entity add</c> generates: its names and its fields.</summary>
-internal sealed partial record EntityDefinition(string Name, string Plural, IReadOnlyList<EntityField> Fields, bool Delete = false, string DeletePermission = "Delete")
+internal sealed partial record EntityDefinition(string Name, string Plural, IReadOnlyList<EntityField> Fields, bool Delete = false, string DeletePermission = "Delete", bool Create = true, bool Update = true)
 {
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "Id", "TenantId", "CreatedAt", "UpdatedAt", "Version", "Cleared" };
 

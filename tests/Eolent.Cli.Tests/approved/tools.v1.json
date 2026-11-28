@@ -101,6 +101,16 @@
           "type": "boolean",
           "default": false
         },
+        "noCreate": {
+          "description": "Leave out the native create (POST): no endpoint, no Create permission, and with ui no create form. The service keeps CreateAsync for the application\u0027s own code.",
+          "type": "boolean",
+          "default": false
+        },
+        "noUpdate": {
+          "description": "Leave out the native update (PATCH): no endpoint, no Update permission, and with ui a read-only detail. The service keeps UpdateAsync.",
+          "type": "boolean",
+          "default": false
+        },
         "deletePermission": {
           "description": "With delete: the permission of the delete operation and of the Remove button, as one word (for example Moderate gives \u003CModule\u003E.\u003CPlural\u003E.Moderate); Delete when omitted.",
           "type": [

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+@@TEST_IMPORT@@
 import { afterEach, describe, expect, it } from "vitest";
+@CreateBegin@
 import { ApiError } from "@eolent/api-client";
+@CreateEnd@
 import { Providers, fakeClient, stubDialogs } from "../../test-support.tsx";
 import { @Entity@Page } from "./@file@.tsx";
 import { @modulekey@Messages } from "./index.ts";
@@ -12,7 +14,7 @@ stubDialogs();
 const @entity@ = {
 @@SAMPLE_RECORD@@
 };
-const readAndCreate = ["@Module@.@Plural@.Read", "@Module@.@Plural@.Create", "@Module@.@Plural@.Update"];
+const readAndCreate = @@PERMISSIONS@@;
 const list = (items: readonly unknown[]) => () => ({ items, nextCursor: null });
 
 function page(client: ReturnType<typeof fakeClient>["client"], permissions: readonly string[]) {
@@ -29,6 +31,7 @@ describe("the @Entity@ screens", () => {
     page(client, readAndCreate);
     expect(await screen.findByText("@DisplayValue@")).toBeTruthy();
   });
+@CreateBegin@
 
 @@CLIENT_STEP@@  it("creates @aentity@ with one Idempotency-Key, the numbers as numbers, and shows a field error of the backend", async () => {
     const refused = new ApiError({
@@ -66,6 +69,8 @@ describe("the @Entity@ screens", () => {
 @@NUMBER_ASSERT@@    expect(first.headers["Idempotency-Key"]).toBeTruthy();
     expect(second.headers["Idempotency-Key"]).toBe(first.headers["Idempotency-Key"]);
   });
+@CreateEnd@
+@UpdateBegin@
 
   it("changes @aentity@ with If-Match and sends only the field that changed", async () => {
     const { client, calls } = fakeClient({
@@ -85,6 +90,8 @@ describe("the @Entity@ screens", () => {
     expect(patch.body).toEqual({ @display@: "Edited" });
     expect(patch.headers["If-Match"]).toBe('"v1"');
   });
+@UpdateEnd@
+@CreateBegin@
 
   it("offers no create button to a person who may only read", async () => {
     const { client } = fakeClient({ "GET /api/v1/@plural@": list([@entity@]) });
@@ -92,5 +99,6 @@ describe("the @Entity@ screens", () => {
     expect(await screen.findByText("@DisplayValue@")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "New @entityword@" })).toBeNull();
   });
+@CreateEnd@
 @@REMOVE_TESTS@@
 });
