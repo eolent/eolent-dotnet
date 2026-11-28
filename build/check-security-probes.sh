@@ -65,7 +65,7 @@ NUGET
 dotnet restore src/Tickets.Host >/dev/null
 "$work/tools/eolent" module add Tracker --entity Ticket --plural Tickets --field title:string:required --field status:string:20:required >/dev/null
 dotnet restore src/Tickets.Host >/dev/null
-dotnet build src/Tickets.Host --no-restore -c Release 2>&1 | grep -E "error|Build succeeded" | sort -u
+dotnet build src/Tickets.Host --no-restore -c Release >"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | sort -u >&2; echo "The generated application does not build." >&2; exit 1; }
 
 # --- a PostgreSQL and the host, configured by deploy/reference-idp/host-env.sh ------------------------------------------------------------------------------------------------------------
 image="$(sed -n 's/^POSTGRES_IMAGE=//p' "$idp/.stack/.env")"
@@ -200,7 +200,10 @@ expect "$(call "$acme_admin" POST "/api/v1/roles/$role/grants" '{"permissions":[
 expect "$(call "$acme_admin" POST "/api/v1/roles/$role/grants" '{"permissions":["Nope.Nothing.Read"]}')" 400 "granting an unknown permission"
 call "$acme_admin" GET /api/v1/roles >/dev/null
 admin_role="$(jq -r '.items[] | select(.isAdministrator) | .id' "$work/body")"
-expect "$(call "$acme_admin" PATCH "/api/v1/roles/$admin_role" '{"name":"x"}' -H 'If-Match: "x"' -H "$merge")" 412 "changing the administrator role"
+# With the role's real version, so that the only reason left to refuse is the protection of the administrator role.
+call "$acme_admin" GET "/api/v1/roles/$admin_role" >/dev/null
+admin_version="$(jq -r .version "$work/body")"
+expect "$(call "$acme_admin" PATCH "/api/v1/roles/$admin_role" '{"name":"x"}' -H "If-Match: \"$admin_version\"" -H "$merge")" 409 "changing the administrator role, with its current version"
 expect "$(call "$acme_admin" DELETE "/api/v1/roles/$admin_role")" 409 "deleting the administrator role"
 expect "$(call "$acme_admin" POST /api/v1/roles '{"name":"sneaky","description":"x","isAdministrator":true}')" 201 "creating a role with an isAdministrator property"
 expect "$(jq -r .isAdministrator "$work/body")" false "the property isAdministrator of that role"
