@@ -132,7 +132,7 @@ internal static partial class ApiDocs
         var name = rest[(dot + 1)..].Replace("#ctor", "constructor", StringComparison.Ordinal).Replace("#cctor", "static constructor", StringComparison.Ordinal);
         var display = Generic(name);
         var single = name.Contains("``1", StringComparison.Ordinal) && !name.Contains("``2", StringComparison.Ordinal);
-        var signature = kind == "M" ? display + "(" + Types(parameters, single) + ")" : display;
+        var signature = kind == "M" ? display + "(" + Types(parameters, single, TypeArity(type)) + ")" : display;
         return new Member(kind, type, display, signature, summary, remarks, returns, documented);
     }
 
@@ -149,10 +149,19 @@ internal static partial class ApiDocs
         return name[..tick] + "<" + (count == 1 ? "T" : string.Join(", ", Enumerable.Range(1, count).Select(static i => "T" + i))) + ">";
     }
 
-    private static string Types(string parameters, bool singleTypeParameter)
+    // The number of type parameters of a documented type id: Thing`2 has two.
+    private static int TypeArity(string type)
+    {
+        var tick = type.LastIndexOf('`');
+        return tick >= 0 && int.TryParse(type[(tick + 1)..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0;
+    }
+
+    // ``0 is a type parameter of the method, `0 one of the containing type; both are shown as T when there is one, T1, T2 ... when there are several.
+    private static string Types(string parameters, bool singleMethodParameter, int typeArity)
     {
         var shortened = Namespaces().Replace(parameters, string.Empty).Replace('{', '<').Replace('}', '>');
-        return Regex.Replace(shortened, @"``(\d+)", m => singleTypeParameter ? "T" : "T" + (int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) + 1));
+        shortened = Regex.Replace(shortened, @"``(\d+)", m => singleMethodParameter ? "T" : "T" + (int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) + 1));
+        return Regex.Replace(shortened, @"`(\d+)", m => typeArity == 1 ? "T" : "T" + (int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) + 1));
     }
 
     // The text of an element with its markup: <see cref> and <paramref> as the name, <c> in backticks, <para> as a paragraph, <list> items as lines; the white space collapsed.

@@ -378,7 +378,10 @@ public sealed class McpTests : IDisposable
 
             Assert.True((await client.CallToolAsync("read_doc", new Dictionary<string, object?> { ["path"] = "appsettings.Development.json" })).IsError);
             Assert.True((await client.CallToolAsync("read_doc", new Dictionary<string, object?> { ["path"] = "../outside.md" })).IsError);
-            Assert.DoesNotContain("Host=x", Json(await client.CallToolAsync("search_docs", new Dictionary<string, object?> { ["query"] = "Password secret ConnectionStrings" }))!.ToJsonString(), StringComparison.Ordinal);
+            // the fixture's connection string is Host=x;Password=secret: neither the string nor the password with its key may come back (the API reference shipped in the tool has the word "secret" in other places)
+            var leak = Json(await client.CallToolAsync("search_docs", new Dictionary<string, object?> { ["query"] = "Password secret ConnectionStrings Host" }))!.ToJsonString();
+            Assert.DoesNotContain("Host=x", leak, StringComparison.Ordinal);
+            Assert.DoesNotContain("Password=secret", leak, StringComparison.Ordinal);
         }
         finally
         {
@@ -427,15 +430,19 @@ public sealed class McpTests : IDisposable
             <member name="M:N.Thing`1.Run(System.String)"><summary>Runs it.</summary><param name="text">The text.</param><returns>Nothing.</returns></member>
             <member name="M:N.Thing`1.Run``1(System.Func{System.Threading.CancellationToken,``0})"><summary>Runs it with a function.</summary></member>
             <member name="P:N.Thing`1.Size"><summary>The size.</summary></member>
+            <member name="M:N.Thing`1.Add(`0)"><summary>Adds one.</summary></member>
+            <member name="M:N.Pair`2.Swap(`1,`0)"><summary>Swaps.</summary></member>
             </members></doc>
             """;
         var text = ApiDocs.ToMarkdown("X", Xml);
         Assert.Contains("## Thing", text, StringComparison.Ordinal);
         Assert.Contains("A `thing` of `T`, see `Other`.", text, StringComparison.Ordinal);
         Assert.Contains("Second `Thing<T>.Run`.", text, StringComparison.Ordinal);
-        Assert.Contains("Members: `Run`, `Run<T>`, `Size`", text, StringComparison.Ordinal);
+        Assert.Contains("Members: `Add`, `Run`, `Run<T>`, `Size`", text, StringComparison.Ordinal);
         Assert.Contains("`Run(String)`", text, StringComparison.Ordinal);
         Assert.Contains("`Run<T>(Func<CancellationToken,T>)`", text, StringComparison.Ordinal);
+        Assert.Contains("`Add(T)`", text, StringComparison.Ordinal);
+        Assert.Contains("`Swap(T2,T1)`", text, StringComparison.Ordinal);
         Assert.Contains("- `text`: The text.", text, StringComparison.Ordinal);
         Assert.Contains("- returns: Nothing.", text, StringComparison.Ordinal);
         Assert.Equal(string.Empty, ApiDocs.ToMarkdown("X", "<doc><members/></doc>"));
