@@ -4,8 +4,13 @@
 # and it builds with warnings as errors, passes the manifest check, prints a development token, and a host in Production refuses a missing, a short and a development signing key.
 # Not exercised here: the access endpoint (MapEolentAccess needs a module), the creation of the first tenant at startup (Tenants:Bootstrap runs with the host and needs a database; the settings are written,
 # nothing reads them here) and the second tenant of the conformance suite (TenantProvisioner.EnsureAsync needs a database).
-# Usage: build/check-own-tokens.sh   (from the repository root, after a restore and a build)
+# The `template` mode proves the same for an application that `eolent new --auth own` generates: nothing is changed by hand, so the check says what the template must have (no identity provider settings anywhere, the grant store,
+# the signing key and its development value, the deployment kit with TOKENS_SIGNINGKEY), then builds it and runs the same manifest, token and key checks; with Docker it also renders the compose file and shows that the kit refuses a missing key.
+# Usage: build/check-own-tokens.sh [recipe|template]   (from the repository root, after a restore and a build; recipe is the default)
 set -euo pipefail
+
+mode="${1:-recipe}"
+[[ "$mode" == recipe || "$mode" == template ]] || { echo "Unknown mode: $mode. Usage: build/check-own-tokens.sh [recipe|template]" >&2; exit 2; }
 
 root="$(pwd)"
 work="$(mktemp -d)"
@@ -20,7 +25,7 @@ dotnet pack Eolent.sln -c Release -o "$feed" --no-build >/dev/null
 dotnet new install "$root/templates/eolent-saas" >/dev/null
 cd "$work"
 dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$feed" --version "$version" >/dev/null
-"$work/tools/eolent" new Acme >/dev/null
+if [[ "$mode" == template ]]; then "$work/tools/eolent" new Acme --auth own >/dev/null; else "$work/tools/eolent" new Acme >/dev/null; fi
 cd Acme
 cat > nuget.config <<NUGET
 <?xml version="1.0" encoding="utf-8"?>
@@ -33,6 +38,30 @@ cat > nuget.config <<NUGET
 </configuration>
 NUGET
 
+if [[ "$mode" == template ]]; then
+echo "1. The generated host has what the guide says, and nothing of an identity provider."
+for needed in "AddEolentOwnTokens(" "OwnGrantStore" "EolentDevelopmentTokens.TryRun"; do grep -q "$needed" src/Acme.Host/Program.cs || { echo "Program.cs has no $needed."; exit 1; }; done
+test -f src/Acme.Host/OwnGrantStore.cs || { echo "OwnGrantStore.cs was not generated."; exit 1; }
+for gone in "IdentityModule" "MapEolentIdentity" "JwtBearerDefaults" "AddJwtBearer" "Authentication:Authority" "#if" "#else" "#endif"; do ! grep -q -- "$gone" src/Acme.Host/Program.cs || { echo "Program.cs still has $gone."; exit 1; }; done
+! grep -q "Eolent.Identity\|JwtBearer" src/Acme.Host/Acme.Host.csproj || { echo "The host project still references the identity module or the JwtBearer package."; exit 1; }
+python3 - <<'PY'
+import json
+
+for name in ("appsettings.json", "appsettings.Development.json"):
+    settings = json.load(open("src/Acme.Host/" + name))
+    assert "Authentication" not in settings and "Identity" not in settings, name + " has identity provider settings"
+    assert "Tokens" in settings and "SigningKey" in settings["Tokens"], name + " has no Tokens:SigningKey"
+base = json.load(open("src/Acme.Host/appsettings.json"))
+assert base["Tokens"]["SigningKey"] == "", "appsettings.json must not carry a key"
+assert base["Tenants"]["Bootstrap"]["RequireAdministrator"] is False, "nobody is invited without an identity module"
+assert json.load(open("src/Acme.Host/appsettings.Development.json"))["Tokens"]["SigningKey"].startswith("development-only-")
+PY
+for file in deploy/compose.yaml deploy/.env.example DEPLOYMENT.md AGENTS.md README.md; do
+  ! grep -q "AUTHENTICATION_AUTHORITY\|AUTHENTICATION_AUDIENCE\|WEB_CLIENT_ID\|WEB_SCOPE\|Authentication__\|HOST_OPERATOR" "$file" || { echo "$file still asks for an identity provider's settings."; exit 1; }
+  ! grep -q "#if\|<!--#" "$file" || { echo "$file still has a template condition."; exit 1; }
+done
+grep -q "TOKENS_SIGNINGKEY" deploy/compose.yaml && grep -q "TOKENS_SIGNINGKEY" deploy/.env.example && test -f deploy/Caddyfile || { echo "The deployment kit has no TOKENS_SIGNINGKEY or no Caddyfile."; exit 1; }
+else
 echo "1. Change the host as the guide says."
 python3 - <<'PY'
 import json
@@ -94,6 +123,8 @@ for name, key in (("appsettings.json", ""), ("appsettings.Development.json", "de
     bootstrap["Id"] = "aaaaaaaa-0000-4000-8000-000000000001"
     json.dump(settings, open(settings_path, "w"), indent=2)
 PY
+fi
+devkey=$(python3 -c 'import json; print(json.load(open("src/Acme.Host/appsettings.Development.json"))["Tokens"]["SigningKey"])')
 
 echo "2. Restore from the feed, build with warnings as errors."
 dotnet restore Acme.slnx >/dev/null
@@ -115,9 +146,20 @@ if err=$(ASPNETCORE_ENVIRONMENT=Production Tokens__SigningKey="a-key-of-its-own-
 echo "$err" | grep -q "works in the Development environment only" || { echo "The refusal is not the environment check: $err"; exit 1; }
 
 echo "5. A host in Production refuses a missing, a short and a development signing key, and does not print the key."
-for key in "" "too-short" "development-only-signing-key-of-acme-do-not-use-elsewhere"; do
+for key in "" "too-short" "$devkey"; do
   out=$(ASPNETCORE_ENVIRONMENT=Production Tokens__SigningKey="$key" dotnet run --project src/Acme.Host -c Release --no-build -- --manifests=check 2>&1) && { echo "A Production host started with the key \"$key\"."; exit 1; }
   echo "$out" | grep -q "Tokens:SigningKey" || { echo "The refusal does not name the setting: $out"; exit 1; }
   if [[ -n "$key" ]] && echo "$out" | grep -qF -- "$key"; then echo "The refusal prints the key."; exit 1; fi
 done
-echo "The recipe of a host with its own tokens works."
+if [[ "$mode" == template ]] && command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
+  echo "6. The deployment kit: the compose file renders, and refuses a missing signing key."
+  cd deploy
+  cp .env.example .env
+  if err=$(POSTGRES_PASSWORD=ab12 docker compose --env-file .env config -q 2>&1); then echo "compose accepted an empty TOKENS_SIGNINGKEY."; exit 1; fi
+  echo "$err" | grep -q "TOKENS_SIGNINGKEY" || { echo "The refusal does not name TOKENS_SIGNINGKEY: $err"; exit 1; }
+  rendered=$(POSTGRES_PASSWORD=ab12 TOKENS_SIGNINGKEY="a-key-of-more-than-thirty-two-bytes-for-a-test" docker compose --env-file .env config 2>&1) || { echo "compose does not render: $rendered"; exit 1; }
+  echo "$rendered" | grep -q "Tokens__SigningKey" || { echo "The rendered compose file has no Tokens__SigningKey."; exit 1; }
+  ! echo "$rendered" | grep -q "Authentication__" || { echo "The rendered compose file still has Authentication settings."; exit 1; }
+  cd ..
+fi
+if [[ "$mode" == template ]]; then echo "The generated host with its own tokens works."; else echo "The recipe of a host with its own tokens works."; fi

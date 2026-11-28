@@ -19,6 +19,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
     private const string Usage = """
         eolent new <Name> [--eolentVersion <version>] [--web]
             Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates); --web (give it last) also creates its web project from the eolent-web template.
+            [--auth oidc|own] chooses how people sign in: --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
+            and a deployment kit that asks for TOKENS_SIGNINGKEY instead of the identity provider's settings. The default, oidc, signs people in at an external identity provider. --auth own does not offer --web yet: the web project of the template signs in at an identity provider.
         eolent web add [--eolentVersion <version>]
             Creates the web project (web/) of an existing application from the eolent-web template.
         eolent web sync [--host <Host.csproj>]
@@ -146,12 +148,25 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         return args.Positional.Count != positionalCount ? "wrong number of words" : null;
     }
 
+    internal const string OwnWithWeb = "--auth own does not create a web project yet: the web project of the template signs in at an identity provider. Create the host with --auth own and, for a web project of your own, use createPasswordSession of @eolent/core/password (AGENTS.md of the application says how).";
+
     private static async Task<string?> NewAsync(Session session, Args args)
     {
-        var problem = Check(args, ["eolentVersion", "web"], 2);
+        var problem = Check(args, ["eolentVersion", "web", "auth"], 2);
         if (problem is not null)
         {
             return problem;
+        }
+
+        var auth = args.Get("auth") ?? "oidc";
+        if (auth is not ("oidc" or "own"))
+        {
+            return "--auth is oidc (sign people in at an identity provider, the default) or own (the host issues its own tokens)";
+        }
+
+        if (auth == "own" && args.Flag("web"))
+        {
+            return OwnWithWeb;
         }
 
         var name = args.Positional[1];
@@ -179,6 +194,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (args.Get("eolentVersion") is { } version)
         {
             arguments.AddRange(["--eolentVersion", version]);
+        }
+
+        if (auth == "own")
+        {
+            arguments.AddRange(["--auth", "own"]);
         }
 
         await session.RunAsync(session.WorkingDirectory, "dotnet", [.. arguments]).ConfigureAwait(false);

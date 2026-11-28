@@ -341,6 +341,38 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task New_with_auth_own_asks_the_template_for_a_host_with_its_own_tokens()
+    {
+        Assert.Equal(0, await RunAsync("new", "Acme", "--auth", "own"));
+        Assert.Equal("dotnet new eolent-saas -n Acme --auth own", Assert.Single(_runner.Commands));
+        _runner.Commands.Clear();
+        Assert.Equal(0, await RunAsync("new", "Other", "--auth", "oidc"));
+        Assert.Equal("dotnet new eolent-saas -n Other", Assert.Single(_runner.Commands));
+    }
+
+    [Theory]
+    [InlineData("--auth", "none")]
+    [InlineData("--auth", "own", "--web")]
+    public async Task New_refuses_an_unknown_auth_and_the_web_project_with_own_tokens_before_anything_runs(params string[] extra)
+    {
+        Assert.Equal(2, await RunAsync(["new", "Acme", .. extra]));
+        Assert.Empty(_runner.Commands);
+        Assert.Contains(extra.Contains("--web") ? "does not create a web project yet" : "--auth is oidc", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Web_add_refuses_a_host_that_issues_its_own_tokens_and_says_why()
+    {
+        MakeApplication();
+        var host = Path.Combine(_root, "src", "Acme.Host");
+        Directory.CreateDirectory(host);
+        File.WriteAllText(Path.Combine(host, "Program.cs"), "builder.AddEolentOwnTokens(options => options.Issuer = \"Acme\");\n");
+        Assert.Equal(2, await RunAsync("web", "add"));
+        Assert.Empty(_runner.Commands);
+        Assert.Contains("does not create a web project yet", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task New_with_web_also_creates_the_web_project_and_says_what_to_do_next()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--web"));

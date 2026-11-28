@@ -3,12 +3,16 @@
 # (the migrations ran to completion before the host started, the host is ready, the first tenant of Tenants:Bootstrap exists in the database, nothing of the database or the host is published), and, when the kit tarballs are given,
 # the web project is added and Caddy serves it: the index page, the single page application's fallback, the proxy to the API (401 without a token), the API description, and 404 for /health.
 # The Eolent packages and the kit are not published yet: the packages go into a feed folder inside the application (.nuget-feed) and the kit's tarballs into web/kit.
-# Usage: build/check-compose.sh [<folder with the kit tarballs>]   (from the repository root, after `dotnet build Eolent.sln -c Release`; needs Docker with compose, and node 22 or later and network for the web part)
+# With CHECK_AUTH=own the application is generated with `eolent new --auth own`: no web project, no identity provider settings (TOKENS_SIGNINGKEY instead), and Caddy only proxies /api and /openapi (everything else is 404).
+# Usage: [CHECK_AUTH=own] build/check-compose.sh [<folder with the kit tarballs>]   (from the repository root, after `dotnet build Eolent.sln -c Release`; needs Docker with compose, and node 22 or later and network for the web part)
 set -euo pipefail
 
 root="$(pwd)"
 tarballs=""
 [ -z "${1:-}" ] || tarballs="$(cd "$1" && pwd)"
+auth="${CHECK_AUTH:-oidc}"
+[[ "$auth" == oidc || "$auth" == own ]] || { echo "CHECK_AUTH is oidc or own." >&2; exit 2; }
+[[ "$auth" == oidc || -z "$tarballs" ]] || { echo "CHECK_AUTH=own has no web project: give no kit folder." >&2; exit 2; }
 work="$(mktemp -d)"
 project="eolent-k3-$$"
 compose() { (cd "$work/Tickets/deploy" && COMPOSE_PROJECT_NAME="$project" docker compose --env-file .env "$@"); }
@@ -44,7 +48,7 @@ grep -q '^name: ${COMPOSE_PROJECT_NAME:-odd-name}$' "$work/slug"/_Odd..Name_/dep
 rm -rf "$work/slug"
 
 echo "1. Generate the application${tarballs:+ with its web project}, give it its first migration."
-"$work/tools/eolent" new Tickets ${tarballs:+--web} >/dev/null
+"$work/tools/eolent" new Tickets ${tarballs:+--web} $([[ "$auth" == own ]] && echo "--auth own") >/dev/null
 cd Tickets
 mkdir .nuget-feed && cp "$work/feed"/*.nupkg .nuget-feed/
 cat > nuget.config <<'NUGET'
@@ -74,6 +78,21 @@ fi
 
 echo "2. deploy/compose.yaml is valid and refuses an empty secret."
 httpport=18080; httpsport=18443
+if [[ "$auth" == own ]]; then
+cat > deploy/.env <<ENV
+SITE_ADDRESS=:80
+HTTP_PORT=$httpport
+HTTPS_PORT=$httpsport
+APP_VERSION=$project
+POSTGRES_PASSWORD=$(openssl rand -hex 12)
+TOKENS_SIGNINGKEY=$(openssl rand -base64 48 | tr -d '\n')
+TENANT_BOOTSTRAP_ENABLED=true
+# empty on purpose: the documented default is a generated id (the host logs it)
+TENANT_ID=
+TENANT_SLUG=acme
+TENANT_NAME=Acme
+ENV
+else
 cat > deploy/.env <<ENV
 SITE_ADDRESS=:80
 ${tarballs:+COMPOSE_PROFILES=web}
@@ -90,6 +109,7 @@ TENANT_SLUG=acme
 TENANT_NAME=Acme
 TENANT_ADMINISTRATOR_EMAIL=admin@acme.test
 ENV
+fi
 compose config -q || { echo "compose config failed."; exit 1; }
 # The guard of the secret: the real .env with only POSTGRES_PASSWORD emptied must be refused, and the refusal must name it.
 sed 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=/' deploy/.env > deploy/.env.empty
@@ -136,5 +156,20 @@ if [ -n "$tarballs" ]; then
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/health/ready")" = 404 ] || { echo "/health/ready is reachable from outside."; exit 1; }
   curl -sI "$base/" | grep -qi "^content-security-policy:.*connect-src 'self' https://idp.invalid" || { echo "The Content-Security-Policy does not allow the identity provider."; exit 1; }
   curl -sI "$base/" | grep -qi "^x-content-type-options: nosniff" || { echo "No X-Content-Type-Options header."; exit 1; }
+fi
+if [[ "$auth" == own ]]; then
+  echo "4. Caddy proxies the API of a host with its own tokens and nothing else."
+  base="http://localhost:$httpport"
+  up=0
+  for _ in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/openapi/v1.json" 2>/dev/null)" = 200 ] && { up=1; break; }; sleep 1; done
+  [ "$up" = 1 ] || { echo "The API description is not served through Caddy on $base."; exit 1; }
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/tenants")" = 401 ] || { echo "The API through Caddy did not answer 401 without a token."; exit 1; }
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer not.a.token' "$base/api/v1/tenants")" = 401 ] || { echo "A bad token was not refused with 401."; exit 1; }
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/health/ready")" = 404 ] || { echo "/health/ready is reachable from outside."; exit 1; }
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/")" = 404 ] || { echo "The root of a host with no web project did not answer 404."; exit 1; }
+  curl -sI "$base/" | grep -qi "^x-content-type-options: nosniff" || { echo "No X-Content-Type-Options header."; exit 1; }
+  # The host in the image is a Production host: the development token command refuses there (it is Development only, and there is no endpoint for it).
+  refusal="$(compose exec -T host dotnet Tickets.Host.dll --mint-token sub=11111111-0000-4000-8000-000000000001 tenant=none 2>&1 || true)"
+  grep -q "works in the Development environment only" <<<"$refusal" || { echo "--mint-token did not refuse in the image: $refusal"; exit 1; }
 fi
 echo "The compose file of the generated application works."

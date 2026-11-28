@@ -431,9 +431,17 @@
           "default": null
         },
         "web": {
-          "description": "Also create the web project (web/) of the application: sign-in, the shell and a typed client.",
+          "description": "Also create the web project (web/) of the application: sign-in, the shell and a typed client. Not offered with auth own yet.",
           "type": "boolean",
           "default": false
+        },
+        "auth": {
+          "description": "How people sign in: oidc (an external identity provider, the default) or own (the host issues and checks its own tokens for the application\u0027s accounts: no identity provider, no identity module, a deployment kit with TOKENS_SIGNINGKEY).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         },
         "dryRun": {
           "description": "List the steps without doing them.",

@@ -10,10 +10,14 @@ using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.PostgreSql;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
+#if (!AuthOwn)
 using Eolent.Identity.Api;
+#endif
 using Eolent.Localization.Api;
 using Eolent.Tenants.Api;
+#if (!AuthOwn)
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+#endif
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
@@ -27,9 +31,15 @@ using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
+#if (AuthOwn)
+// A starting host: tenants, tenancy, permissions, audit with its read API, localization and the OpenAPI description, with an empty list of your own modules.
+// The host issues and checks its own tokens (HS256, Tokens:SigningKey in the configuration; AddEolentOwnTokens): the accounts, the passwords and the login are the application's own, and so are the grants (OwnGrantStore).
+// There is no identity module and no identity provider. The tenants are in the database (set Tenants:Bootstrap for the first tenant); the stores for settings and features are in memory.
+#else
 // A starting host: tenants, identity, tenancy, permissions, audit with its read API, localization and the OpenAPI description, with an empty list of your own modules.
 // Authentication validates the tokens of your identity provider (Authentication:Authority and :Audience in the configuration); the identity module maps each token to a user of the tenant it names. The tenants and
 // the users, roles and grants are in the database (set Tenants:Bootstrap for the first tenant and Identity:Bootstrap:HostOperators for the first host operator); the stores for settings and features are in memory.
+#endif
 var builder = WebApplication.CreateBuilder(args);
 var connection = builder.Configuration["APP_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=app_dev";
 
@@ -49,7 +59,9 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 builder.Services.AddEolent(modules =>
 {
     modules.AddModule(new TenantsModule());
+#if (!AuthOwn)
     modules.AddModule(new IdentityModule());
+#endif
     modules.AddModule(new AuditModule());
     modules.AddModule(new LocalizationModule());
 
@@ -66,6 +78,13 @@ builder.Services.AddEolentData<HostContext>((_, options) => options.UseEolentPos
 builder.Services.AddEolentAudit();
 // The outbox keeps what it delivered for Outbox:RetainDelivered (7 days by default; zero keeps it for ever) and then deletes it, so the table does not grow without limit; Outbox:PruneInterval and Outbox:PruneBatchSize tune it.
 builder.Services.AddEolentOutbox(options => builder.Configuration.GetSection("Outbox").Bind(options));
+#if (AuthOwn)
+// The host issues and checks its own tokens: HS256, the claims sub and tenant_id, the key from Tokens:SigningKey (a host outside Development does not start with a missing, short or development key). Issue a token in your login
+// use case with IOwnTokenIssuer.Issue(accountId, tenantId).
+builder.AddEolentOwnTokens(options => options.Issuer = "AppPrefix");
+// What an account may do: read it from your own tables (OwnGrantStore grants nothing until you do).
+builder.Services.AddSingleton<IGrantStore, OwnGrantStore>();
+#else
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
 {
     // The claims keep the names of the token (sub, tenant_id, ...): the kernel reads them as they are.
@@ -75,8 +94,17 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     // A provider on plain http is accepted in development only (the reference identity provider of deploy/reference-idp in eolent-dotnet runs on http://localhost:8080); elsewhere the authority must be https.
     options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
 });
+#endif
 
 var app = builder.Build();
+#if (AuthOwn)
+
+// `dotnet run -- --mint-token sub=<uuid> tenant=<uuid>|none` prints a token for that principal: for tests, the conformance suite and a terminal. Development only; there is no endpoint for it.
+if (EolentDevelopmentTokens.TryRun(args, app.Services, app.Environment, out var tokenExitCode))
+{
+    return tokenExitCode;
+}
+#endif
 
 app.UseEolentProblemDetails();
 app.UseRouting();
@@ -87,7 +115,9 @@ app.UseEolentAuthorization();
 // /health/live and /health/ready: for the proxy, the container runtime and the operator (no token, no tenant, a fixed body).
 app.MapEolentHealth();
 app.MapEolentTenants();
+#if (!AuthOwn)
 app.MapEolentIdentity();
+#endif
 app.MapEolentLocalization();
 app.MapEolentAudit();
 
@@ -121,7 +151,11 @@ if (args.FirstOrDefault(static a => a.StartsWith("--openapi=", StringComparison.
 }
 
 // `dotnet run -- --migrate` (the deployment runs the image with it before the host starts) applies the application's migrations to the database and exits: 0 when the schema is current, 1 with the reason when it cannot be (no migration yet,
+#if (AuthOwn)
+// a database that was made from the model, a database that does not answer). It needs the database and the signing key (the host checks it as it is built), and none of the hosted services start.
+#else
 // a database that was made from the model, a database that does not answer). It needs the database and nothing else: no identity provider settings, and none of the hosted services start.
+#endif
 if (args.Contains("--migrate", StringComparer.Ordinal))
 {
     await using (var scope = app.Services.CreateAsyncScope())
@@ -149,12 +183,14 @@ if (args.Contains("--migrate", StringComparer.Ordinal))
     }
 }
 
+#if (!AuthOwn)
 // A host that cannot validate tokens would answer every request with 401: say so at startup.
 if (!Uri.TryCreate(builder.Configuration["Authentication:Authority"], UriKind.Absolute, out _) || string.IsNullOrWhiteSpace(builder.Configuration["Authentication:Audience"]))
 {
     throw new InvalidOperationException("Set Authentication:Authority (an absolute URL) and Authentication:Audience (appsettings.json or the environment) to the issuer and the audience of your identity provider.");
 }
 
+#endif
 // In development the host builds its schema the way a deployment does as soon as the application has a migration (`eolent migrations add Initial`), and from the model (EnsureCreated) while it has none. A database that EnsureCreated made
 // cannot be migrated: drop it once after adding the first migration. Elsewhere the schema comes from `--migrate` (docs/data-layer.md and docs/plans/deployment-kit.md of eolent-dotnet).
 if (app.Environment.IsDevelopment())
