@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -275,6 +276,50 @@ public sealed class WebEntityTests : IDisposable
         Assert.Contains("function OrderLineView(", page, StringComparison.Ordinal);
         Assert.Contains("function OrderLineRemove(", page, StringComparison.Ordinal);
         Assert.DoesNotContain("useState", page, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task Every_combination_of_the_operations_writes_pages_with_balanced_brackets_and_no_leftover_marker(bool noCreate, bool noUpdate, bool delete)
+    {
+        MakeWebProject();
+        var words = new List<string> { "entity", "add", "OrderLine", "--module", "Billing", "--field", "title:string:required", "--field", "paid:bool", "--ui" };
+        if (noCreate)
+        {
+            words.Add("--no-create");
+        }
+
+        if (noUpdate)
+        {
+            words.Add("--no-update");
+        }
+
+        if (delete)
+        {
+            words.Add("--delete");
+        }
+
+        Assert.Equal(0, await RunAsync([.. words]));
+        foreach (var file in new[] { "order-line.tsx", "order-line.test.tsx", "order-line.messages.ts" })
+        {
+            var text = File.ReadAllText(Web("billing", file));
+            foreach (var (open, close) in new[] { ('{', '}'), ('(', ')'), ('[', ']') })
+            {
+                Assert.True(text.Count(c => c == open) == text.Count(c => c == close), $"{file}: {open}{close} are not balanced");
+            }
+
+            Assert.DoesNotContain("@@", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Begin@", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("End@", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("\n\n\n", text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

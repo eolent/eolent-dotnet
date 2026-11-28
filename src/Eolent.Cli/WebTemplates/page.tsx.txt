@@ -320,6 +320,7 @@ function @Entity@Form(props: { readonly @entity@: @Entity@Record; readonly onSav
       </Allowed>
     </form>
   );
+}
 @UpdateEnd@
 @NoUpdateBegin@
 
@@ -338,5 +339,4 @@ function @Entity@View(props: { readonly @entity@: @Entity@Record }): ReactNode {
   );
 }
 @NoUpdateEnd@
-}
 @@REMOVE_COMPONENT@@
