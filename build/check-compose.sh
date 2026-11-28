@@ -87,7 +87,8 @@ APP_VERSION=$project
 POSTGRES_PASSWORD=$(openssl rand -hex 12)
 TOKENS_SIGNINGKEY=$(openssl rand -base64 48 | tr -d '\n')
 TENANT_BOOTSTRAP_ENABLED=true
-TENANT_ID=aaaaaaaa-0000-4000-8000-000000000001
+# empty on purpose: the documented default is a generated id (the host logs it)
+TENANT_ID=
 TENANT_SLUG=acme
 TENANT_NAME=Acme
 ENV

@@ -17,9 +17,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     private const string Usage = """
-        eolent new <Name> [--eolentVersion <version>] [--auth oidc|own] [--web]
+        eolent new <Name> [--eolentVersion <version>] [--web]
             Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates); --web (give it last) also creates its web project from the eolent-web template.
-            --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
+            [--auth oidc|own] chooses how people sign in: --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
             and a deployment kit that asks for TOKENS_SIGNINGKEY instead of the identity provider's settings. The default, oidc, signs people in at an external identity provider. --auth own does not offer --web yet: the web project of the template signs in at an identity provider.
         eolent web add [--eolentVersion <version>]
             Creates the web project (web/) of an existing application from the eolent-web template.
