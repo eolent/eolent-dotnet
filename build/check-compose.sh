@@ -157,6 +157,14 @@ if [ -n "$tarballs" ]; then
   apipath=/api/v1/me/access; [[ "$auth" == own ]] && apipath=/api/v1/tenants
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base$apipath")" = 401 ] || { echo "The API through Caddy did not answer 401 without a token."; exit 1; }
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/openapi/v1.json")" = 200 ] || { echo "The API description is not served through Caddy."; exit 1; }
+  # the public service has a health check, and it reports healthy (a check that cannot reach Caddy's admin endpoint would report a working proxy unhealthy)
+  proxy=caddy; [[ "$auth" == own ]] && proxy=web
+  healthy=0
+  for _ in $(seq 1 60); do
+    [ "$(compose ps --format '{{.Service}} {{.Health}}' | awk -v s="$proxy" '$1==s{print $2}')" = healthy ] && { healthy=1; break; }
+    sleep 1
+  done
+  [ "$healthy" = 1 ] || { echo "docker compose ps does not show $proxy as healthy."; exit 1; }
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/health/ready")" = 404 ] || { echo "/health/ready is reachable from outside."; exit 1; }
   if [[ "$auth" == own ]]; then
     curl -sI "$base/" | grep -qi "^content-security-policy:.*connect-src 'self';" || { echo "The Content-Security-Policy of the own variant does not allow this site only."; exit 1; }
@@ -175,6 +183,13 @@ if [[ "$auth" == own && -z "$tarballs" ]]; then
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/tenants")" = 401 ] || { echo "The API through Caddy did not answer 401 without a token."; exit 1; }
   [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer not.a.token' "$base/api/v1/tenants")" = 401 ] || { echo "A bad token was not refused with 401."; exit 1; }
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/health/ready")" = 404 ] || { echo "/health/ready is reachable from outside."; exit 1; }
+  # the proxy has a health check like the web service: compose ps reports it healthy
+  healthy=0
+  for _ in $(seq 1 60); do
+    [ "$(compose ps --format '{{.Service}} {{.Health}}' | awk '$1=="caddy"{print $2}')" = healthy ] && { healthy=1; break; }
+    sleep 1
+  done
+  [ "$healthy" = 1 ] || { echo "docker compose ps does not show the proxy (caddy) as healthy."; exit 1; }
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/")" = 404 ] || { echo "The root of a host with no web project did not answer 404."; exit 1; }
   curl -sI "$base/" | grep -qi "^x-content-type-options: nosniff" || { echo "No X-Content-Type-Options header."; exit 1; }
   # The host in the image is a Production host: the development token command refuses there (it is Development only, and there is no endpoint for it).

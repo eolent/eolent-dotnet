@@ -55,6 +55,13 @@ describe("the sign-in of the application", () => {
     await expect(session.logIn({ email: "una@example.org", password: "no" })).rejects.toThrow("The e-mail address or the password is not right.");
   });
 
+  it("refuses a token that does not say who it is for", async () => {
+    vi.stubGlobal("fetch", answer(200, { token: token({ iss: "x" }) }));
+    const { session } = await load();
+    await expect(session.logIn({ email: "una@example.org", password: "pw" })).rejects.toThrow("no sub claim");
+    expect(session.getUser()).toBeUndefined();
+  });
+
   it("refuses an answer that has no token", async () => {
     vi.stubGlobal("fetch", answer(200, { name: "Una" }));
     const { session } = await load();

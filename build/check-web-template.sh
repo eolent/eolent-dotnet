@@ -71,6 +71,9 @@ echo "$again" | python3 -c 'import json,sys; steps=json.load(sys.stdin)["steps"]
 dotnet restore src/Tickets.Host >/dev/null
 dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2>&1 || { grep -E "error" "$work/host-build.log" | sort -u | head -20; echo "The host does not build."; exit 1; }
 
+# The template engine's conditions are lines of the source (//#if, #if, <!--#if-->): none may be left in what it generated, whichever file type's rules missed one.
+! grep -rIlE --exclude-dir=node_modules -e '^[[:space:]]*//#(if|else|endif)' -e '^#(if|else|endif)([[:space:](]|$)' -e '<!--#' web | grep . >&2 || { echo "The generated web project has a template condition left in the files above."; exit 1; }
+
 echo "3. Install the web project's dependencies, the kit from the tarballs."
 cd web
 for package in api-client audit core identity shell tenants ui; do
@@ -106,8 +109,8 @@ cd web
 npm run typecheck
 # no colour codes in the output: on a CI runner vitest colours it and the count below would not be found
 NO_COLOR=1 FORCE_COLOR=0 npm test 2>&1 | tee "$work/web-test.txt" | tail -8
-# the sign-in of the own variant has four tests of its own
-expected=28; [[ "$auth" == own ]] && expected=32
+# the sign-in of the own variant has five tests of its own
+expected=28; [[ "$auth" == own ]] && expected=33
 sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +$expected passed" || { echo "Expected $expected passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of five entities: two with every operation, the second with the two tests of the remove action; one without a create, one without an update, one with only a read and a remove)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."

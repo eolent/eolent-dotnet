@@ -38,7 +38,8 @@ function messageOf(status: number, body: unknown): string {
 
 /**
  * The sign-in: the kit's password session over this application's login (`loginPath`). The token lives in sessionStorage, where any script that runs in the page can read it, and there is no renewal: when it expires or the host
- * refuses it the person signs in again. Put `exp` in the token (the host's `IOwnTokenIssuer` does) so that the session ends at its expiry.
+ * refuses it the person signs in again. The session reads the token's `exp` claim (the host's `IOwnTokenIssuer` sets it) and drops the token at that moment, telling the application, so the sign-in form returns at the expiry and not
+ * only on the next refused call; a token without `exp` is kept until the person signs out or the host refuses it.
  */
 export const session: PasswordSession<Credentials> = createPasswordSession<Credentials>({
   login: async (credentials) => {
@@ -56,6 +57,10 @@ export const session: PasswordSession<Credentials> = createPasswordSession<Crede
       throw new Error("The host answered the sign-in without a token.");
     }
     const subject = subjectOf(answer.token);
+    if (subject === "") {
+      throw new Error("The host answered the sign-in with a token that does not say who it is for (no sub claim).");
+    }
+
     return {
       token: answer.token,
       user: {

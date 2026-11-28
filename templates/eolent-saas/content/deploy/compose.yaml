@@ -90,6 +90,11 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
     depends_on:
       - host
 
@@ -133,7 +138,8 @@ services:
       - caddy-config:/config
 #endif
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:2019/config/ || exit 1"]
+      # 127.0.0.1, not localhost: busybox wget tries ::1 first and does not fall back, and Caddy's admin endpoint listens on IPv4 only, so a check on localhost reports an unhealthy proxy that works.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1"]
       interval: 15s
       timeout: 3s
       retries: 3
