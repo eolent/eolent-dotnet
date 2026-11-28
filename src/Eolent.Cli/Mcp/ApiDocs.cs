@@ -31,6 +31,9 @@ internal static partial class ApiDocs
             return string.Empty;
         }
 
+        // a member of a type that has no entry of its own (an undocumented type) still gets its section
+        var known = members.Where(static m => m.Kind == "T").Select(static m => m.Type).ToHashSet(StringComparer.Ordinal);
+        members.AddRange(members.Where(static m => m.Kind != "T").Select(static m => m.Type).Distinct(StringComparer.Ordinal).Where(t => !known.Contains(t)).ToList().Select(static t => new Member("T", t, Simple(t), t, string.Empty, string.Empty, string.Empty, [])));
         var text = new StringBuilder();
         text.Append("# ").Append(assemblyName).Append("\n\nThe public API of the package, from its XML documentation. A type's section lists its members; each member name has its own section.\n");
         var simpleNames = members.Where(static m => m.Kind == "T").GroupBy(static m => Simple(m.Type)).ToDictionary(static g => g.Key, static g => g.Count());
