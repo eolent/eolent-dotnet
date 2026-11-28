@@ -279,6 +279,8 @@ jobs:
       - run: build/check-tutorial.sh
         env:
           HUB: ${{ github.workspace }}/hub
+      # The probes of the first security review (GL7, build/check-security-probes.sh): a generated application with two tenants, attacked from outside; what held at the review must go on holding. It creates the organisation Hooli.
+      - run: build/check-security-probes.sh
       - name: The logs of the stack
         if: failure()
         run: deploy/reference-idp/up.sh logs
