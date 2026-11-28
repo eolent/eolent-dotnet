@@ -52,9 +52,12 @@ cat > nuget.config <<NUGET
   </packageSources>
 </configuration>
 NUGET
-echo "2. A module and two entities, with their screens (module add --ui, entity add --ui), and the host that describes its API (--openapi)."
+echo "2. A module and five entities, with their screens (module add --ui, entity add --ui, with and without --delete, --no-create and --no-update), and the host that describes its API (--openapi)."
 "$eolent" module add Tracker --entity Ticket --plural Tickets --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 "$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticket:guid:required --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --field email:string:required --ui --delete --delete-permission Moderate > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
+"$eolent" entity add Note --module Tracker --field text:string:required --field done:bool --ui --no-create > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
+"$eolent" entity add Entry --plural Entries --module Tracker --field text:string:required --ui --no-update --delete > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
+"$eolent" entity add Label --module Tracker --field name:string:required --ui --no-create --no-update --delete > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 for file in index.ts ticket.tsx ticket.messages.ts ticket.test.tsx comment.tsx comment.messages.ts comment.test.tsx; do
   test -f "web/src/modules/tracker/$file" || { echo "web/src/modules/tracker/$file was not generated."; exit 1; }
 done
@@ -90,7 +93,7 @@ cd web
 npm run typecheck
 # no colour codes in the output: on a CI runner vitest colours it and the count below would not be found
 NO_COLOR=1 FORCE_COLOR=0 npm test 2>&1 | tee "$work/web-test.txt" | tail -8
-sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +17 passed" || { echo "Expected 17 passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of two entities, each with its test of the empty required field, and the two tests of the remove action of the second)."; exit 1; }
+sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +28 passed" || { echo "Expected 28 passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of five entities: two with every operation, the second with the two tests of the remove action; one without a create, one without an update, one with only a read and a remove)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."
 
