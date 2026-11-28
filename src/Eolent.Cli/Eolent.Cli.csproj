@@ -22,6 +22,26 @@
     <None Include="$(EolentHubPath)/SOURCE.txt" Link="docs/SOURCE.txt" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(EolentHubPath)/SOURCE.txt')" />
   </ItemGroup>
 
+  <!-- The API reference: the XML documentation of the packages an application codes against travels in the tool, under docs/api/, and search_docs / read_doc answer from it (docs/plans/agent-api-reference.md).
+       Only the documentation files are taken. The tool references none of these projects (the architecture tests forbid it, and a tool that references the SQL Server package or the test token issuer would carry their
+       licences and risks): this target builds them, as the solution does, and names the xml file beside each dll. -->
+  <ItemGroup>
+    <EolentApiProject Include="..\Eolent.Kernel\Eolent.Kernel.csproj;..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj;..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj;..\Eolent.Kernel.Data.PostgreSql\Eolent.Kernel.Data.PostgreSql.csproj;..\Eolent.Kernel.Data.SqlServer\Eolent.Kernel.Data.SqlServer.csproj;..\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj;..\Eolent.Kernel.Testing\Eolent.Kernel.Testing.csproj;..\Eolent.Architecture\Eolent.Architecture.csproj" />
+  </ItemGroup>
+  <Target Name="EolentApiDocs" BeforeTargets="AssignTargetPaths">
+    <MSBuild Projects="@(EolentApiProject)" Targets="Build" Properties="Configuration=$(Configuration)" BuildInParallel="true" Condition="'$(NoBuild)' != 'true'" />
+    <MSBuild Projects="@(EolentApiProject)" Targets="GetTargetPath" Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="EolentApiAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <EolentApiXml Include="@(EolentApiAssembly->'%(RootDir)%(Directory)%(Filename).xml')" />
+    </ItemGroup>
+    <Warning Text="The XML documentation %(EolentApiXml.Identity) is missing; the tool would ship without its API reference." Condition="!Exists('%(EolentApiXml.Identity)')" />
+    <ItemGroup>
+      <None Include="@(EolentApiXml)" Link="docs/api/%(Filename).xml" CopyToOutputDirectory="PreserveNewest" Condition="Exists('%(Identity)')" />
+    </ItemGroup>
+  </Target>
+
   <!-- The text templates of the screens that eolent entity add writes with the ui option (with @Placeholder@ words, see WebEntityGenerator). -->
   <ItemGroup>
     <EmbeddedResource Include="WebTemplates\*.txt" WithCulture="false" LogicalName="WebTemplates/%(Filename)%(Extension)" />

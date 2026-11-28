@@ -29,6 +29,8 @@ tests/AppPrefix.Architecture.Tests/   the architecture rules applied to this sol
 
 A guide that names a command means the tool beside it, with the same options (`dryRun` is `--dry-run`).
 
+**The kernel's types** (`IGrantStore`, `MapEolentAccess`, `ConflictRetry`, `TenancyOptions.FixedTenantId`, `EolentPreconditions.RetriesOnConflict` ...) are documented too: `search_docs` with the type or member name finds the section of the API reference that the tool ships (`read_doc` returns it), from the version that is installed. The same text is the XML documentation beside each package's assembly (`~/.nuget/packages/eolent.<name>/<version>/lib/<framework>/*.xml`). The reference covers the kernel packages only (`Eolent.Kernel*` and `Eolent.Architecture`), not the module packages or the tool: a type that is not in the results may still exist outside them or need a shorter query, so try the bare type name once before concluding that it is absent, and never write a replacement for a kernel type before that.
+
 ## Add a module
 
 ```bash

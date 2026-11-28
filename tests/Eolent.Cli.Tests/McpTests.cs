@@ -378,7 +378,10 @@ public sealed class McpTests : IDisposable
 
             Assert.True((await client.CallToolAsync("read_doc", new Dictionary<string, object?> { ["path"] = "appsettings.Development.json" })).IsError);
             Assert.True((await client.CallToolAsync("read_doc", new Dictionary<string, object?> { ["path"] = "../outside.md" })).IsError);
-            Assert.DoesNotContain("secret", Json(await client.CallToolAsync("search_docs", new Dictionary<string, object?> { ["query"] = "Password secret ConnectionStrings" }))!.ToJsonString(), StringComparison.Ordinal);
+            // the fixture's connection string is Host=x;Password=secret: neither the string nor the password with its key may come back (the API reference shipped in the tool has the word "secret" in other places)
+            var leak = Json(await client.CallToolAsync("search_docs", new Dictionary<string, object?> { ["query"] = "Password secret ConnectionStrings Host" }))!.ToJsonString();
+            Assert.DoesNotContain("Host=x", leak, StringComparison.Ordinal);
+            Assert.DoesNotContain("Password=secret", leak, StringComparison.Ordinal);
         }
         finally
         {
@@ -397,6 +400,52 @@ public sealed class McpTests : IDisposable
         Assert.Equal("Pagination", results[0]!["heading"]!.GetValue<string>());
         Assert.Equal(2, results.Count);
         Assert.Contains("no snapshot", index.Search("x", 1)["note"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("IGrantStore", "IGrantStore")]
+    [InlineData("MapEolentAccess", "AuthorizationExtensions.MapEolentAccess")]
+    [InlineData("FixedTenantId", "TenancyOptions.FixedTenantId")]
+    [InlineData("ConflictRetry", "ConflictRetry")]
+    [InlineData("RetriesOnConflict", "EolentPreconditions.RetriesOnConflict")]
+    [InlineData("ConcurrencyConflictException", "ConcurrencyConflictException")]
+    public void The_kernel_types_the_brief_names_are_found_in_the_api_reference_the_tool_ships(string query, string heading)
+    {
+        // the tool ships the XML documentation of the kernel packages under docs/api (Eolent.Cli.csproj); a build without it fails here
+        var index = new DocIndex(null, Path.Combine(AppContext.BaseDirectory, "docs"));
+        var results = index.Search(query, 5);
+        var first = results["results"]!.AsArray()[0]!;
+        Assert.StartsWith("eolent-docs/api/Eolent.Kernel", first["path"]!.GetValue<string>(), StringComparison.Ordinal);
+        var path = first["path"]!.GetValue<string>();
+        Assert.Contains("### " + heading, index.Read(path, null), StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(index.Read(path, first["heading"]!.GetValue<string>())));
+    }
+
+    [Fact]
+    public void The_api_reference_shows_the_summary_the_remarks_and_the_members_of_a_type_and_the_overloads_of_a_member_together()
+    {
+        const string Xml = """
+            <doc><assembly><name>X</name></assembly><members>
+            <member name="T:N.Thing`1"><summary>A <c>thing</c> of <typeparamref name="T"/>, see <see cref="T:N.Other"/>.</summary><remarks><para>First.</para><para>Second <see cref="M:N.Thing`1.Run(System.String)"/>.</para></remarks></member>
+            <member name="M:N.Thing`1.Run(System.String)"><summary>Runs it.</summary><param name="text">The text.</param><returns>Nothing.</returns></member>
+            <member name="M:N.Thing`1.Run``1(System.Func{System.Threading.CancellationToken,``0})"><summary>Runs it with a function.</summary></member>
+            <member name="P:N.Thing`1.Size"><summary>The size.</summary></member>
+            <member name="M:N.Thing`1.Add(`0)"><summary>Adds one.</summary></member>
+            <member name="M:N.Pair`2.Swap(`1,`0)"><summary>Swaps.</summary></member>
+            </members></doc>
+            """;
+        var text = ApiDocs.ToMarkdown("X", Xml);
+        Assert.Contains("## Thing", text, StringComparison.Ordinal);
+        Assert.Contains("A `thing` of `T`, see `Other`.", text, StringComparison.Ordinal);
+        Assert.Contains("Second `Thing<T>.Run`.", text, StringComparison.Ordinal);
+        Assert.Contains("Members: `Add`, `Run`, `Run<T>`, `Size`", text, StringComparison.Ordinal);
+        Assert.Contains("`Run(String)`", text, StringComparison.Ordinal);
+        Assert.Contains("`Run<T>(Func<CancellationToken,T>)`", text, StringComparison.Ordinal);
+        Assert.Contains("`Add(T)`", text, StringComparison.Ordinal);
+        Assert.Contains("`Swap(T2,T1)`", text, StringComparison.Ordinal);
+        Assert.Contains("- `text`: The text.", text, StringComparison.Ordinal);
+        Assert.Contains("- returns: Nothing.", text, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, ApiDocs.ToMarkdown("X", "<doc><members/></doc>"));
     }
 
     [Fact]

@@ -181,7 +181,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         return Ok(result);
     }
 
-    [Description("Searches the Markdown and text documents the server can see (AGENTS.md, llms.txt, README.md of the application and, in a packaged tool, the Eolent documents of this version). Ranked sections with a snippet.")]
+    [Description("Searches the Markdown and text documents the server can see (AGENTS.md, llms.txt, README.md of the application and, in a packaged tool, the Eolent documents of this version and the API reference of the kernel packages: a type or member name such as ConflictRetry, IGrantStore or MapEolentAccess finds its section). Ranked sections with a snippet.")]
     private CallToolResult SearchDocs([Description("Words to look for.")] string query, [Description("The most results (1 to 20, default 5).")] int? limit = null)
         => Ok(docs.Search(query, Math.Clamp(limit ?? 5, 1, 20)));
 

@@ -17,6 +17,7 @@ internal sealed partial class DocIndex
     private readonly Dictionary<string, string> _documents = new(StringComparer.Ordinal);
     private readonly List<Section> _sections = [];
     private readonly bool _hasSnapshot;
+    private readonly bool _hasApi;
     private readonly double _average;
     private readonly Dictionary<string, int> _frequency = new(StringComparer.Ordinal);
 
@@ -48,10 +49,22 @@ internal sealed partial class DocIndex
 
         if (snapshot is not null && Directory.Exists(snapshot))
         {
-            _hasSnapshot = true;
+            // the hub's documents (docs/docs, docs/spec): their presence is what the "snapshot" note is about
             foreach (var path in Walk(snapshot))
             {
+                _hasSnapshot = true;
                 Add("eolent-docs/" + Path.GetRelativePath(snapshot, path).Replace('\\', '/'), path);
+            }
+
+            // the API reference of the kernel packages: the XML documentation files the tool ships under docs/api
+            var api = Path.Combine(snapshot, "api");
+            if (Directory.Exists(api))
+            {
+                _hasApi = Directory.EnumerateFiles(api, "*.xml").Any();
+                foreach (var file in Directory.EnumerateFiles(api, "*.xml").OrderBy(static f => f, StringComparer.Ordinal))
+                {
+                    AddApi(file);
+                }
             }
         }
 
@@ -109,6 +122,25 @@ internal sealed partial class DocIndex
         }
     }
 
+    private void AddApi(string file)
+    {
+        var name = Path.GetFileNameWithoutExtension(file);
+        string markdown;
+        try
+        {
+            markdown = ApiDocs.ToMarkdown(name, File.ReadAllText(file));
+        }
+        catch (System.Xml.XmlException)
+        {
+            return;
+        }
+
+        if (markdown.Length > 0)
+        {
+            AddText("eolent-docs/api/" + name + ".md", markdown);
+        }
+    }
+
     private void Add(string path, string file)
     {
         if (_documents.ContainsKey(path) || new FileInfo(file).Length > MaxBytes)
@@ -116,7 +148,16 @@ internal sealed partial class DocIndex
             return;
         }
 
-        var text = File.ReadAllText(file);
+        AddText(path, File.ReadAllText(file));
+    }
+
+    private void AddText(string path, string text)
+    {
+        if (_documents.ContainsKey(path))
+        {
+            return;
+        }
+
         _documents[path] = text;
         var heading = Path.GetFileName(path);
         var body = new List<string>();
@@ -192,7 +233,9 @@ internal sealed partial class DocIndex
         var answer = new JsonObject { ["results"] = new JsonArray(results) };
         if (!_hasSnapshot)
         {
-            answer["note"] = "This build has no snapshot of the Eolent documents; only the documents of the application are searched.";
+            answer["note"] = _hasApi
+                ? "This build has no snapshot of the Eolent specification documents; the documents of the application and the API reference of the kernel packages are searched."
+                : "This build has no snapshot of the Eolent documents; only the documents of the application are searched.";
         }
 
         return answer;
