@@ -44,7 +44,8 @@ existing="$( source "$idp/lib.sh"; find_org "$(admin_token)" Hooli )" || { echo 
 feed="$work/feed"; mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
-dotnet pack Eolent.sln -c Release -o "$feed" --no-build > "$work/pack.log" 2>&1 || { tail -n 20 "$work/pack.log"; echo "dotnet pack failed."; exit 1; }
+# Without --no-build: the checks that ran before this one in the same job left the build state in a way that makes a --no-build pack of the solution fail on a project that is not packable; a pack that builds is what the tutorial does too.
+dotnet pack Eolent.sln -c Release -o "$feed" > "$work/pack.log" 2>&1 || { tail -n 20 "$work/pack.log"; echo "dotnet pack failed."; exit 1; }
 dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
 dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true
 dotnet new install "$root/templates/eolent-saas" "$root/templates/eolent-module" >/dev/null
