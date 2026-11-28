@@ -466,7 +466,7 @@
   },
   {
     "name": "search_docs",
-    "description": "Searches the Markdown and text documents the server can see (AGENTS.md, llms.txt, README.md of the application and, in a packaged tool, the Eolent documents of this version and the API reference of the kernel packages: a type or member name such as ConflictRetry, IGrantStore or MapEolentAccess finds its section). Ranked sections with a snippet.",
+    "description": "Searches the Markdown and text documents the server can see (AGENTS.md, llms.txt, README.md of the application and, in a packaged tool, the Eolent documents of this version and the API reference of the kernel packages: a type or member name such as ConflictRetry, IGrantStore or MapEolentAccess finds its section; and, when the packages of the web project are installed, the README of each @eolent/* kit package: a name such as AuthSession, createClientFor or parseError finds its section). Ranked sections with a snippet.",
     "inputSchema": {
       "type": "object",
       "properties": {
