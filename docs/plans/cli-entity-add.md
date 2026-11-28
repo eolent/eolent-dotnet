@@ -88,6 +88,8 @@ The RealWorld build (finding F4) wrote the delete operation of both its entities
 - the permission `<Module>.<Plural>.Delete` under the entity's group, in `module.json`;
 - `Remove` on the store (interface and EF implementation), `DeleteAsync` on the service, and one test of each (the fake store of the service tests has `Remove`; the store test removes a row and counts).
 
+**The delete is a hard delete.** The generated entity is not `ISoftDeletable`, so `Remove` deletes the row at the commit. The kernel's audit recorder sees the deleted entry as it sees an added or a changed one and records a `delete` entry when the entity is audited by its manifest; the generator adds no audit or outbox step of its own, as it adds none for create and update. The generator has no soft-delete option; an application that must keep deleted rows writes that by hand, and the audit recorder already understands `ISoftDeletable` (a change of `IsDeleted` is recorded as a delete or a restore).
+
 Without the flag the files are byte for byte what they were. The option is for `entity add`; the first entity of `module add` does not take it (add it with `entity add` on a module that has one, or in a later pull request).
 
 Not done here, and why:
