@@ -3,7 +3,8 @@
 # (the migrations ran to completion before the host started, the host is ready, the first tenant of Tenants:Bootstrap exists in the database, nothing of the database or the host is published), and, when the kit tarballs are given,
 # the web project is added and Caddy serves it: the index page, the single page application's fallback, the proxy to the API (401 without a token), the API description, and 404 for /health.
 # The Eolent packages and the kit are not published yet: the packages go into a feed folder inside the application (.nuget-feed) and the kit's tarballs into web/kit.
-# With CHECK_AUTH=own the application is generated with `eolent new --auth own`: no web project, no identity provider settings (TOKENS_SIGNINGKEY instead), and Caddy only proxies /api and /openapi (everything else is 404).
+# With CHECK_AUTH=own the application is generated with `eolent new --auth own`: no identity provider settings (TOKENS_SIGNINGKEY instead); without a kit folder Caddy only proxies /api and /openapi (profile api, everything else is 404), with one
+# the web project signs in with a password form and the `web` profile serves it.
 # Usage: [CHECK_AUTH=own] build/check-compose.sh [<folder with the kit tarballs>]   (from the repository root, after `dotnet build Eolent.sln -c Release`; needs Docker with compose, and node 22 or later and network for the web part)
 set -euo pipefail
 
@@ -12,7 +13,6 @@ tarballs=""
 [ -z "${1:-}" ] || tarballs="$(cd "$1" && pwd)"
 auth="${CHECK_AUTH:-oidc}"
 [[ "$auth" == oidc || "$auth" == own ]] || { echo "CHECK_AUTH is oidc or own." >&2; exit 2; }
-[[ "$auth" == oidc || -z "$tarballs" ]] || { echo "CHECK_AUTH=own has no web project: give no kit folder." >&2; exit 2; }
 work="$(mktemp -d)"
 project="eolent-k3-$$"
 compose() { (cd "$work/Tickets/deploy" && COMPOSE_PROJECT_NAME="$project" docker compose --env-file .env "$@"); }
@@ -48,7 +48,7 @@ grep -q '^name: ${COMPOSE_PROJECT_NAME:-odd-name}$' "$work/slug"/_Odd..Name_/dep
 rm -rf "$work/slug"
 
 echo "1. Generate the application${tarballs:+ with its web project}, give it its first migration."
-"$work/tools/eolent" new Tickets ${tarballs:+--web} $([[ "$auth" == own ]] && echo "--auth own") >/dev/null
+"$work/tools/eolent" new Tickets $([[ "$auth" == own ]] && echo "--auth own") ${tarballs:+--web} >/dev/null
 cd Tickets
 mkdir .nuget-feed && cp "$work/feed"/*.nupkg .nuget-feed/
 cat > nuget.config <<'NUGET'
@@ -68,6 +68,7 @@ if [ -n "$tarballs" ]; then
   mkdir web/kit && cp "$tarballs"/eolent-*.tgz web/kit/
   (cd web
     for package in api-client audit core identity shell tenants ui; do
+      [[ "$auth" == oidc || "$package" != identity ]] || continue
       file="$(ls kit/eolent-"$package"-*.tgz | head -n 1)"
       npm pkg set "dependencies.@eolent/$package=file:./$file" >/dev/null
     done
@@ -81,6 +82,7 @@ httpport=18080; httpsport=18443
 if [[ "$auth" == own ]]; then
 cat > deploy/.env <<ENV
 SITE_ADDRESS=:80
+COMPOSE_PROFILES=$([ -n "$tarballs" ] && echo web || echo api)
 HTTP_PORT=$httpport
 HTTPS_PORT=$httpsport
 APP_VERSION=$project
@@ -151,13 +153,32 @@ if [ -n "$tarballs" ]; then
   curl -fsS "$base/" | grep -q "<title>Tickets</title>" || { echo "The index page of the web project is not served."; exit 1; }
   curl -fsS "$base/tickets/0198c4a2-6f1e-7b3a-9c52-3d5e8f1a2b4c" | grep -q "<title>Tickets</title>" || { echo "A record's address does not fall back to the index page."; exit 1; }
   curl -fsS "$base/callback?code=x" | grep -q "<title>Tickets</title>" || { echo "/callback does not fall back to the index page."; exit 1; }
-  [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/me/access")" = 401 ] || { echo "The API through Caddy did not answer 401 without a token."; exit 1; }
+  # a host with its own tokens has no identity module, so no access endpoint until the application's module maps one: its tenants list answers 401 without a token
+  apipath=/api/v1/me/access; [[ "$auth" == own ]] && apipath=/api/v1/tenants
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$base$apipath")" = 401 ] || { echo "The API through Caddy did not answer 401 without a token."; exit 1; }
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/openapi/v1.json")" = 200 ] || { echo "The API description is not served through Caddy."; exit 1; }
+  # the public service has a health check, and it reports healthy (a check that cannot reach Caddy's admin endpoint would report a working proxy unhealthy)
+  proxy=caddy; [[ "$auth" == own ]] && proxy=web
+  healthy=0
+  for _ in $(seq 1 60); do
+    [ "$(compose ps --format '{{.Service}} {{.Health}}' | awk -v s="$proxy" '$1==s{print $2}')" = healthy ] && { healthy=1; break; }
+    sleep 1
+  done
+  [ "$healthy" = 1 ] || { echo "docker compose ps does not show $proxy as healthy."; exit 1; }
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/health/ready")" = 404 ] || { echo "/health/ready is reachable from outside."; exit 1; }
-  curl -sI "$base/" | grep -qi "^content-security-policy:.*connect-src 'self' https://idp.invalid" || { echo "The Content-Security-Policy does not allow the identity provider."; exit 1; }
+  # the token lives in sessionStorage: no script of the page may be inline, and the policy must not allow one
+  curl -fsS "$base/" | python3 -c 'import re,sys; bad=[t for t in re.findall(r"<script\b([^>]*)>(.*?)</script>", sys.stdin.read(), re.S|re.I) if "src=" not in t[0] or t[1].strip()]; sys.exit("The page has an inline script: " + str(bad[:1])) if bad else None' || { echo "The served index page has an inline script."; exit 1; }
+  ! curl -sI "$base/" | grep -i "^content-security-policy:" | grep -qiE "script-src[^;]*unsafe|default-src[^;]*unsafe" || { echo "The Content-Security-Policy allows inline or eval script."; exit 1; }
+  curl -sI "$base/" | grep -i "^content-security-policy:" | grep -qi "default-src 'self'" || { echo "The Content-Security-Policy has no default-src 'self'."; exit 1; }
+  if [[ "$auth" == own ]]; then
+    curl -sI "$base/" | grep -qi "^content-security-policy:.*connect-src 'self';" || { echo "The Content-Security-Policy of the own variant does not allow this site only."; exit 1; }
+    ! curl -sI "$base/" | grep -qi "idp.invalid" || { echo "The Content-Security-Policy of the own variant names an identity provider."; exit 1; }
+  else
+    curl -sI "$base/" | grep -qi "^content-security-policy:.*connect-src 'self' https://idp.invalid" || { echo "The Content-Security-Policy does not allow the identity provider."; exit 1; }
+  fi
   curl -sI "$base/" | grep -qi "^x-content-type-options: nosniff" || { echo "No X-Content-Type-Options header."; exit 1; }
 fi
-if [[ "$auth" == own ]]; then
+if [[ "$auth" == own && -z "$tarballs" ]]; then
   echo "4. Caddy proxies the API of a host with its own tokens and nothing else."
   base="http://localhost:$httpport"
   up=0
@@ -166,6 +187,13 @@ if [[ "$auth" == own ]]; then
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/tenants")" = 401 ] || { echo "The API through Caddy did not answer 401 without a token."; exit 1; }
   [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer not.a.token' "$base/api/v1/tenants")" = 401 ] || { echo "A bad token was not refused with 401."; exit 1; }
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/health/ready")" = 404 ] || { echo "/health/ready is reachable from outside."; exit 1; }
+  # the proxy has a health check like the web service: compose ps reports it healthy
+  healthy=0
+  for _ in $(seq 1 60); do
+    [ "$(compose ps --format '{{.Service}} {{.Health}}' | awk '$1=="caddy"{print $2}')" = healthy ] && { healthy=1; break; }
+    sleep 1
+  done
+  [ "$healthy" = 1 ] || { echo "docker compose ps does not show the proxy (caddy) as healthy."; exit 1; }
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/")" = 404 ] || { echo "The root of a host with no web project did not answer 404."; exit 1; }
   curl -sI "$base/" | grep -qi "^x-content-type-options: nosniff" || { echo "No X-Content-Type-Options header."; exit 1; }
   # The host in the image is a Production host: the development token command refuses there (it is Development only, and there is no endpoint for it).

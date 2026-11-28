@@ -15,11 +15,15 @@
     "@eolent/api-client": "EOLENT_VERSION",
     "@eolent/audit": "EOLENT_VERSION",
     "@eolent/core": "EOLENT_VERSION",
+    //#if (!AuthOwn)
     "@eolent/identity": "EOLENT_VERSION",
+    //#endif
     "@eolent/shell": "EOLENT_VERSION",
     "@eolent/tenants": "EOLENT_VERSION",
     "@eolent/ui": "EOLENT_VERSION",
+    //#if (!AuthOwn)
     "oidc-client-ts": "3.5.0",
+    //#endif
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

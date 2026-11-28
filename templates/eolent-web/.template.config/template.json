@@ -23,7 +23,17 @@
   "sources": [
     {
       "source": "./content/",
-      "target": "./"
+      "target": "./",
+      "modifiers": [
+        {
+          "condition": "(!AuthOwn)",
+          "exclude": [
+            "src/session.ts",
+            "src/session.test.ts",
+            "src/sign-in-messages.ts"
+          ]
+        }
+      ]
     }
   ],
   "preferNameDirectory": false,
@@ -47,6 +57,143 @@
       "description": "Where the development server finds the host (the proxy target of /api and /openapi).",
       "defaultValue": "http://localhost:5000",
       "replaces": "API_URL_PLACEHOLDER"
+    },
+    "auth": {
+      "type": "parameter",
+      "datatype": "choice",
+      "choices": [
+        {
+          "choice": "oidc",
+          "description": "Sign in at an external identity provider (authorization code with PKCE)."
+        },
+        {
+          "choice": "own",
+          "description": "Sign in with a password form: the host issues its own tokens (eolent new --auth own); no identity provider, no identity screens."
+        }
+      ],
+      "defaultValue": "oidc",
+      "description": "How people sign in; it must be what the host was generated with."
+    },
+    "AuthOwn": {
+      "type": "computed",
+      "value": "(auth == \"own\")"
+    }
+  },
+  "SpecialCustomOperations": {
+    "**/*.example": {
+      "operations": [
+        {
+          "type": "conditional",
+          "configuration": {
+            "if": [
+              "#if"
+            ],
+            "else": [
+              "#else"
+            ],
+            "elseif": [
+              "#elseif"
+            ],
+            "endif": [
+              "#endif"
+            ],
+            "trim": "true",
+            "wholeLine": "true"
+          }
+        }
+      ]
+    },
+    "**/Dockerfile": {
+      "operations": [
+        {
+          "type": "conditional",
+          "configuration": {
+            "if": [
+              "#if"
+            ],
+            "else": [
+              "#else"
+            ],
+            "elseif": [
+              "#elseif"
+            ],
+            "endif": [
+              "#endif"
+            ],
+            "trim": "true",
+            "wholeLine": "true"
+          }
+        }
+      ]
+    },
+    "**/Caddyfile": {
+      "operations": [
+        {
+          "type": "conditional",
+          "configuration": {
+            "if": [
+              "#if"
+            ],
+            "else": [
+              "#else"
+            ],
+            "elseif": [
+              "#elseif"
+            ],
+            "endif": [
+              "#endif"
+            ],
+            "trim": "true",
+            "wholeLine": "true"
+          }
+        }
+      ]
+    },
+    "**/*.tsx": {
+      "operations": [
+        {
+          "type": "conditional",
+          "configuration": {
+            "if": [
+              "//#if"
+            ],
+            "else": [
+              "//#else"
+            ],
+            "elseif": [
+              "//#elseif"
+            ],
+            "endif": [
+              "//#endif"
+            ],
+            "trim": "true",
+            "wholeLine": "true"
+          }
+        }
+      ]
+    },
+    "**/*.css": {
+      "operations": [
+        {
+          "type": "conditional",
+          "configuration": {
+            "if": [
+              "//#if"
+            ],
+            "else": [
+              "//#else"
+            ],
+            "elseif": [
+              "//#elseif"
+            ],
+            "endif": [
+              "//#endif"
+            ],
+            "trim": "true",
+            "wholeLine": "true"
+          }
+        }
+      ]
     }
   }
 }

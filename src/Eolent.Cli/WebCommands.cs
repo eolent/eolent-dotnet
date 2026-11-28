@@ -17,8 +17,8 @@ public sealed partial class CliApp
         => Directory.EnumerateFiles(root).Where(static f => f.EndsWith(".slnx", StringComparison.Ordinal) || f.EndsWith(".sln", StringComparison.Ordinal))
             .Select(Path.GetFileNameWithoutExtension).FirstOrDefault();
 
-    /// <summary>The arguments of <c>dotnet new eolent-web</c> for a web project in <paramref name="folder"/>.</summary>
-    private static string[] WebTemplateArguments(string name, string folder, string? version)
+    /// <summary>The arguments of <c>dotnet new eolent-web</c> for a web project in <paramref name="folder"/>; <paramref name="own"/> is a host that issues its own tokens: the project signs in with a password form.</summary>
+    private static string[] WebTemplateArguments(string name, string folder, string? version, bool own = false)
     {
         var arguments = new List<string> { "new", "eolent-web", "-n", name, "-o", folder };
         if (version is not null)
@@ -26,10 +26,15 @@ public sealed partial class CliApp
             arguments.AddRange(["--eolentVersion", version]);
         }
 
+        if (own)
+        {
+            arguments.AddRange(["--auth", "own"]);
+        }
+
         return [.. arguments];
     }
 
-    // A host made with --auth own (or changed as the guide says) wires AddEolentOwnTokens: the web project of the template signs in at an identity provider, which that host does not have.
+    // A host made with --auth own (or changed as the guide says) wires AddEolentOwnTokens: its web project signs in with a password form, not at an identity provider, which that host does not have.
     private static bool HostIssuesOwnTokens(string root)
         => Directory.Exists(Path.Combine(root, "src")) && Directory.EnumerateFiles(Path.Combine(root, "src"), "Program.cs", SearchOption.AllDirectories).Any(static p => IssuesOwnTokens(File.ReadAllText(p)));
 
@@ -59,26 +64,27 @@ public sealed partial class CliApp
             return null;
         }
 
-        if (HostIssuesOwnTokens(root))
-        {
-            return OwnWithWeb;
-        }
-
         if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
         {
             session.Fail($"{folder} exists, is not empty and is not a web project of Eolent; move it away or choose another folder.");
             return null;
         }
 
-        await session.RunAsync(root, "dotnet", WebTemplateArguments(name, WebFolder, args.Get("eolentVersion"))).ConfigureAwait(false);
+        var own = HostIssuesOwnTokens(root);
+        await session.RunAsync(root, "dotnet", WebTemplateArguments(name, WebFolder, args.Get("eolentVersion"), own)).ConfigureAwait(false);
         if (session.Failed)
         {
             session.Hint("If the template is missing: dotnet new install Eolent.Templates");
             return null;
         }
 
-        session.Next.Add("cd web && npm install && cp .env.example .env.local");
+        session.Next.Add(own ? "cd web && npm install" : "cd web && npm install && cp .env.example .env.local");
         session.Next.Add("eolent web sync");
+        if (own)
+        {
+            session.Next.Add("write the login (POST /api/v1/login) and the access endpoint (app.MapEolentAccess) of your host; COMPOSE_PROFILES=web in deploy/.env serves the web project");
+        }
+
         return null;
     }
 
@@ -117,7 +123,11 @@ public sealed partial class CliApp
         }
 
         var description = Path.Combine(web, "openapi", "v1.json");
-        if (!await session.RunAsync(root, "dotnet", "run", "--project", host, "--", "--openapi=" + description).ConfigureAwait(false))
+        // `dotnet run` without a launch profile is a Production run, and a host that issues its own tokens refuses to start in Production without a real signing key: the description does not depend on the environment, so it is asked for in Development.
+        var described = HostIssuesOwnTokens(root)
+            ? await session.RunWithEnvironmentAsync(root, "dotnet", new Dictionary<string, string> { ["ASPNETCORE_ENVIRONMENT"] = "Development" }, "run", "--project", host, "--", "--openapi=" + description).ConfigureAwait(false)
+            : await session.RunAsync(root, "dotnet", "run", "--project", host, "--", "--openapi=" + description).ConfigureAwait(false);
+        if (!described)
         {
             session.Hint("The host must build and start far enough to describe its API; fix its build first.");
             return null;

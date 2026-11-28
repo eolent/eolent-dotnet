@@ -63,6 +63,7 @@ While the Eolent packages are not on nuget.org, the build needs them from somewh
 | `HOST_OPERATOR_ISSUER`, `HOST_OPERATOR_SUBJECT` | the `iss` and `sub` of your own token, to create further tenants through the API (optional) | the provider |
 <!--#endif-->
 <!--#if (AuthOwn)-->
+| `COMPOSE_PROFILES` | `api` (the default: Caddy proxies `/api` and `/openapi`), or `web` when the application has a web project in `web/` (Caddy then serves it and proxies the same) | |
 <!--#else-->
 | `COMPOSE_PROFILES` | `web` (the public service with the web project); remove the line if the application has no `web/` folder | |
 <!--#endif-->

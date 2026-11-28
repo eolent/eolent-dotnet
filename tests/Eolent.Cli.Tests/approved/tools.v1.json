@@ -431,7 +431,7 @@
           "default": null
         },
         "web": {
-          "description": "Also create the web project (web/) of the application: sign-in, the shell and a typed client. Not offered with auth own yet.",
+          "description": "Also create the web project (web/) of the application: sign-in (at the identity provider, or a password form with auth own), the shell and a typed client.",
           "type": "boolean",
           "default": false
         },
