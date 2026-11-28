@@ -6,6 +6,7 @@ using Eolent.Kernel.Domain;
 using Eolent.Kernel.Errors;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Net.Http.Headers;
 
 namespace Eolent.Kernel.AspNetCore;
@@ -72,19 +73,32 @@ public static class EolentPreconditions
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.WithMetadata(new EolentIfMatchAttribute());
+        builder.Add(RefuseIfMatchWithRetry);
         return builder;
+    }
+
+    // Both conventions add this check, so that whichever comes second sees the other's metadata. It runs when the endpoint is built (the first use of the route table), as an exception that names the route
+    // and both calls, instead of as the problem list of the OpenAPI check at the first request of /openapi/v1.json.
+    private static void RefuseIfMatchWithRetry(EndpointBuilder endpoint)
+    {
+        if (endpoint.Metadata.OfType<EolentIfMatchAttribute>().Any() && endpoint.Metadata.OfType<EolentRetriesOnConflictAttribute>().Any())
+        {
+            var route = (endpoint as RouteEndpointBuilder)?.RoutePattern.RawText ?? endpoint.DisplayName;
+            throw new InvalidOperationException($"The endpoint \"{route}\" is declared with both RetriesOnConflict and RequiresIfMatch: with a precondition the 412 is the contract and nothing is retried, and without one the update is last-write-wins; use one of them.");
+        }
     }
 
     /// <summary>
     /// Declares that the operation has no precondition and runs its use case through <c>ConflictRetry</c> (<c>Eolent.Kernel.Data</c>), so that a lost race is repeated instead of answered with <c>412</c>:
     /// when the attempts are used up it answers <c>503 Eolent.Unavailable</c> with <c>Retry-After</c>, which the generated description lists. Not for an operation with <see cref="RequiresIfMatch{TBuilder}"/>:
-    /// there the 412 is the contract.
+    /// there the 412 is the contract; the two on one endpoint fail when the route table is built, with a message that names the route.
     /// </summary>
     public static TBuilder RetriesOnConflict<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.WithMetadata(new EolentRetriesOnConflictAttribute());
+        builder.Add(RefuseIfMatchWithRetry);
         return builder;
     }
 

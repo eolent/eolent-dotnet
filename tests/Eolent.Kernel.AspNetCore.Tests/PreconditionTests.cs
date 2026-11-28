@@ -1,6 +1,10 @@
+using System;
+using System.Linq;
 using Eolent.Kernel.Domain;
 using Eolent.Kernel.Errors;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 namespace Eolent.Kernel.AspNetCore.Tests;
 
@@ -66,5 +70,29 @@ public sealed class PreconditionTests
         var response = new DefaultHttpContext().Response;
         response.SetETag(thing);
         Assert.Equal("\"abc123\"", response.Headers.ETag.ToString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RetriesOnConflict_and_RequiresIfMatch_on_one_endpoint_fail_when_the_route_table_is_built_in_either_order(bool retryFirst)
+    {
+        var app = WebApplication.CreateSlimBuilder().Build();
+        var endpoint = app.MapPut("/api/v1/things/{id}", () => 1);
+        _ = retryFirst ? endpoint.RetriesOnConflict().RequiresIfMatch() : endpoint.RequiresIfMatch().RetriesOnConflict();
+
+        var error = Assert.Throws<InvalidOperationException>(() => ((IEndpointRouteBuilder)app).DataSources.SelectMany(static d => d.Endpoints).ToList());
+        Assert.Contains("/api/v1/things/{id}", error.Message, StringComparison.Ordinal);
+        Assert.Contains("RetriesOnConflict and RequiresIfMatch", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Either_one_alone_builds()
+    {
+        var app = WebApplication.CreateSlimBuilder().Build();
+        app.MapPut("/a", () => 1).RetriesOnConflict();
+        app.MapPut("/b", () => 1).RequiresIfMatch();
+
+        Assert.Equal(2, ((IEndpointRouteBuilder)app).DataSources.SelectMany(static d => d.Endpoints).Count());
     }
 }

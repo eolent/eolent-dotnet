@@ -35,7 +35,7 @@ public sealed class ConflictRetryOptions
 /// <remarks>
 /// <para>
 /// The work must be repeatable. It runs from the start in every attempt: it loads what it needs, changes it and commits. Only <see cref="ConcurrencyConflictException"/> is retried; every other exception, and the plain
-/// <c>PreconditionFailed</c> of <c>CheckIfMatch</c>, ends the call at once. A concurrent delete is a conflict too; the next attempt finds no row and the work answers <c>404</c> in its own words.
+/// <c>PreconditionFailed</c> of <c>CheckIfMatch</c>, ends the call at once. A concurrent delete is a conflict too; the next attempt finds no row and the work answers <c>404</c> in its own words. So is the loss of a row without a version: every tenant-scoped row carries the tenant as a concurrency token, so changing a row (a join row, say) that a concurrent change deleted is the same typed conflict, not a 500. And so is a serializable transaction (<c>ExecuteSerializableAsync</c>) that the database rejected with a serialization failure after the provider's own retries.
 /// </para>
 /// <para>
 /// What a repeat repeats: domain event handlers run before the save, so a lost race runs every handler of the failed attempt again; their in-process side effects (a call, a message, a counter) are not rolled back.

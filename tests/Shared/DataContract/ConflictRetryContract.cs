@@ -202,6 +202,35 @@ public abstract class ConflictRetryContract : TransactionContractBase
     }
 
     [Fact]
+    public async Task A_row_without_a_version_that_a_concurrent_change_deleted_is_a_lost_race_too()
+    {
+        // The join rows of an application (an article's tags, say) have no version but carry the tenant as a concurrency token: the save of a change to a row that was deleted in between matches no row.
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        Guid id;
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var account = new Account { Code = "A-1" };
+            scope.ServiceProvider.GetRequiredService<BillingContext>().Accounts.Add(account);
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+            id = account.Id;
+        }
+
+        await using var one = host.CreateAsyncScope();
+        await using var two = host.CreateAsyncScope();
+        var copyOne = await one.ServiceProvider.GetRequiredService<BillingContext>().Accounts.SingleAsync(a => a.Id == id);
+        var copyTwo = await two.ServiceProvider.GetRequiredService<BillingContext>().Accounts.SingleAsync(a => a.Id == id);
+        one.ServiceProvider.GetRequiredService<BillingContext>().Accounts.Remove(copyOne);
+        await one.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+        copyTwo.Code = "A-2";
+
+        var lost = await Assert.ThrowsAsync<ConcurrencyConflictException>(() => two.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
+
+        Assert.Equal((412, "Eolent.PreconditionFailed"), (lost.Status, lost.Code));
+        Assert.IsAssignableFrom<DbUpdateConcurrencyException>(lost.InnerException);
+    }
+
+    [Fact]
     public async Task The_work_sees_the_tenant_of_the_caller_in_every_attempt()
     {
         using var host = Host(Guid.NewGuid().ToString());
