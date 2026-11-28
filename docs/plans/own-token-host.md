@@ -1,6 +1,6 @@
 # Plan: a host that issues its own tokens
 
-Status: proposed 2026-11-28. Answers [#116](https://github.com/eolent/eolent-dotnet/issues/116) (findings F11, F16, F17 and F25 of the RealWorld build, `eolent/eolent-realworld` run `rw9-20261127T225115Z`). A change to `Eolent.Kernel.AspNetCore`, the `eolent-saas` template and the CLI. The web side (a password-form session in the kit) is [eolent-react#79](https://github.com/eolent/eolent-react/issues/79) and not part of this plan.
+Status: phase 1 built 2026-11-28 (`AddEolentOwnTokens`, the key check, `--mint-token`, #126); phase 2 as a guide and a checked recipe (`build/check-own-tokens.sh`); the `--auth own` template option and the deployment kit without identity-provider variables are not built; phase 3 is eolent-react#79. Answers [#116](https://github.com/eolent/eolent-dotnet/issues/116) (findings F11, F16, F17 and F25 of the RealWorld build, `eolent/eolent-realworld` run `rw9-20261127T225115Z`). A change to `Eolent.Kernel.AspNetCore`, the `eolent-saas` template and the CLI. The web side (a password-form session in the kit) is [eolent-react#79](https://github.com/eolent/eolent-react/issues/79) and not part of this plan.
 
 ## Problem
 

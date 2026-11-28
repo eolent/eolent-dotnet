@@ -141,6 +141,8 @@ jobs:
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore -c Release
       - run: build/check-templates-external.sh
+      # The recipe of a host that issues its own tokens (the application guide, docs/plans/own-token-host.md): generated, changed as the guide says, built, its key checks and its development token tried.
+      - run: build/check-own-tokens.sh
 
   # The image of a generated application (docs/plans/deployment-kit.md, K2): the first migration, the image from the application's own Dockerfile, --migrate on a real PostgreSQL (twice, and refused on a database made from the model),
   # the host in the image ready, as an unprivileged user, with JSON logs that carry the trace id.
