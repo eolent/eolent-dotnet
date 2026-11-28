@@ -91,6 +91,7 @@ for _ in $(seq 1 90); do
   kill -0 "$hostpid" 2>/dev/null || { echo "the host exited while starting" >&2; exit 1; }
   sleep 1
 done
+curl -fsS -o /dev/null "$base/openapi/v1.json" 2>/dev/null || { echo "the host did not answer on $base within 90 seconds" >&2; failed=1; exit 1; }
 
 # call TOKEN METHOD PATH [JSON] [extra curl args...]: prints the status, leaves the body in $work/body. An empty TOKEN sends none.
 call() {
@@ -132,6 +133,17 @@ audit_id="$(jq -r '.items[0].id' "$work/body")"
 [ -n "$ticket" ] && [ -n "$role" ] && [ -n "$hooli_role" ] && [ -n "$acme_user_id" ] && [ -n "$hooli_user_id" ] && [ -n "$audit_id" ] || { echo "The set-up did not leave the ids the probes need." >&2; exit 1; }
 merge='Content-Type: application/merge-patch+json'
 
+echo "-- the owner of those records reaches them (so that a 404 below means the boundary, not a route that is not there)"
+expect "$(call "$acme_admin" GET "/api/v1/tickets/$ticket")" 200 "Acme reads its ticket"
+version="$(jq -r .version "$work/body")"
+expect "$(call "$acme_admin" PATCH "/api/v1/tickets/$ticket" '{"status":"in progress"}' -H "If-Match: \"$version\"" -H "$merge")" 200 "Acme changes its ticket"
+expect "$(call "$acme_admin" GET "/api/v1/roles/$role")" 200 "Acme reads its role"
+expect "$(call "$acme_admin" POST "/api/v1/roles/$role/grants" '{"permissions":["Tracker.Tickets.Read"]}')" 200 "Acme grants to its role"
+expect "$(call "$acme_admin" PUT "/api/v1/users/$acme_user_id/roles/$role")" 200 "Acme gives its user its role"
+expect "$(call "$acme_admin" GET "/api/v1/users/$acme_user_id")" 200 "Acme reads its user"
+expect "$(call "$acme_admin" GET "/api/v1/audit-logs/$audit_id")" 200 "Acme reads its audit entry"
+expect "$(call "$hooli_admin" PUT "/api/v1/users/$hooli_user_id/roles/$hooli_role")" 200 "Hooli gives its user its role"
+
 echo "-- the administrator of Hooli naming the ids of Acme: 404 for each of them"
 expect "$(call "$hooli_admin" GET "/api/v1/tickets/$ticket")" 404 "read a ticket"
 expect "$(call "$hooli_admin" PATCH "/api/v1/tickets/$ticket" '{"status":"closed"}' -H 'If-Match: "x"' -H "$merge")" 404 "change a ticket"
@@ -172,7 +184,7 @@ while read -r method path; do
   case "$path" in /api/v1/localization/*) continue ;; esac
   [ "$code" = 401 ] || unexpected="$unexpected $method $path=$code"
 done < <(jq -r '.paths | to_entries[] | .key as $p | .value | to_entries[] | select(.key | test("^(get|post|put|patch|delete)$")) | "\(.key | ascii_upcase) \($p)"' "$work/openapi.json")
-[ "$operations" -ge 40 ] && ok "the description has $operations operations" || bad "the description has only $operations operations"
+[ "$operations" -eq 42 ] && ok "the description has $operations operations, the 42 of the review" || bad "the description has $operations operations, the review recorded 42: update the count here when an operation is added or removed"
 [ -z "$unexpected" ] && ok "no operation answers a call without a token with anything but 401" || bad "answered without a token:$unexpected"
 expect "$(call "" GET /health/live)" 200 "GET /health/live without a token"
 expect "$(call "" GET /health/ready)" 200 "GET /health/ready without a token"
