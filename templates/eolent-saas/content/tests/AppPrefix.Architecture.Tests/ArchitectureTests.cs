@@ -18,6 +18,13 @@ public sealed class ArchitectureTests
     private static string RulesFolder => typeof(ArchitectureTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static a => a.Key == "EolentLayerRulesFolder").Value
         ?? throw new InvalidOperationException("The rules folder of the Eolent.Architecture package is not known.");
 
+    // The failure lists every problem in full: Assert.Empty shortens the items of the collection it prints.
+    private static void NoProblems(IEnumerable<string> problems)
+    {
+        var list = problems.ToList();
+        Assert.True(list.Count == 0, Environment.NewLine + string.Join(Environment.NewLine, list));
+    }
+
     [Fact]
     public void The_graph_is_not_empty_so_no_rule_passes_vacuously()
     {
@@ -27,25 +34,25 @@ public sealed class ArchitectureTests
     [Fact]
     public void Projects_follow_the_naming_and_folder_layout()
     {
-        Assert.Empty(Rules.Layout(Graph));
+        NoProblems(Rules.Layout(Graph));
     }
 
     [Fact]
     public void Project_references_point_inward_and_between_modules_only_through_Contracts()
     {
-        Assert.Empty(Rules.References(Graph));
+        NoProblems(Rules.References(Graph));
     }
 
     [Fact]
     public void A_module_declares_in_its_manifest_every_module_it_uses()
     {
-        Assert.Empty(Rules.DeclaredDependencies(Graph));
+        NoProblems(Rules.DeclaredDependencies(Graph));
     }
 
     [Fact]
     public void Layer_projects_reference_no_package_or_framework_their_layer_bans()
     {
-        Assert.Empty(Rules.Packages(Graph, RulesFolder));
+        NoProblems(Rules.Packages(Graph, RulesFolder));
     }
 
     // Examines every layer assembly that the test project can see (it references every project under src): the types must depend on no namespace their layer bans.
@@ -65,6 +72,6 @@ public sealed class ArchitectureTests
             failures.AddRange(TypeRules.Violations(Assembly.LoadFrom(file), LayerRules.Load(RulesFolder, layer)).Select(type => $"{name}: {type} depends on a namespace the {layer} layer bans"));
         }
 
-        Assert.Empty(failures);
+        NoProblems(failures);
     }
 }

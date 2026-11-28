@@ -137,6 +137,12 @@ public sealed class TenantsBootstrapOptions
     /// <summary>The display name of the tenant.</summary>
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>The e-mail address of its first administrator; required when the table is empty.</summary>
+    /// <summary>The e-mail address of its first administrator, who is invited when the tenant is created; required when the table is empty unless <see cref="RequireAdministrator"/> is false.</summary>
     public string? AdministratorEmail { get; set; }
+
+    /// <summary>
+    /// Whether the first tenant needs an administrator address. True by default: with the identity module the first run needs an account to sign in with, and a tenant that nobody can administer is a mistake worth stopping for.
+    /// Set it false for an application that does not use the identity module and signs people in itself: the tenant is then created with no invitation (an address, when given, is still used).
+    /// </summary>
+    public bool RequireAdministrator { get; set; } = true;
 }

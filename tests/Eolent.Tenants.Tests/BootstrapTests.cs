@@ -94,7 +94,7 @@ public sealed class BootstrapTests
     }
 
     [Fact]
-    public async Task A_missing_administrator_address_on_an_empty_installation_stops_the_startup_and_names_the_setting()
+    public async Task A_missing_administrator_address_on_an_empty_installation_stops_the_startup_and_names_the_settings()
     {
         var s = Create(static o =>
         {
@@ -103,7 +103,23 @@ public sealed class BootstrapTests
         });
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => s.Bootstrap.StartAsync(default));
         Assert.Contains("Tenants:Bootstrap:AdministratorEmail", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("RequireAdministrator", failure.Message, StringComparison.Ordinal);
         Assert.Empty(s.Store.Rows);
+    }
+
+    [Fact]
+    public async Task Without_the_requirement_an_empty_installation_gets_its_tenant_and_no_invitation()
+    {
+        var s = Create(static o =>
+        {
+            Enabled(o);
+            o.AdministratorEmail = null;
+            o.RequireAdministrator = false;
+        });
+        await s.Bootstrap.StartAsync(default);
+        Assert.Equal("alpha", Assert.Single(s.Store.Rows).Slug);
+        Assert.Equal(TenantEvents.Created, Assert.Single(s.Outbox.Published).Type);
+        Assert.Empty(s.Store.Pending);
     }
 
     [Fact]

@@ -163,7 +163,7 @@ internal static class ManifestChecks
         {
             if (entity.AuditReads && !options.SupportsAuditReads)
             {
-                problems.Add($"entity \"{entity.Name}\" sets auditReads, which this host does not support (spec/audit.md: refuse to load, so data is never believed to be audited when it is not)");
+                problems.Add($"entity \"{entity.Name}\" sets auditReads, which this host does not support (spec/audit.md: refuse to load, so data is never believed to be audited when it is not). Remove auditReads and record the reads that matter yourself, as audit actions: IAuditTrail.RecordAction(module, entity, id, action) in the handler, committed with the unit of work.");
             }
         }
 
