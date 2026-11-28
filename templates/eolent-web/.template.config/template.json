@@ -29,6 +29,7 @@
           "condition": "(!AuthOwn)",
           "exclude": [
             "src/session.ts",
+            "src/session.test.ts",
             "src/sign-in-messages.ts"
           ]
         }

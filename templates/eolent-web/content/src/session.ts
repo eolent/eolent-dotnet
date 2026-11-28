@@ -11,7 +11,8 @@ export interface Credentials {
  * Where the application's own login is: `POST` with `{ "email", "password" }`, answering `{ "token": "<the host's token>", "name"?: "..", "email"?: ".." }` (the person's id is the token's `sub`), or problem details on a failure.
  * The host of this application issues its own tokens and has no login of its own: write the use case that checks a password and calls `IOwnTokenIssuer.Issue(accountId, tenantId)`, and map it at this path (or set VITE_LOGIN_PATH).
  */
-export const loginPath: string = import.meta.env.VITE_LOGIN_PATH ?? "/api/v1/login";
+// An empty value falls back too: the image build bakes an unset VITE_LOGIN_PATH in as an empty string.
+export const loginPath: string = import.meta.env.VITE_LOGIN_PATH || "/api/v1/login";
 
 /** The `sub` claim of a token, the id of the person: what the shell shows as who is signed in when the login does not say. */
 function subjectOf(token: string): string {
