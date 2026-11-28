@@ -113,6 +113,41 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task The_delete_snippets_add_no_blank_line_defect_that_the_plain_output_does_not_have()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--delete"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Supplier", "--module", "Billing", "--field", "name:string:required"));
+        foreach (var file in Directory.GetFiles(Path.Combine(_root, "src", "Acme.Billing"), "Customer*.cs", SearchOption.AllDirectories).Concat(Directory.GetFiles(Path.Combine(_root, "tests"), "Customer*.cs", SearchOption.AllDirectories)))
+        {
+            var text = File.ReadAllText(file);
+            Assert.DoesNotContain("@Delete", text, StringComparison.Ordinal);
+            var plain = file.Replace("Customer", "Supplier", StringComparison.Ordinal);
+            Assert.True(File.Exists(plain), plain);
+            Assert.True(BlankLineDefects(text) <= BlankLineDefects(File.ReadAllText(plain)), $"{Path.GetFileName(file)} has more blank-line defects than {Path.GetFileName(plain)}");
+        }
+    }
+
+    // A snippet that leaves a stray blank line shows as two blank lines in a row, or a blank line right after an opening brace or before a closing one.
+    private static int BlankLineDefects(string text)
+    {
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Select(static l => l.Trim()).ToArray();
+        var defects = 0;
+        for (var i = 1; i < lines.Length - 1; i++)
+        {
+            if (lines[i].Length == 0 && (lines[i - 1].Length == 0 || lines[i - 1].EndsWith('{')))
+            {
+                defects++;
+            }
+            else if (lines[i] == "}" && lines[i - 1].Length == 0)
+            {
+                defects++;
+            }
+        }
+
+        return defects;
+    }
+
+    [Fact]
     public async Task An_entity_gets_its_files_its_registration_its_mapping_and_its_manifest_entries()
     {
         var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "limit:decimal:precision=18,2", "--field", "active:bool");
