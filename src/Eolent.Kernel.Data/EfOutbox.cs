@@ -175,7 +175,14 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         }
         catch (DbUpdateConcurrencyException exception) when (exception.Entries.Any(static e => e.Entity is not IdempotencyRow))
         {
-            // (A save that fails only on the claim of an Idempotency-Key is decided below: the claim of another request that won.)
+            // A save that fails only on the claim of an Idempotency-Key is decided by the next catch (the claim of another request that won). One that fails on the claim and on rows of its own, none of them
+            // versioned, is decided the same way when the claim was lost; otherwise it is a lost race of the rows. A versioned row always makes it the typed conflict, as it always did.
+            if (claims.Count > 0 && exception.Entries.Any(static e => e.Entity is IdempotencyRow) && !exception.Entries.Any(static e => e.Entity is Eolent.Kernel.Domain.IVersioned)
+                && await AnyClaimLostAsync(claims, cancellationToken).ConfigureAwait(false))
+            {
+                throw new IdempotencyConflictException("Another request claimed the same idempotency key first.", exception);
+            }
+
             // Somebody changed or deleted a row after this request read it: the version the caller named is stale (spec/api-conventions.md section 7). A row without a version is the same loss: every
             // tenant-scoped row carries the tenant as a concurrency token, so a join row that a concurrent change deleted fails the save of this one the same way (the update matches no row).
             // The typed exception answers exactly like the plain one; ConflictRetry repeats the use case for it.
