@@ -279,7 +279,8 @@
       "eolent.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.15, )"
         }
       },
       "eolent.kernel.data": {

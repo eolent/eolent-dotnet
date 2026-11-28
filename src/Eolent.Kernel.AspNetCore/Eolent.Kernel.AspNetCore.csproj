@@ -10,6 +10,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The bearer handler and the token handler of AddEolentOwnTokens (a host that issues its own tokens). -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Eolent.Kernel\Eolent.Kernel.csproj" />
   </ItemGroup>
 
