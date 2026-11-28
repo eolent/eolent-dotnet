@@ -29,7 +29,14 @@
     <EolentApiProject Include="..\Eolent.Kernel\Eolent.Kernel.csproj;..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj;..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj;..\Eolent.Kernel.Data.PostgreSql\Eolent.Kernel.Data.PostgreSql.csproj;..\Eolent.Kernel.Data.SqlServer\Eolent.Kernel.Data.SqlServer.csproj;..\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj;..\Eolent.Kernel.Testing\Eolent.Kernel.Testing.csproj;..\Eolent.Architecture\Eolent.Architecture.csproj" />
   </ItemGroup>
   <Target Name="EolentApiDocs" BeforeTargets="AssignTargetPaths">
-    <MSBuild Projects="@(EolentApiProject)" Targets="Build" Properties="Configuration=$(Configuration)" BuildInParallel="true" Condition="'$(NoBuild)' != 'true'" />
+    <!-- A fresh clone restores only what the tool references, so the projects of the documentation are restored here when they have not been (the solution restores them all, and then none of this runs and
+         the build below is the solution's own build of them, not a second one). After a restore here the build has a property of its own, so that it is evaluated again. -->
+    <PropertyGroup>
+      <EolentApiNeedsRestore Condition="'$(NoBuild)' != 'true' And '$(NoRestore)' != 'true' And !Exists('$(MSBuildThisFileDirectory)..\Eolent.Kernel\obj\project.assets.json')">true</EolentApiNeedsRestore>
+    </PropertyGroup>
+    <MSBuild Projects="@(EolentApiProject)" Targets="Restore" Properties="Configuration=$(Configuration);MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" Condition="'$(EolentApiNeedsRestore)' == 'true'" />
+    <MSBuild Projects="@(EolentApiProject)" Targets="Build" Properties="Configuration=$(Configuration);EolentApiDocsBuild=true" BuildInParallel="true" Condition="'$(NoBuild)' != 'true' And '$(EolentApiNeedsRestore)' == 'true'" />
+    <MSBuild Projects="@(EolentApiProject)" Targets="Build" Properties="Configuration=$(Configuration)" BuildInParallel="true" Condition="'$(NoBuild)' != 'true' And '$(EolentApiNeedsRestore)' != 'true'" />
     <MSBuild Projects="@(EolentApiProject)" Targets="GetTargetPath" Properties="Configuration=$(Configuration)">
       <Output TaskParameter="TargetOutputs" ItemName="EolentApiAssembly" />
     </MSBuild>
