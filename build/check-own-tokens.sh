@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Proves the recipe of "A host that issues its own tokens" (docs/plans/own-token-host.md, the application guide): an application is generated with eolent-saas, its host is changed as the guide says
-# (AddEolentOwnTokens instead of the identity provider, no identity module, an IGrantStore of its own, EolentDevelopmentTokens.TryRun), and it builds with warnings as errors, passes the manifest check,
+# (AddEolentOwnTokens instead of the identity provider, no identity module and no Identity settings, an IGrantStore of its own, the first tenant without an administrator, EolentDevelopmentTokens.TryRun), and it builds with warnings as errors, passes the manifest check,
 # prints a development token, and a host in Production refuses a missing, a short and a development signing key.
+# Not exercised here: the access endpoint (MapEolentAccess needs a module) and the second tenant of the conformance suite (TenantProvisioner.EnsureAsync needs a database).
 # Usage: build/check-own-tokens.sh   (from the repository root, after a restore and a build)
 set -euo pipefail
 
@@ -69,8 +70,11 @@ for name, key in (("appsettings.json", ""), ("appsettings.Development.json", "de
     import json
     d = json.load(open(path))
     d.pop("Authentication", None)
+    d.pop("Identity", None)
     d.setdefault("Tokens", {})["SigningKey"] = key
-    d.get("Tenants", {}).get("Bootstrap", {})["RequireAdministrator"] = False
+    bootstrap = d.get("Tenants", {}).get("Bootstrap", {})
+    bootstrap["RequireAdministrator"] = False
+    bootstrap["Id"] = "aaaaaaaa-0000-4000-8000-000000000001"
     json.dump(d, open(path, "w"), indent=2)
 PY
 if grep -q 'Configuration\["Authentication' src/Acme.Host/Program.cs; then echo "The host still asks for an identity provider."; exit 1; fi
@@ -91,7 +95,8 @@ token=$(ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Acme.Host -c
 [[ "$token" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || { echo "No token: $token"; exit 1; }
 payload=$(echo "$token" | cut -d. -f2 | tr '_-' '/+'); payload="$payload$(printf '%*s' $(( (4 - ${#payload} % 4) % 4 )) '' | tr ' ' '=')"
 echo "$payload" | base64 -d | grep -q "\"tenant_id\":\"$tenant\"" || { echo "The token has no tenant_id."; exit 1; }
-if ASPNETCORE_ENVIRONMENT=Production Tokens__SigningKey="a-key-of-its-own-but-the-wrong-environment-xxxxxxxx" dotnet run --project src/Acme.Host -c Release --no-build -- --mint-token "sub=$sub" "tenant=$tenant" >/dev/null 2>&1; then echo "--mint-token worked in Production."; exit 1; fi
+if err=$(ASPNETCORE_ENVIRONMENT=Production Tokens__SigningKey="a-key-of-its-own-but-the-wrong-environment-xxxxxxxx" dotnet run --project src/Acme.Host -c Release --no-build -- --mint-token "sub=$sub" "tenant=$tenant" 2>&1); then echo "--mint-token worked in Production."; exit 1; fi
+echo "$err" | grep -q "works in the Development environment only" || { echo "The refusal is not the environment check: $err"; exit 1; }
 
 echo "5. A host in Production refuses a missing, a short and a development signing key, and does not print the key."
 for key in "" "too-short" "development-only-signing-key-of-acme-do-not-use-elsewhere"; do
