@@ -57,7 +57,7 @@ for path in packages:
                 problems.append(f"{name}: the icon {icon} is not a valid PNG")
         # The CLI ships the API reference of the kernel packages (search_docs and read_doc answer from it; docs/plans/agent-api-reference.md).
         if text("id") == "Eolent.Cli":
-            for api in ("Eolent.Kernel", "Eolent.Kernel.AspNetCore", "Eolent.Kernel.Data"):
+            for api in ("Eolent.Kernel", "Eolent.Kernel.AspNetCore", "Eolent.Kernel.Data", "Eolent.Kernel.Data.PostgreSql", "Eolent.Kernel.Data.SqlServer", "Eolent.Kernel.Validation", "Eolent.Kernel.Testing", "Eolent.Architecture"):
                 if not any(n.endswith(f"/docs/api/{api}.xml") for n in z.namelist()):
                     problems.append(f"{name}: the API reference docs/api/{api}.xml is not in the tool")
     symbols = path[: -len(".nupkg")] + ".snupkg"

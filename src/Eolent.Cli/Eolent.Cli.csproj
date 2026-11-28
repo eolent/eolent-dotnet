@@ -34,7 +34,11 @@
       <Output TaskParameter="TargetOutputs" ItemName="EolentApiAssembly" />
     </MSBuild>
     <ItemGroup>
-      <None Include="@(EolentApiAssembly->'%(RootDir)%(Directory)%(Filename).xml')" Link="docs/api/%(Filename).xml" CopyToOutputDirectory="PreserveNewest" Condition="Exists('%(RootDir)%(Directory)%(Filename).xml')" />
+      <EolentApiXml Include="@(EolentApiAssembly->'%(RootDir)%(Directory)%(Filename).xml')" />
+    </ItemGroup>
+    <Warning Text="The XML documentation %(EolentApiXml.Identity) is missing; the tool would ship without its API reference." Condition="!Exists('%(EolentApiXml.Identity)')" />
+    <ItemGroup>
+      <None Include="@(EolentApiXml)" Link="docs/api/%(Filename).xml" CopyToOutputDirectory="PreserveNewest" Condition="Exists('%(Identity)')" />
     </ItemGroup>
   </Target>
 
