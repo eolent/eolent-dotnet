@@ -114,6 +114,17 @@ jobs:
           dotnet build -c Release
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
+      # The delete option (issue #112): a third entity with DELETE, its permission, the service and store methods and their tests; the manifest gets the five operations of it.
+      - name: Add an entity with the delete operation and test the module
+        run: |
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Note --module Probe --prefix Eolent --plural Notes --json \
+            --field title:string:required --field body:string:300 --delete | tee entity-delete.json
+          grep -q '"ok": true' entity-delete.json
+          grep -q '"operationId": "probeNotesDelete"' src/Eolent.Probe/Eolent.Probe.Api/module.json
+          grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 13
+          dotnet build -c Release
+          dotnet test tests/Eolent.Probe.Tests --no-build -c Release
+          dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
 
   # The Eolent.Architecture package seen from outside (plan item P0): installed into a made-up application with its own prefix, a banned namespace fails the build and the rules library finds a bad reference.
   architecture-package:

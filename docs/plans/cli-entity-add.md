@@ -79,3 +79,19 @@ To keep one source of truth, the first entity of `dotnet new eolent-module` stay
 1. Should `module add --entity` later use the same generator for the first entity, so the template holds only the module-level files? It removes the duplicated first-entity code in the template and one place to drift, at the cost of a bigger change to a template that is already in use. Recommendation: not now; revisit after C2 is merged and used once. (Update 2026-11-27: `module add --field ...` writes the generator's files over the template's first entity when fields are given, so the first entity can have its fields in one step; without `--field` the template's own first entity stays.)
 2. The first field types (`string`, `int`, `long`, `decimal`, `bool`, `date`, `datetime`, `guid`) and no references. Recommendation: as written; references wait for the first module that needs one in the same module.
 3. Money: a `decimal` field is stored with the provider default precision unless given. Recommendation: `decimal` takes the option `precision=P,S` (for example `decimal:precision=18,2`) and defaults to `18,4`; money-specific handling stays out of the scaffold.
+
+## Addendum 2026-11-28: `--delete`, and what the RealWorld build found (issue #112)
+
+The RealWorld build (finding F4) wrote the delete operation of both its entities by hand: the endpoint, the `Delete` permission, the manifest rows and the use case. `eolent entity add <Entity> --module <Module> --delete` (tool `add_entity`, field `delete`) now writes them:
+
+- `DELETE /api/v1/<plural>/{id}` (`<Module>.<Plural>.Delete`, `RequiresIfMatch`, 204), declared with `EolentOperation` like the others, so the manifest operations come from it;
+- the permission `<Module>.<Plural>.Delete` under the entity's group, in `module.json`;
+- `Remove` on the store (interface and EF implementation), `DeleteAsync` on the service, and one test of each (the fake store of the service tests has `Remove`; the store test removes a row and counts).
+
+Without the flag the files are byte for byte what they were. The option is for `entity add`; the first entity of `module add` does not take it (add it with `entity add` on a module that has one, or in a later pull request).
+
+Not done here, and why:
+
+- **"Owned by the caller"** (the author field set from the caller and an ownership check on change and delete): the check says who may touch a row, which is a rule of the application (RealWorld: the author, or a moderator) and not a mechanical part. The plan keeps it as an open question: the generator could write the field and the check against a named permission (`--owner author:Moderate`), but the right shape is not clear from one application.
+- **F1** (`eolent new` in the current folder) and **F5** (screens for an existing entity without repeating its fields) are separate changes of the CLI and stay open in the issue.
+- **F2 and F3**: the length of a string is 1 to 4000, and the message now says so and says that there is no unbounded text type yet; a `text` type (no maximum in the validators and the model, an unbounded column) is not built.

@@ -53,6 +53,101 @@ public sealed class EntityAddTests : IDisposable
     private string Api(string file) => Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", file);
 
     [Fact]
+    public async Task With_delete_the_entity_also_gets_the_delete_operation_its_permission_and_its_tests()
+    {
+        var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--delete");
+        Assert.Equal(0, code);
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        string Read(string path) => File.ReadAllText(Path.Combine(module, path));
+
+        Assert.Contains("void Remove(Customer entity);", Read("Acme.Billing.Application/CustomerStore.cs"), StringComparison.Ordinal);
+        Assert.Contains("_context.Set<Customer>().Remove(entity);", Read("Acme.Billing.Infrastructure/CustomerStore.cs"), StringComparison.Ordinal);
+        Assert.Contains("public async Task DeleteAsync(Customer entity, CancellationToken cancellationToken)", Read("Acme.Billing.Application/CustomerService.cs"), StringComparison.Ordinal);
+        var endpoints = Read("Acme.Billing.Api/CustomerEndpoints.cs");
+        Assert.Contains("endpoints.MapDelete(\"/api/v1/customers/{customerId}\"", endpoints, StringComparison.Ordinal);
+        Assert.Contains(".RequirePermission(\"Billing.Customers.Delete\")", endpoints, StringComparison.Ordinal);
+        Assert.Contains("\"billingCustomersDelete\"", endpoints, StringComparison.Ordinal);
+        Assert.Contains("return Results.NoContent();", endpoints, StringComparison.Ordinal);
+        Assert.Contains("A_deleted_customer_is_removed_and_committed", Read("../../tests/Acme.Billing.Tests/CustomerServiceTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("A_removed_row_is_gone_after_the_save", Read("../../tests/Acme.Billing.Tests/CustomerStoreTests.cs"), StringComparison.Ordinal);
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Api("module.json")));
+        Assert.Contains(manifest.RootElement.GetProperty("permissions").EnumerateArray(), static p => p.GetProperty("name").GetString() == "Billing.Customers.Delete" && p.GetProperty("parent").GetString() == "Billing.Customers");
+    }
+
+    [Theory]
+    [InlineData("len=100000")]
+    [InlineData("4001")]
+    [InlineData("0")]
+    public async Task A_length_outside_the_range_says_the_range_and_that_there_is_no_unbounded_text_type_yet(string option)
+    {
+        var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "body:string:" + option);
+        Assert.Equal(2, code);
+        var text = _output.ToString();
+        Assert.Contains("from 1 to 4000", text, StringComparison.Ordinal);
+        Assert.Contains("no unbounded text type yet", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_number_on_a_field_that_is_not_text_is_still_told_it_is_not_a_length_there()
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "qty:int:20"));
+        Assert.Contains("a length is for a string field", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "qty:int:4001"));
+        Assert.DoesNotContain("unbounded", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_delete_nothing_of_the_delete_operation_is_written()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        foreach (var file in Directory.GetFiles(module, "Customer*.cs", SearchOption.AllDirectories).Concat(Directory.GetFiles(Path.Combine(_root, "tests"), "Customer*.cs", SearchOption.AllDirectories)))
+        {
+            var text = File.ReadAllText(file);
+            Assert.DoesNotContain("Remove(", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("MapDelete", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("DeleteAsync", text, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(".Delete\"", File.ReadAllText(Api("module.json")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_delete_snippets_add_no_blank_line_defect_that_the_plain_output_does_not_have()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--delete"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Supplier", "--module", "Billing", "--field", "name:string:required"));
+        foreach (var file in Directory.GetFiles(Path.Combine(_root, "src", "Acme.Billing"), "Customer*.cs", SearchOption.AllDirectories).Concat(Directory.GetFiles(Path.Combine(_root, "tests"), "Customer*.cs", SearchOption.AllDirectories)))
+        {
+            var text = File.ReadAllText(file);
+            Assert.DoesNotContain("@Delete", text, StringComparison.Ordinal);
+            var plain = file.Replace("Customer", "Supplier", StringComparison.Ordinal);
+            Assert.True(File.Exists(plain), plain);
+            Assert.True(BlankLineDefects(text) <= BlankLineDefects(File.ReadAllText(plain)), $"{Path.GetFileName(file)} has more blank-line defects than {Path.GetFileName(plain)}");
+        }
+    }
+
+    // A snippet that leaves a stray blank line shows as two blank lines in a row, or a blank line right after an opening brace or before a closing one.
+    private static int BlankLineDefects(string text)
+    {
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Select(static l => l.Trim()).ToArray();
+        var defects = 0;
+        for (var i = 1; i < lines.Length - 1; i++)
+        {
+            if (lines[i].Length == 0 && (lines[i - 1].Length == 0 || lines[i - 1].EndsWith('{')))
+            {
+                defects++;
+            }
+            else if (lines[i] == "}" && lines[i - 1].Length == 0)
+            {
+                defects++;
+            }
+        }
+
+        return defects;
+    }
+
+    [Fact]
     public async Task An_entity_gets_its_files_its_registration_its_mapping_and_its_manifest_entries()
     {
         var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "limit:decimal:precision=18,2", "--field", "active:bool");

@@ -238,6 +238,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The plural of the entity.")] string? plural = null,
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
         [Description("Also write the screens of the entity (list, create form, detail, texts, tests) into the web project and register them; needs web/. Run eolent web sync afterwards.")] bool ui = false,
+        [Description("Also write the delete operation (DELETE with If-Match, the Delete permission, the service method and the store's Remove).")] bool delete = false,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
@@ -248,6 +249,11 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         if (ui)
         {
             words.Add("--ui");
+        }
+
+        if (delete)
+        {
+            words.Add("--delete");
         }
 
         return RunCliAsync(words, dryRun, cancellationToken);
