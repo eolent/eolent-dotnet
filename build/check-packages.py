@@ -55,6 +55,11 @@ for path in packages:
             data = z.read(icon)
             if len(data) < 100 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
                 problems.append(f"{name}: the icon {icon} is not a valid PNG")
+        # The CLI ships the API reference of the kernel packages (search_docs and read_doc answer from it; docs/plans/agent-api-reference.md).
+        if text("id") == "Eolent.Cli":
+            for api in ("Eolent.Kernel", "Eolent.Kernel.AspNetCore", "Eolent.Kernel.Data"):
+                if not any(n.endswith(f"/docs/api/{api}.xml") for n in z.namelist()):
+                    problems.append(f"{name}: the API reference docs/api/{api}.xml is not in the tool")
     symbols = path[: -len(".nupkg")] + ".snupkg"
     # A package that has no assembly (the template pack) has no symbols.
     if not os.path.exists(symbols) and not name.startswith("Eolent.Templates."):
