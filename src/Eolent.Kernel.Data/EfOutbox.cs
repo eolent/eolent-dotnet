@@ -109,9 +109,23 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         }
 
         var attempt = 0;
+        try
+        {
+            return await ExecuteSerializableCoreAsync(work, () => attempt++ > 0, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not ConcurrencyConflictException && SerializationFailures.Is(exception))
+        {
+            // The attempts of the provider's retrying strategy are used up (or it is off) and the database still reports that this transaction lost against a concurrent one: that is a lost race,
+            // the same as a stale version, and ConflictRetry repeats the use case for it.
+            throw new ConcurrencyConflictException("A serializable transaction lost against a concurrent one.", exception);
+        }
+    }
+
+    private async Task<T> ExecuteSerializableCoreAsync<T>(Func<CancellationToken, Task<T>> work, Func<bool> repeated, CancellationToken cancellationToken)
+    {
         return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            if (attempt++ > 0 || HasFailed)
+            if (repeated() || HasFailed)
             {
                 // A repeated attempt starts from nothing: what the failed one tracked, claimed and published is gone with its rollback.
                 _context.ChangeTracker.Clear();
@@ -159,11 +173,20 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             _idempotency?.MarkCommitted(claims);
         }
-        catch (DbUpdateConcurrencyException exception) when (exception.Entries.Any(static e => e.Entity is Eolent.Kernel.Domain.IVersioned))
+        catch (DbUpdateConcurrencyException exception) when (exception.Entries.Any(static e => e.Entity is not IdempotencyRow))
         {
-            // Somebody changed or deleted a versioned row after this request read it: the version the caller named is stale (spec/api-conventions.md section 7).
+            // A save that fails only on the claim of an Idempotency-Key is decided by the next catch (the claim of another request that won). One that fails on the claim and on rows of its own, none of them
+            // versioned, is decided the same way when the claim was lost; otherwise it is a lost race of the rows. A versioned row always makes it the typed conflict, as it always did.
+            if (claims.Count > 0 && exception.Entries.Any(static e => e.Entity is IdempotencyRow) && !exception.Entries.Any(static e => e.Entity is Eolent.Kernel.Domain.IVersioned)
+                && await AnyClaimLostAsync(claims, cancellationToken).ConfigureAwait(false))
+            {
+                throw new IdempotencyConflictException("Another request claimed the same idempotency key first.", exception);
+            }
+
+            // Somebody changed or deleted a row after this request read it: the version the caller named is stale (spec/api-conventions.md section 7). A row without a version is the same loss: every
+            // tenant-scoped row carries the tenant as a concurrency token, so a join row that a concurrent change deleted fails the save of this one the same way (the update matches no row).
             // The typed exception answers exactly like the plain one; ConflictRetry repeats the use case for it.
-            throw new ConcurrencyConflictException("A versioned row changed or was deleted after it was read.", exception);
+            throw new ConcurrencyConflictException("A row changed or was deleted after it was read.", exception);
         }
         catch (Exception exception) when ((exception is DbUpdateException || exception is UniqueViolationException) && _idempotency is not null && claims.Count > 0)
         {

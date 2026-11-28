@@ -1,6 +1,10 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Billing.Domain;
+using Eolent.Kernel.Errors;
+using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Data.Contract;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -159,6 +163,79 @@ public sealed class PostgreSqlInvoicingTests(PostgreSqlFixture fixture) : Eolent
 public sealed class PostgreSqlConflictRetryTests(PostgreSqlFixture fixture) : ConflictRetryContract
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
+/// <summary>A serializable transaction that loses and is not repeated by the provider's retrying strategy (it is off here, or its attempts are used up) is a lost race, so ConflictRetry can repeat the use case.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlSerializationFailureTests(PostgreSqlFixture fixture) : TransactionContractBase
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database), retryOnTransientFailure: false);
+
+    [Fact]
+    public async Task A_serialization_failure_is_the_typed_lost_race_with_the_database_error_as_the_cause()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        var read = 0;
+        var both = new TaskCompletionSource();
+
+        // The same write skew as the serializable contract: both read zero rows, both insert one; with no retry of the provider the loser's commit fails with 40001.
+        async Task RunAsync(string code)
+        {
+            await using var scope = host.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<BillingContext>();
+            var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await unit.ExecuteSerializableAsync(async token =>
+            {
+                var count = await db.Currencies.CountAsync(token);
+                if (Interlocked.Increment(ref read) == 2)
+                {
+                    both.SetResult();
+                }
+
+                await both.Task.WaitAsync(TimeSpan.FromSeconds(30), token);
+                if (count == 0)
+                {
+                    db.Currencies.Add(new Currency { Code = code });
+                    await unit.CommitAsync(token);
+                }
+
+                return true;
+            }, CancellationToken.None);
+        }
+
+        var results = await Task.WhenAll(Capture(RunAsync("AAA")), Capture(RunAsync("BBB")));
+
+        var lost = Assert.Single(results.OfType<ConcurrencyConflictException>());
+        Assert.Equal((412, "Eolent.PreconditionFailed"), (lost.Status, lost.Code));
+        Assert.Contains(Chain(lost), static e => e.GetType().Name == "PostgresException");
+        Assert.Single(results, static r => r is null);
+
+        static async Task<Exception?> Capture(Task task)
+        {
+            try
+            {
+                await task;
+                return null;
+            }
+            catch (Exception exception)
+            {
+                return exception;
+            }
+        }
+
+        static System.Collections.Generic.IEnumerable<Exception> Chain(Exception exception)
+        {
+            for (var current = exception; current is not null; current = current.InnerException!)
+            {
+                yield return current;
+                if (current.InnerException is null)
+                {
+                    yield break;
+                }
+            }
+        }
+    }
 }
 
 /// <summary>The Serializable contract on a real PostgreSql.</summary>
