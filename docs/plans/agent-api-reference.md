@@ -4,7 +4,7 @@ Status: implemented 2026-11-28. Closes [#113](https://github.com/eolent/eolent-d
 
 ## Problem
 
-The RealWorld build (`eolent/eolent-realworld`, accepted run `rw9-20261127T225115Z`, finding F6) lost about 45 minutes, the most of any finding, because the agent could not learn the kernel's .NET API. The brief names `IGrantStore`, `MapEolentAccess`, `FixedTenantId`, `ConflictRetry` and `RetriesOnConflict`; `search_docs` returned nothing for any of them.
+An agent that built the RealWorld application ("Conduit") on Eolent, using only the agent surface, lost about 45 minutes on this, the most of any finding of that build, because the agent could not learn the kernel's .NET API. The brief names `IGrantStore`, `MapEolentAccess`, `FixedTenantId`, `ConflictRetry` and `RetriesOnConflict`; `search_docs` returned nothing for any of them.
 
 What the check of this plan found, which corrects the issue's first account:
 
