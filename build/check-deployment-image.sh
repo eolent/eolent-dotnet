@@ -111,5 +111,11 @@ body="$(docker run --rm --network "$net" curlimages/curl -s -w '\n%{http_code}' 
 trace="$(head -n 1 <<<"$body" | sed -n 's/.*"traceId":"\([0-9a-f]\{32\}\)".*/\1/p')"
 [ -n "$trace" ] || { echo "The problem details of the 401 carry no trace id: $body"; exit 1; }
 # (The default level for Microsoft.AspNetCore is Warning, so this host runs with Information to have lines of the request; the JSON console writes the scopes of a line, among them the trace id.)
-docker logs "$host" 2>&1 | grep -q "$trace" || { echo "No JSON log line of the host carries the trace id $trace that the 401 quoted."; exit 1; }
+# The host writes the line of the request to its console a moment after the response has gone out: look for up to 10 seconds before saying that it is not there.
+logged=0
+for _ in $(seq 1 20); do
+  if docker logs "$host" 2>&1 | grep -q "$trace"; then logged=1; break; fi
+  sleep 0.5
+done
+[ "$logged" = 1 ] || { echo "No JSON log line of the host carries the trace id $trace that the 401 quoted."; exit 1; }
 echo "The image of the generated application works."
