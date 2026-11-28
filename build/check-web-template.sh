@@ -90,7 +90,7 @@ cd web
 npm run typecheck
 # no colour codes in the output: on a CI runner vitest colours it and the count below would not be found
 NO_COLOR=1 FORCE_COLOR=0 npm test 2>&1 | tee "$work/web-test.txt" | tail -8
-sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +15 passed" || { echo "Expected 15 passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of two entities, each with its test of the empty required field)."; exit 1; }
+sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +17 passed" || { echo "Expected 17 passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of two entities, each with its test of the empty required field, and the two tests of the remove action of the second)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."
 
