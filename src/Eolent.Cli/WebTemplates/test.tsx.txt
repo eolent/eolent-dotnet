@@ -92,4 +92,5 @@ describe("the @Entity@ screens", () => {
     expect(await screen.findByText("@DisplayValue@")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "New @entityword@" })).toBeNull();
   });
+@@REMOVE_TESTS@@
 });

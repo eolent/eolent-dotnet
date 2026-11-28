@@ -127,6 +127,76 @@ public sealed class WebEntityTests : IDisposable
     }
 
     [Fact]
+    public async Task With_delete_the_detail_gets_a_remove_button_gated_by_the_permission_of_the_operation_with_its_texts_and_tests()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "OrderLine", "--module", "Billing", "--field", "title:string:required", "--ui", "--delete"));
+        var page = File.ReadAllText(Web("billing", "order-line.tsx"));
+        Assert.Contains("useAsk, useCreateRequest", page, StringComparison.Ordinal);
+        Assert.Contains("const removePermission = \"Billing.OrderLines.Delete\";", page, StringComparison.Ordinal);
+        Assert.Contains("<Allowed permission={removePermission}>", page, StringComparison.Ordinal);
+        Assert.Contains("function OrderLineRemove(", page, StringComparison.Ordinal);
+        Assert.Contains(".delete(\"/api/v1/orderlines/{orderlineId}\"", page, StringComparison.Ordinal);
+        Assert.Contains("\"If-Match\": ifMatch(props.orderLine)", page, StringComparison.Ordinal);
+        Assert.Contains("destructive: true", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("@@", page, StringComparison.Ordinal);
+        var messages = File.ReadAllText(Web("billing", "order-line.messages.ts"));
+        Assert.Contains("\"billing.orderLine.remove\": \"Remove\"", messages, StringComparison.Ordinal);
+        Assert.Contains("\"billing.orderLine.remove.confirm\": \"Remove order line\"", messages, StringComparison.Ordinal);
+        Assert.Contains("\"billing.orderLine.remove\": \"Odstranit\"", messages, StringComparison.Ordinal);
+        var test = File.ReadAllText(Web("billing", "order-line.test.tsx"));
+        Assert.Contains("\"DELETE /api/v1/orderlines/{orderlineId}\"", test, StringComparison.Ordinal);
+        Assert.Contains("[\"Billing.OrderLines.Read\", \"Billing.OrderLines.Delete\"]", test, StringComparison.Ordinal);
+        Assert.Contains("shows no Remove button to a person without the permission", test, StringComparison.Ordinal);
+        Assert.DoesNotContain("@@", test, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_a_delete_permission_the_operation_the_manifest_and_the_button_agree()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "OrderLine", "--module", "Billing", "--field", "title:string:required", "--ui", "--delete", "--delete-permission", "Moderate"));
+        Assert.Contains("const removePermission = \"Billing.OrderLines.Moderate\";", File.ReadAllText(Web("billing", "order-line.tsx")), StringComparison.Ordinal);
+        Assert.Contains("\"Billing.OrderLines.Moderate\"", File.ReadAllText(Web("billing", "order-line.test.tsx")), StringComparison.Ordinal);
+        var api = Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api");
+        Assert.Contains(".RequirePermission(\"Billing.OrderLines.Moderate\")", File.ReadAllText(Path.Combine(api, "OrderLineEndpoints.cs")), StringComparison.Ordinal);
+        var manifest = File.ReadAllText(Path.Combine(api, "module.json"));
+        Assert.Contains("\"name\": \"Billing.OrderLines.Moderate\"", manifest, StringComparison.Ordinal);
+        Assert.Contains("\"displayName\": \"Moderate OrderLines\"", manifest, StringComparison.Ordinal);
+        Assert.DoesNotContain("OrderLines.Delete", manifest, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_delete_the_screens_have_nothing_of_the_remove_action()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "OrderLine", "--module", "Billing", "--field", "title:string:required", "--ui"));
+        foreach (var file in new[] { "order-line.tsx", "order-line.messages.ts", "order-line.test.tsx" })
+        {
+            var text = File.ReadAllText(Web("billing", file));
+            Assert.DoesNotContain("@@", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Remove", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("removePermission", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("useAsk", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("DELETE", text, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("import { ProblemAlert, RecordLink, useCreateRequest, useSelectedRecord, useT, useUnsavedChanges } from \"@eolent/shell\";", File.ReadAllText(Web("billing", "order-line.tsx")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(new[] { "--delete-permission", "Moderate" }, "give --delete too")]
+    [InlineData(new[] { "--delete", "--delete-permission", "Read" }, "not Read, Create or Update")]
+    [InlineData(new[] { "--delete", "--delete-permission", "mod erate" }, "one word")]
+    public async Task A_delete_permission_needs_delete_and_must_be_one_new_word(string[] extra, string problem)
+    {
+        MakeWebProject();
+        Assert.Equal(2, await RunAsync(["entity", "add", "OrderLine", "--module", "Billing", "--ui", .. extra]));
+        Assert.Contains(problem, _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Web("billing", "order-line.tsx")));
+    }
+
+    [Fact]
     public async Task The_field_that_names_a_row_is_the_first_column_and_the_link_wherever_it_is_declared()
     {
         MakeWebProject();

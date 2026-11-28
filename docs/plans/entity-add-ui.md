@@ -89,3 +89,11 @@ It does not test the second entity (the generated unit tests do), tenants other 
 - Screens for the platform modules (tenants, users and roles, audit): R7 to R11.
 - Workflows, dashboards, charts, import and export.
 - A design tool: the look is the kit's theme (`theme.css`); a developer restyles by editing the page or the tokens.
+
+## Addendum 2026-11-28: the remove action (`--delete` with `--ui`)
+
+The RealWorld build wrote the Remove button of its screens by hand (a list and a detail of two entities, gated by a permission other than `Delete`, with a question first). `entity add <Entity> --delete --ui` now writes it: a **Remove** button at the foot of the entity's detail, shown only to a caller who holds the permission that gates the `DELETE` operation, with the kit's destructive question (`useAsk`), the version that was read sent as `If-Match`, the stale notice when the record changed meanwhile (`412`), a "Removed" toast, and the detail closing and the list reloading after a success. Its texts are in `<entity>.messages.ts` (English; the Czech words "Odstranit" and "Odstraněno"), and its tests are in `<entity>.test.tsx` (the request and its `If-Match`, the question before it, and no button without the permission). Without `--delete` the generated files are what they were, byte for byte.
+
+**Which permission:** `--delete-permission <Name>` (one word, not `Read`, `Create` or `Update`; it needs `--delete`) names another permission of the entity's group: the operation's gate, its manifest row and the screen's `removePermission` constant all use it, so they cannot drift apart when generated (`Moderate` gives `<Module>.<Plural>.Moderate`). An application may deliberately make the button and the operation differ (the operation open to a member for its own rows, the button for the moderators): that is a hand edit of the one constant at the top of the page, which carries a comment saying so, and it is the one place where the two are made to differ.
+
+Not done here: a remove action on the list rows (the detail is where the record's version is read), and an "owned by the caller" rule.

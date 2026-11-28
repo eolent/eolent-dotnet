@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { ifMatch } from "@eolent/api-client";
 import { Allowed, usePermission } from "@eolent/core/react";
-import { ProblemAlert, RecordLink, useCreateRequest, useSelectedRecord, useT, useUnsavedChanges } from "@eolent/shell";
+import { ProblemAlert, RecordLink, @@REMOVE_ASK@@useCreateRequest, useSelectedRecord, useT, useUnsavedChanges } from "@eolent/shell";
 import { Fields, FormActions, StaleNotice } from "@eolent/shell/forms";
 import { useValidation } from "@eolent/shell/forms";
 import type { FieldSpec, Values } from "@eolent/shell/forms";
@@ -34,6 +34,7 @@ import type { Converter } from "../fields.ts";
 type @Entity@Record = operations["@modulekey@@Plural@Get"]["responses"][200]["content"]["application/json"];
 type CreateBody = operations["@modulekey@@Plural@Create"]["requestBody"]["content"]["application/json"];
 type PatchBody = operations["@modulekey@@Plural@Update"]["requestBody"]["content"]["application/merge-patch+json"];
+@@REMOVE_PERMISSION@@
 
 /** How the text of each field becomes the value of the request body. */
 const converters = {
@@ -245,6 +246,7 @@ function @Entity@Detail(props: { readonly id: string; readonly onChanged: () => 
           }}
           onReload={reload}
         />
+@@REMOVE_PANEL@@
       </CardContent>
     </Card>
   );
@@ -327,3 +329,4 @@ function @Entity@Form(props: { readonly @entity@: @Entity@Record; readonly onSav
     </form>
   );
 }
+@@REMOVE_COMPONENT@@

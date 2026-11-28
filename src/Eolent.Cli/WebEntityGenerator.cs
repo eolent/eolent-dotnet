@@ -56,6 +56,9 @@ internal static partial class WebEntityGenerator
     [GeneratedRegex("(?<!^)([A-Z][a-z]|(?<=[a-z0-9])[A-Z])")]
     private static partial Regex WordBoundary();
 
+    [GeneratedRegex(@"^[ \t]*@@(REMOVE_\w+)@@\r?\n", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex RemoveMarker();
+
     /// <summary>The files of the entity, as paths relative to <c>web/src/modules/&lt;module folder&gt;</c>.</summary>
     public static IReadOnlyList<(string Path, string Text)> Files(string module, EntityDefinition entity)
     {
@@ -145,6 +148,10 @@ internal static partial class WebEntityGenerator
             ["@@HEADS@@"] = heads,
             ["@@CELLS@@"] = cells,
             ["@@DEFAULTS@@"] = fields.Any(static f => f.Type == FieldType.Bool) ? " " + string.Join(", ", fields.Where(static f => f.Type == FieldType.Bool).Select(static f => $"{f.Wire}: \"false\"")) + " " : string.Empty,
+            ["@@REMOVE_ASK@@"] = names.Entity.Delete ? "useAsk, " : string.Empty,
+            ["@@REMOVE_PERMISSION@@"] = RemovePermission,
+            ["@@REMOVE_PANEL@@"] = RemovePanel,
+            ["@@REMOVE_COMPONENT@@"] = RemoveComponent,
         };
         return Fill(Resource("page.tsx"), names, tokens);
     }
@@ -230,7 +237,19 @@ internal static partial class WebEntityGenerator
             ($"{key}.stale.detail", "Someone saved a newer version. Load it to see what changed; what you typed stays in the form."),
             ($"{key}.stale.reload", "Load the current version"),
         ]);
-        var cs = new (string Key, string Text)[]
+        if (e.Delete)
+        {
+            en.AddRange(
+            [
+                ($"{key}.remove", "Remove"),
+                ($"{key}.remove.title", $"Remove this {names.Words}?"),
+                ($"{key}.remove.detail", "It is deleted for good and cannot be brought back."),
+                ($"{key}.remove.confirm", "Remove " + names.Words),
+                ($"{key}.removed", "Removed"),
+            ]);
+        }
+
+        var cs = new List<(string Key, string Text)>
         {
             ($"{key}.create", "Vytvořit"),
             ($"{key}.save", "Uložit"),
@@ -241,6 +260,10 @@ internal static partial class WebEntityGenerator
             ($"{key}.no", "Ne"),
             ($"{key}.stale.reload", "Načíst aktuální verzi"),
         };
+        if (e.Delete)
+        {
+            cs.AddRange([($"{key}.remove", "Odstranit"), ($"{key}.removed", "Odstraněno")]);
+        }
         string Block(IEnumerable<(string Key, string Text)> items) => string.Join('\n', items.Select(i => $"    \"{i.Key}\": {JsonString(i.Text)},"));
         return $$"""
             // The texts of the {{e.Name}} screens, by culture. Every key starts with the module's name (`{{names.ModuleKey}}.`). The backend's own localization resources are applied over these; add a culture by adding a block.
@@ -299,6 +322,7 @@ internal static partial class WebEntityGenerator
             ["@@CLIENT_STEP@@"] = clientStep,
             ["@@FILL_STEP@@"] = fill.ToString() + $"    fireEvent.change(screen.getByLabelText(/^{Regex.Escape(Humanize(display.Name))}/), {{ target: {{ value: \"First\" }} }});\n",
             ["@@NUMBER_ASSERT@@"] = number is null ? string.Empty : $"    expect(first.body.{number.Wire}).toBe(4);\n",
+            ["@@REMOVE_TESTS@@"] = RemoveTests,
         };
         return Fill(Resource("test.tsx"), names, tokens);
     }
@@ -327,10 +351,11 @@ internal static partial class WebEntityGenerator
         _ => "\"11111111-1111-4111-8111-111111111111\"",
     };
 
-    private static string Fill(string template, Names names, IReadOnlyDictionary<string, string> tokens)
+    private static string Fill(string template, Names names, Dictionary<string, string> tokens)
     {
         var e = names.Entity;
-        var text = template;
+        // A marker stands alone on a line: with the delete operation it becomes its snippet (which starts with a blank line when it is a block), without it the line is gone, so the output without it is what it was.
+        var text = RemoveMarker().Replace(template, match => e.Delete && tokens.TryGetValue("@@" + match.Groups[1].Value + "@@", out var snippet) ? snippet + "\n" : string.Empty);
         foreach (var (token, value) in tokens)
         {
             text = text.Replace(token, value, StringComparison.Ordinal);
@@ -343,6 +368,7 @@ internal static partial class WebEntityGenerator
             .Replace("@aentity@", (names.Words.Length > 0 && "aeiou".Contains(names.Words[0], StringComparison.Ordinal) ? "an " : "a ") + names.Words, StringComparison.Ordinal)
             .Replace("@entitykey@", names.Camel, StringComparison.Ordinal)
             .Replace("@entity@", names.Camel, StringComparison.Ordinal)
+            .Replace("@DeletePermission@", e.DeletePermission, StringComparison.Ordinal)
             .Replace("@Plural@", e.Plural, StringComparison.Ordinal)
             .Replace("@pluralwords@", names.PluralWords, StringComparison.Ordinal)
             .Replace("@plural@", e.Plural.ToLowerInvariant(), StringComparison.Ordinal)

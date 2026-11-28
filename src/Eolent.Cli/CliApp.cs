@@ -26,12 +26,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S]]... [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project.
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S]]... [--prefix <Prefix>] [--ui] [--web <folder>] [--delete]
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S]]... [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
             --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>) and registers them; it needs the web project (eolent web add)
             and writes files only: run `eolent web sync` and the web project's tests afterwards.
-            --delete also writes the delete operation: DELETE /api/v1/<plural>/{id} with If-Match, the <Module>.<Plural>.Delete permission, the service's DeleteAsync and the store's Remove, with their tests.
+            --delete also writes the delete operation: DELETE /api/v1/<plural>/{id} with If-Match, the <Module>.<Plural>.Delete permission, the service's DeleteAsync and the store's Remove, with their tests. With --ui the detail of the entity also gets a Remove button (a question first, If-Match, a stale notice) shown to a person who holds that permission.
+            --delete-permission <Name> gates the operation, the manifest row and the button by <Module>.<Plural>.<Name> (for example Moderate) instead of Delete.
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
