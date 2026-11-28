@@ -60,7 +60,7 @@ The helper is for operations whose contract has no precondition. It is not used 
 
 ## Addendum 2026-11-28: what the RealWorld build found (issue #114)
 
-The RealWorld build (`eolent/eolent-realworld`, findings F7 and F8) used `ConflictRetry` on an article update that rewrites the article's tag rows, and met three gaps:
+An agent that built the RealWorld application on Eolent used `ConflictRetry` on an article update that rewrites the article's tag rows, and met three gaps:
 
 1. **A row without a version.** Only `DbUpdateConcurrencyException` for an `IVersioned` entity became `ConcurrencyConflictException`. Every tenant-scoped row carries the tenant as a concurrency token, so changing a join row that a concurrent change deleted fails the same way, but it stayed a plain `DbUpdateConcurrencyException` (a 500, never retried). Now every `DbUpdateConcurrencyException` of the unit of work's save is the typed conflict (contract test: `A_row_without_a_version_that_a_concurrent_change_deleted_is_a_lost_race_too`, on all providers).
 2. **A serialization failure.** `ExecuteSerializableAsync` repeats a transaction that the database rejected with `40001` (PostgreSQL) through the provider's retrying strategy; when the strategy is off or its attempts are used up the error reached the caller as a 500. Now it is the typed conflict with the database error as its cause (PostgreSQL `40001` and SQL Server `3960`; a deadlock is not one: the strategies repeat it and a caller that sees it has another problem), so `ConflictRetry` repeats the use case. Test: `PostgreSqlSerializationFailureTests` (write skew with the strategy off).
