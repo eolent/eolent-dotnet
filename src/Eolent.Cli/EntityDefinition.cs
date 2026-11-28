@@ -84,7 +84,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
 }
 
 /// <summary>The entity <c>eolent entity add</c> generates: its names and its fields.</summary>
-internal sealed partial record EntityDefinition(string Name, string Plural, IReadOnlyList<EntityField> Fields)
+internal sealed partial record EntityDefinition(string Name, string Plural, IReadOnlyList<EntityField> Fields, bool Delete = false)
 {
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "Id", "TenantId", "CreatedAt", "UpdatedAt", "Version", "Cleared" };
 
@@ -163,6 +163,10 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             {
                 required = true;
             }
+            else if (length is null && LooksLikeLength(option) && !TryLength(option, out _))
+            {
+                return (null, $"the length of \"{name}\" must be a whole number from 1 to {MaxLength} (\"{option}\"); there is no unbounded text type yet: give {MaxLength} and widen it in the validators and the model by hand if the text can be longer");
+            }
             else if (length is null && TryLength(option, out var parsed))
             {
                 if (type != FieldType.String)
@@ -191,9 +195,14 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return (new EntityField(name, type.Value, required, length ?? 100, precision?.Item1 ?? 18, precision?.Item2 ?? 4), null);
     }
 
+    private const int MaxLength = 4000;
+
+    private static bool LooksLikeLength(string option)
+        => option.StartsWith("len=", StringComparison.OrdinalIgnoreCase) || (option.Length > 0 && option.All(char.IsAsciiDigit));
+
     private static bool TryLength(string option, out int length)
     {
         var text = option.StartsWith("len=", StringComparison.OrdinalIgnoreCase) ? option[4..] : option;
-        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out length) && length is >= 1 and <= 4000;
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out length) && length is >= 1 and <= MaxLength;
     }
 }

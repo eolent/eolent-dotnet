@@ -60,7 +60,7 @@ internal static class ModuleWiring
     }
 
     /// <summary>Adds the entity and its four permissions to the manifest (the operations come from the endpoints, by the manifest test).</summary>
-    public static string AddToManifest(string json, string module, string entity, string plural)
+    public static string AddToManifest(string json, string module, string entity, string plural, bool delete = false)
     {
         ArgumentNullException.ThrowIfNull(json);
         JsonNode? root;
@@ -110,6 +110,10 @@ internal static class ModuleWiring
         Add(group + ".Read", "Read " + plural, group);
         Add(group + ".Create", "Create " + plural, group);
         Add(group + ".Update", "Change " + plural, group);
+        if (delete)
+        {
+            Add(group + ".Delete", "Delete " + plural, group);
+        }
 
         var entities = manifest["entities"] as JsonArray ?? [];
         manifest["entities"] ??= entities;

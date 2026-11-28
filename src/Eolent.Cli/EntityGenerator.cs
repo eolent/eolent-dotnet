@@ -32,8 +32,23 @@ internal static class EntityGenerator
         ];
     }
 
+    // A marker stands alone on a line; with --delete it becomes the snippet (which starts with a blank line), without it the line is gone.
+    private static readonly System.Text.RegularExpressions.Regex Marker = new(@"^[ \t]*@(Delete\w+)@\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private static readonly Dictionary<string, string> DeleteSnippets = new(StringComparer.Ordinal)
+    {
+        ["DeleteStore"] = "\n    /// <summary>Stops tracking the row and marks it for deletion; the unit of work saves that.</summary>\n    void Remove(@Entity@ entity);",
+        ["DeleteInfra"] = "\n    /// <inheritdoc />\n    public void Remove(@Entity@ entity)\n    {\n        ArgumentNullException.ThrowIfNull(entity);\n        _context.Set<@Entity@>().Remove(entity);\n    }",
+        ["DeleteService"] = "\n    /// <summary>Deletes a loaded @Entity@. The caller has already checked the precondition of the version.</summary>\n    public async Task DeleteAsync(@Entity@ entity, CancellationToken cancellationToken)\n    {\n        ArgumentNullException.ThrowIfNull(entity);\n        _store.Remove(entity);\n        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);\n    }",
+        ["DeleteMap"] = "        endpoints.MapDelete(\"/api/v1/@plural@/{@entity@Id}\", (Func<string, HttpContext, @Entity@Service, Task<IResult>>)DeleteAsync)\n            .RequirePermission(\"@Module@.@Plural@.Delete\")\n            .EolentOperation(Module, \"@modulekey@@Plural@Delete\", Tenancy.TenantScoped, \"@Entity@\", \"Delete a @Entity@.\")\n            .RequiresIfMatch()\n            .Produces(StatusCodes.Status204NoContent);",
+        ["DeleteHandler"] = "\n    private static async Task<IResult> DeleteAsync(string @entity@Id, HttpContext context, @Entity@Service service)\n    {\n        var entity = await service.GetRequiredAsync(ParseId(@entity@Id), context.RequestAborted).ConfigureAwait(false);\n\n        // The precondition comes before anything is deleted: a stale or missing If-Match is 412 or 428.\n        context.Request.CheckIfMatch(entity);\n        await service.DeleteAsync(entity, context.RequestAborted).ConfigureAwait(false);\n        return Results.NoContent();\n    }",
+        ["DeleteFake"] = "\n        public void Remove(@Entity@ entity) => Rows.Remove(entity);",
+        ["DeleteTest"] = "\n    [Fact]\n    public async Task A_deleted_@entity@_is_removed_and_committed()\n    {\n        var (service, store, unit) = Create();\n        var created = await service.CreateAsync(Valid(), CancellationToken.None);\n        await service.DeleteAsync(created, CancellationToken.None);\n        Assert.Empty(store.Rows);\n        Assert.Equal(2, unit.Commits);\n    }",
+        ["DeleteStoreTest"] = "\n    [Fact]\n    public async Task A_removed_row_is_gone_after_the_save()\n    {\n        var database = Guid.NewGuid().ToString();\n        await AddAsync(database, TenantA, \"Alpha\", DateTimeOffset.UtcNow);\n        using var scope = AmbientTenantContext.Use(TenantA);\n        await using var context = Create(database);\n        var store = new Ef@Entity@Store(context);\n        var row = Assert.Single(await store.SearchAsync(string.Empty, 10, CancellationToken.None));\n        store.Remove(row);\n        await context.SaveChangesAsync();\n        Assert.Equal(0, await store.CountAsync(CancellationToken.None));\n    }",
+    };
+
     private static string Replace(string template, string prefix, string module, EntityDefinition entity)
-        => template
+        => Marker.Replace(template, match => entity.Delete ? DeleteSnippets[match.Groups[1].Value] + "\n" : string.Empty)
             .Replace("@Ns@", prefix + "." + module, StringComparison.Ordinal)
             .Replace("@Module@", module, StringComparison.Ordinal)
             .Replace("@modulekey@", module.ToLowerInvariant(), StringComparison.Ordinal)
@@ -207,6 +222,7 @@ internal static class EntityGenerator
 
             /// <summary>Starts tracking a new row; the unit of work saves it.</summary>
             void Add(@Entity@ entity);
+        @DeleteStore@
         }
 
         """;
@@ -296,6 +312,7 @@ internal static class EntityGenerator
 
                     await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
                 }
+            @DeleteService@
 
                 /// <summary>How many rows the current tenant has.</summary>
                 public Task<int> CountAsync(CancellationToken cancellationToken) => _store.CountAsync(cancellationToken);
@@ -488,6 +505,7 @@ internal static class EntityGenerator
                     ArgumentNullException.ThrowIfNull(entity);
                     _context.Set<@Entity@>().Add(entity);
                 }
+            @DeleteInfra@
             }
 
             """;
@@ -565,6 +583,7 @@ internal static class EntityGenerator
                         .RequiresIfMatch()
                         .EmitsETag()
                         .Produces<@Entity@Response>(StatusCodes.Status200OK);
+            @DeleteMap@
                     return endpoints;
                 }
 
@@ -612,6 +631,7 @@ internal static class EntityGenerator
                     context.Response.SetETag(entity);
                     return Results.Ok(Show(entity));
                 }
+            @DeleteHandler@
 
                 private static string? ReadText(JsonElement patch, string name, HashSet<string> cleared)
                 {
@@ -765,6 +785,7 @@ internal static class EntityGenerator
                     public Task<int> CountAsync(CancellationToken cancellationToken) => Task.FromResult(Rows.Count);
 
                     public void Add(@Entity@ entity) => Rows.Add(entity);
+            @DeleteFake@
                 }
 
                 private sealed class CountingUnit : IUnitOfWork
@@ -849,6 +870,7 @@ internal static class EntityGenerator
                     await service.CreateAsync(Valid(), CancellationToken.None);
                     Assert.Equal(2, await service.CountAsync(CancellationToken.None));
                 }
+            @DeleteTest@
 
                 [Fact]
                 public async Task The_lookup_refuses_an_unbounded_request()
@@ -940,6 +962,7 @@ internal static class EntityGenerator
                 Assert.Equal(["Item 0"], third.Items.Select(static e => e.@Display@));
                 Assert.False(third.HasMore);
             }
+        @DeleteStoreTest@
         }
 
         """;
