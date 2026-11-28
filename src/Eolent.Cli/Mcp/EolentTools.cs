@@ -193,10 +193,11 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
     private Task<CallToolResult> NewApplication(
         [Description("The application name: letters and digits, starting with a capital letter.")] string name,
         [Description("The Eolent package version to use.")] string? eolentVersion = null,
-        [Description("Also create the web project (web/) of the application: sign-in, the shell and a typed client.")] bool web = false,
+        [Description("Also create the web project (web/) of the application: sign-in, the shell and a typed client. Not offered with auth own yet.")] bool web = false,
+        [Description("How people sign in: oidc (an external identity provider, the default) or own (the host issues and checks its own tokens for the application's accounts: no identity provider, no identity module, a deployment kit with TOKENS_SIGNINGKEY).")] string? auth = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
-        => RunCliAsync(["new", name, .. Opt("eolentVersion", eolentVersion), .. Flag("web", web)], dryRun, cancellationToken);
+        => RunCliAsync(["new", name, .. Opt("eolentVersion", eolentVersion), .. Opt("auth", auth), .. Flag("web", web)], dryRun, cancellationToken);
 
     [Description("Creates a module with one entity from the eolent-module template and wires it into the host. In an application of your own the module has the application's prefix, outside the Eolent. namespace (the template's --external true, which this sets itself).")]
     private Task<CallToolResult> AddModule(

@@ -23,7 +23,16 @@
   "sources": [
     {
       "source": "./content/",
-      "target": "./"
+      "target": "./",
+      "modifiers": [
+        {
+          "condition": "(!AuthOwn)",
+          "exclude": [
+            "src/AppPrefix.Host/OwnGrantStore.cs",
+            "deploy/Caddyfile"
+          ]
+        }
+      ]
     }
   ],
   "preferNameDirectory": true,
@@ -35,9 +44,18 @@
       "parameters": {
         "source": "name",
         "steps": [
-          { "regex": "^[^A-Za-z0-9]+", "replacement": "" },
-          { "regex": "[^A-Za-z0-9]+$", "replacement": "" },
-          { "regex": "[^A-Za-z0-9]+", "replacement": "-" }
+          {
+            "regex": "^[^A-Za-z0-9]+",
+            "replacement": ""
+          },
+          {
+            "regex": "[^A-Za-z0-9]+$",
+            "replacement": ""
+          },
+          {
+            "regex": "[^A-Za-z0-9]+",
+            "replacement": "-"
+          }
         ]
       }
     },
@@ -53,6 +71,51 @@
       "description": "The version of the Eolent packages (they are released together).",
       "defaultValue": "0.1.0-alpha.0",
       "replaces": "EOLENT_VERSION"
+    },
+    "auth": {
+      "type": "parameter",
+      "datatype": "choice",
+      "choices": [
+        {
+          "choice": "oidc",
+          "description": "Sign people in at an external identity provider (OIDC); the identity module maps its tokens to users."
+        },
+        {
+          "choice": "own",
+          "description": "The host issues and checks its own tokens (HS256) for the accounts of the application; no identity provider, no identity module."
+        }
+      ],
+      "defaultValue": "oidc",
+      "description": "How people sign in."
+    },
+    "AuthOwn": {
+      "type": "computed",
+      "value": "(auth == \"own\")"
+    }
+  },
+  "SpecialCustomOperations": {
+    "**/*.example": {
+      "operations": [
+        {
+          "type": "conditional",
+          "configuration": {
+            "if": [
+              "#if"
+            ],
+            "else": [
+              "#else"
+            ],
+            "elseif": [
+              "#elseif"
+            ],
+            "endif": [
+              "#endif"
+            ],
+            "trim": "true",
+            "wholeLine": "true"
+          }
+        }
+      ]
     }
   }
 }

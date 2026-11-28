@@ -154,6 +154,8 @@ jobs:
       - run: build/check-templates-external.sh
       # The recipe of a host that issues its own tokens (the application guide, docs/plans/own-token-host.md): generated, changed as the guide says, built, its manifest check run, its key checks and its development token tried (not the first tenant at startup, which needs a database).
       - run: build/check-own-tokens.sh
+      # The same for an application that `eolent new --auth own` generates: nothing is changed by hand.
+      - run: build/check-own-tokens.sh template
 
   # The image of a generated application (docs/plans/deployment-kit.md, K2): the first migration, the image from the application's own Dockerfile, --migrate on a real PostgreSQL (twice, and refused on a database made from the model),
   # the host in the image ready, as an unprivileged user, with JSON logs that carry the trace id.
@@ -184,6 +186,8 @@ jobs:
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore -c Release
       - run: build/check-compose.sh
+      # The same stack for an application that `eolent new --auth own` generates (no identity provider, TOKENS_SIGNINGKEY, Caddy proxying the API only).
+      - run: CHECK_AUTH=own build/check-compose.sh
 
   # Backup, the restore drill and the restore (docs/plans/deployment-kit.md, K4): a dump taken while writes arrive, PASS for it and FAIL for a changed manifest and a damaged dump, retention, and the data back after the database volume is deleted.
   deployment-backup:

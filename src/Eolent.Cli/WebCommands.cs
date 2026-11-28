@@ -29,6 +29,14 @@ public sealed partial class CliApp
         return [.. arguments];
     }
 
+    // A host made with --auth own (or changed as the guide says) wires AddEolentOwnTokens: the web project of the template signs in at an identity provider, which that host does not have.
+    private static bool HostIssuesOwnTokens(string root)
+        => Directory.Exists(Path.Combine(root, "src")) && Directory.EnumerateFiles(Path.Combine(root, "src"), "Program.cs", SearchOption.AllDirectories).Any(static p => IssuesOwnTokens(File.ReadAllText(p)));
+
+    // The source of the template itself (a test, a copy before `dotnet new` ran) has the call inside a conditional block of the template engine: that is not a host.
+    private static bool IssuesOwnTokens(string program)
+        => program.Contains("AddEolentOwnTokens(", StringComparison.Ordinal) && !program.Contains("#if (AuthOwn)", StringComparison.Ordinal);
+
     private static async Task<string?> WebAddAsync(Session session, Args args)
     {
         var problem = Check(args, ["eolentVersion"], 2);
@@ -49,6 +57,11 @@ public sealed partial class CliApp
         {
             session.Skip("check", folder, "the web project already exists");
             return null;
+        }
+
+        if (HostIssuesOwnTokens(root))
+        {
+            return OwnWithWeb;
         }
 
         if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
