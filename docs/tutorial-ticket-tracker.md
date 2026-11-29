@@ -184,7 +184,7 @@ The access response lists exactly what the user may do, which is what the web pr
 
 ## 5. The screens (step 5)
 
-`--ui` in part 1 wrote, for each entity, a list page, a create form, a detail page, its texts and tests, into `web/src/modules/tracker/`, and registered the module in `web/src/modules/index.ts`. The texts are in `ticket.messages.ts` and `comment.messages.ts`: **English for everything, and Czech only for the fixed words** (the buttons and the states: *Vytvořit*, *Uložit*, *Zrušit*, *Zavřít*, *Načíst další*, *Ano*, *Ne*). The titles, the menu entries, the field labels and the "none yet" texts have no Czech: with a Czech browser they show in English next to the Czech platform screens until you add the `cs` entries of those keys to the two files.
+`--ui` in part 1 wrote, for each entity, a list page, a create form, a detail page, its texts and tests, into `web/src/modules/tracker/`, and registered the module in `web/src/modules/index.ts`. The texts are in `ticket.messages.ts` and `comment.messages.ts`: **English for everything, and Czech only for the fixed words** (the buttons and the states: *Vytvořit*, *Uložit*, *Zrušit*, *Zavřít*, *Načíst další*, *Ano*, *Ne*, *Načíst aktuální verzi*, and *Odstranit* and *Odstraněno* for an entity that can be removed). The titles, the menu entries, the field labels and the "none yet" texts have no Czech: with a Czech browser they show in English next to the Czech platform screens until you add the `cs` entries of those keys to the two files.
 
 ### The kit, before it is published
 
@@ -209,7 +209,8 @@ import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const kit = readdirSync("kit");
 for (const name of Object.keys(pkg.dependencies).filter((n) => n.startsWith("@eolent/"))) {
-  const file = kit.find((f) => f.startsWith("eolent-" + name.slice(8) + "-"));
+  const prefix = "eolent-" + name.slice(8) + "-";
+  const file = kit.find((f) => f.startsWith(prefix) && /^\d/.test(f.slice(prefix.length)));
   if (!file) throw new Error("no tarball for " + name);
   pkg.dependencies[name] = "file:./kit/" + file;
 }
