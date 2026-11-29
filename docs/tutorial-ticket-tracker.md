@@ -282,7 +282,7 @@ git clone https://github.com/eolent/eolent.git "$HUB"
 git -C "$HUB" checkout "$(cat "$EOLENT_DOTNET/build/hub-ref.txt")"
 ```
 
-The suite is told about your deployment by a **fixtures file**: two tenants that exist (Acme and Initech, from part 3), the people who call it (a user of each tenant who holds every permission of the collection and of the audit log: the two administrators, and a user of Acme who holds **none** of them), and one tenant-scoped collection that can be created, read and changed, here the tickets. The limited user is the reader of part 4, so first take their role away (to repeat part 4 or 5 afterwards, give it back: `PUT $BASE/api/v1/users/$USER_ID/roles/$ROLE`, as in part 4). The host caches a person's permissions for up to 30 seconds, so wait before the suite runs:
+The suite is told about your deployment by a **fixtures file**: two tenants that exist (Acme and Initech, from part 3), the people who call it (a user of each tenant who holds every permission of the collection and of the audit log: the two administrators, and a user of Acme who holds **none** of them), and one tenant-scoped collection that can be created, read and changed, here the tickets. The limited user is the reader of part 4, so first take their role away (to repeat part 4 or 5 afterwards, give it back in the same shell: `PUT $BASE/api/v1/users/$USER_ID/roles/$ROLE`, as in part 4, and wait up to 30 seconds, because the host caches a person's permissions, see the next paragraph). The host caches a person's permissions for up to 30 seconds, so wait before the suite runs:
 
 ```bash run
 : "${HUB:=$HOME/src/eolent}"                       # your clone of eolent/eolent
@@ -344,4 +344,4 @@ docker rm -f tickets-pg > /dev/null
 
 <!-- check: stop-background -->
 
-Stop the host with Ctrl-C in the terminal where it runs; if you started it in the background of your shell instead, `pkill -f Tickets.Host` stops it (and its `dotnet run` parent). `"$IDP/up.sh" reset` deletes the reference provider and everything in it.
+Stop the host with Ctrl-C in the terminal where it runs; if you started it in the background of your shell instead, find its process with `pgrep -fl Tickets.Host` and stop it with `kill <pid>` (untested here on Linux and macOS; take care to stop the `dotnet run` parent as well as the host process, if both are listed). `"$IDP/up.sh" reset` deletes the reference provider and everything in it.
