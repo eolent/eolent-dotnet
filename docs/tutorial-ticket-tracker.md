@@ -193,17 +193,22 @@ The web project depends on the `@eolent/*` packages (the *kit*: seven of them, s
 Documented only (it needs your clone of the `eolent-react` repository at `$EOLENT_REACT`, `pnpm` 10 (`corepack enable` gives it) and Node.js 22.18 or later; a CI job of that repository does the same on every pull request):
 
 ```bash documented
+# 0. Your clone of eolent/eolent-react (read access to the repository is needed until it is public); $WORK is the folder of getting started.
+: "${EOLENT_REACT:=$HOME/src/eolent-react}"
+: "${WORK:=$HOME/eolent-work}"
+[ -d "$EOLENT_REACT" ] || git clone https://github.com/eolent/eolent-react.git "$EOLENT_REACT"
+
 # 1. Build the tarballs (nine of them, one per package, in $EOLENT_REACT/artifacts; about a minute).
 (cd "$EOLENT_REACT" && pnpm install && pnpm check:packages)
 
-# 2. Put them in the web project, and make every @eolent/* dependency, also the ones the kit's own packages ask for, resolve to them.
+# 2. Put them in the web project, and make every @eolent/* dependency of the application resolve to them. The overrides entry also makes the kit packages' own dependencies on each other (shell on core, for example) resolve to the tarballs; a kit package that the application does not list itself has to be added the same way.
 cd "$WORK/Tickets/web"
 mkdir -p kit && cp "$EOLENT_REACT"/artifacts/*.tgz kit/
 node --input-type=module -e '
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const kit = readdirSync("kit");
-pkg.overrides = {};
+pkg.overrides = pkg.overrides ?? {};
 for (const name of Object.keys(pkg.dependencies).filter((n) => n.startsWith("@eolent/"))) {
   const file = kit.find((f) => f.startsWith("eolent-" + name.slice(8) + "-"));
   if (!file) throw new Error("no tarball for " + name);
