@@ -382,29 +382,50 @@ internal static partial class WebEntityGenerator
             ]);
         }
 
+        // Czech: every text that is a fixed word or a sentence without the entity's name is translated here. The words of the domain (the entity's title and menu entry, the field labels) cannot be translated by a tool,
+        // so they are written out in English and marked, and the sentences that would need the entity's name in Czech grammar use "záznam" (record). A person who adds a culture or translates the names edits this block.
         var cs = new List<(string Key, string Text)>
         {
+            ($"{key}.title", title),
+            ($"{key}.menu", title),
+        };
+        cs.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", Humanize(f.Name))));
+        var domainWords = cs.Count;
+        cs.Add(($"{key}.none", "Zatím tu nic není."));
+        if (e.Create)
+        {
+            cs.Add(($"{key}.new", "Nový záznam"));
+            cs.Add(($"{key}.create", "Vytvořit"));
+        }
+
+        if (e.Update)
+        {
+            cs.Add(($"{key}.save", "Uložit"));
+        }
+
+        cs.AddRange(
+        [
             ($"{key}.cancel", "Zrušit"),
             ($"{key}.close", "Zavřít"),
             ($"{key}.more", "Načíst další"),
             ($"{key}.yes", "Ano"),
             ($"{key}.no", "Ne"),
+            ($"{key}.stale.title", "Záznam se mezitím změnil"),
+            ($"{key}.stale.detail", "Někdo uložil novější verzi. Načtěte ji, abyste viděli, co se změnilo; to, co jste napsali, zůstane ve formuláři."),
             ($"{key}.stale.reload", "Načíst aktuální verzi"),
-        };
-        if (e.Create)
-        {
-            cs.Insert(0, ($"{key}.create", "Vytvořit"));
-        }
-
-        if (e.Update)
-        {
-            cs.Insert(e.Create ? 1 : 0, ($"{key}.save", "Uložit"));
-        }
-
+        ]);
         if (e.Delete)
         {
-            cs.AddRange([($"{key}.remove", "Odstranit"), ($"{key}.removed", "Odstraněno")]);
+            cs.AddRange(
+            [
+                ($"{key}.remove", "Odstranit"),
+                ($"{key}.remove.title", "Odstranit tento záznam?"),
+                ($"{key}.remove.detail", "Odstraní se natrvalo a nelze to vrátit."),
+                ($"{key}.remove.confirm", "Odstranit záznam"),
+                ($"{key}.removed", "Odstraněno"),
+            ]);
         }
+
         string Block(IEnumerable<(string Key, string Text)> items) => string.Join('\n', items.Select(i => $"    \"{i.Key}\": {JsonString(i.Text)},"));
         return $$"""
             // The texts of the {{e.Name}} screens, by culture. Every key starts with the module's name (`{{names.ModuleKey}}.`). The backend's own localization resources are applied over these; add a culture by adding a block.
@@ -413,6 +434,7 @@ internal static partial class WebEntityGenerator
             {{Block(en).Replace("\n    ", "\n    ", StringComparison.Ordinal)}}
               },
               cs: {
+                // The names of this entity and its fields (the first {{domainWords}} entries) are still the English words: translate them. The rest is Czech already.
             {{Block(cs)}}
               },
             } as const;

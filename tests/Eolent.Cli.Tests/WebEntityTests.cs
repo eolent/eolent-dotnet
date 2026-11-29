@@ -108,6 +108,17 @@ public sealed class WebEntityTests : IDisposable
         Assert.Contains("\"billing.orderLine.new\": \"New order line\"", messages, StringComparison.Ordinal);
         Assert.Contains("\"billing.orderLine.field.qty\": \"Qty\"", messages, StringComparison.Ordinal);
         Assert.Contains("\"billing.orderLine.save\": \"Uložit\"", messages, StringComparison.Ordinal);
+        // Czech has an entry for every key that English has: the generated screens are not a mix of two languages (the entity's own words are English until translated, and the file says so).
+        var english = messages[messages.IndexOf("en: {", StringComparison.Ordinal)..messages.IndexOf("cs: {", StringComparison.Ordinal)];
+        var czech = messages[messages.IndexOf("cs: {", StringComparison.Ordinal)..];
+        foreach (var line in english.Split('\n').Where(static l => l.Contains("\"billing.orderLine.", StringComparison.Ordinal)))
+        {
+            var key = line.Trim().Split('"')[1];
+            Assert.Contains($"\"{key}\":", czech, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("\"billing.orderLine.none\": \"Zatím tu nic není.\"", czech, StringComparison.Ordinal);
+        Assert.Contains("translate them", czech, StringComparison.Ordinal);
 
         var test = File.ReadAllText(Web("billing", "order-line.test.tsx"));
         Assert.Contains("expect(first.body.qty).toBe(4);", test, StringComparison.Ordinal);
