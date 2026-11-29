@@ -188,7 +188,7 @@ The access response lists exactly what the user may do, which is what the web pr
 
 ### The kit, before it is published
 
-The web project depends on the `@eolent/*` packages (the *kit*: seven of them, six for an application with its own tokens), which are not on npm until plan item GL3. Until then you build their tarballs from your clone of `eolent/eolent-react` and point the web project at them. Without this, `npm install` in `web/` fails with `404 Not Found - @eolent/api-client`.
+The web project depends on the `@eolent/*` packages (the *kit*: seven of them, six for an application with its own tokens), which are not on npm until plan item GL3. Until then you build their tarballs from your clone of `eolent/eolent-react` and point the web project at them (tested with `npm install` on a freshly generated web project). Without this, `npm install` in `web/` fails with `404 Not Found - @eolent/api-client`.
 
 Documented only (it needs your clone of the `eolent-react` repository at `$EOLENT_REACT`, `pnpm` 10 (`corepack enable` gives it) and Node.js 22.18 or later; a CI job of that repository does the same on every pull request):
 
@@ -198,27 +198,26 @@ Documented only (it needs your clone of the `eolent-react` repository at `$EOLEN
 : "${WORK:=$HOME/eolent-work}"
 [ -d "$EOLENT_REACT" ] || git clone https://github.com/eolent/eolent-react.git "$EOLENT_REACT"
 
-# 1. Build the tarballs (nine of them, one per package, in $EOLENT_REACT/artifacts; about a minute).
+# 1. Build the tarballs (nine of them, one per package, in $EOLENT_REACT/artifacts).
 (cd "$EOLENT_REACT" && pnpm install && pnpm check:packages)
 
-# 2. Put them in the web project, and make every @eolent/* dependency of the application resolve to them. The overrides entry also makes the kit packages' own dependencies on each other (shell on core, for example) resolve to the tarballs; a kit package that the application does not list itself has to be added the same way.
+# 2. Put them in the web project and point every @eolent/* dependency at its tarball.
 cd "$WORK/Tickets/web"
 mkdir -p kit && cp "$EOLENT_REACT"/artifacts/*.tgz kit/
 node --input-type=module -e '
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const kit = readdirSync("kit");
-pkg.overrides = pkg.overrides ?? {};
 for (const name of Object.keys(pkg.dependencies).filter((n) => n.startsWith("@eolent/"))) {
   const file = kit.find((f) => f.startsWith("eolent-" + name.slice(8) + "-"));
   if (!file) throw new Error("no tarball for " + name);
-  pkg.dependencies[name] = pkg.overrides[name] = "file:./kit/" + file;
+  pkg.dependencies[name] = "file:./kit/" + file;
 }
 writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");'
 cd ..                                # back in the application, where the next block starts
 ```
 
-The paths are relative (`file:./kit/...`) on purpose: the web image of the deployment kit copies `kit/` before it installs, and an absolute path works on your machine only. Commit `kit/` with the application. When the packages are published this section goes away and `npm install` is all there is; the same recipe, for an application you already have, is in its `AGENTS.md` ("Until the Eolent packages are published").
+The paths are relative (`file:./kit/...`) on purpose: the web image of the deployment kit copies `kit/` before it installs, and an absolute path works on your machine only. Commit `kit/` with the application. When the packages are published this section goes away and `npm install` is all there is; the same idea in fewer words, for an application you already have, is in its `AGENTS.md` ("Until the Eolent packages are published").
 
 Then the rest of this part, documented only (the kit packages the web project depends on, `@eolent/*`, are not on npm until plan item GL3, and the sign-in needs a browser; a CI job of the `eolent-react` repository runs these same commands with the kit's tarballs and a browser that signs in, creates a record and checks a read-only user, on an application generated like this one):
 
