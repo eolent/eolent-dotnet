@@ -81,7 +81,7 @@ It does not test the second entity (the generated unit tests do), tenants other 
 - **A separate `web/` project, not generated into the .NET host.** The hosts serve only the API (spec); the web project is deployed on its own (GL4 covers a static host).
 - **npm, not pnpm, in the generated project** (a developer has npm; the kit's own repository uses pnpm). The kit packages are plain tarballs, so both work.
 - **No generic runtime admin** (Q4); the descriptor is the entity definition at generation time, and the page is ordinary code.
-- **Czech texts** only for the fixed words (new, save, cancel, search) that the generator knows; an application translates the rest by editing `<entity>.messages.ts`.
+- **Czech texts** only for the fixed words (new, save, cancel, search) and the two sentences that do not name the entity (the stale notice's detail, and the remove question's detail) that the generator knows; an application translates the rest by editing `<entity>.messages.ts`.
 - **Reference fields** (`ticket:guid`) are plain text boxes in this item (GL1b and GL1c). A picker (like `EntityPicker`) is out of GL1 and becomes its own item once a generated page can offer it; the `guid` mapping stays text until then. The GL1c proof still has the second entity name the first (`ticket:guid:required`) so the field exists.
 
 ## What this does not do

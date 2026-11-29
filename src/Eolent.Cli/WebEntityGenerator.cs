@@ -389,6 +389,7 @@ internal static partial class WebEntityGenerator
             ($"{key}.more", "Načíst další"),
             ($"{key}.yes", "Ano"),
             ($"{key}.no", "Ne"),
+            ($"{key}.stale.detail", "Někdo uložil novější verzi. Načtěte ji, abyste viděli, co se změnilo; to, co jste napsali, ve formuláři zůstane."),
             ($"{key}.stale.reload", "Načíst aktuální verzi"),
         };
         if (e.Create)
@@ -403,7 +404,7 @@ internal static partial class WebEntityGenerator
 
         if (e.Delete)
         {
-            cs.AddRange([($"{key}.remove", "Odstranit"), ($"{key}.removed", "Odstraněno")]);
+            cs.AddRange([($"{key}.remove", "Odstranit"), ($"{key}.remove.detail", "Odstraní se natrvalo a nelze to vrátit."), ($"{key}.removed", "Odstraněno")]);
         }
         string Block(IEnumerable<(string Key, string Text)> items) => string.Join('\n', items.Select(i => $"    \"{i.Key}\": {JsonString(i.Text)},"));
         return $$"""
@@ -413,6 +414,7 @@ internal static partial class WebEntityGenerator
             {{Block(en).Replace("\n    ", "\n    ", StringComparison.Ordinal)}}
               },
               cs: {
+                // Czech for the fixed words and sentences only. The titles, the menu entry, the field labels and the texts that name the entity depend on your words: add the cs entry of each key you want in Czech (until then the English text shows).
             {{Block(cs)}}
               },
             } as const;

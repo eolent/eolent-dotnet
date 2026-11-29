@@ -184,7 +184,7 @@ The access response lists exactly what the user may do, which is what the web pr
 
 ## 5. The screens (step 5)
 
-`--ui` in part 1 wrote, for each entity, a list page, a create form, a detail page, its texts and tests, into `web/src/modules/tracker/`, and registered the module in `web/src/modules/index.ts`. The texts are in `ticket.messages.ts` and `comment.messages.ts`: **English for everything, and Czech only for the fixed words** (the buttons and the states: *Vytvořit*, *Uložit*, *Zrušit*, *Zavřít*, *Načíst další*, *Ano*, *Ne*, *Načíst aktuální verzi*, and *Odstranit* and *Odstraněno* for an entity that can be removed). The titles, the menu entries, the field labels and the "none yet" texts have no Czech: with a Czech browser they show in English next to the Czech platform screens until you add the `cs` entries of those keys to the two files.
+`--ui` in part 1 wrote, for each entity, a list page, a create form, a detail page, its texts and tests, into `web/src/modules/tracker/`, and registered the module in `web/src/modules/index.ts`. The texts are in `ticket.messages.ts` and `comment.messages.ts`: **English for everything, and Czech only for the fixed words** (the buttons and the states: *Vytvořit*, *Uložit*, *Zrušit*, *Zavřít*, *Načíst další*, *Ano*, *Ne*, *Načíst aktuální verzi*, and *Odstranit* and *Odstraněno* for an entity that can be removed), and the two sentences that do not name the entity (the detail of the notice that someone saved a newer version, and of the question before a removal). The titles, the menu entries, the field labels and the "none yet" texts have no Czech: with a Czech browser they show in English next to the Czech platform screens until you add the `cs` entries of those keys to the two files.
 
 ### The kit, before it is published
 
@@ -234,7 +234,7 @@ EOLENT_API_URL=http://127.0.0.1:5190 npm run dev    # http://localhost:5173
 
 The same project has the **platform screens** from the start, so the parts of this tutorial that you did with `curl` (a role, a user, the audit entry) can also be done in the browser: *Users* invites a person and gives them roles, *Roles* has the grid of permissions (a tick is a grant), and *Audit log* finds the entry of the ticket's creation (filter the operation `trackerTicketsCreate`). *Tenants* appears only for a host operator. The browser proof of the project does exactly those steps.
 
-Open `http://localhost:5173`, sign in as `admin@acme.test` (the password of the test users is in `$IDP/.stack/secrets/users.tsv`), open *Tickets*, create one, open it and add a comment. Then sign out and in as `user@acme.test` (the read-only user that part 4 made; do part 4 first. The web application's *Sign out* ends only its own session, so the provider's page may show an account picker: choose *Add another account*): the list is there, and the *Create* button is not.
+Open `http://localhost:5173`, sign in as `admin@acme.test` (the password of the test users is in `$IDP/.stack/secrets/users.tsv`), open *Tickets*, create one, open it and add a comment (the comment's form asks for the ticket's id, a plain text field: no list of tickets is generated yet; copy the id from the address of the ticket's page, `/tickets/<id>`). Then sign out and in as `user@acme.test` (the read-only user that part 4 made; do part 4 first. The web application's *Sign out* ends only its own session, so the provider's page may show an account picker: choose *Add another account*): the list is there, and the *Create* button is not.
 
 ## 6. The audit entry (step 7)
 
