@@ -199,7 +199,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (!session.Failed && args.Flag("web") && await session.RunAsync(folder, "dotnet", WebTemplateArguments(name, WebFolder, args.Get("eolentVersion"), auth == "own")).ConfigureAwait(false))
         {
             // The next steps are said only once the web project exists.
-            session.Next.Add(auth == "own" ? "cd " + name + "/web && npm install" : "cd " + name + "/web && npm install && cp .env.example .env.local   (the settings of your identity provider; for the reference provider the web-env.sh of its folder writes the file: see Getting started)");
+            session.Next.Add(auth == "own" ? "cd " + name + "/web && npm install" : "cd " + name + "/web && npm install && cp .env.example .env.local   (the settings of your identity provider; for the reference provider the web-env.sh of its folder writes the file: see deploy/reference-idp/README.md of the eolent-dotnet clone)");
             session.Next.Add("eolent web sync");
             if (auth == "own")
             {
