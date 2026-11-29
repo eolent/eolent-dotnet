@@ -78,7 +78,7 @@ public sealed partial class CliApp
             return null;
         }
 
-        session.Next.Add(own ? "cd web && npm install" : "cd web && npm install && cp .env.example .env.local");
+        session.Next.Add(own ? "cd web && npm install" : "cd web && npm install && cp .env.example .env.local   (the settings of your identity provider; for the reference provider the web-env.sh of its folder writes the file: see Getting started)");
         session.Next.Add("eolent web sync");
         if (own)
         {
