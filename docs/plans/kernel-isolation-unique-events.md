@@ -1,6 +1,6 @@
 # Plan: serialisable use cases, typed unique violations, events built after numbering
 
-Status: proposed 2026-11-25. Decided by David on 2026-11-25 (open questions 9, 12 and 18 of the autopilot run). The product requirements are in hub PR eolent/eolent#49 (Parties X3 and X4, Invoicing K2, `spec/events.md`, the module author guide); this plan is how the platform and the two modules meet them.
+Status: proposed 2026-11-25. Decided by David on 2026-11-25 (open questions 9, 12 and 18 of the maintainers' planning notes). The product requirements are in hub PR eolent/eolent#49 (Parties X3 and X4, Invoicing K2, `spec/events.md`, the module author guide); this plan is how the platform and the two modules meet them.
 
 ## Why
 
@@ -49,7 +49,7 @@ David's real formats look like `20261001` and `INV-2026-0001`. Formats are per s
 3. **K-c: Invoicing** confirms with `PublishAfterNumbering`; the confirmed-event contract test; the numbering format tests (question 17); the migration race uses the typed error.
 4. Docs: `docs/data-layer.md` and the module AGENTS.md templates mention the three APIs; the author guide (hub #49) already does.
 
-Each PR runs the whole CI (both databases). Open questions 9, 12, 17 and 18 are updated in the strategy repository when the PRs merge.
+Each PR runs the whole CI (both databases). Open questions 9, 12, 17 and 18 are closed by the maintainers when the PRs merge.
 
 ## Risks and how they are covered
 
