@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The security probes of the first security review (GL7, briefs/gl7-security-review-2026-11-27.md of the strategy repository) as a check: a generated application with a module, two tenants, a tenant administrator of each, a user
+# The security probes of the first security review (GL7, the first security review of the maintainers) as a check: a generated application with a module, two tenants, a tenant administrator of each, a user
 # without a role and the host operator, all signed in at the reference identity provider, attacked from outside. What held at the review must go on holding:
 #   - a tenant administrator naming the ids of the other tenant gets 404 for read, change, delete, grant, disable and assign, and sees nothing of it in a list or in the audit log;
 #   - a tenant header that names another tenant is refused, with a tenant token and without a token;

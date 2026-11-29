@@ -411,7 +411,7 @@ internal static partial class WebEntityGenerator
             ($"{key}.yes", "Ano"),
             ($"{key}.no", "Ne"),
             ($"{key}.stale.title", "Záznam se mezitím změnil"),
-            ($"{key}.stale.detail", "Někdo uložil novější verzi. Načtěte ji, abyste viděli, co se změnilo; to, co jste napsali, zůstane ve formuláři."),
+            ($"{key}.stale.detail", "Někdo uložil novější verzi. Načtěte ji, abyste viděli, co se změnilo; to, co jste napsali, ve formuláři zůstane."),
             ($"{key}.stale.reload", "Načíst aktuální verzi"),
         ]);
         if (e.Delete)

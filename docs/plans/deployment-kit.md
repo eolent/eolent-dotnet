@@ -1,6 +1,6 @@
 # Plan: the deployment kit (GL4)
 
-Status: built 2026-11-27 (see "As built" at the end). Item GL4 of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W2, blocker B5 "no way to run it for real", gate IP), with the minimal part of D21 (health checks, logs, telemetry). Builds on the template application (`eolent new`), the reference identity provider (`docs/plans/reference-idp.md`, which is **local use only** and is not part of this kit) and the web project (`docs/plans/entity-add-ui.md`).
+Status: built 2026-11-27 (see "As built" at the end). Item GL4 of the go-live plan (the go-live plan, W2, blocker B5 "no way to run it for real", gate IP), with the minimal part of D21 (health checks, logs, telemetry). Builds on the template application (`eolent new`), the reference identity provider (`docs/plans/reference-idp.md`, which is **local use only** and is not part of this kit) and the web project (`docs/plans/entity-add-ui.md`).
 
 ## Why
 

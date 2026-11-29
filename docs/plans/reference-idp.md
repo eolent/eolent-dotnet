@@ -1,6 +1,6 @@
 # Plan: the reference identity provider (GL4a)
 
-Status: proposed 2026-11-26; spike (step 1) done 2026-11-26, option A holds, see Findings; step 2 built 2026-11-26 (`deploy/reference-idp/`, #74); steps 3 and 4 built 2026-11-26 (#75 and the docs change); the plan is done. Item GL4a of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1, decision Q10; ADR 0005 row in eolent/eolent#56). Builds on the identity module (D14a, merged in #65 to #68) and the tenants module (D15).
+Status: proposed 2026-11-26; spike (step 1) done 2026-11-26, option A holds, see Findings; step 2 built 2026-11-26 (`deploy/reference-idp/`, #74); steps 3 and 4 built 2026-11-26 (#75 and the docs change); the plan is done. Item GL4a of the go-live plan (the go-live plan, W1, decision Q10; ADR 0005 row in eolent/eolent#56). Builds on the identity module (D14a, merged in #65 to #68) and the tenants module (D15).
 
 ## Why
 

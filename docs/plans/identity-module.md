@@ -1,6 +1,6 @@
 # Plan: the identity module (D14a)
 
-Status: proposed 2026-11-25. Item D14a of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1, decisions Q3 and Q10): persisted principals, roles and grants, the admin API, and sign-in through an **external** identity provider. It needs the tenants module first (`docs/plans/tenants-module.md`, D15).
+Status: proposed 2026-11-25. Item D14a of the go-live plan (the go-live plan, W1, decisions Q3 and Q10): persisted principals, roles and grants, the admin API, and sign-in through an **external** identity provider. It needs the tenants module first (`docs/plans/tenants-module.md`, D15).
 
 ## Why
 

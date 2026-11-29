@@ -1,6 +1,6 @@
 # Plan: the tenants module (D15)
 
-Status: proposed 2026-11-25. Item D15 of the implementation plan and part of blocker B1 of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1). It is built before the identity module (D14a, `docs/plans/identity-module.md`), which depends on it.
+Status: proposed 2026-11-25. Item D15 of the implementation plan and part of blocker B1 of the go-live plan (the go-live plan, W1). It is built before the identity module (D14a, `docs/plans/identity-module.md`), which depends on it.
 
 ## Why
 
