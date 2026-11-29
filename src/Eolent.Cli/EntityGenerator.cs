@@ -215,7 +215,7 @@ internal static class EntityGenerator
             /// <summary>The rows with these ids.</summary>
             Task<IReadOnlyList<@Entity@>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
-            /// <summary>The rows whose @Display@ contains the text, at most <paramref name="limit"/>.</summary>
+            /// <summary>The rows whose @Display@ contains the text (the case does not matter), at most <paramref name="limit"/>.</summary>
             Task<IReadOnlyList<@Entity@>> SearchAsync(string text, int limit, CancellationToken cancellationToken);
 
             /// <summary>A page of the current tenant's rows, newest first, after <paramref name="after"/> when given.</summary>
@@ -321,6 +321,15 @@ internal static class EntityGenerator
                 /// <summary>How many rows the current tenant has.</summary>
                 public Task<int> CountAsync(CancellationToken cancellationToken) => _store.CountAsync(cancellationToken);
 
+                /// <summary>The rows whose @Display@ contains the text (the case does not matter), at most <paramref name="limit"/> (1 to <see cref="I@Entity@Lookup.MaxItems"/>): the search of the list (<c>q</c>).</summary>
+                public async Task<IReadOnlyList<@Entity@>> FindAsync(string text, int limit, CancellationToken cancellationToken)
+                {
+                    ArgumentNullException.ThrowIfNull(text);
+                    ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+                    ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, I@Entity@Lookup.MaxItems);
+                    return await _store.SearchAsync(text, limit, cancellationToken).ConfigureAwait(false);
+                }
+
                 /// <summary>A page of the list.</summary>
                 public Task<@Entity@Page> ListAsync(int limit, @Entity@Position? after, CancellationToken cancellationToken)
                     => _store.ListAsync(limit, after, cancellationToken);
@@ -415,7 +424,7 @@ internal static class EntityGenerator
             props.Append(";\n");
         }
 
-        var search = entity.Display.Required ? "e.@Display@.Contains(text)" : "e.@Display@ != null && e.@Display@.Contains(text)";
+        var search = entity.Display.Required ? "e.@Display@.ToLower().Contains(needle)" : "e.@Display@ != null && e.@Display@.ToLower().Contains(needle)";
         return $$"""
             using System;
             using System.Collections.Generic;
@@ -476,6 +485,8 @@ internal static class EntityGenerator
                 public async Task<IReadOnlyList<@Entity@>> SearchAsync(string text, int limit, CancellationToken cancellationToken)
                 {
                     ArgumentNullException.ThrowIfNull(text);
+                    // Lower case on both sides: typing "tick" finds "Ticket 1" (a plain Contains is case-sensitive on PostgreSQL).
+                    var needle = text.ToLowerInvariant();
                     return await _context.Set<@Entity@>().AsNoTracking()
                         .Where(e => {{search}})
                         .OrderBy(static e => e.@Display@).ThenBy(static e => e.Id)
@@ -559,6 +570,7 @@ internal static class EntityGenerator
                 {
                     Sortable = ["createdAt"],
                     DefaultSort = new ListSort("createdAt", Descending: true),
+                    Searchable = true,
                 };
 
                 /// <summary>Maps the operations of the @Entity@.</summary>
@@ -567,7 +579,7 @@ internal static class EntityGenerator
                     ArgumentNullException.ThrowIfNull(endpoints);
                     endpoints.MapGet("/api/v1/@plural@", (Func<HttpContext, @Entity@Service, ListCursorCodec, Task<IResult>>)ListAsync)
                         .RequirePermission("@Module@.@Plural@.Read")
-                        .EolentOperation(Module, "@modulekey@@Plural@List", Tenancy.TenantScoped, "@Entity@", "The @Plural@ of the current tenant.")
+                        .EolentOperation(Module, "@modulekey@@Plural@List", Tenancy.TenantScoped, "@Entity@", "The @Plural@ of the current tenant, newest first; q searches by @Display@ (the case does not matter) and answers the first matches in the order of @Display@, without a cursor or a total.")
                         .EolentList(Spec)
                         .Produces<@Entity@ListResponse>(StatusCodes.Status200OK);
             @CreateBegin@
@@ -699,6 +711,18 @@ internal static class EntityGenerator
                         throw new EolentValidationException([ValidationItem.InvalidParameter("sort")]);
                     }
 
+                    if (request.Search is { } text)
+                    {
+                        // A search is one page of the first matches, like the search of the people of Parties: typing more narrows it. No cursor is issued for it, so none is accepted.
+                        if (request.Cursor is not null)
+                        {
+                            throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
+                        }
+
+                        var found = await service.FindAsync(text, request.Limit, context.RequestAborted).ConfigureAwait(false);
+                        return Results.Json(new @Entity@ListResponse([.. found.Select(Show)], null, null));
+                    }
+
                     @Entity@Position? after = null;
                     if (request.Cursor is not null)
                     {
@@ -764,7 +788,7 @@ internal static class EntityGenerator
         var invalid = display.Required
             ? "    [Theory]\n    [InlineData(\"\")]\n    [InlineData(\"   \")]\n    public async Task A_@Display@_that_is_empty_is_refused_and_nothing_is_stored(string text)\n    {\n        var (service, store, unit) = Create();\n        await Assert.ThrowsAsync<EolentValidationException>(() => service.CreateAsync(Valid() with { @Display@ = text }, CancellationToken.None));\n        Assert.Empty(store.Rows);\n        Assert.Equal(0, unit.Commits);\n    }\n"
             : string.Empty;
-        var search = display.Required ? "r.@Display@.Contains(text, StringComparison.Ordinal)" : "r.@Display@ is not null && r.@Display@.Contains(text, StringComparison.Ordinal)";
+        var search = display.Required ? "r.@Display@.Contains(text, StringComparison.OrdinalIgnoreCase)" : "r.@Display@ is not null && r.@Display@.Contains(text, StringComparison.OrdinalIgnoreCase)";
         return $$"""
             using System;
             using System.Collections.Generic;
@@ -879,6 +903,19 @@ internal static class EntityGenerator
                 }
 
                 [Fact]
+                public async Task The_search_of_the_list_ignores_the_case_and_is_bounded()
+                {
+                    var (service, _, _) = Create();
+                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
+                    var text = created.@Display@!;
+                    Assert.Single(await service.FindAsync(text.ToUpperInvariant(), 10, CancellationToken.None));
+                    Assert.Single(await service.FindAsync(text.ToLowerInvariant(), 10, CancellationToken.None));
+                    Assert.Empty(await service.FindAsync(text + "-no-such-text", 10, CancellationToken.None));
+                    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.FindAsync("a", I@Entity@Lookup.MaxItems + 1, CancellationToken.None));
+                    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.FindAsync("a", 0, CancellationToken.None));
+                }
+
+                [Fact]
                 public async Task The_total_counts_every_row_of_the_tenant()
                 {
                     var (service, _, _) = Create();
@@ -977,6 +1014,24 @@ internal static class EntityGenerator
                 var third = await store.ListAsync(2, new @Entity@Position(second.Items[^1].CreatedAt, second.Items[^1].Id), CancellationToken.None);
                 Assert.Equal(["Item 0"], third.Items.Select(static e => e.@Display@));
                 Assert.False(third.HasMore);
+            }
+
+            [Fact]
+            public async Task A_search_ignores_the_case_orders_by_the_name_and_stops_at_the_limit()
+            {
+                var database = Guid.NewGuid().ToString();
+                var now = DateTimeOffset.UtcNow;
+                await AddAsync(database, TenantA, "Ticket 2", now);
+                await AddAsync(database, TenantA, "ticket 1", now.AddMinutes(1));
+                await AddAsync(database, TenantA, "Other", now.AddMinutes(2));
+                await AddAsync(database, TenantB, "Ticket 3", now);
+
+                using var scope = AmbientTenantContext.Use(TenantA);
+                await using var context = Create(database);
+                var store = new Ef@Entity@Store(context);
+                Assert.Equal(["ticket 1", "Ticket 2"], (await store.SearchAsync("TICK", 10, CancellationToken.None)).Select(static e => e.@Display@));
+                Assert.Equal(["ticket 1"], (await store.SearchAsync("tick", 1, CancellationToken.None)).Select(static e => e.@Display@));
+                Assert.Empty(await store.SearchAsync("nothing like it", 10, CancellationToken.None));
             }
         @DeleteStoreTest@
         }
