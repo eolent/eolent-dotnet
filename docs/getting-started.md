@@ -11,7 +11,7 @@ What you get at the end: a .NET host with the kernel and the identity, tenants a
 - The .NET SDK named in [`global.json`](../global.json) (10.0).
 - Docker with Compose v2 (the database and the reference provider run in it), `curl` and `jq`.
 - `git`, to clone this repository.
-- Node.js 22 or later, only for the web project, which the tutorial adds at the end. Until the packages are published, that project also needs `pnpm` and a clone of [`eolent/eolent-react`](https://github.com/eolent/eolent-react) to build the kit from (the tutorial's part 5 has the commands).
+- Node.js 22 or later, only for the web project, which the tutorial adds at the end. Until the packages are published, that project also needs `pnpm` and a clone of [`eolent/eolent-react`](https://github.com/eolent/eolent-react) to build the kit from, and building the kit needs Node.js 22.18 or later (the tutorial's part 5 has the commands).
 
 The commands are for bash or zsh. Two folders are named once and used everywhere:
 

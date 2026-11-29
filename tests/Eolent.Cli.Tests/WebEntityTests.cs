@@ -108,6 +108,7 @@ public sealed class WebEntityTests : IDisposable
         Assert.Contains("\"billing.orderLine.new\": \"New order line\"", messages, StringComparison.Ordinal);
         Assert.Contains("\"billing.orderLine.field.qty\": \"Qty\"", messages, StringComparison.Ordinal);
         Assert.Contains("\"billing.orderLine.save\": \"Uložit\"", messages, StringComparison.Ordinal);
+        Assert.Contains("\"billing.orderLine.stale.detail\": \"Někdo uložil novější verzi.", messages, StringComparison.Ordinal);
 
         var test = File.ReadAllText(Web("billing", "order-line.test.tsx"));
         Assert.Contains("expect(first.body.qty).toBe(4);", test, StringComparison.Ordinal);
@@ -145,6 +146,7 @@ public sealed class WebEntityTests : IDisposable
         Assert.Contains("\"billing.orderLine.remove\": \"Remove\"", messages, StringComparison.Ordinal);
         Assert.Contains("\"billing.orderLine.remove.confirm\": \"Remove order line\"", messages, StringComparison.Ordinal);
         Assert.Contains("\"billing.orderLine.remove\": \"Odstranit\"", messages, StringComparison.Ordinal);
+        Assert.Contains("\"billing.orderLine.remove.detail\": \"Odstraní se natrvalo", messages, StringComparison.Ordinal);
         var test = File.ReadAllText(Web("billing", "order-line.test.tsx"));
         Assert.Contains("\"DELETE /api/v1/orderlines/{orderlineId}\"", test, StringComparison.Ordinal);
         Assert.Contains("[\"Billing.OrderLines.Read\", \"Billing.OrderLines.Delete\"]", test, StringComparison.Ordinal);
