@@ -4,7 +4,7 @@ A multi-tenant ticket tracker on Eolent: a module with two entities, permissions
 
 It continues [Getting started](getting-started.md): you are in `Tickets/`, the database is running, the host is running in a second terminal (`http://127.0.0.1:5190`), and `$ADMIN` holds the administrator's token. The same commands, in the same order, are run by [`build/check-tutorial.sh`](../build/check-tutorial.sh) in CI. A block that says **Documented only** is not run there, and says why.
 
-The tutorial follows the nine steps of the *stranger test*, the task that an outside developer is asked to do before Eolent is called ready; a heading that says "(step N)" is that step. Step 1 and 2 are Getting started, step 9 is the [deployment guide](../templates/eolent-saas/content/DEPLOYMENT.md).
+The tutorial follows the nine steps of the *stranger test*, the task that an outside developer is asked to do before Eolent is called ready; a heading that says "(step N)" is that step. The parts are numbered in the order you do them, and that is not the order of the steps (part 4 does step 6, part 5 step 5, part 6 step 7). Step 1 and 2 are Getting started, step 9 is the [deployment guide](../templates/eolent-saas/content/DEPLOYMENT.md).
 
 ## 1. A module with two entities
 
@@ -234,7 +234,7 @@ EOLENT_API_URL=http://127.0.0.1:5190 npm run dev    # http://localhost:5173
 
 The same project has the **platform screens** from the start, so the parts of this tutorial that you did with `curl` (a role, a user, the audit entry) can also be done in the browser: *Users* invites a person and gives them roles, *Roles* has the grid of permissions (a tick is a grant), and *Audit log* finds the entry of the ticket's creation (filter the operation `trackerTicketsCreate`). *Tenants* appears only for a host operator. The browser proof of the project does exactly those steps.
 
-Open `http://localhost:5173`, sign in as `admin@acme.test` (the password of the test users is in `$IDP/.stack/secrets/users.tsv`), open *Tickets*, create one, open it and add a comment. Then sign out and in as `user@acme.test`: the list is there, and the *Create* button is not.
+Open `http://localhost:5173`, sign in as `admin@acme.test` (the password of the test users is in `$IDP/.stack/secrets/users.tsv`), open *Tickets*, create one, open it and add a comment. Then sign out and in as `user@acme.test` (the read-only user that part 4 made; do part 4 first. The web application's *Sign out* ends only its own session, so the provider's page may show an account picker: choose *Add another account*): the list is there, and the *Create* button is not.
 
 ## 6. The audit entry (step 7)
 

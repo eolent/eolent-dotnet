@@ -119,7 +119,7 @@ public sealed partial class CliApp
 
         if (!session.Failed)
         {
-            session.Next.Add("eolent migrations add Add" + name);
+            session.Next.Add("eolent migrations add Add" + name + "   (when you add several entities one after the other, one migration can hold them all: name it after the module, as the tutorial does)");
         }
 
         if (web is not null && !session.Failed)
