@@ -1,6 +1,6 @@
 # Plan: `eolent entity add --ui` (GL1)
 
-Status: proposed 2026-11-26; GL1a built in #78, GL1b in #79, GL1c (the proof, in eolent-react's CI as `web`: eolent-react#63; the MCP tools gain `ui` and `web`) 2026-11-26; GL1d (the browser test) built 2026-11-27 (this file, section "GL1d"; the generator; two corrections from building it are marked **As built** below). Item GL1 of the go-live plan (`GO-LIVE-PLAN.md` in the strategy repository, W1, blocker B2, decision Q4). Builds on C2 (`eolent entity add`, `docs/plans/cli-entity-add.md`) and the frontend kit (`eolent-react`, the conventions of `@eolent/parties`).
+Status: proposed 2026-11-26; GL1a built in #78, GL1b in #79, GL1c (the proof, in eolent-react's CI as `web`: eolent-react#63; the MCP tools gain `ui` and `web`) 2026-11-26; GL1d (the browser test) built 2026-11-27 (this file, section "GL1d"; the generator; two corrections from building it are marked **As built** below). Item GL1 of the go-live plan (the go-live plan, W1, blocker B2, decision Q4). Builds on C2 (`eolent entity add`, `docs/plans/cli-entity-add.md`) and the frontend kit (`eolent-react`, the conventions of `@eolent/parties`).
 
 ## Why
 
