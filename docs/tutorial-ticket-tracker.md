@@ -234,7 +234,7 @@ EOLENT_API_URL=http://127.0.0.1:5190 npm run dev    # http://localhost:5173
 
 The same project has the **platform screens** from the start, so the parts of this tutorial that you did with `curl` (a role, a user, the audit entry) can also be done in the browser: *Users* invites a person and gives them roles, *Roles* has the grid of permissions (a tick is a grant), and *Audit log* finds the entry of the ticket's creation (filter the operation `trackerTicketsCreate`). *Tenants* appears only for a host operator. The browser proof of the project does exactly those steps.
 
-Open `http://localhost:5173`, sign in as `admin@acme.test` (the password of the test users is in `$IDP/.stack/secrets/users.tsv`), open *Tickets*, create one, open it and add a comment. Then sign out and in as `user@acme.test` (the read-only user that part 4 made; do part 4 first. The web application's *Sign out* ends only its own session, so the provider's page may show an account picker: choose *Add another account*): the list is there, and the *Create* button is not.
+Open `http://localhost:5173`, sign in as `admin@acme.test` (the password of the test users is the second column of `$IDP/.stack/secrets/users.tsv`: login name, password, organisation, tenant; the provider's login pages answer slowly, several seconds, so wait for a field to appear before typing, or the text lands in the wrong field), open *Tickets*, create one, open it and add a comment. Then sign out and in as `user@acme.test` (the read-only user that part 4 made; do part 4 first. The web application's *Sign out* ends only its own session, so the provider's page may show an account picker: choose *Add another account*): the list is there, and the *Create* button is not.
 
 ## 6. The audit entry (step 7)
 
@@ -282,7 +282,7 @@ git clone https://github.com/eolent/eolent.git "$HUB"
 git -C "$HUB" checkout "$(cat "$EOLENT_DOTNET/build/hub-ref.txt")"
 ```
 
-The suite is told about your deployment by a **fixtures file**: two tenants that exist (Acme and Initech, from part 3), the people who call it (a user of each tenant who holds every permission of the collection and of the audit log: the two administrators, and a user of Acme who holds **none** of them), and one tenant-scoped collection that can be created, read and changed, here the tickets. The limited user is the reader of part 4, so first take their role away. The host caches a person's permissions for up to 30 seconds, so wait before the suite runs:
+The suite is told about your deployment by a **fixtures file**: two tenants that exist (Acme and Initech, from part 3), the people who call it (a user of each tenant who holds every permission of the collection and of the audit log: the two administrators, and a user of Acme who holds **none** of them), and one tenant-scoped collection that can be created, read and changed, here the tickets. The limited user is the reader of part 4, so first take their role away (to repeat part 4 or 5 afterwards, give it back in the same shell, with the administrator's token as in part 4: `api "$ADMIN" -X PUT "$BASE/api/v1/users/$USER_ID/roles/$ROLE"`, and wait up to 30 seconds, because the host caches a person's permissions, as said a few lines below). The host caches a person's permissions for up to 30 seconds, so wait before the suite runs:
 
 ```bash run
 : "${HUB:=$HOME/src/eolent}"                       # your clone of eolent/eolent
@@ -344,4 +344,4 @@ docker rm -f tickets-pg > /dev/null
 
 <!-- check: stop-background -->
 
-Stop the host with Ctrl-C if it is still running. `"$IDP/up.sh" reset` deletes the reference provider and everything in it.
+Stop the host with Ctrl-C in the terminal where it runs; if you started it in the background of your shell instead, find its process with `pgrep -fl Tickets.Host` and stop it with `kill <pid>` (untested here on Linux and macOS; take care to stop the `dotnet run` parent as well as the host process, if both are listed). `"$IDP/up.sh" reset` deletes the reference provider and everything in it.

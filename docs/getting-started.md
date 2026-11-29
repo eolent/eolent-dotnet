@@ -1,6 +1,6 @@
 # Getting started
 
-From an empty folder to an application that runs, that you can sign in to, and that answers for its tenant. About 20 minutes, most of it waiting for downloads. The [tutorial](tutorial-ticket-tracker.md) continues where this page ends.
+From an empty folder to an application that runs, that you can sign in to, and that answers for its tenant. About 20 minutes, most of it waiting for downloads (as an example only, not an expected duration: in one run, by one agent on one machine and network with a cold cache, about 3 minutes for `dotnet pack`, up to 5 for the first restore and about 2 for `npm install` in the web project. During the first restore nuget.org may time out on some packages and NuGet retries them, which shows as warnings; a restore that ends with an error or a missing-package message is **not** complete: run it again until it exits with 0: `echo $?` right after the command; the commands here hide the output, so the exit code is what tells). The [tutorial](tutorial-ticket-tracker.md) continues where this page ends.
 
 > **Status: alpha, local only.** The Eolent packages are not on nuget.org yet, so this page builds them from a clone of this repository into a local feed (step 2). Every command here is run by [`build/check-tutorial.sh`](../build/check-tutorial.sh) in CI, except the blocks that say **Documented only**; those say why. When the packages are published, step 2 shrinks to two commands, shown at its end.
 
