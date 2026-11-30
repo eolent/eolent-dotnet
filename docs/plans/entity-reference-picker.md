@@ -1,6 +1,6 @@
 # Plan: a picker for a field that holds another entity's id (dry run D2)
 
-Status: option A accepted 2026-11-29 (David); step 1 (search on the generated list, #143) merged 2026-11-30; step 2 (`ref=` and the picker) built 2026-11-30; step 3 (the browser proof) not started. Proposed 2026-11-29. Found by the agent dry run of the stranger test (#135, D2): the generated Comment form has a bare "Ticket id" text field, so a reader pastes a UUID. `eolent entity add Comment --field ticketId:guid:required --ui` is the natural command for "a comment belongs to a ticket", and the screen it generates is not usable by a person.
+Status: option A accepted 2026-11-29 (David); step 1 (search on the generated list, #143) merged 2026-11-30; step 2 (`ref=` and the picker) built 2026-11-30; step 3 (the browser proof: a comment created by choosing its ticket in the picker, `build/web-browser/tests/tickets.spec.ts`) built 2026-11-30. Proposed 2026-11-29. Found by the agent dry run of the stranger test (#135, D2): the generated Comment form has a bare "Ticket id" text field, so a reader pastes a UUID. `eolent entity add Comment --field ticketId:guid:required --ui` is the natural command for "a comment belongs to a ticket", and the screen it generates is not usable by a person.
 
 ## What exists
 

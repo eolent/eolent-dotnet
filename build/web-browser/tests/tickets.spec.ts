@@ -1,4 +1,4 @@
-// The browser proof of the web project of a generated application (docs/plans/entity-add-ui.md, GL1d): real sign-ins at the reference identity provider (ZITADEL), a ticket created through the generated screens,
+// The browser proof of the web project of a generated application (docs/plans/entity-add-ui.md, GL1d): real sign-ins at the reference identity provider (ZITADEL), a ticket created through the generated screens, a comment made by choosing that ticket in the generated picker,
 // and a user who may only read. build/web-browser/run.sh starts everything and passes the users in the environment.
 import { expect, test } from "@playwright/test";
 import { env, loginStep, signIn, signOut } from "./helpers";
@@ -49,6 +49,57 @@ test("the administrator creates a ticket and finds it again", async ({ page }) =
   await page.reload();
   await expect(page.getByRole("heading", { name: "First ticket" })).toBeVisible();
   expect(creates).toBe(1);
+});
+
+test("the administrator creates a comment by choosing its ticket in the picker, and the detail names the ticket", async ({ page }) => {
+  await signIn(page, env("ADMIN_EMAIL"), env("ADMIN_PASSWORD"));
+  // A second ticket, so that the picker has something to narrow down.
+  await page.getByRole("link", { name: "Tickets" }).first().click();
+  await page.getByRole("button", { name: "New ticket" }).first().click();
+  await page.getByLabel("Name").fill("Another ticket");
+  await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Another ticket" })).toBeVisible();
+  await page.getByRole("link", { name: "Comments" }).first().click();
+  await expect(page).toHaveURL(/\/comments$/);
+  await page.getByRole("button", { name: "New comment" }).first().click();
+  const dialog = page.getByRole("dialog");
+  // The ticket is a picker, not a box for an id: the required rules cover it (text, ticket and e-mail are required) and nothing is sent while they are broken.
+  const picker = dialog.getByRole("combobox", { name: "Ticket id" });
+  await expect(picker).toBeVisible();
+  let creates = 0;
+  let body = "";
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/comments") {
+      creates += 1;
+      body = request.postData() ?? "";
+    }
+  });
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(dialog.getByText("This field is required.")).toHaveCount(3);
+  await page.waitForTimeout(1000);
+  expect(creates).toBe(0);
+  await dialog.getByLabel("Text", { exact: true }).fill("First comment");
+  await dialog.getByLabel("Email", { exact: true }).fill("reader@acme.test");
+  // Typing asks the host for the matches (the list's q): the ticket whose name has the text is offered, the other is not.
+  await picker.click();
+  await picker.fill("First");
+  await expect(page.getByRole("option", { name: "First ticket" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Another ticket" })).toHaveCount(0);
+  await page.getByRole("option", { name: "First ticket" }).click();
+  // The box names the choice (its id is what is sent), and the rule that was broken is met.
+  await expect(picker).toHaveValue("First ticket");
+  await expect(dialog.getByText("This field is required.")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  // The new comment is open in its detail, and the picker there reads the ticket by its id and shows the name, not the id.
+  await expect(page.getByRole("heading", { name: "First comment" })).toBeVisible();
+  await expect(page).toHaveURL(/\/comments\/[0-9a-f-]{36}$/);
+  expect(creates).toBe(1);
+  expect((JSON.parse(body) as { ticketId: string }).ticketId).toMatch(/^[0-9a-f-]{36}$/);
+  await expect(page.getByRole("combobox", { name: "Ticket id" })).toHaveValue("First ticket");
+  // A reload reads the record and the ticket again.
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "First comment" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Ticket id" })).toHaveValue("First ticket");
 });
 
 test("the header names the tenant and the person's menu says who is signed in", async ({ page }) => {

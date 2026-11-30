@@ -222,7 +222,7 @@ cd ..                                # back in the application, where the next b
 
 The paths are relative (`file:./kit/...`) on purpose: the web image of the deployment kit copies `kit/` before it installs, and an absolute path works on your machine only. Commit `kit/` with the application. When the packages are published this section goes away and `npm install` is all there is; the same idea in fewer words, for an application you already have, is in its `AGENTS.md` ("Until the Eolent packages are published").
 
-Then the rest of this part, documented only (the kit packages the web project depends on, `@eolent/*`, are not on npm until plan item GL3, and the sign-in needs a browser; a CI job of the `eolent-react` repository runs these same commands with the kit's tarballs and a browser that signs in, creates a record and checks a read-only user, on an application generated like this one):
+Then the rest of this part, documented only (the kit packages the web project depends on, `@eolent/*`, are not on npm until plan item GL3, and the sign-in needs a browser; a CI job of the `eolent-react` repository runs these same commands with the kit's tarballs and a browser that signs in, creates a ticket, creates a comment by choosing that ticket in the picker and checks a read-only user, on an application generated like this one):
 
 ```bash documented
 cd web
