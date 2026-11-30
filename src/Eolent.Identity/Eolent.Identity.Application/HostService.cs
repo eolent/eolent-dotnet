@@ -22,6 +22,12 @@ namespace Eolent.Identity.Application;
 /// The use cases of the host side of the module: host operators (the people who run the deployment, bound to no tenant), host roles and their permissions, and the one guarded act of a host operator in a tenant, the
 /// invitation of the administrator of a tenant that has none.
 /// </summary>
+/// <remarks>
+/// Granting and assigning here follow the rule that a grantor gives only what they hold (ADR 0011, <see cref="GrantGuard"/>): a host operator gives only the host permissions it holds, and the built-in
+/// host administrator role (an addition of this implementation: spec/permissions.md defines the tenant administrator only) is given and taken only by a caller who holds every host permission. The bootstrap of the
+/// first operator is exempt. The contract says that host-level roles are managed by the tenants module, while this implementation keeps them in the identity module; the ADR leaves that ownership to a follow-up
+/// change of the specification, and so does this code.
+/// </remarks>
 public sealed class HostService
 {
     /// <summary>The module code of an operator that is registered already.</summary>
