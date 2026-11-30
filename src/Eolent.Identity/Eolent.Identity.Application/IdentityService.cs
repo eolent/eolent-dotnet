@@ -122,7 +122,8 @@ public sealed class IdentityService : IPrincipalLookup
         }
 
         // The roles are looked up, and what they give is checked against the caller, before anything is staged: a role the caller may not give refuses the whole invitation.
-        // The permissions are checked before an unknown role id is reported, so that a caller who may not give a role cannot tell a role that exists from one that does not.
+        // The permissions of the roles that exist are checked before an unknown role id is reported, so that the refusal does not depend on an unknown id named beside a role the caller may not give.
+        // This does not hide whether a role exists (a caller who may list roles sees them, and a single id gives 403 or 400 by whether the role exists); it only fixes which answer comes first.
         var roles = new List<Role>();
         var unknown = false;
         foreach (var roleId in (request.RoleIds ?? []).Distinct())

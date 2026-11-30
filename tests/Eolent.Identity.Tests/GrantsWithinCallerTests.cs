@@ -4,7 +4,11 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
+using System.Threading;
+using Eolent.Identity.Application;
+using Eolent.Kernel.Errors;
 using Eolent.Kernel.Outbox;
+using Eolent.Kernel.Tenants;
 using Eolent.Kernel.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -181,7 +185,7 @@ public sealed class GrantsWithinCallerTests : IDisposable
         var wide = await RoleAsync(admin, "Wide", "Identity.Users.Disable");
         var unknown = Guid.NewGuid().ToString();
 
-        // A caller who may not give a role cannot tell, by naming an unknown id beside it, a role that exists from one that does not.
+        // An unknown id named beside a role the caller may not give does not change the refusal.
         var refused = await manager.SendAsync(Request(HttpMethod.Post, "/api/v1/users", new { email = "probe@alpha.example", roleIds = new[] { wide, unknown } }));
         Assert.Equal(["Identity.Users.Disable"], (await RefusalAsync(refused)).Permissions);
 
@@ -254,5 +258,23 @@ public sealed class GrantsWithinCallerTests : IDisposable
         var entry = Assert.Single(entries);
         Assert.Equal("denied", entry.GetProperty("outcome").GetString());
         Assert.Contains("Grant", entry.GetProperty("operation").GetString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Code_without_a_caller_cannot_grant_or_assign_even_a_role_with_no_permissions()
+    {
+        // A job or a handler has no caller: the guarded methods refuse (the exempt paths of the first administrator and the seed do not come through them).
+        await using var scope = _host.Services.CreateAsyncScope();
+        using var tenant = AmbientTenantContext.Use(ConformanceFixture.TenantA);
+        var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
+        var role = await service.CreateRoleAsync(new CreateRole("Made by a job"), CancellationToken.None);
+        var user = (await service.ListUsersAsync(10, null, [], null, CancellationToken.None)).Items[0];
+
+        var assign = await Assert.ThrowsAsync<EolentException>(() => service.AssignAsync(user, role, CancellationToken.None));
+        Assert.Equal("Eolent.Forbidden", assign.Code);
+        var grant = await Assert.ThrowsAsync<EolentException>(() => service.GrantAsync(role, new GrantPermissions([Delegable]), CancellationToken.None));
+        Assert.Equal("Eolent.Forbidden", grant.Code);
+        var invite = await Assert.ThrowsAsync<EolentException>(() => service.InviteAsync(new InviteUser("job@alpha.example", null, [role.Id]), CancellationToken.None));
+        Assert.Equal("Eolent.Forbidden", invite.Code);
     }
 }
