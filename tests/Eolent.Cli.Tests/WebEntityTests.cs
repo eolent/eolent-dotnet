@@ -517,6 +517,9 @@ public sealed class WebEntityTests : IDisposable
         Assert.Contains("fakeClient as fakeClientOf", test, StringComparison.Ordinal);
         Assert.Contains("\"GET /api/v1/customers\": list([{ id: \"11111111-1111-4111-8111-111111111111\", name: \"Sample name\" }]),", test, StringComparison.Ordinal);
         Assert.Contains("fireEvent.click(await screen.findByRole(\"option\", { name: \"Sample name\" }));", test, StringComparison.Ordinal);
+        // A reference's label is the entity's word alone, so the lookup is anchored: "Customer" must not also find a sibling "Customer note". The other lookups are what they were.
+        Assert.Contains("findByLabelText(/^Customer$/)", test, StringComparison.Ordinal);
+        Assert.Contains("findByLabelText(/^Number/)", test, StringComparison.Ordinal);
         Assert.Contains("expect(first.body.customerId).toBe(\"11111111-1111-4111-8111-111111111111\");", test, StringComparison.Ordinal);
         Assert.DoesNotContain("@@", test, StringComparison.Ordinal);
 
