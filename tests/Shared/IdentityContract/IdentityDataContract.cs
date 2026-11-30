@@ -393,6 +393,8 @@ public abstract class IdentityDataContract
             await scope.ServiceProvider.GetRequiredService<HostService>().AssignAsync(operatorId, roleId, CancellationToken.None);
         }
 
+        // The caller of a host assignment is a host principal (the role has no permissions, so it holds all it gives).
+        using var caller = Eolent.Kernel.Authorization.AmbientCaller.Use(new Eolent.Kernel.Authorization.Caller(Eolent.Kernel.Authorization.PrincipalKind.Host, Guid.NewGuid()));
         await Task.WhenAll(AssignAsync(), AssignAsync(), AssignAsync());
         await using var check = host.CreateAsyncScope();
         Assert.Single(await check.ServiceProvider.GetRequiredService<IHostStore>().GetAssignmentsOfOperatorAsync(operatorId, default));

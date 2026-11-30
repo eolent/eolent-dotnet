@@ -52,9 +52,11 @@ public sealed class HostService
     private readonly ITenantLookup _tenants;
     private readonly IdentityService _identity;
     private readonly IAuditTrail _audit;
+    private readonly IPermissionChecker _checker;
+    private readonly ICallerAccessor _callers;
 
     /// <summary>Creates the service.</summary>
-    public HostService(IHostStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache, ITenantLookup tenants, IdentityService identity, IAuditTrail audit)
+    public HostService(IHostStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache, ITenantLookup tenants, IdentityService identity, IAuditTrail audit, IPermissionChecker checker, ICallerAccessor callers)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(unit);
@@ -66,6 +68,8 @@ public sealed class HostService
         ArgumentNullException.ThrowIfNull(tenants);
         ArgumentNullException.ThrowIfNull(identity);
         ArgumentNullException.ThrowIfNull(audit);
+        ArgumentNullException.ThrowIfNull(checker);
+        ArgumentNullException.ThrowIfNull(callers);
         _store = store;
         _unit = unit;
         _ids = ids;
@@ -76,6 +80,8 @@ public sealed class HostService
         _tenants = tenants;
         _identity = identity;
         _audit = audit;
+        _checker = checker;
+        _callers = callers;
     }
 
     // ----- operators
@@ -243,6 +249,8 @@ public sealed class HostService
             throw new EolentValidationException(items);
         }
 
+        // What is asked for must be held by the caller, whether or not the role has it already (spec/permissions.md section 2, ADR 0011).
+        await GrantGuard.RequireHeldAsync(_checker, _callers, request.Permissions, [.. request.Permissions.Select(static (_, i) => $"permissions/{i.ToString(CultureInfo.InvariantCulture)}")], cancellationToken).ConfigureAwait(false);
         var held = (await _store.GetGrantsAsync(role.Id, cancellationToken).ConfigureAwait(false)).Select(static g => g.Permission).ToHashSet(StringComparer.Ordinal);
         var now = _time.GetUtcNow();
         var added = false;
@@ -274,11 +282,14 @@ public sealed class HostService
 
     // ----- assignments
 
-    /// <summary>Gives a host role to an operator. An operator that holds it already is left as it is.</summary>
+    /// <summary>Gives a host role to an operator. The caller must hold every permission of the role (ADR 0011). An operator that holds it already is then left as it is.</summary>
     public async Task AssignAsync(Guid operatorId, Guid roleId, CancellationToken cancellationToken)
     {
         var hostOperator = await GetOperatorAsync(operatorId, cancellationToken).ConfigureAwait(false);
         var role = await GetRoleAsync(roleId, cancellationToken).ConfigureAwait(false);
+
+        // Giving a host role gives all its permissions: the caller must hold every one, also when the operator holds the role already (the host administrator role: every host permission).
+        await GrantGuard.RequireHeldAsync(_checker, _callers, await PermissionsToGiveAsync(role, cancellationToken).ConfigureAwait(false), null, cancellationToken).ConfigureAwait(false);
         if ((await _store.GetAssignmentsOfOperatorAsync(hostOperator.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == role.Id))
         {
             return;
@@ -302,6 +313,12 @@ public sealed class HostService
             {
                 var hostOperator = await GetOperatorAsync(operatorId, token).ConfigureAwait(false);
                 var role = await GetRoleAsync(roleId, token).ConfigureAwait(false);
+                if (role.IsAdministrator)
+                {
+                    // A role manager cannot demote host administrators: taking the host administrator role needs what giving it needs.
+                    await GrantGuard.RequireHeldAsync(_checker, _callers, await PermissionsToGiveAsync(role, token).ConfigureAwait(false), null, token).ConfigureAwait(false);
+                }
+
                 var assignment = (await _store.GetAssignmentsOfOperatorAsync(hostOperator.Id, token).ConfigureAwait(false)).FirstOrDefault(a => a.RoleId == role.Id);
                 if (assignment is null)
                 {
@@ -407,6 +424,10 @@ public sealed class HostService
 
     private HostOperator NewOperator(string issuer, string subject, string? displayName, DateTimeOffset now)
         => new() { Id = _ids.NewId(), Issuer = issuer, Subject = subject, DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(), Status = PrincipalStatus.Active, CreatedAt = now, UpdatedAt = now };
+
+    /// <summary>The permissions that holding <paramref name="role"/> gives (the administrator role: every host permission of the installed modules), in order.</summary>
+    private async Task<IReadOnlyList<string>> PermissionsToGiveAsync(HostRole role, CancellationToken cancellationToken)
+        => (await PermissionsOfAsync([role], cancellationToken).ConfigureAwait(false))[role.Id];
 
     private IReadOnlyList<string> HostPermissions() => [.. _catalog.Permissions.Where(static p => p.Scope == PermissionScope.Host).Select(static p => p.Name).Order(StringComparer.Ordinal)];
 
