@@ -17,7 +17,7 @@ internal static class GrantGuard
     /// <summary>
     /// Refuses unless the current caller holds every one of <paramref name="permissions"/>. The caller is the one of the request (<see cref="ICallerAccessor"/>): an agent holds what it was granted and the
     /// user it acts for holds, a host principal what its host grants say. Without a caller (a job, a handler) the guarded operations are refused, never exempted, whatever the list: the exempt paths
-    /// (the first administrator, the bootstrap, the seed) do not come through here.
+    /// (the first tenant administrator, `IdentityService.StageAdministratorInvitationAsync`; the development seed, `IdentityService.SeedAsync`; the bootstrap of the first host operator, `HostService.BootstrapAsync`) do not come through here.
     /// </summary>
     public static async Task RequireHeldAsync(IPermissionChecker checker, ICallerAccessor callers, IReadOnlyList<string> permissions, IReadOnlyList<string?>? pointers, CancellationToken cancellationToken)
     {

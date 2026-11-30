@@ -70,12 +70,20 @@ public sealed class HostGrantsWithinCallerTests : IDisposable
         return (Operator("manager"), id);
     }
 
+    /// <summary>The permission that an item's detail names ("You do not hold the permission X, so you cannot give it."); a different wording fails here, with the text.</summary>
+    private static string PermissionOf(string detail)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(detail, @"permission (?<name>[A-Za-z0-9.]+),");
+        Assert.True(match.Success, $"The detail does not name a permission: {detail}");
+        return match.Groups["name"].Value;
+    }
+
     private static async Task<string[]> RefusedPermissionsAsync(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         var body = await IdentityHost.ReadAsync(response);
         Assert.Equal("Eolent.PermissionNotHeld", body.GetProperty("code").GetString());
-        return [.. body.GetProperty("errors").EnumerateArray().Select(static i => i.GetProperty("detail").GetString()!.Split("permission ", 2)[1].Split(',')[0])];
+        return [.. body.GetProperty("errors").EnumerateArray().Select(static i => PermissionOf(i.GetProperty("detail").GetString()!))];
     }
 
     [Fact]
