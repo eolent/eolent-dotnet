@@ -20,7 +20,7 @@ While no trademark clearance is recorded, **only an alpha prerelease can be rele
 
 ## The two switches that guard publication
 
-1. The repository variable **`PUBLISH_ENABLED`** is `true`. Alpha prereleases (`X.Y.Z-alpha.N`) may be published before the trademark clearance (decision of 2026-11-25: the registry names and organisations are reserved first, the clearance goes on in parallel), so the variable is set when the one-time setup below is done. Every other version (beta, release candidate, stable) is stopped by the trademark gate above until `TRADEMARK_CLEARED` is set as well.
+1. The repository variable **`PUBLISH_ENABLED`** is `true`. Alpha prereleases (`X.Y.Z-alpha.N`) may be published before the trademark clearance (decision Q2 of 2026-11-25, recorded in the hub's [release checklist](https://github.com/eolent/eolent/blob/main/docs/release-checklist.md): the registry names and organisations are reserved first, the clearance goes on in parallel), so the variable is set when the one-time setup below is done. Every other version (beta, release candidate, stable) is stopped by the trademark gate above until `TRADEMARK_CLEARED` is set as well.
 2. The **`release` environment** has a required reviewer (the maintainer). The publish job waits for their approval every time.
 
 When both hold, the job asks nuget.org for a short-lived API key with **trusted publishing** (`NuGet/login`, the repository variable `NUGET_USER` names the nuget.org account that owns the prefix) and pushes the packages and their symbols. There is no long-lived API key in the repository or in its secrets.
@@ -30,7 +30,7 @@ When both hold, the job asks nuget.org for a short-lived API key with **trusted 
 1. nuget.org: the account or organisation that owns the packages exists, and the prefix `Eolent.` is requested for it (the reservation protects the namespace; it is not a condition for pushing, but the first push of an id fixes its owner, so all ids are pushed in one sitting).
 2. nuget.org, Trusted Publishing: add a policy for the owner, with the repository `eolent/eolent-dotnet` and the workflow file `release.yml`, and the environment `release`.
 3. GitHub, repository settings: create the environment `release` with the maintainer as required reviewer; add the repository variable `NUGET_USER` (the nuget.org user name, not an e-mail address).
-4. Leave `PUBLISH_ENABLED` unset until the steps above are done and the first alpha is to go out; then set it to `true`. It does not lift the trademark gate: a version that is not an alpha still stops at the first step of the `pack` job.
+4. Leave `PUBLISH_ENABLED` unset until steps 1 to 3 are done; then set it to `true`, so that the first alpha tag can be published by the workflow. (If nuget.org refuses a new package id through trusted publishing, the first push of each id is made by hand with a scoped API key; that push does not pass through the workflow, so the gate does not govern it: push only the alpha that a rehearsal of the release job produced.) It does not lift the trademark gate: a version that is not an alpha still stops at the first step of the `pack` job.
 
 ## To release
 
