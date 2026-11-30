@@ -167,6 +167,8 @@ Tracker.Comments.Read,Tracker.Tickets.Read
 invited
 ```
 
+**A care for the first alphas:** a user who may create roles, grant permissions and assign roles can give themselves any permission of the tenant, so `Identity.Roles.Create`, `Identity.Roles.Grant` and `Identity.Users.AssignRoles` are administrator-grade: give them to administrators only. A rule that closes this (a grantor gives only what they hold) is proposed in [eolent/eolent#60](https://github.com/eolent/eolent/pull/60) and is not implemented yet; see [stability](stability.md), section 8.
+
 The user is `invited` until their first sign-in binds the invitation. Sign in as them and try:
 
 ```bash run
