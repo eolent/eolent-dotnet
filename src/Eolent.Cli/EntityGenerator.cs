@@ -487,11 +487,14 @@ internal static class EntityGenerator
                     ArgumentNullException.ThrowIfNull(text);
                     // Lower case on both sides: typing "tick" finds "Ticket 1" (a plain Contains is case-sensitive on PostgreSQL).
                     var needle = text.ToLowerInvariant();
+                    // The analyzers ask for a culture and for a StringComparison overload of Contains; EF Core translates neither (not ToLowerInvariant on PostgreSQL either), and this form becomes lower() on both sides.
+            #pragma warning disable CA1304, CA1311, CA1862
                     return await _context.Set<@Entity@>().AsNoTracking()
                         .Where(e => {{search}})
                         .OrderBy(static e => e.@Display@).ThenBy(static e => e.Id)
                         .Take(limit)
                         .ToListAsync(cancellationToken).ConfigureAwait(false);
+            #pragma warning restore CA1304, CA1311, CA1862
                 }
 
                 /// <inheritdoc />

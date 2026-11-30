@@ -46,6 +46,14 @@ public sealed class SqlServerMoneyTests(SqlServerFixture fixture) : MoneyContrac
     public Task Filters_and_sorting_on_the_amount_run_in_the_database() => FiltersAndSortingOnTheAmountRunInTheDatabaseAsync();
 }
 
+/// <summary>The search of a generated store on a real SQL Server: the lowered text translates, finds the other case, and stays in the tenant.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerTextSearchTests(SqlServerFixture fixture) : TextSearchContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
 /// <summary>Keyset paging on a real SQL Server: the id comparison of the module template translates and agrees with the database's own ordering of uuids.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
