@@ -720,6 +720,12 @@ internal static partial class WebEntityGenerator
         _ => "\"11111111-1111-4111-8111-111111111111\"",
     };
 
+    /// <summary>The tokens of the reference pickers: the only ones whose line goes away when they are empty.</summary>
+    private static readonly HashSet<string> LineTokens = new(StringComparer.Ordinal)
+    {
+        "@@REFERENCE_FIELDS@@", "@@NEW_PICKERS@@", "@@FORM_PICKERS@@", "@@VIEW_PICKERS@@", "@@VIEW_T@@", "@@VIEW_OPEN@@", "@@VIEW_CLOSE@@", "@@PICKER_ANSWERS@@",
+    };
+
     private static string Fill(string template, Names names, Dictionary<string, string> tokens)
     {
         var e = names.Entity;
@@ -728,9 +734,9 @@ internal static partial class WebEntityGenerator
         text = RemoveMarker().Replace(text, match => e.Delete && tokens.TryGetValue("@@" + match.Groups[1].Value + "@@", out var snippet) ? snippet + "\n" : string.Empty);
         foreach (var (token, value) in tokens)
         {
-            if (value.Length == 0)
+            if (value.Length == 0 && LineTokens.Contains(token))
             {
-                // A token that stands alone on its line and has nothing to say takes its line with it.
+                // A picker token that stands alone on its line and has nothing to say takes its line with it; the other tokens keep their line, so what an earlier CLI wrote for an entity without references is what this one writes.
                 text = Regex.Replace(text, "^[ \\t]*" + Regex.Escape(token) + "\\r?\\n", string.Empty, RegexOptions.Multiline | RegexOptions.CultureInvariant);
             }
 
