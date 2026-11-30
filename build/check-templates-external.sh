@@ -30,6 +30,18 @@ eolent="$work/tools/eolent"
 "$eolent" new Acme --dry-run --json | grep -q '"dryRun": true' || { echo "The dry run did not report itself."; exit 1; }
 test ! -e Acme || { echo "The dry run created the application."; exit 1; }
 "$eolent" new Acme >/dev/null
+# --here makes the same application in the current folder (hidden files such as .git may be there already) and refuses a folder that holds anything else.
+mkdir here-app && mkdir here-app/.git
+(cd here-app && "$eolent" new Acme --here >/dev/null)
+diff <(cd Acme && find . -type f | sort) <(cd here-app && find . -type f -not -path './.git/*' | sort) || { echo "eolent new --here wrote other files than the subfolder form."; exit 1; }
+mkdir not-empty && touch not-empty/notes.txt
+if (cd not-empty && "$eolent" new Acme --here --json) > not-empty.out; then echo "eolent new --here accepted a folder that is not empty."; exit 1; fi
+grep -q 'notes.txt' not-empty.out || { echo "eolent new --here did not name the file that is in the way."; exit 1; }
+# A hidden file that the template also writes is never overwritten: the command fails and the file stays as it was.
+mkdir clash && echo mine > clash/.gitignore
+if (cd clash && "$eolent" new Acme --here >/dev/null 2>&1); then echo "eolent new --here overwrote or accepted an existing .gitignore."; exit 1; fi
+[[ "$(cat clash/.gitignore)" == "mine" ]] || { echo "eolent new --here changed an existing .gitignore."; exit 1; }
+rm -rf here-app not-empty not-empty.out clash
 cd Acme
 "$eolent" module add Billing --entity Invoice --plural Invoices >/dev/null
 again=$("$eolent" module add Billing --entity Invoice --plural Invoices --json) || { echo "The second module add failed: $again"; exit 1; }

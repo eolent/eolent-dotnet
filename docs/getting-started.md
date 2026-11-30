@@ -65,7 +65,7 @@ eolent --help | head -n 1
 ```
 
 ```text output
-eolent new <Name> [--eolentVersion <version>] [--web]
+eolent new <Name> [--eolentVersion <version>] [--here] [--web]
 ```
 
 `dotnet-ef` is what `eolent migrations add` calls. If you pack a second time under the same version, clear NuGet's copy of the old packages first (`dotnet nuget locals all --clear`), or the restore keeps using them.

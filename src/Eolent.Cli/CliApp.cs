@@ -17,8 +17,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     private const string Usage = """
-        eolent new <Name> [--eolentVersion <version>] [--web]
-            Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates); --web (give it last) also creates its web project from the eolent-web template.
+        eolent new <Name> [--eolentVersion <version>] [--here] [--web]
+            Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates) in a new folder <Name>; --here makes it in the current folder instead (which must be empty apart from hidden files such as .git; a hidden file that the template also writes, such as .gitignore, stops the command, because the template never overwrites; the name still names the projects);
+            --web (give it last) also creates its web project from the eolent-web template.
             [--auth oidc|own] chooses how people sign in: --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
             and a deployment kit that asks for TOKENS_SIGNINGKEY instead of the identity provider's settings. The default, oidc, signs people in at an external identity provider. With --web the web project signs in with a password form
             over the application's own login (a login endpoint is yours to write).
@@ -151,7 +152,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
     private static async Task<string?> NewAsync(Session session, Args args)
     {
-        var problem = Check(args, ["eolentVersion", "web", "auth"], 2);
+        var problem = Check(args, ["eolentVersion", "web", "auth", "here"], 2);
         if (problem is not null)
         {
             return problem;
@@ -169,22 +170,39 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return "the application name starts with a capital letter and has letters and digits only";
         }
 
-        var folder = Path.Combine(session.WorkingDirectory, name);
-        if (Directory.Exists(folder))
+        // --here makes the application in the working directory, which must hold nothing but hidden files (.git, .gitignore of a new repository); the name still names the projects.
+        var here = args.Flag("here");
+        var folder = here ? session.WorkingDirectory : Path.Combine(session.WorkingDirectory, name);
+        if (here || Directory.Exists(folder))
         {
             if (File.Exists(Path.Combine(folder, name + ".slnx")))
             {
                 session.Skip("check", folder, "the application already exists");
-            }
-            else
-            {
-                session.Fail($"{folder} exists and is not an Eolent application; choose another name.");
+                return null;
             }
 
-            return null;
+            if (!here)
+            {
+                session.Fail($"{folder} exists and is not an Eolent application; choose another name.");
+                return null;
+            }
+
+            var other = Directory.Exists(folder)
+                ? Directory.EnumerateFileSystemEntries(folder).Select(static e => Path.GetFileName(e)).Where(static n => !n.StartsWith('.')).Order(StringComparer.Ordinal).FirstOrDefault()
+                : null;
+            if (other is not null)
+            {
+                session.Fail($"--here needs an empty folder (hidden files such as .git are allowed), and {folder} holds \"{other}\"; run the command in an empty folder, or leave out --here to make the application in a folder named {name}.");
+                return null;
+            }
         }
 
         var arguments = new List<string> { "new", "eolent-saas", "-n", name };
+        if (here)
+        {
+            arguments.AddRange(["-o", "."]);
+        }
+
         if (args.Get("eolentVersion") is { } version)
         {
             arguments.AddRange(["--eolentVersion", version]);
@@ -199,7 +217,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (!session.Failed && args.Flag("web") && await session.RunAsync(folder, "dotnet", WebTemplateArguments(name, WebFolder, args.Get("eolentVersion"), auth == "own")).ConfigureAwait(false))
         {
             // The next steps are said only once the web project exists.
-            session.Next.Add(auth == "own" ? "cd " + name + "/web && npm install" : "cd " + name + "/web && npm install && cp .env.example .env.local   (the settings of your identity provider; for the reference provider the web-env.sh of its folder writes the file: see deploy/reference-idp/README.md of the eolent-dotnet clone)");
+            var webFolder = here ? "web" : name + "/web";
+            session.Next.Add(auth == "own" ? "cd " + webFolder + " && npm install" : "cd " + webFolder + " && npm install && cp .env.example .env.local   (the settings of your identity provider; for the reference provider the web-env.sh of its folder writes the file: see deploy/reference-idp/README.md of the eolent-dotnet clone)");
             session.Next.Add("eolent web sync");
             if (auth == "own")
             {
@@ -210,6 +229,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (session.Failed)
         {
             session.Hint("If the template is missing: dotnet new install Eolent.Templates");
+            if (here)
+            {
+                // A hidden file of the folder that the template also writes (.gitignore, .editorconfig) is never overwritten: dotnet new stops and names it.
+                session.Hint("With --here, a hidden file that the template also writes (.gitignore, .editorconfig, .dockerignore, .mcp.json) is not overwritten and stops the command: move it away and merge it into the new one afterwards.");
+            }
         }
 
         return null;

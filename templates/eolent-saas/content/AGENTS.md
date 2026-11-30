@@ -19,7 +19,7 @@ tests/AppPrefix.Architecture.Tests/   the architecture rules applied to this sol
 
 | Command | MCP tool |
 |---|---|
-| `eolent new <Name> [--web]` | `new_application` |
+| `eolent new <Name> [--here] [--web]` | `new_application` (`here`: make the application in the folder the server was started in, which must be empty apart from hidden files such as `.git`, instead of a subfolder named `<Name>`) |
 | `eolent module add <Name> --entity <Entity> [--field ...] [--ui]` | `add_module` (`fields` for the first entity's fields) |
 | `eolent entity add <Entity> --module <Module> [--field ...] [--ui]` | `add_entity` |
 | `eolent migrations add <Name>` | `add_migration` |
