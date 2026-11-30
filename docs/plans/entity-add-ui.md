@@ -38,7 +38,7 @@ Per entity, in `web/src/modules/<module>/` (kebab-case file names), following th
 | File | Content |
 |---|---|
 | `<entity>.tsx` | One page component: **list** (load more, empty state, table of the first five fields, a link per row to `/<plural>/:id`), **create dialog** (one `Idempotency-Key` per form, submit disabled while running, backend errors under their fields, `noValidate`), **detail card** (form with the loaded values, `If-Match` from the loaded resource, a refusal with 412 shows the stale notice and keeps the typed values, `useUnsavedChanges`). Controls need their permission (`Allowed`: `<Module>.<Plural>.Create`, `.Update`). The page is exported as `<Entity>Page` and is the component of both routes |
-| `<entity>.messages.ts` | English (and Czech for the fixed words) texts, every key `<module>.<entity>.*`, so a developer translates by editing a file |
+| `<entity>.messages.ts` | English and Czech texts (the Czech block is complete except the entity's own words), every key `<module>.<entity>.*`, so a developer translates by editing a file |
 | `<entity>.test.tsx` | Component tests with a fake client: the list loads and shows a row, a create sends an `Idempotency-Key` and shows a field error from a 422, a change sends `If-Match`, a user without the create permission has no create button |
 | `index.ts` of the module (created with the first entity, extended by the next) | `<module>Module()`: routes `/<plural>` and `/<plural>/:id`, a menu entry, a "+ Create" entry, a "Go to" search; `<module>Messages` |
 
@@ -81,7 +81,7 @@ It does not test the second entity (the generated unit tests do), tenants other 
 - **A separate `web/` project, not generated into the .NET host.** The hosts serve only the API (spec); the web project is deployed on its own (GL4 covers a static host).
 - **npm, not pnpm, in the generated project** (a developer has npm; the kit's own repository uses pnpm). The kit packages are plain tarballs, so both work.
 - **No generic runtime admin** (Q4); the descriptor is the entity definition at generation time, and the page is ordinary code.
-- **Czech texts** only for the fixed words (new, save, cancel, search) and the two sentences that do not name the entity (the stale notice's detail, and the remove question's detail) that the generator knows; an application translates the rest by editing `<entity>.messages.ts`.
+- **Czech texts** for everything the generator knows: the fixed words (new, save, cancel, search), the states and the sentences, with *záznam* where the entity's own name would need Czech grammar. The entity's own words (the title, the menu entry, the field labels) stay English in the `cs` block, and a comment there says so; an application translates them by editing `<entity>.messages.ts`.
 - **Reference fields** (`ticket:guid`) are plain text boxes in this item (GL1b and GL1c). A picker (like `EntityPicker`) is out of GL1 and becomes its own item once a generated page can offer it; the `guid` mapping stays text until then. The GL1c proof still has the second entity name the first (`ticket:guid:required`) so the field exists.
 
 ## What this does not do
