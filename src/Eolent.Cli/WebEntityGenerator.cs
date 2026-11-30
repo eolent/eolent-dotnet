@@ -50,6 +50,15 @@ internal static partial class WebEntityGenerator
         return words.Length == 0 ? name : char.ToUpperInvariant(words[0]) + words[1..].ToLowerInvariant();
     }
 
+    /// <summary>
+    /// The label of a field: its words (<see cref="Humanize"/>); for a reference, without the trailing "id" that only says what the stored value is (<c>ticketId</c> becomes <c>Ticket</c>): the picker shows the record's name, not its id.
+    /// </summary>
+    internal static string FieldLabel(EntityField field)
+    {
+        var label = Humanize(field.Name);
+        return field.Reference is not null && label.EndsWith(" id", StringComparison.Ordinal) ? label[..^3] : label;
+    }
+
     /// <summary>The lower-case, hyphenated form of a PascalCase name (<c>OrderLine</c> becomes <c>order-line</c>).</summary>
     internal static string Kebab(string name) => WordBoundary().Replace(name, "-$1").Trim('-').ToLowerInvariant();
 
@@ -484,7 +493,7 @@ internal static partial class WebEntityGenerator
         {
             en.Insert(2, ($"{key}.new", "New " + names.Words));
         }
-        en.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", Humanize(f.Name))));
+        en.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", FieldLabel(f))));
         var references = e.Fields.Where(static f => f.Reference is not null).ToList();
         foreach (var reference in references)
         {
@@ -541,7 +550,7 @@ internal static partial class WebEntityGenerator
             ($"{key}.title", title),
             ($"{key}.menu", title),
         };
-        cs.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", Humanize(f.Name))));
+        cs.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", FieldLabel(f))));
         var domainWords = cs.Count;
         cs.Add(($"{key}.none", "Zatím tu nic není."));
         cs.AddRange(references.Select(f => ($"{key}.find.{f.Wire}", "Najít záznam")));
@@ -626,12 +635,12 @@ internal static partial class WebEntityGenerator
             if (targets.TryGetValue(f.Name, out var target))
             {
                 // A reference is chosen from the picker: type, then click the match the fake client answers with.
-                fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(Humanize(f.Name))}/), {{ target: {{ value: \"Sample\" }} }});\n");
+                fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(FieldLabel(f))}/), {{ target: {{ value: \"Sample\" }} }});\n");
                 fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.click(await screen.findByRole(\"option\", {{ name: \"{TargetName(target)}\" }}));\n");
             }
             else
             {
-                fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(Humanize(f.Name))}/), {{ target: {{ value: \"{TypedSample(f)}\" }} }});\n");
+                fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(FieldLabel(f))}/), {{ target: {{ value: \"{TypedSample(f)}\" }} }});\n");
             }
         }
 
@@ -646,7 +655,7 @@ internal static partial class WebEntityGenerator
                 "    fireEvent.click((await screen.findAllByRole(\"button\", { name: \"New @entityword@\" }))[0] as HTMLElement);",
                 "    fireEvent.click(screen.getByRole(\"button\", { name: \"Create\" }));",
                 "    expect((await screen.findAllByText(\"This field is required.\")).length).toBeGreaterThan(0);",
-                "    expect(screen.getByLabelText(/^" + Regex.Escape(Humanize(requiredField.Name)) + "/).getAttribute(\"aria-invalid\")).toBe(\"true\");",
+                "    expect(screen.getByLabelText(/^" + Regex.Escape(FieldLabel(requiredField)) + "/).getAttribute(\"aria-invalid\")).toBe(\"true\");",
                 "    expect(calls.filter((c) => c.method === \"POST\")).toHaveLength(0);",
                 "  });",
                 string.Empty,

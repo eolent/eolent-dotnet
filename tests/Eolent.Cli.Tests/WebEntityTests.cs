@@ -467,6 +467,15 @@ public sealed class WebEntityTests : IDisposable
         Assert.Equal(0, await RunAsync([.. words]));
     }
 
+    [Theory]
+    [InlineData("ticketId", null, "Ticket id")]
+    [InlineData("ticketId", "Ticket", "Ticket")]
+    [InlineData("assignedToId", "Person", "Assigned to")]
+    [InlineData("ticket", "Ticket", "Ticket")]
+    [InlineData("id", "Ticket", "Id")]
+    public void A_reference_is_labelled_without_the_id_it_stores(string name, string? reference, string expected)
+        => Assert.Equal(expected, WebEntityGenerator.FieldLabel(new EntityField(name, FieldType.Guid, false, 0, 0, 0, reference)));
+
     [Fact]
     public async Task A_reference_field_gets_a_picker_of_the_entity_it_points_at_with_its_texts_and_test()
     {
@@ -499,6 +508,9 @@ public sealed class WebEntityTests : IDisposable
         Assert.Contains("\"billing.order.find.customerId\": \"Find a customer\"", messages, StringComparison.Ordinal);
         Assert.Contains("\"billing.order.find.customerId\": \"Najít záznam\"", messages, StringComparison.Ordinal);
         Assert.Contains("\"billing.order.pickNone\": \"None\"", messages, StringComparison.Ordinal);
+        // The picker shows a name, so its label is the entity's word, not "Customer id" (in both cultures).
+        Assert.Equal(2, messages.Split("\"billing.order.field.customerId\": \"Customer\"").Length - 1);
+        Assert.Equal(2, messages.Split("\"billing.order.field.agentId\": \"Agent\"").Length - 1);
         Assert.Contains("\"billing.order.pickMore\": \"Zobrazí se jen první shody", messages, StringComparison.Ordinal);
 
         var test = File.ReadAllText(Web("billing", "order.test.tsx"));

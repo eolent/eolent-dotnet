@@ -64,7 +64,7 @@ test("the administrator creates a comment by choosing its ticket in the picker, 
   await page.getByRole("button", { name: "New comment" }).first().click();
   const dialog = page.getByRole("dialog");
   // The ticket is a picker, not a box for an id: the required rules cover it (text, ticket and e-mail are required) and nothing is sent while they are broken.
-  const picker = dialog.getByRole("combobox", { name: "Ticket id" });
+  const picker = dialog.getByRole("combobox", { name: "Ticket", exact: true });
   await expect(picker).toBeVisible();
   let creates = 0;
   let body = "";
@@ -101,11 +101,11 @@ test("the administrator creates a comment by choosing its ticket in the picker, 
   await expect(page).toHaveURL(/\/comments\/[0-9a-f-]{36}$/);
   expect(creates).toBe(1);
   expect((JSON.parse(body) as { ticketId: string }).ticketId).toMatch(/^[0-9a-f-]{36}$/);
-  await expect(page.getByRole("combobox", { name: "Ticket id" })).toHaveValue("First ticket");
+  await expect(page.getByRole("combobox", { name: "Ticket", exact: true })).toHaveValue("First ticket");
   // A reload reads the record and the ticket again.
   await page.reload();
   await expect(page.getByRole("heading", { name: "First comment" })).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Ticket id" })).toHaveValue("First ticket");
+  await expect(page.getByRole("combobox", { name: "Ticket", exact: true })).toHaveValue("First ticket");
 });
 
 test("the header names the tenant and the person's menu says who is signed in", async ({ page }) => {
