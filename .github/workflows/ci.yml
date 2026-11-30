@@ -203,6 +203,67 @@ jobs:
       - run: dotnet build --no-restore -c Release
       - run: build/check-backup-restore.sh
 
+  # The web project of a generated application (docs/plans/entity-add-ui.md, GL1c): `eolent new --web`, a module and entities with `entity add --ui`, then `eolent web sync`, the type-check, the generated tests and the build, against the kit
+  # packages of eolent-react (private, not on npm until GL3: its main is packed here with `pnpm check:packages`). eolent-react runs the same script with the browser proof when ITS code changes; this job runs it when the generator changes, so a
+  # pull request here cannot break the generated screens unnoticed. Like that job it needs a read token (EOLENT_REACT_READ_TOKEN: read access to the contents of eolent/eolent-react) and passes without being a gate when the secret is missing.
+  web-template:
+    name: web project (generated screens against the kit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Is the read token for eolent-react available?
+        id: token
+        env:
+          EOLENT_REACT_READ_TOKEN: ${{ secrets.EOLENT_REACT_READ_TOKEN }}
+        run: |
+          if [ -n "$EOLENT_REACT_READ_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::The secret EOLENT_REACT_READ_TOKEN is not set: the web project check did NOT run, so this check is not a gate."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.available == 'true'
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.available == 'true'
+        with:
+          repository: eolent/eolent-react
+          token: ${{ secrets.EOLENT_REACT_READ_TOKEN }}
+          persist-credentials: false
+          path: eolent-react
+      - uses: pnpm/action-setup@v4
+        if: steps.token.outputs.available == 'true'
+        with:
+          package_json_file: eolent-react/package.json
+      - uses: actions/setup-node@v4
+        if: steps.token.outputs.available == 'true'
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: eolent-react/pnpm-lock.yaml
+      - name: Pack the kit
+        if: steps.token.outputs.available == 'true'
+        working-directory: eolent-react
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm check:packages
+      - uses: actions/setup-dotnet@v4
+        if: steps.token.outputs.available == 'true'
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+        if: steps.token.outputs.available == 'true'
+      - run: dotnet build --no-restore -c Release
+        if: steps.token.outputs.available == 'true'
+      - name: Generate an application with a web project and its screens, type-check, test and build it against the kit
+        if: steps.token.outputs.available == 'true'
+        run: build/check-web-template.sh "$GITHUB_WORKSPACE/eolent-react/artifacts"
+      - name: The same for an application with its own tokens (a password sign-in)
+        if: ${{ !cancelled() && steps.token.outputs.available == 'true' }}
+        env:
+          CHECK_AUTH: own
+        run: build/check-web-template.sh "$GITHUB_WORKSPACE/eolent-react/artifacts"
+
   # The sales-invoicing host of the frontend kit (samples/erp: Parties and Invoicing): it builds, its manifests match its code, it starts on a real PostgreSQL and its OpenAPI description equals the golden file,
   # which eolent-react generates the types of @eolent/parties and @eolent/invoicing from.
   erp-sample:
