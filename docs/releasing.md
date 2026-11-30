@@ -20,21 +20,21 @@ While no trademark clearance is recorded, **only an alpha prerelease can be rele
 
 ## The two switches that guard publication
 
-1. The repository variable **`PUBLISH_ENABLED`** is `true`. It stays unset until the trademark clearance of the release checklist is done.
+1. The repository variable **`PUBLISH_ENABLED`** is `true`. Alpha prereleases (`X.Y.Z-alpha.N`) may be published before the trademark clearance (decision Q2 of 2026-11-25, recorded in the hub's [release checklist](https://github.com/eolent/eolent/blob/main/docs/release-checklist.md): the registry names and organisations are reserved or requested first, the clearance goes on in parallel; nuget.org decides a prefix reservation on its own schedule), so the variable is set when steps 1 to 3 of the one-time setup below are done. Every other version (beta, release candidate, stable) is stopped by the trademark gate above until `TRADEMARK_CLEARED` is set as well.
 2. The **`release` environment** has a required reviewer (the maintainer). The publish job waits for their approval every time.
 
 When both hold, the job asks nuget.org for a short-lived API key with **trusted publishing** (`NuGet/login`, the repository variable `NUGET_USER` names the nuget.org account that owns the prefix) and pushes the packages and their symbols. There is no long-lived API key in the repository or in its secrets.
 
 ## One-time setup (the maintainer, on the websites)
 
-1. nuget.org: the organisation exists and the prefix `Eolent.` is reserved for it (an e-mail to account@nuget.org).
+1. nuget.org: the account or organisation that owns the packages exists, and the prefix `Eolent.` is requested for it. This is the "reserved or requested first" of decision Q2: the request is made before the first push, and the answer is not awaited, because the reservation protects the namespace but is not a technical condition for pushing; the first push of an id fixes its owner, so all ids are pushed in one sitting.
 2. nuget.org, Trusted Publishing: add a policy for the owner, with the repository `eolent/eolent-dotnet` and the workflow file `release.yml`, and the environment `release`.
 3. GitHub, repository settings: create the environment `release` with the maintainer as required reviewer; add the repository variable `NUGET_USER` (the nuget.org user name, not an e-mail address).
-4. Leave `PUBLISH_ENABLED` unset until the release checklist is complete.
+4. Leave `PUBLISH_ENABLED` unset until steps 1 to 3 are done (in step 1, the request for the prefix has been made); then set it to `true`, so that the first alpha tag can be published by the workflow. (Exception: if nuget.org refuses a new package id through trusted publishing, the first push of each id may be made by hand. It keeps the controls of the release: the packages are the ones the release job produced for the tagged commit (downloaded from its run, never rebuilt), the version is an alpha, the API key is scoped to these package ids and expires within a day, the maintainer who approves the `release` environment is the person who pushes, the key is revoked afterwards, and the push is recorded in the release notes.)
 
 ## To release
 
-1. Change `<Version>` in `Directory.Build.props` in a pull request, with the release notes, and set `build/hub-ref.txt` to the commit of `eolent/eolent` whose documents this release carries (the command line tool packs them for `search_docs`; the workflow checks out exactly that commit, so a build is reproducible). All checks green.
+1. Change `<Version>` in `Directory.Build.props` in a pull request, with the release notes, and set `build/hub-ref.txt` to the commit of `eolent/eolent` whose documents this release carries (the command line tool packs them for `search_docs`; the workflow checks out exactly that commit, so a build is reproducible). All checks green; the notes also list which of the known limitations in [stability](stability.md), section 8, are gone in this release.
 2. Tag the merge commit `vX.Y.Z` (or `vX.Y.Z-alpha.N`) and push the tag. The tag must equal the version, or the workflow stops.
 3. Read the `pack` job: the checked packages, the SBOM and the attestation are its artifacts. To rehearse, run the workflow by hand from the Actions tab (`publish` off): the artifacts are produced and nothing is pushed.
 4. With `PUBLISH_ENABLED` on, approve the `release` environment. The packages appear on nuget.org after its validation.
