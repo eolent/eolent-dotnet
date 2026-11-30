@@ -72,16 +72,20 @@ internal static partial class WebEntityGenerator
     };
 
     /// <summary>The files of the entity, as paths relative to <c>web/src/modules/&lt;module folder&gt;</c>.</summary>
-    public static IReadOnlyList<(string Path, string Text)> Files(string module, EntityDefinition entity)
+    public static IReadOnlyList<(string Path, string Text)> Files(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget>? targets = null)
     {
         ArgumentNullException.ThrowIfNull(entity);
         var names = new Names(module, entity);
-        return
-        [
-            ($"{names.File}.tsx", Page(names)),
+        targets ??= new Dictionary<string, ReferenceTarget>();
+        var files = new List<(string Path, string Text)>
+        {
+            ($"{names.File}.tsx", Page(names, targets)),
             ($"{names.File}.messages.ts", Messages(names)),
-            ($"{names.File}.test.tsx", Test(names)),
-        ];
+            ($"{names.File}.test.tsx", Test(names, targets)),
+        };
+        // One picker per entity that is referenced, shared by every entity of the module that holds its id (the same text each time, so a second entity that references it finds the file as it should be).
+        files.AddRange(targets.Values.DistinctBy(static t => t.Entity).Select(t => (t.PickerFile, Picker(t))));
+        return files;
     }
 
     /// <summary>The module's <c>index.ts</c> before any entity is registered in it.</summary>
@@ -141,7 +145,7 @@ internal static partial class WebEntityGenerator
         return text.Insert(lineStart, string.Concat(lines.Select(l => indent + l + "\n")));
     }
 
-    private static string Page(Names names)
+    private static string Page(Names names, IReadOnlyDictionary<string, ReferenceTarget> targets)
     {
         var fields = names.Entity.Fields;
         var e = names.Entity;
@@ -172,7 +176,17 @@ internal static partial class WebEntityGenerator
         var cells = string.Join('\n', columns.Select(f => Cell(names, f, f == names.Entity.Display, key)));
         var tokens = new Dictionary<string, string>
         {
-            ["@@IMPORTS@@"] = Imports(e, used),
+            ["@@IMPORTS@@"] = Imports(e, used, targets),
+            ["@@REFERENCE_FIELDS@@"] = targets.Count == 0
+                ? string.Empty
+                : "/** The fields that hold the id of another record: each has a picker of that record, not a text box. */\nconst referenceFields: ReadonlySet<string> = new Set([" + string.Join(", ", fields.Where(f => targets.ContainsKey(f.Name)).Select(static f => $"\"{f.Wire}\"")) + "]);\n",
+            ["@@PLAIN_SPECS@@"] = targets.Count == 0 ? "specs" : "specs.filter((spec) => !referenceFields.has(spec.name))",
+            ["@@NEW_PICKERS@@"] = Pickers(names, targets, PickerMode.New),
+            ["@@FORM_PICKERS@@"] = Pickers(names, targets, PickerMode.Form),
+            ["@@VIEW_PICKERS@@"] = Pickers(names, targets, PickerMode.View),
+            ["@@VIEW_T@@"] = targets.Count == 0 ? string.Empty : "  const t = useT();",
+            ["@@VIEW_OPEN@@"] = targets.Count == 0 ? string.Empty : "    <>",
+            ["@@VIEW_CLOSE@@"] = targets.Count == 0 ? string.Empty : "    </>",
             ["@@A_FORM@@"] = e.Create ? "a form to create one, " : string.Empty,
             ["@@THE_FORM@@"] = e.Create ? "the form of a new one, " : string.Empty,
             ["@@CONVERTERS@@"] = string.Join('\n', fields.Select(f => $"  {f.Wire}: {Converter(f)},")),
@@ -192,7 +206,7 @@ internal static partial class WebEntityGenerator
     /// The import lines of the page: for an entity with every operation they are the lines the template always had, and an operation that is left out takes out its imports with it
     /// (an import nothing uses is an error of the web project's checks).
     /// </summary>
-    private static string Imports(EntityDefinition e, SortedSet<string> used)
+    private static string Imports(EntityDefinition e, SortedSet<string> used, IReadOnlyDictionary<string, ReferenceTarget> targets)
     {
         var edit = e.Create || e.Update;
         var lines = new List<string>();
@@ -271,12 +285,133 @@ internal static partial class WebEntityGenerator
         lines.Add("import { useAppClient } from \"../../client-context.tsx\";");
         lines.Add("import type { operations } from \"../../generated/schema.d.ts\";");
         lines.Add($"import {{ {string.Join(", ", used)} }} from \"../fields.ts\";");
+        lines.AddRange(targets.Values.DistinctBy(static t => t.Entity).OrderBy(static t => t.Entity, StringComparer.Ordinal).Select(static t => $"import {{ {t.Component} }} from \"./{t.PickerFile}\";"));
         if (edit)
         {
             lines.Add("import type { Converter } from \"../fields.ts\";");
         }
 
         return string.Join('\n', lines);
+    }
+
+    private enum PickerMode
+    {
+        New,
+        Form,
+        View,
+    }
+
+    /// <summary>The pickers of the reference fields of an entity, for one of the three forms of its page (each is a field that <c>Fields</c> does not draw).</summary>
+    private static string Pickers(Names names, IReadOnlyDictionary<string, ReferenceTarget> targets, PickerMode mode)
+    {
+        var key = $"{names.ModuleKey}.{names.Camel}";
+        const string indent = "      ";
+        var lines = new List<string>();
+        foreach (var field in names.Entity.Fields.Where(f => targets.ContainsKey(f.Name)))
+        {
+            var target = targets[field.Name];
+            var wire = field.Wire;
+            var prefix = mode == PickerMode.New ? "new-" + names.Camel : names.Camel;
+            lines.Add($"{indent}<{target.Component}");
+            lines.Add($"{indent}  id=\"{prefix}-{wire}\"");
+            lines.Add($"{indent}  label={{t(\"{key}.field.{wire}\")}}");
+            lines.Add($"{indent}  searchLabel={{t(\"{key}.find.{wire}\")}}");
+            lines.Add($"{indent}  moreLabel={{t(\"{key}.pickMore\")}}");
+            if (!field.Required)
+            {
+                lines.Add($"{indent}  emptyLabel={{t(\"{key}.pickNone\")}}");
+            }
+
+            switch (mode)
+            {
+                case PickerMode.View:
+                    lines.Add($"{indent}  value={{valuesOfRecord(props.{names.Camel}, kinds).{wire} ?? \"\"}}");
+                    lines.Add($"{indent}  disabled");
+                    lines.Add($"{indent}  onChange={{() => undefined}}");
+                    break;
+                default:
+                    var set = mode == PickerMode.New ? "setValues" : "setEdits";
+                    lines.Add($"{indent}  value={{values.{wire} ?? \"\"}}");
+                    lines.Add($"{indent}  error={{change.fields.{wire} ?? validation.errors.{wire}}}");
+                    lines.Add($"{indent}  disabled={{{(mode == PickerMode.New ? "change.pending" : "change.pending || !allowed")}}}");
+                    lines.Add($"{indent}  onChange={{(id) => {{");
+                    lines.Add($"{indent}    {set}((previous) => ({{ ...previous, {wire}: id }}));");
+                    lines.Add($"{indent}    validation.edit(\"{wire}\", {{ ...values, {wire}: id }});");
+                    lines.Add($"{indent}  }}}}");
+                    break;
+            }
+
+            lines.Add($"{indent}/>");
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    /// <summary>The picker of one referenced entity: a combobox that searches its list (<c>q</c>) and names the chosen record by reading it by id (<c>EntityPicker</c> of the kit, the way <c>@eolent/parties</c> wraps it).</summary>
+    private static string Picker(ReferenceTarget target)
+    {
+        var text = $$"""
+            // The picker of a {{Humanize(target.Entity).ToLowerInvariant()}} for the forms of this module that hold its id. Generated by `eolent entity add --ui`; it is ordinary code, so edit it.
+            import { useCallback } from "react";
+            import type { ReactNode } from "react";
+            import { EntityPicker } from "@eolent/shell/forms";
+            import { useAppClient } from "../../client-context.tsx";
+            import { textOf } from "../fields.ts";
+
+            /** How many matches the picker asks for: a full page says that more match, and typing more of the name narrows them. */
+            const matches = 25;
+
+            export function {{target.Component}}(props: {
+              readonly id: string;
+              readonly label: string;
+              /** The hint inside the empty box. */
+              readonly searchLabel: string;
+              /** Said under the box while the matches are only the first ones. */
+              readonly moreLabel: string;
+              readonly value: string;
+              readonly onChange: (id: string) => void;
+              readonly disabled?: boolean;
+              /** The text of the choice that means "none" (an empty value), or undefined when a choice is required. */
+              readonly emptyLabel?: string | undefined;
+              readonly error?: string | undefined;
+            }): ReactNode {
+              const client = useAppClient();
+              const search = useCallback(
+                async (query: string, signal: AbortSignal) => {
+                  const page = await client.get("/api/v1/{{target.Plural}}", { query: { limit: matches, ...(query === "" ? {} : { q: query }) }, signal });
+                  return {
+                    options: page.items.map((record) => ({ id: record.id, name: textOf(record.{{target.Display}}) })),
+                    more: page.items.length >= matches,
+                  };
+                },
+                [client],
+              );
+              const read = useCallback(
+                async (id: string, signal: AbortSignal) => {
+                  const record = await client.get("/api/v1/{{target.Plural}}/{{{target.IdParam}}}", { path: { {{target.IdParam}}: id }, signal });
+                  return { id: record.id, name: textOf(record.{{target.Display}}) };
+                },
+                [client],
+              );
+              return (
+                <EntityPicker
+                  id={props.id}
+                  label={props.label}
+                  searchLabel={props.searchLabel}
+                  moreLabel={props.moreLabel}
+                  value={props.value}
+                  onChange={props.onChange}
+                  search={search}
+                  read={read}
+                  disabled={props.disabled === true}
+                  emptyLabel={props.emptyLabel}
+                  error={props.error}
+                />
+              );
+            }
+
+            """;
+        return text.ReplaceLineEndings("\n");
     }
 
     private static string Converter(EntityField field) => field.Type switch
@@ -350,6 +485,23 @@ internal static partial class WebEntityGenerator
             en.Insert(2, ($"{key}.new", "New " + names.Words));
         }
         en.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", Humanize(f.Name))));
+        var references = e.Fields.Where(static f => f.Reference is not null).ToList();
+        foreach (var reference in references)
+        {
+            var words = Humanize(reference.Reference!).ToLowerInvariant();
+            en.Add(($"{key}.find.{reference.Wire}", $"Find {("aeiou".Contains(words[0], StringComparison.Ordinal) ? "an" : "a")} {words}"));
+        }
+
+        if (references.Count > 0)
+        {
+            en.Add(($"{key}.pickMore", "Only the first matches are shown: type more to narrow the list."));
+        }
+
+        if (references.Any(static f => !f.Required))
+        {
+            en.Add(($"{key}.pickNone", "None"));
+        }
+
         en.AddRange(
         [
             ($"{key}.cancel", "Cancel"),
@@ -392,6 +544,17 @@ internal static partial class WebEntityGenerator
         cs.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", Humanize(f.Name))));
         var domainWords = cs.Count;
         cs.Add(($"{key}.none", "Zatím tu nic není."));
+        cs.AddRange(references.Select(f => ($"{key}.find.{f.Wire}", "Najít záznam")));
+        if (references.Count > 0)
+        {
+            cs.Add(($"{key}.pickMore", "Zobrazí se jen první shody: pište dál a seznam se zúží."));
+        }
+
+        if (references.Any(static f => !f.Required))
+        {
+            cs.Add(($"{key}.pickNone", "Žádný"));
+        }
+
         if (e.Create)
         {
             cs.Add(($"{key}.new", "Nový záznam"));
@@ -444,7 +607,7 @@ internal static partial class WebEntityGenerator
 
     private static string JsonString(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
-    private static string Test(Names names)
+    private static string Test(Names names, IReadOnlyDictionary<string, ReferenceTarget> targets)
     {
         var e = names.Entity;
         var display = e.Display;
@@ -460,7 +623,16 @@ internal static partial class WebEntityGenerator
         var fill = new StringBuilder();
         foreach (var f in filled)
         {
-            fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(Humanize(f.Name))}/), {{ target: {{ value: \"{TypedSample(f)}\" }} }});\n");
+            if (targets.TryGetValue(f.Name, out var target))
+            {
+                // A reference is chosen from the picker: type, then click the match the fake client answers with.
+                fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(Humanize(f.Name))}/), {{ target: {{ value: \"Sample\" }} }});\n");
+                fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.click(await screen.findByRole(\"option\", {{ name: \"{TargetName(target)}\" }}));\n");
+            }
+            else
+            {
+                fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(Humanize(f.Name))}/), {{ target: {{ value: \"{TypedSample(f)}\" }} }});\n");
+            }
         }
 
         var requiredField = e.Fields.FirstOrDefault(static f => f.Required && f.Type != FieldType.Bool);
@@ -484,12 +656,44 @@ internal static partial class WebEntityGenerator
             ["@@SAMPLE_RECORD@@"] = string.Join('\n', record),
             ["@@CLIENT_STEP@@"] = clientStep,
             ["@@FILL_STEP@@"] = fill.ToString() + $"    fireEvent.change(screen.getByLabelText(/^{Regex.Escape(Humanize(display.Name))}/), {{ target: {{ value: \"First\" }} }});\n",
-            ["@@NUMBER_ASSERT@@"] = number is null ? string.Empty : $"    expect(first.body.{number.Wire}).toBe(4);\n",
+            ["@@NUMBER_ASSERT@@"] = (number is null ? string.Empty : $"    expect(first.body.{number.Wire}).toBe(4);\n")
+                + string.Concat(filled.Where(f => targets.ContainsKey(f.Name)).Select(static f => $"    expect(first.body.{f.Wire}).toBe(\"{TargetId}\");\n")),
+            ["@@FAKE_CLIENT_IMPORT@@"] = targets.Count == 0 ? "fakeClient" : "fakeClient as fakeClientOf",
+            ["@@PICKER_ANSWERS@@"] = PickerAnswers(targets),
             ["@@REMOVE_TESTS@@"] = RemoveTests,
             ["@@TEST_IMPORT@@"] = e.Create || e.Update || e.Delete ? "import { cleanup, fireEvent, render, screen, waitFor } from \"@testing-library/react\";" : "import { cleanup, render, screen } from \"@testing-library/react\";",
             ["@@PERMISSIONS@@"] = "[" + string.Join(", ", new[] { "Read", e.Create ? "Create" : null, e.Update ? "Update" : null }.Where(static p => p is not null).Select(p => $"\"@Module@.@Plural@.{p}\"")) + "]",
         };
         return Fill(Resource("test.tsx"), names, tokens);
+    }
+
+    /// <summary>The id of the sample record every picker's fake answers with (the form of an identifier, which the client's rule for a guid field accepts).</summary>
+    private const string TargetId = "11111111-1111-4111-8111-111111111111";
+
+    private static string TargetName(ReferenceTarget target) => $"Sample {target.Display}";
+
+    /// <summary>
+    /// The answers of the pickers of a page's tests: the search and the read by id of every referenced entity, added to what each test says, so a test that does not look at a picker still has a client that answers it.
+    /// The tests call <c>fakeClient</c> as before; the one they call here is a wrapper that adds these answers to the table.
+    /// </summary>
+    private static string PickerAnswers(IReadOnlyDictionary<string, ReferenceTarget> targets)
+    {
+        if (targets.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var lines = new List<string> { string.Empty, "/** The answers of the pickers of this page: what they search and read by id. */", "const pickerAnswers = {" };
+        foreach (var target in targets.Values.DistinctBy(static t => t.Entity).OrderBy(static t => t.Entity, StringComparer.Ordinal))
+        {
+            var record = $"{{ id: \"{TargetId}\", {target.Display}: \"{TargetName(target)}\" }}";
+            lines.Add($"  \"GET /api/v1/{target.Plural}\": list([{record}]),");
+            lines.Add($"  \"GET /api/v1/{target.Plural}/{{{target.IdParam}}}\": () => ({record}),");
+        }
+
+        lines.Add("};");
+        lines.Add("const fakeClient = (answers: Parameters<typeof fakeClientOf>[0]) => fakeClientOf({ ...pickerAnswers, ...answers });");
+        return string.Join('\n', lines);
     }
 
     /// <summary>A value typed into the form of a field that passes the client's rules (a number is 4, which the test asserts for the first whole number field).</summary>
@@ -524,6 +728,12 @@ internal static partial class WebEntityGenerator
         text = RemoveMarker().Replace(text, match => e.Delete && tokens.TryGetValue("@@" + match.Groups[1].Value + "@@", out var snippet) ? snippet + "\n" : string.Empty);
         foreach (var (token, value) in tokens)
         {
+            if (value.Length == 0)
+            {
+                // A token that stands alone on its line and has nothing to say takes its line with it.
+                text = Regex.Replace(text, "^[ \\t]*" + Regex.Escape(token) + "\\r?\\n", string.Empty, RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            }
+
             text = text.Replace(token, value, StringComparison.Ordinal);
         }
 

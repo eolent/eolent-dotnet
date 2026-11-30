@@ -456,6 +456,147 @@ public sealed class WebEntityTests : IDisposable
         Assert.False(report.RootElement.TryGetProperty("next", out var next) && next.ValueKind == System.Text.Json.JsonValueKind.Array);
     }
 
+    private async Task AddCustomerAsync(bool ui = true)
+    {
+        var words = new List<string> { "entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required" };
+        if (ui)
+        {
+            words.Add("--ui");
+        }
+
+        Assert.Equal(0, await RunAsync([.. words]));
+    }
+
+    [Fact]
+    public async Task A_reference_field_gets_a_picker_of_the_entity_it_points_at_with_its_texts_and_test()
+    {
+        MakeWebProject();
+        await AddCustomerAsync();
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--field", "agentId:guid:ref=Customer", "--ui"));
+
+        // The backend keeps a guid; the picker file is made from the target's own page (its plural, its id parameter, the field that names a row).
+        Assert.Contains("public Guid CustomerId { get; set; }", File.ReadAllText(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Order.cs")), StringComparison.Ordinal);
+        var picker = File.ReadAllText(Web("billing", "customer-picker.tsx"));
+        Assert.Contains("export function CustomerPicker(", picker, StringComparison.Ordinal);
+        Assert.Contains("client.get(\"/api/v1/customers\", { query: { limit: matches, ...(query === \"\" ? {} : { q: query }) }, signal })", picker, StringComparison.Ordinal);
+        Assert.Contains("client.get(\"/api/v1/customers/{customerId}\", { path: { customerId: id }, signal })", picker, StringComparison.Ordinal);
+        Assert.Contains("name: textOf(record.name)", picker, StringComparison.Ordinal);
+
+        var page = File.ReadAllText(Web("billing", "order.tsx"));
+        Assert.Contains("import { CustomerPicker } from \"./customer-picker.tsx\";", page, StringComparison.Ordinal);
+        Assert.Contains("const referenceFields: ReadonlySet<string> = new Set([\"customerId\", \"agentId\"]);", page, StringComparison.Ordinal);
+        // The create form and the change form draw the other fields with Fields; the references are drawn by their pickers.
+        Assert.Equal(2, page.Split("specs={specs.filter((spec) => !referenceFields.has(spec.name))}").Length - 1);
+        Assert.Contains("id=\"new-order-customerId\"", page, StringComparison.Ordinal);
+        Assert.Contains("id=\"order-customerId\"", page, StringComparison.Ordinal);
+        Assert.Contains("searchLabel={t(\"billing.order.find.customerId\")}", page, StringComparison.Ordinal);
+        // A required reference has no "none" choice; an optional one has.
+        Assert.Equal(2, page.Split("emptyLabel={t(\"billing.order.pickNone\")}").Length - 1);
+        Assert.Contains("const [edits", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("@@", page, StringComparison.Ordinal);
+
+        var messages = File.ReadAllText(Web("billing", "order.messages.ts"));
+        Assert.Contains("\"billing.order.find.customerId\": \"Find a customer\"", messages, StringComparison.Ordinal);
+        Assert.Contains("\"billing.order.find.customerId\": \"Najít záznam\"", messages, StringComparison.Ordinal);
+        Assert.Contains("\"billing.order.pickNone\": \"None\"", messages, StringComparison.Ordinal);
+        Assert.Contains("\"billing.order.pickMore\": \"Zobrazí se jen první shody", messages, StringComparison.Ordinal);
+
+        var test = File.ReadAllText(Web("billing", "order.test.tsx"));
+        Assert.Contains("fakeClient as fakeClientOf", test, StringComparison.Ordinal);
+        Assert.Contains("\"GET /api/v1/customers\": list([{ id: \"11111111-1111-4111-8111-111111111111\", name: \"Sample name\" }]),", test, StringComparison.Ordinal);
+        Assert.Contains("fireEvent.click(await screen.findByRole(\"option\", { name: \"Sample name\" }));", test, StringComparison.Ordinal);
+        Assert.Contains("expect(first.body.customerId).toBe(\"11111111-1111-4111-8111-111111111111\");", test, StringComparison.Ordinal);
+        Assert.DoesNotContain("@@", test, StringComparison.Ordinal);
+
+        // A second entity that points at the same one finds the picker as it should be; running the first command again changes nothing.
+        Assert.Equal(0, await RunAsync("entity", "add", "Invoice2", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--ui"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--field", "agentId:guid:ref=Customer", "--ui"));
+    }
+
+    [Fact]
+    public async Task A_reference_in_an_entity_without_update_shows_the_chosen_record_in_a_read_only_view()
+    {
+        MakeWebProject();
+        await AddCustomerAsync();
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--ui", "--no-update"));
+        var page = File.ReadAllText(Web("billing", "order.tsx"));
+        Assert.Contains("function OrderView(", page, StringComparison.Ordinal);
+        Assert.Contains("value={valuesOfRecord(props.order, kinds).customerId ?? \"\"}", page, StringComparison.Ordinal);
+        foreach (var file in new[] { "order.tsx", "order.test.tsx", "order.messages.ts", "customer-picker.tsx" })
+        {
+            var text = File.ReadAllText(Web("billing", file));
+            foreach (var (open, close) in new[] { ('{', '}'), ('(', ')'), ('[', ']') })
+            {
+                Assert.True(text.Count(c => c == open) == text.Count(c => c == close), $"{file}: {open}{close} are not balanced");
+            }
+
+            Assert.DoesNotContain("@@", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_reference_without_ui_needs_the_entity_in_the_module_and_writes_no_screens()
+    {
+        MakeWebProject();
+        Assert.Equal(2, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:ref=Customer"));
+        Assert.Contains("the module Billing has no entity Customer", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Order.cs")));
+        await AddCustomerAsync(ui: false);
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:ref=Customer"));
+        Assert.False(File.Exists(Web("billing", "order.tsx")));
+    }
+
+    [Fact]
+    public async Task A_reference_that_cannot_be_a_picker_is_refused_with_the_fix_and_nothing_is_written()
+    {
+        MakeWebProject();
+        var order = Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Order.cs");
+        string[] order2 = ["entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--ui"];
+
+        // The target does not exist; then it exists without screens; then it has them but its list does not search.
+        Assert.Equal(2, await RunAsync(order2));
+        Assert.Contains("the module Billing has no entity Customer", _output.ToString(), StringComparison.Ordinal);
+        await AddCustomerAsync(ui: false);
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync(order2));
+        Assert.Contains("the screens of Customer are not in the web project", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("eolent entity add Customer --module Billing --ui", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(order));
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        var endpoints = Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", "CustomerEndpoints.cs");
+        File.WriteAllText(endpoints, File.ReadAllText(endpoints).Replace("Searchable = true", "Searchable = false", StringComparison.Ordinal));
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync(order2));
+        Assert.Contains("the list of Customer does not search", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(order));
+        Assert.False(File.Exists(Web("billing", "order.tsx")));
+    }
+
+    [Theory]
+    [InlineData("count:int:ref=Customer", "ref=Entity is for a guid field")]
+    [InlineData("customerId:guid:ref=customer", "ref=Entity is for a guid field")]
+    [InlineData("customerId:guid:ref=", "ref=Entity is for a guid field")]
+    public async Task A_reference_option_that_does_not_fit_is_refused(string field, string problem)
+    {
+        MakeWebProject();
+        Assert.Equal(2, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", field, "--ui"));
+        Assert.Contains(problem, _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_entity_cannot_reference_itself_and_the_first_entity_of_a_module_has_nothing_to_reference()
+    {
+        MakeWebProject();
+        await AddCustomerAsync();
+        Assert.Equal(2, await RunAsync("entity", "add", "Category", "--module", "Billing", "--field", "name:string:required", "--field", "parentId:guid:ref=Category", "--ui"));
+        Assert.Contains("an entity cannot pick from its own list yet", _output.ToString(), StringComparison.Ordinal);
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync("module", "add", "Tracker", "--entity", "Comment", "--field", "name:string:required", "--field", "ticketId:guid:ref=Ticket"));
+        Assert.Contains("the first entity of a module has no other entity of the module to pick from", _output.ToString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Dry_run_writes_nothing_in_the_web_project()
     {

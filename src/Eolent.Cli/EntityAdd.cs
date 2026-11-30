@@ -80,6 +80,32 @@ public sealed partial class CliApp
         }
 
         var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"));
+        // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
+        IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
+        if (fields.Any(static f => f.Reference is not null))
+        {
+            if (web is null)
+            {
+                foreach (var reference in fields.Where(static f => f.Reference is not null))
+                {
+                    if (!File.Exists(Path.Combine(api, reference.Reference + "Endpoints.cs")))
+                    {
+                        return $"{reference.Name} is ref={reference.Reference}, and the module {module} has no entity {reference.Reference}: ref= names an entity of the same module, so add it first";
+                    }
+                }
+            }
+            else
+            {
+                var (found, referenceProblem) = ReferenceTarget.ReadAll(moduleFolder, Path.Combine(web, "src", "modules", WebEntityGenerator.Kebab(module)), module, entity);
+                if (referenceProblem is not null)
+                {
+                    return referenceProblem;
+                }
+
+                targets = found;
+            }
+        }
+
         var files = EntityGenerator.Files(prefix, module, entity).Select(f => (Path: Path.GetFullPath(Path.Combine(moduleFolder, f.Path)), f.Text)).ToList();
         var differing = files.FirstOrDefault(f => Session.Differs(f.Path, f.Text));
         if (differing.Path is not null)
@@ -124,7 +150,7 @@ public sealed partial class CliApp
 
         if (web is not null && !session.Failed)
         {
-            AddWebScreens(session, web, module, entity);
+            AddWebScreens(session, web, module, entity, targets);
         }
 
         return null;
@@ -141,10 +167,10 @@ public sealed partial class CliApp
     }
 
     /// <summary>Writes the screens of an entity into the web project and registers them (idempotent, never overwrites a file that differs).</summary>
-    internal static void AddWebScreens(Session session, string web, string module, EntityDefinition entity)
+    internal static void AddWebScreens(Session session, string web, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets)
     {
         var moduleFolder = Path.Combine(web, "src", "modules", WebEntityGenerator.Kebab(module));
-        var files = WebEntityGenerator.Files(module, entity).Select(f => (Path: Path.GetFullPath(Path.Combine(moduleFolder, f.Path)), f.Text)).ToList();
+        var files = WebEntityGenerator.Files(module, entity, targets).Select(f => (Path: Path.GetFullPath(Path.Combine(moduleFolder, f.Path)), f.Text)).ToList();
         var differing = files.FirstOrDefault(f => Session.Differs(f.Path, f.Text));
         if (differing.Path is not null)
         {

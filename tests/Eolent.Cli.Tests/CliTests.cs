@@ -148,7 +148,8 @@ public sealed class CliTests : IDisposable
         using var report = JsonDocument.Parse(_output.ToString());
         Assert.True(report.RootElement.GetProperty("dryRun").GetBoolean());
         Assert.All(report.RootElement.GetProperty("steps").EnumerateArray(), step => Assert.Equal("planned", step.GetProperty("status").GetString()));
-        Assert.Equal(3, report.RootElement.GetProperty("steps").GetArrayLength());
+        // The module's three steps (create, reference, register), and the nine files of its first entity that the generator writes over the template's (so that its list searches like every later entity's).
+        Assert.Equal(12, report.RootElement.GetProperty("steps").GetArrayLength());
     }
 
     private string Billing(string path) => Path.Combine(_root, "src", "Acme.Billing", path.Replace('/', Path.DirectorySeparatorChar));
@@ -226,7 +227,8 @@ public sealed class CliTests : IDisposable
         _output.GetStringBuilder().Clear();
         Assert.Equal(0, await RunAsync("module", "add", "Reports", "--entity", "Report", "--dry-run", "--json"));
         using var dry = JsonDocument.Parse(_output.ToString());
-        Assert.Equal(3, dry.RootElement.GetProperty("next").GetArrayLength());
+        // The first entity is written by the generator, which this command does not build or test: the test of the module is the first thing to run.
+        Assert.Equal(4, dry.RootElement.GetProperty("next").GetArrayLength());
         _output.GetStringBuilder().Clear();
         _runner.Fail = (1, "No templates found");
         Assert.Equal(1, await RunAsync("module", "add", "Sales", "--entity", "Order", "--json"));
