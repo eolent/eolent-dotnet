@@ -53,7 +53,7 @@ test("the administrator creates a ticket and finds it again", async ({ page }) =
 
 test("the administrator creates a comment by choosing its ticket in the picker, and the detail names the ticket", async ({ page }) => {
   await signIn(page, env("ADMIN_EMAIL"), env("ADMIN_PASSWORD"));
-  // A second ticket, so that the picker has something to narrow down.
+  // A second ticket, so that the picker has something to narrow down. (run.sh starts a new PostgreSQL for every run, so the names are unique: "First ticket" is the one the test above created.)
   await page.getByRole("link", { name: "Tickets" }).first().click();
   await page.getByRole("button", { name: "New ticket" }).first().click();
   await page.getByLabel("Name").fill("Another ticket");
