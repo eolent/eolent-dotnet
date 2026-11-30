@@ -122,14 +122,27 @@ public sealed class IdentityService : IPrincipalLookup
         }
 
         // The roles are looked up, and what they give is checked against the caller, before anything is staged: a role the caller may not give refuses the whole invitation.
+        // The permissions are checked before an unknown role id is reported, so that a caller who may not give a role cannot tell a role that exists from one that does not.
         var roles = new List<Role>();
+        var unknown = false;
         foreach (var roleId in (request.RoleIds ?? []).Distinct())
         {
-            roles.Add(await _store.GetRoleAsync(roleId, cancellationToken).ConfigureAwait(false)
-                ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "roleIds")]));
+            if (await _store.GetRoleAsync(roleId, cancellationToken).ConfigureAwait(false) is { } found)
+            {
+                roles.Add(found);
+            }
+            else
+            {
+                unknown = true;
+            }
         }
 
         await RequireHeldAsync(await PermissionsToGiveAsync(roles, cancellationToken).ConfigureAwait(false), null, cancellationToken).ConfigureAwait(false);
+        if (unknown)
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "roleIds")]);
+        }
+
         var now = _time.GetUtcNow();
         var principal = new Principal { Id = _ids.NewId(), Email = email, DisplayName = Clean(request.DisplayName), Status = PrincipalStatus.Invited, Source = PrincipalSources.Invited, CreatedAt = now, UpdatedAt = now };
         _store.AddPrincipal(principal);
@@ -396,7 +409,10 @@ public sealed class IdentityService : IPrincipalLookup
 
     // ----- assignments
 
-    /// <summary>Gives a role to a user. A user that holds it already is left as it is. The administrator role goes to users only.</summary>
+    /// <summary>
+    /// Gives a role to a user. The caller must hold every permission of the role (ADR 0011), also when the user holds it already: the check comes first, like any other. A user that holds it already is
+    /// then left as it is. The administrator role goes to users only.
+    /// </summary>
     public async Task AssignAsync(Principal user, Role role, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(user);

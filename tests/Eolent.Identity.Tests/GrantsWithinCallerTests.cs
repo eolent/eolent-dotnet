@@ -174,6 +174,24 @@ public sealed class GrantsWithinCallerTests : IDisposable
     }
 
     [Fact]
+    public async Task An_unknown_role_id_is_reported_only_after_the_permissions_of_the_roles_that_exist_are_checked()
+    {
+        var admin = _host.Client(IdentityHost.Admin);
+        var manager = _host.Client(Manager);
+        var wide = await RoleAsync(admin, "Wide", "Identity.Users.Disable");
+        var unknown = Guid.NewGuid().ToString();
+
+        // A caller who may not give a role cannot tell, by naming an unknown id beside it, a role that exists from one that does not.
+        var refused = await manager.SendAsync(Request(HttpMethod.Post, "/api/v1/users", new { email = "probe@alpha.example", roleIds = new[] { wide, unknown } }));
+        Assert.Equal(["Identity.Users.Disable"], (await RefusalAsync(refused)).Permissions);
+
+        // With nothing to refuse for the roles that exist, the unknown id is a validation error as before.
+        var invalid = await manager.SendAsync(Request(HttpMethod.Post, "/api/v1/users", new { email = "probe@alpha.example", roleIds = new[] { unknown } }));
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal("Eolent.Validation.UnknownValue", (await IdentityHost.ReadAsync(invalid)).GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task Only_a_caller_who_holds_every_tenant_permission_gives_or_takes_the_administrator_role()
     {
         var admin = _host.Client(IdentityHost.Admin);
