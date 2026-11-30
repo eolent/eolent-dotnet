@@ -66,7 +66,8 @@ jobs:
       - run: dotnet build --no-restore -c Release -p:EolentHubPath="$GITHUB_WORKSPACE/hub"
       - name: Tests (the data tests run in the CI workflow, which must be green on this commit)
         run: dotnet test --no-build -c Release --filter "Category!=Database"
-      - run: dotnet pack --no-build -c Release -o artifacts
+      # The property goes to the pack too: the packing of a tool evaluates the project again, and without it the hub documents (items that exist only when the property is set) would not be in the package.
+      - run: dotnet pack --no-build -c Release -o artifacts -p:EolentHubPath="$GITHUB_WORKSPACE/hub"
       - name: The command line tool carries the documents of the hub
         run: |
           unzip -l artifacts/Eolent.Cli.*.nupkg | grep -q 'tools/net10.0/any/docs/docs/module-author-guide.md' || { echo "The tool package has no snapshot of the hub documents."; exit 1; }
