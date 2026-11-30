@@ -593,6 +593,12 @@ public sealed class WebEntityTests : IDisposable
         Assert.Equal(2, await RunAsync("entity", "add", "Category", "--module", "Billing", "--field", "name:string:required", "--field", "parentId:guid:ref=Category", "--ui"));
         Assert.Contains("an entity cannot pick from its own list yet", _output.ToString(), StringComparison.Ordinal);
         _output.GetStringBuilder().Clear();
+        // Without --ui as well, and the same on a re-run once the entity's endpoints exist.
+        Assert.Equal(0, await RunAsync("entity", "add", "Category", "--module", "Billing", "--field", "name:string:required"));
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync("entity", "add", "Category", "--module", "Billing", "--field", "name:string:required", "--field", "parentId:guid:ref=Category"));
+        Assert.Contains("an entity cannot pick from its own list yet", _output.ToString(), StringComparison.Ordinal);
+        _output.GetStringBuilder().Clear();
         Assert.Equal(2, await RunAsync("module", "add", "Tracker", "--entity", "Comment", "--field", "name:string:required", "--field", "ticketId:guid:ref=Ticket"));
         Assert.Contains("the first entity of a module has no other entity of the module to pick from", _output.ToString(), StringComparison.Ordinal);
     }

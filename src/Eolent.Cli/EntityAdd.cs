@@ -88,6 +88,11 @@ public sealed partial class CliApp
             {
                 foreach (var reference in fields.Where(static f => f.Reference is not null))
                 {
+                    if (string.Equals(reference.Reference, name, StringComparison.Ordinal))
+                    {
+                        return $"{reference.Name} is ref={reference.Reference} in {name} itself: an entity cannot pick from its own list yet (its screens do not exist before the entity does); use a plain guid field";
+                    }
+
                     if (!File.Exists(Path.Combine(api, reference.Reference + "Endpoints.cs")))
                     {
                         return $"{reference.Name} is ref={reference.Reference}, and the module {module} has no entity {reference.Reference}: ref= names an entity of the same module, so add it first";

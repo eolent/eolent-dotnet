@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace Eolent.Cli;
@@ -50,7 +51,8 @@ internal sealed partial record ReferenceTarget(string Entity, string Plural, str
             return (null, $"{field} is ref={target}, and the module {module} has no entity {target} ({endpoints} does not exist): ref= names an entity of the same module, so add it first (eolent entity add {target} --module {module} --ui)");
         }
 
-        if (!File.ReadAllText(endpoints).Contains("Searchable = true", StringComparison.Ordinal))
+        // A line of code, not of a comment: the spec of the list declares it (Searchable = true,).
+        if (!File.ReadAllLines(endpoints).Any(static line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal) && line.Contains("Searchable = true", StringComparison.Ordinal)))
         {
             return (null, $"{field} is ref={target}, and the list of {target} does not search ({endpoints} does not declare Searchable = true), so a picker could only show its first page: give the list the search that `entity add` writes now (the spec's q), or leave the field a plain guid");
         }
