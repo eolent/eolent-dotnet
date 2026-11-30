@@ -280,7 +280,17 @@ public sealed partial class AuthorizationMiddleware
         using (AmbientEventContext.Use(CallerEvents.ContextOf(caller, resolvedTenant)))
         using (AmbientAuditOperation.Use(operation))
         {
-            await _next(context).ConfigureAwait(false);
+            try
+            {
+                await _next(context).ConfigureAwait(false);
+            }
+            catch (EolentPermissionNotHeldException)
+            {
+                // A grant or an assignment that asked for more than the caller holds is an attempt at privilege escalation: audited like a refused permission
+                // (spec/audit.md section 1, proposed with ADR 0011). The handler refused before it changed anything, and the recorder never throws.
+                await RecordDeniedAsync(services, new DeniedAttempt(caller, resolvedTenant, operation, context.Request.Method, context.Request.Path.Value ?? string.Empty)).ConfigureAwait(false);
+                throw;
+            }
         }
     }
 }

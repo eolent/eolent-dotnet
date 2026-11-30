@@ -167,7 +167,7 @@ Tracker.Comments.Read,Tracker.Tickets.Read
 invited
 ```
 
-**A care for the first alphas:** a user who may create roles, grant permissions and assign roles can give themselves any permission of the tenant, so `Identity.Roles.Create`, `Identity.Roles.Grant` and `Identity.Users.AssignRoles` are administrator-grade: give them to administrators only. A rule that closes this (a grantor gives only what they hold) is proposed in [eolent/eolent#60](https://github.com/eolent/eolent/pull/60) and is not implemented yet; see [stability](stability.md), section 8.
+**A grantor gives only what they hold.** Granting a permission to a role, giving a role to a user and inviting a user with roles all need the caller to hold every permission that is given: a user who may create roles and grant them cannot give themselves, or anyone, a permission they do not hold (`403 Eolent.PermissionNotHeld`), and only a caller who holds every tenant permission, in practice an administrator, can give the administrator role. To let a person manage roles without being an administrator, give them the manager permissions and the permissions they will hand out. The rule is section 2 of the hub's [permission contract](https://github.com/eolent/eolent/blob/main/spec/permissions.md).
 
 The user is `invited` until their first sign-in binds the invitation. Sign in as them and try:
 

@@ -205,3 +205,33 @@ public sealed class EolentValidationException : EolentException
     /// <summary>The violations.</summary>
     public IReadOnlyList<ValidationItem> Items { get; }
 }
+
+/// <summary>
+/// <c>403 Eolent.PermissionNotHeld</c>: the caller may call the operation but asks it to give a permission, or a role with a permission, that the caller does not hold
+/// (spec/permissions.md section 2, ADR 0011). One item per permission the caller does not hold; the response names the first of them in its detail.
+/// </summary>
+public sealed class EolentPermissionNotHeldException : EolentException
+{
+    /// <summary>The code of the error and of each of its items.</summary>
+    public const string ErrorCode = "Eolent.PermissionNotHeld";
+
+    /// <summary>Creates the error for the permissions the caller does not hold, in the order they are listed. At least one is required.</summary>
+    /// <param name="permissions">The permissions that the caller does not hold.</param>
+    /// <param name="pointers">For each permission, the JSON Pointer of the request body that it came from, or null for a permission that comes from a role (an assignment).</param>
+    public EolentPermissionNotHeldException(IReadOnlyList<string> permissions, IReadOnlyList<string?>? pointers = null)
+        : base(ErrorCode, 403, new Dictionary<string, object?> { ["permission"] = permissions.Count > 0 ? permissions[0] : null })
+    {
+        ArgumentNullException.ThrowIfNull(permissions);
+        ArgumentOutOfRangeException.ThrowIfZero(permissions.Count);
+        var items = new List<ValidationItem>(permissions.Count);
+        for (var i = 0; i < permissions.Count; i++)
+        {
+            items.Add(new ValidationItem(ErrorCode, pointers?[i], null, new Dictionary<string, object?> { ["permission"] = permissions[i] }));
+        }
+
+        Items = items;
+    }
+
+    /// <summary>One item per permission that the caller does not hold.</summary>
+    public IReadOnlyList<ValidationItem> Items { get; }
+}

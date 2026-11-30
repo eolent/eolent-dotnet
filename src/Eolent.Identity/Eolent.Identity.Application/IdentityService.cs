@@ -41,9 +41,11 @@ public sealed class IdentityService : IPrincipalLookup
     private readonly IOutbox _outbox;
     private readonly IPermissionCatalog _catalog;
     private readonly IPrincipalCache _cache;
+    private readonly IPermissionChecker _checker;
+    private readonly ICallerAccessor _callers;
 
     /// <summary>Creates the service.</summary>
-    public IdentityService(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache)
+    public IdentityService(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache, IPermissionChecker checker, ICallerAccessor callers)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(unit);
@@ -52,6 +54,8 @@ public sealed class IdentityService : IPrincipalLookup
         ArgumentNullException.ThrowIfNull(outbox);
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(checker);
+        ArgumentNullException.ThrowIfNull(callers);
         _store = store;
         _unit = unit;
         _ids = ids;
@@ -59,6 +63,49 @@ public sealed class IdentityService : IPrincipalLookup
         _outbox = outbox;
         _catalog = catalog;
         _cache = cache;
+        _checker = checker;
+        _callers = callers;
+    }
+
+    // ----- a grantor gives only what they hold (spec/permissions.md section 2, ADR 0011)
+
+    /// <summary>
+    /// Refuses with <c>403 Eolent.PermissionNotHeld</c> unless the current caller holds every one of <paramref name="permissions"/> (one item per permission that it does not hold). The caller is
+    /// the one of the request (<see cref="ICallerAccessor"/>): an agent holds what it was granted and the user it acts for holds, a host principal what its host grants say. Without a caller
+    /// (a job, a handler) the guarded operations are refused, never exempted: the exempt paths (the first administrator, the seed) do not come through here.
+    /// </summary>
+    private async Task RequireHeldAsync(IReadOnlyList<string> permissions, IReadOnlyList<string?>? pointers, CancellationToken cancellationToken)
+    {
+        // Without a caller nothing is given, whatever the list: the refusal does not depend on the role having permissions.
+        var caller = _callers.Current ?? throw EolentException.Forbidden();
+        if (permissions.Count == 0)
+        {
+            return;
+        }
+
+        var held = await _checker.GetEffectivePermissionsAsync(caller, cancellationToken).ConfigureAwait(false);
+        var missing = new List<string>();
+        var missingPointers = new List<string?>();
+        for (var i = 0; i < permissions.Count; i++)
+        {
+            if (!held.Contains(permissions[i]) && !missing.Contains(permissions[i], StringComparer.Ordinal))
+            {
+                missing.Add(permissions[i]);
+                missingPointers.Add(pointers?[i]);
+            }
+        }
+
+        if (missing.Count > 0)
+        {
+            throw new EolentPermissionNotHeldException(missing, missingPointers);
+        }
+    }
+
+    /// <summary>The permissions that holding <paramref name="roles"/> gives (the administrator role: every tenant permission of the installed modules), in order, without duplicates.</summary>
+    private async Task<IReadOnlyList<string>> PermissionsToGiveAsync(IReadOnlyCollection<Role> roles, CancellationToken cancellationToken)
+    {
+        var byRole = await PermissionsOfAsync(roles, cancellationToken).ConfigureAwait(false);
+        return [.. byRole.Values.SelectMany(static p => p).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
     }
 
     // ----- users
@@ -74,13 +121,34 @@ public sealed class IdentityService : IPrincipalLookup
             throw EolentException.Of(EmailTaken, 409, ("email", email));
         }
 
+        // The roles are looked up, and what they give is checked against the caller, before anything is staged: a role the caller may not give refuses the whole invitation.
+        // The permissions of the roles that exist are checked before an unknown role id is reported, so that the refusal does not depend on an unknown id named beside a role the caller may not give.
+        // This does not hide whether a role exists (a caller who may list roles sees them, and a single id gives 403 or 400 by whether the role exists); it only fixes which answer comes first.
+        var roles = new List<Role>();
+        var unknown = false;
+        foreach (var roleId in (request.RoleIds ?? []).Distinct())
+        {
+            if (await _store.GetRoleAsync(roleId, cancellationToken).ConfigureAwait(false) is { } found)
+            {
+                roles.Add(found);
+            }
+            else
+            {
+                unknown = true;
+            }
+        }
+
+        await RequireHeldAsync(await PermissionsToGiveAsync(roles, cancellationToken).ConfigureAwait(false), null, cancellationToken).ConfigureAwait(false);
+        if (unknown)
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "roleIds")]);
+        }
+
         var now = _time.GetUtcNow();
         var principal = new Principal { Id = _ids.NewId(), Email = email, DisplayName = Clean(request.DisplayName), Status = PrincipalStatus.Invited, Source = PrincipalSources.Invited, CreatedAt = now, UpdatedAt = now };
         _store.AddPrincipal(principal);
-        foreach (var roleId in (request.RoleIds ?? []).Distinct())
+        foreach (var role in roles)
         {
-            var role = await _store.GetRoleAsync(roleId, cancellationToken).ConfigureAwait(false)
-                ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "roleIds")]);
             AddAssignment(principal.Id, role, now);
         }
 
@@ -305,6 +373,8 @@ public sealed class IdentityService : IPrincipalLookup
             throw new EolentValidationException(items);
         }
 
+        // What is asked for must be held by the caller, whether or not the role has it already (the check does not depend on what exists).
+        await RequireHeldAsync(request.Permissions, [.. request.Permissions.Select(static (_, i) => $"permissions/{i.ToString(CultureInfo.InvariantCulture)}")], cancellationToken).ConfigureAwait(false);
         var held = (await _store.GetGrantsAsync(role.Id, cancellationToken).ConfigureAwait(false)).Select(static g => g.Permission).ToHashSet(StringComparer.Ordinal);
         var now = _time.GetUtcNow();
         var added = false;
@@ -340,7 +410,10 @@ public sealed class IdentityService : IPrincipalLookup
 
     // ----- assignments
 
-    /// <summary>Gives a role to a user. A user that holds it already is left as it is. The administrator role goes to users only.</summary>
+    /// <summary>
+    /// Gives a role to a user. The caller must hold every permission of the role (ADR 0011), also when the user holds it already: the check comes first, like any other. A user that holds it already is
+    /// then left as it is. The administrator role goes to users only.
+    /// </summary>
     public async Task AssignAsync(Principal user, Role role, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(user);
@@ -350,6 +423,8 @@ public sealed class IdentityService : IPrincipalLookup
             throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "roleId")]);
         }
 
+        // Giving a role gives all its permissions: the caller must hold every one (the administrator role: every tenant permission, so in practice only an administrator).
+        await RequireHeldAsync(await PermissionsToGiveAsync([role], cancellationToken).ConfigureAwait(false), null, cancellationToken).ConfigureAwait(false);
         if ((await _store.GetAssignmentsOfPrincipalAsync(user.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == role.Id))
         {
             return;
@@ -369,6 +444,12 @@ public sealed class IdentityService : IPrincipalLookup
             {
                 var user = await GetUserAsync(userId, token).ConfigureAwait(false);
                 var role = await GetRoleAsync(roleId, token).ConfigureAwait(false);
+                if (role.IsAdministrator)
+                {
+                    // A role manager cannot demote administrators: taking the administrator role needs what giving it needs.
+                    await RequireHeldAsync(await PermissionsToGiveAsync([role], token).ConfigureAwait(false), null, token).ConfigureAwait(false);
+                }
+
                 await UnassignCoreAsync(user, role, token).ConfigureAwait(false);
                 return 0;
             },
