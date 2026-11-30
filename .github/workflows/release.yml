@@ -108,7 +108,7 @@ jobs:
   publish:
     name: publish to nuget.org
     needs: [pack, attest]
-    # Only a version tag publishes, never a branch: the variable (set only after the trademark gate of the release checklist) must be on, a pushed tag publishes, and a manual run publishes only from a tag and with the input.
+    # Only a version tag publishes, never a branch: the variable (set once the one-time setup of docs/releasing.md is done; it does not lift the trademark gate of the pack job, which lets only an alpha through until TRADEMARK_CLEARED is set) must be on, a pushed tag publishes, and a manual run publishes only from a tag and with the input.
     # A skipped attest job (private repository) does not stop the publication; a failed one does.
     if: ${{ !cancelled() && !failure() && vars.PUBLISH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish) }}
     runs-on: ubuntu-latest

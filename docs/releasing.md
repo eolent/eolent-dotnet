@@ -20,7 +20,7 @@ While no trademark clearance is recorded, **only an alpha prerelease can be rele
 
 ## The two switches that guard publication
 
-1. The repository variable **`PUBLISH_ENABLED`** is `true`. Alpha prereleases (`X.Y.Z-alpha.N`) may be published before the trademark clearance (decision Q2 of 2026-11-25, recorded in the hub's [release checklist](https://github.com/eolent/eolent/blob/main/docs/release-checklist.md): the registry names and organisations are reserved first, the clearance goes on in parallel), so the variable is set when the one-time setup below is done. Every other version (beta, release candidate, stable) is stopped by the trademark gate above until `TRADEMARK_CLEARED` is set as well.
+1. The repository variable **`PUBLISH_ENABLED`** is `true`. Alpha prereleases (`X.Y.Z-alpha.N`) may be published before the trademark clearance (decision Q2 of 2026-11-25, recorded in the hub's [release checklist](https://github.com/eolent/eolent/blob/main/docs/release-checklist.md): the registry names and organisations are reserved first, the clearance goes on in parallel), so the variable is set when steps 1 to 3 of the one-time setup below are done. Every other version (beta, release candidate, stable) is stopped by the trademark gate above until `TRADEMARK_CLEARED` is set as well.
 2. The **`release` environment** has a required reviewer (the maintainer). The publish job waits for their approval every time.
 
 When both hold, the job asks nuget.org for a short-lived API key with **trusted publishing** (`NuGet/login`, the repository variable `NUGET_USER` names the nuget.org account that owns the prefix) and pushes the packages and their symbols. There is no long-lived API key in the repository or in its secrets.
