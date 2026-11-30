@@ -223,9 +223,9 @@ expect "$(call "$acme_admin" GET /api/v1/nothing)" 404 "an unknown route"
 if grep -qiE 'stack|exception|   at |System\.|Microsoft\.|npgsql|select ' "$work/body"; then bad "an error body names an internal: $(cat "$work/body")"; else ok "no internal name in the error body"; fi
 expect "$(call "$acme_admin" TRACE /api/v1/tickets)" 405 "a method that is not allowed"
 
-expect "$(call "$limited" GET /api/v1/tickets)" 403 "the user holds nothing of the tracker before it is made a role manager (control)"
-echo "-- a grantor gives only what they hold (finding S1 of the review, ADR 0011): a role manager cannot reach a permission it lacks, nor the administrator role"
-call "$acme_admin" POST /api/v1/roles '{"name":"Role manager","description":"manages roles, holds nothing of the tracker"}' -H "Idempotency-Key: probe-s1-manager" >/dev/null
+expect "$(call "$limited" POST "/api/v1/users/$acme_user_id/actions/disable")" 403 "the user may not disable users before it is made a role manager (control; the user already holds the tracker permission that the earlier steps gave it, so a permission of the tracker would prove nothing here)"
+echo "-- a grantor gives only what they hold (finding S1 of the review, ADR 0011): a role manager cannot reach a permission it lacks (the permission to disable users), nor the administrator role"
+call "$acme_admin" POST /api/v1/roles '{"name":"Role manager","description":"manages roles, may not disable users"}' -H "Idempotency-Key: probe-s1-manager" >/dev/null
 manager_role="$(jq -r .id "$work/body")"
 expect "$(call "$acme_admin" POST "/api/v1/roles/$manager_role/grants" '{"permissions":["Identity.Roles.Create","Identity.Roles.Read","Identity.Roles.Grant","Identity.Users.AssignRoles","Identity.Users.Invite","Identity.Users.Read"]}')" 200 "the administrator makes a role manager"
 expect "$(call "$acme_admin" PUT "/api/v1/users/$acme_user_id/roles/$manager_role")" 200 "the administrator gives the user the role manager role"
@@ -237,12 +237,12 @@ for attempt in $(seq 1 45); do
 done
 [ "$manager_ready" = 1 ] && ok "the role manager can create a role (control)" || bad "the role manager could not create a role: $(cat "$work/body")"
 own_role="$(jq -r .id "$work/body")"
-expect "$(call "$limited" POST "/api/v1/roles/$own_role/grants" '{"permissions":["Tracker.Tickets.Read"]}')" 403 "a role manager granting a permission it does not hold"
+expect "$(call "$limited" POST "/api/v1/roles/$own_role/grants" '{"permissions":["Identity.Users.Disable"]}')" 403 "a role manager granting a permission it does not hold"
 expect "$(jq -r .code "$work/body")" Eolent.PermissionNotHeld "the refusal says that the permission is not held"
 expect "$(jq -r '.errors | length' "$work/body")" 1 "one item for the one permission"
 expect "$(call "$limited" PUT "/api/v1/users/$acme_user_id/roles/$admin_role")" 403 "a role manager making itself an administrator"
 expect "$(jq -r .code "$work/body")" Eolent.PermissionNotHeld "the refusal of the administrator role says the same"
-expect "$(call "$limited" GET /api/v1/tickets)" 403 "the role manager still holds nothing of the tracker"
+expect "$(call "$limited" POST "/api/v1/users/$acme_user_id/actions/disable")" 403 "the role manager still may not disable users (what it could not grant itself)"
 expect "$(call "$limited" POST /api/v1/users '{"email":"escalated@acme.test","roleIds":["'"$admin_role"'"]}' -H "Idempotency-Key: probe-s1-invite")" 403 "a role manager inviting a user with the administrator role"
 expect "$(jq -r .code "$work/body")" Eolent.PermissionNotHeld "the refusal of the invitation says that the permission is not held (not that the invitation is forbidden)"
 
