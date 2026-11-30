@@ -474,7 +474,34 @@ public sealed class WebEntityTests : IDisposable
     [InlineData("ticket", "Ticket", "Ticket")]
     [InlineData("id", "Ticket", "Id")]
     public void A_reference_is_labelled_without_the_id_it_stores(string name, string? reference, string expected)
-        => Assert.Equal(expected, WebEntityGenerator.FieldLabel(new EntityField(name, FieldType.Guid, false, 0, 0, 0, reference)));
+    {
+        var field = new EntityField(name, FieldType.Guid, false, 0, 0, 0, reference);
+        Assert.Equal(expected, WebEntityGenerator.FieldLabel(field, [field]));
+    }
+
+    [Fact]
+    public void A_reference_keeps_its_id_when_another_field_has_the_shorter_label()
+    {
+        var reference = new EntityField("ticketId", FieldType.Guid, false, 0, 0, 0, "Ticket");
+        var plain = new EntityField("ticket", FieldType.String, false, 200, 0, 0);
+        Assert.Equal("Ticket id", WebEntityGenerator.FieldLabel(reference, [reference, plain]));
+        Assert.Equal("Ticket", WebEntityGenerator.FieldLabel(plain, [reference, plain]));
+    }
+
+    [Fact]
+    public async Task A_reference_beside_a_field_with_the_same_words_is_told_apart_in_screens_and_tests()
+    {
+        MakeWebProject();
+        await AddCustomerAsync();
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "customer:string:required", "--field", "customerId:guid:required:ref=Customer", "--field", "customerNote:string", "--ui"));
+        var messages = File.ReadAllText(Web("billing", "order.messages.ts"));
+        Assert.Contains("\"billing.order.field.customer\": \"Customer\"", messages, StringComparison.Ordinal);
+        Assert.Contains("\"billing.order.field.customerId\": \"Customer id\"", messages, StringComparison.Ordinal);
+        var test = File.ReadAllText(Web("billing", "order.test.tsx"));
+        // The plain "Customer" would also be the start of "Customer id" and "Customer note": it is anchored, as is the reference.
+        Assert.Contains("LabelText(/^Customer$/)", test, StringComparison.Ordinal);
+        Assert.Contains("findByLabelText(/^Customer\\ id$/)", test, StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task A_reference_field_gets_a_picker_of_the_entity_it_points_at_with_its_texts_and_test()

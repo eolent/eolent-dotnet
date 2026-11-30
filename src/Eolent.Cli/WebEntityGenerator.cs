@@ -51,12 +51,30 @@ internal static partial class WebEntityGenerator
     }
 
     /// <summary>
-    /// The label of a field: its words (<see cref="Humanize"/>); for a reference, without the trailing "id" that only says what the stored value is (<c>ticketId</c> becomes <c>Ticket</c>): the picker shows the record's name, not its id.
+    /// The label of a field: its words (<see cref="Humanize"/>). A reference drops the trailing "id" (<c>ticketId</c> becomes <c>Ticket</c>), because the picker shows the record's name, not its id.
+    /// It keeps the "id" when another field of the entity would then have the same label (<c>ticket</c> beside <c>ticketId</c>): two boxes of one form must not be called the same.
     /// </summary>
-    internal static string FieldLabel(EntityField field)
+    internal static string FieldLabel(EntityField field, IEnumerable<EntityField> fields)
     {
         var label = Humanize(field.Name);
-        return field.Reference is not null && label.EndsWith(" id", StringComparison.Ordinal) ? label[..^3] : label;
+        if (field.Reference is null || !label.EndsWith(" id", StringComparison.Ordinal))
+        {
+            return label;
+        }
+
+        var shorter = label[..^3];
+        return fields.Any(other => !ReferenceEquals(other, field) && string.Equals(Humanize(other.Name), shorter, StringComparison.Ordinal)) ? label : shorter;
+    }
+
+    /// <summary>
+    /// The regular expression body that finds a field by its label in a generated test: the label as a prefix (as it always was), and anchored at the end when a reference is looked for or when another field's label starts with the same words
+    /// ("Ticket" and "Ticket note"), because a lookup that finds two elements throws.
+    /// </summary>
+    private static string LabelPattern(EntityField field, IEnumerable<EntityField> fields)
+    {
+        var label = FieldLabel(field, fields);
+        var anchored = field.Reference is not null || fields.Any(other => !ReferenceEquals(other, field) && FieldLabel(other, fields).StartsWith(label, StringComparison.Ordinal));
+        return "^" + Regex.Escape(label) + (anchored ? "$" : string.Empty);
     }
 
     /// <summary>The lower-case, hyphenated form of a PascalCase name (<c>OrderLine</c> becomes <c>order-line</c>).</summary>
@@ -493,7 +511,7 @@ internal static partial class WebEntityGenerator
         {
             en.Insert(2, ($"{key}.new", "New " + names.Words));
         }
-        en.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", FieldLabel(f))));
+        en.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", FieldLabel(f, e.Fields))));
         var references = e.Fields.Where(static f => f.Reference is not null).ToList();
         foreach (var reference in references)
         {
@@ -550,7 +568,7 @@ internal static partial class WebEntityGenerator
             ($"{key}.title", title),
             ($"{key}.menu", title),
         };
-        cs.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", FieldLabel(f))));
+        cs.AddRange(e.Fields.Select(f => ($"{key}.field.{f.Wire}", FieldLabel(f, e.Fields))));
         var domainWords = cs.Count;
         cs.Add(($"{key}.none", "Zatím tu nic není."));
         cs.AddRange(references.Select(f => ($"{key}.find.{f.Wire}", "Najít záznam")));
@@ -635,12 +653,12 @@ internal static partial class WebEntityGenerator
             if (targets.TryGetValue(f.Name, out var target))
             {
                 // A reference is chosen from the picker: type, then click the match the fake client answers with.
-                fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(FieldLabel(f))}$/), {{ target: {{ value: \"Sample\" }} }});\n");
+                fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/{LabelPattern(f, e.Fields)}/), {{ target: {{ value: \"Sample\" }} }});\n");
                 fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.click(await screen.findByRole(\"option\", {{ name: \"{TargetName(target)}\" }}));\n");
             }
             else
             {
-                fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/^{Regex.Escape(FieldLabel(f))}/), {{ target: {{ value: \"{TypedSample(f)}\" }} }});\n");
+                fill.Append(CultureInfo.InvariantCulture, $"    fireEvent.change(await screen.findByLabelText(/{LabelPattern(f, e.Fields)}/), {{ target: {{ value: \"{TypedSample(f)}\" }} }});\n");
             }
         }
 
@@ -655,7 +673,7 @@ internal static partial class WebEntityGenerator
                 "    fireEvent.click((await screen.findAllByRole(\"button\", { name: \"New @entityword@\" }))[0] as HTMLElement);",
                 "    fireEvent.click(screen.getByRole(\"button\", { name: \"Create\" }));",
                 "    expect((await screen.findAllByText(\"This field is required.\")).length).toBeGreaterThan(0);",
-                "    expect(screen.getByLabelText(/^" + Regex.Escape(FieldLabel(requiredField)) + (requiredField.Reference is null ? string.Empty : "$") + "/).getAttribute(\"aria-invalid\")).toBe(\"true\");",
+                "    expect(screen.getByLabelText(/" + LabelPattern(requiredField, e.Fields) + "/).getAttribute(\"aria-invalid\")).toBe(\"true\");",
                 "    expect(calls.filter((c) => c.method === \"POST\")).toHaveLength(0);",
                 "  });",
                 string.Empty,
@@ -664,7 +682,7 @@ internal static partial class WebEntityGenerator
         {
             ["@@SAMPLE_RECORD@@"] = string.Join('\n', record),
             ["@@CLIENT_STEP@@"] = clientStep,
-            ["@@FILL_STEP@@"] = fill.ToString() + $"    fireEvent.change(screen.getByLabelText(/^{Regex.Escape(FieldLabel(display))}/), {{ target: {{ value: \"First\" }} }});\n",
+            ["@@FILL_STEP@@"] = fill.ToString() + $"    fireEvent.change(screen.getByLabelText(/{LabelPattern(display, e.Fields)}/), {{ target: {{ value: \"First\" }} }});\n",
             ["@@NUMBER_ASSERT@@"] = (number is null ? string.Empty : $"    expect(first.body.{number.Wire}).toBe(4);\n")
                 + string.Concat(filled.Where(f => targets.ContainsKey(f.Name)).Select(static f => $"    expect(first.body.{f.Wire}).toBe(\"{TargetId}\");\n")),
             ["@@FAKE_CLIENT_IMPORT@@"] = targets.Count == 0 ? "fakeClient" : "fakeClient as fakeClientOf",
@@ -768,7 +786,8 @@ internal static partial class WebEntityGenerator
             .Replace("@Module@", names.Module, StringComparison.Ordinal)
             .Replace("@idParam@", e.Name.ToLowerInvariant() + "Id", StringComparison.Ordinal)
             .Replace("@file@", names.File, StringComparison.Ordinal)
-            .Replace("@DisplayLabel@", display is null ? string.Empty : FieldLabel(display), StringComparison.Ordinal)
+            .Replace("@DisplayPattern@", display is null ? string.Empty : LabelPattern(display, e.Fields), StringComparison.Ordinal)
+            .Replace("@DisplayLabel@", display is null ? string.Empty : FieldLabel(display, e.Fields), StringComparison.Ordinal)
             .Replace("@DisplayValue@", display is null ? string.Empty : $"Sample {display.Wire}", StringComparison.Ordinal)
             .Replace("@display@", display?.Wire ?? string.Empty, StringComparison.Ordinal);
     }

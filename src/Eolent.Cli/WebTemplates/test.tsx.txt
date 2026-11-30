@@ -59,7 +59,7 @@ describe("the @Entity@ screens", () => {
     fireEvent.click((await screen.findAllByRole("button", { name: "New @entityword@" }))[0] as HTMLElement);
 @@FILL_STEP@@    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByText("@DisplayLabel@ is required.")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/^@DisplayLabel@/), { target: { value: "Hello" } });
+    fireEvent.change(screen.getByLabelText(/@DisplayPattern@/), { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => {
       expect(calls.filter((c) => c.method === "POST")).toHaveLength(2);
@@ -81,7 +81,7 @@ describe("the @Entity@ screens", () => {
     });
     page(client, readAndCreate);
     fireEvent.click(await screen.findByRole("link", { name: "@DisplayValue@" }));
-    const text = await screen.findByLabelText(/^@DisplayLabel@/);
+    const text = await screen.findByLabelText(/@DisplayPattern@/);
     fireEvent.change(text, { target: { value: "Edited" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
