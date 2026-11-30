@@ -30,7 +30,7 @@ public abstract class TextSearchContract
     public async Task A_search_ignores_the_case_runs_in_the_database_and_stays_in_the_tenant()
     {
         var database = Guid.NewGuid().ToString();
-        foreach (var (tenant, number) in new[] { (Tenant, "Ticket 2"), (Tenant, "ticket 1"), (Tenant, "Other"), (OtherTenant, "Ticket 3") })
+        foreach (var (tenant, number) in new[] { (Tenant, "ticket 2"), (Tenant, "Ticket 1"), (Tenant, "Other"), (OtherTenant, "Ticket 3") })
         {
             using var scope = AmbientTenantContext.Use(tenant);
             await using var db = Context(database);
@@ -48,7 +48,8 @@ public abstract class TextSearchContract
 #pragma warning disable CA1304, CA1311, CA1862
             var found = await read.Invoices.AsNoTracking().Where(i => i.Number.ToLower().Contains(needle)).OrderBy(static i => i.Number).Select(static i => i.Number).ToListAsync();
 #pragma warning restore CA1304, CA1311, CA1862
-            Assert.Equal(["ticket 1", "Ticket 2"], found.OrderBy(static n => n, StringComparer.OrdinalIgnoreCase));
+            // "Ticket 1" comes before "ticket 2" whatever the collation (ordinal, or case-insensitive), so the order of the database is compared as it is.
+            Assert.Equal(["Ticket 1", "ticket 2"], found);
         }
     }
 }

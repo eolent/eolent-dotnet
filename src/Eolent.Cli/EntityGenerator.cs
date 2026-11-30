@@ -394,7 +394,7 @@ internal static class EntityGenerator
             /// <summary>The rows with these ids (at most <see cref="MaxItems"/> ids); an id the current tenant does not own is left out.</summary>
             Task<IReadOnlyList<@Entity@Info>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
-            /// <summary>The rows whose @Display@ contains the text, at most <paramref name="limit"/> (1 to <see cref="MaxItems"/>).</summary>
+            /// <summary>The rows whose @Display@ contains the text (the case does not matter), at most <paramref name="limit"/> (1 to <see cref="MaxItems"/>).</summary>
             Task<IReadOnlyList<@Entity@Info>> SearchAsync(string text, int limit, CancellationToken cancellationToken);
         }
 
@@ -487,7 +487,7 @@ internal static class EntityGenerator
                     ArgumentNullException.ThrowIfNull(text);
                     // Lower case on both sides: typing "tick" finds "Ticket 1" (a plain Contains is case-sensitive on PostgreSQL).
                     var needle = text.ToLowerInvariant();
-                    // The analyzers ask for a culture and for a StringComparison overload of Contains; EF Core translates neither (not ToLowerInvariant on PostgreSQL either), and this form becomes lower() on both sides.
+                    // The analyzers ask for a culture and for a StringComparison overload of Contains. EF Core translates neither, and the Npgsql provider does not translate ToLowerInvariant either; ToLower() becomes lower() on both sides. Test on PostgreSQL before removing this pragma.
             #pragma warning disable CA1304, CA1311, CA1862
                     return await _context.Set<@Entity@>().AsNoTracking()
                         .Where(e => {{search}})
@@ -720,6 +720,17 @@ internal static class EntityGenerator
                         if (request.Cursor is not null)
                         {
                             throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
+                        }
+
+                        // A search has no total and its own order (by @Display@): asking for either is refused, not ignored.
+                        if (request.IncludeTotal)
+                        {
+                            throw new EolentValidationException([ValidationItem.InvalidParameter("includeTotal")]);
+                        }
+
+                        if (context.Request.Query.ContainsKey("sort"))
+                        {
+                            throw new EolentValidationException([ValidationItem.InvalidParameter("sort")]);
                         }
 
                         var found = await service.FindAsync(text, request.Limit, context.RequestAborted).ConfigureAwait(false);
@@ -1024,16 +1035,17 @@ internal static class EntityGenerator
             {
                 var database = Guid.NewGuid().ToString();
                 var now = DateTimeOffset.UtcNow;
-                await AddAsync(database, TenantA, "Ticket 2", now);
-                await AddAsync(database, TenantA, "ticket 1", now.AddMinutes(1));
+                await AddAsync(database, TenantA, "ticket 2", now);
+                await AddAsync(database, TenantA, "Ticket 1", now.AddMinutes(1));
                 await AddAsync(database, TenantA, "Other", now.AddMinutes(2));
                 await AddAsync(database, TenantB, "Ticket 3", now);
 
                 using var scope = AmbientTenantContext.Use(TenantA);
                 await using var context = Create(database);
                 var store = new Ef@Entity@Store(context);
-                Assert.Equal(["ticket 1", "Ticket 2"], (await store.SearchAsync("TICK", 10, CancellationToken.None)).Select(static e => e.@Display@));
-                Assert.Equal(["ticket 1"], (await store.SearchAsync("tick", 1, CancellationToken.None)).Select(static e => e.@Display@));
+                // The names are chosen so that the order is the same whether the comparison is ordinal or by a culture: "Ticket 1" comes before "ticket 2" in both.
+                Assert.Equal(["Ticket 1", "ticket 2"], (await store.SearchAsync("TICK", 10, CancellationToken.None)).Select(static e => e.@Display@));
+                Assert.Equal(["Ticket 1"], (await store.SearchAsync("tick", 1, CancellationToken.None)).Select(static e => e.@Display@));
                 Assert.Empty(await store.SearchAsync("nothing like it", 10, CancellationToken.None));
             }
         @DeleteStoreTest@
