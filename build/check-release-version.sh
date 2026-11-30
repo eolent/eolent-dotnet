@@ -21,6 +21,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
     if [[ "$got" != "$want" ]]; then echo "FAIL: version '$version' with TRADEMARK_CLEARED='$cleared' was $got, expected $want." >&2; failed=1; fi
   }
   expect accepted 0.1.0-alpha.0
+  expect accepted 0.1.0-alpha.1
   expect accepted 0.1.0-alpha.12
   expect accepted 1.2.3-alpha.1
   expect refused 0.1.0

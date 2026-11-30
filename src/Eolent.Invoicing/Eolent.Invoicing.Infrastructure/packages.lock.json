@@ -105,11 +105,11 @@
       "eolent.invoicing.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Invoicing.Contracts": "[0.1.0-alpha.0, )",
-          "Eolent.Invoicing.Domain": "[0.1.0-alpha.0, )",
-          "Eolent.Kernel": "[0.1.0-alpha.0, )",
-          "Eolent.Kernel.Validation": "[0.1.0-alpha.0, )",
-          "Eolent.Parties.Contracts": "[0.1.0-alpha.0, )"
+          "Eolent.Invoicing.Contracts": "[0.1.0-alpha.1, )",
+          "Eolent.Invoicing.Domain": "[0.1.0-alpha.1, )",
+          "Eolent.Kernel": "[0.1.0-alpha.1, )",
+          "Eolent.Kernel.Validation": "[0.1.0-alpha.1, )",
+          "Eolent.Parties.Contracts": "[0.1.0-alpha.1, )"
         }
       },
       "eolent.invoicing.contracts": {
@@ -118,7 +118,7 @@
       "eolent.invoicing.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+          "Eolent.Kernel": "[0.1.0-alpha.1, )"
         }
       },
       "eolent.kernel": {
@@ -134,7 +134,7 @@
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel": "[0.1.0-alpha.1, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
         }
@@ -142,7 +142,7 @@
       "eolent.kernel.validation": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel": "[0.1.0-alpha.1, )",
           "FluentValidation": "[12.2.0, )"
         }
       },
