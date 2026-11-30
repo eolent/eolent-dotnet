@@ -69,37 +69,9 @@ public sealed class IdentityService : IPrincipalLookup
 
     // ----- a grantor gives only what they hold (spec/permissions.md section 2, ADR 0011)
 
-    /// <summary>
-    /// Refuses with <c>403 Eolent.PermissionNotHeld</c> unless the current caller holds every one of <paramref name="permissions"/> (one item per permission that it does not hold). The caller is
-    /// the one of the request (<see cref="ICallerAccessor"/>): an agent holds what it was granted and the user it acts for holds, a host principal what its host grants say. Without a caller
-    /// (a job, a handler) the guarded operations are refused, never exempted: the exempt paths (the first administrator, the seed) do not come through here.
-    /// </summary>
-    private async Task RequireHeldAsync(IReadOnlyList<string> permissions, IReadOnlyList<string?>? pointers, CancellationToken cancellationToken)
-    {
-        // Without a caller nothing is given, whatever the list: the refusal does not depend on the role having permissions.
-        var caller = _callers.Current ?? throw EolentException.Forbidden();
-        if (permissions.Count == 0)
-        {
-            return;
-        }
-
-        var held = await _checker.GetEffectivePermissionsAsync(caller, cancellationToken).ConfigureAwait(false);
-        var missing = new List<string>();
-        var missingPointers = new List<string?>();
-        for (var i = 0; i < permissions.Count; i++)
-        {
-            if (!held.Contains(permissions[i]) && !missing.Contains(permissions[i], StringComparer.Ordinal))
-            {
-                missing.Add(permissions[i]);
-                missingPointers.Add(pointers?[i]);
-            }
-        }
-
-        if (missing.Count > 0)
-        {
-            throw new EolentPermissionNotHeldException(missing, missingPointers);
-        }
-    }
+    /// <summary>Refuses with <c>403 Eolent.PermissionNotHeld</c> unless the current caller holds every one of <paramref name="permissions"/> (see <see cref="GrantGuard"/>).</summary>
+    private Task RequireHeldAsync(IReadOnlyList<string> permissions, IReadOnlyList<string?>? pointers, CancellationToken cancellationToken)
+        => GrantGuard.RequireHeldAsync(_checker, _callers, permissions, pointers, cancellationToken);
 
     /// <summary>The permissions that holding <paramref name="roles"/> gives (the administrator role: every tenant permission of the installed modules), in order, without duplicates.</summary>
     private async Task<IReadOnlyList<string>> PermissionsToGiveAsync(IReadOnlyCollection<Role> roles, CancellationToken cancellationToken)
