@@ -117,7 +117,7 @@ function @Entity@Remove(props: { readonly @entity@: @Entity@Record; readonly onR
     });
     page(client, readAndCreate);
     fireEvent.click(await screen.findByRole("link", { name: "@DisplayValue@" }));
-    expect(await screen.findByLabelText(/^@DisplayLabel@/)).toBeTruthy();
+    expect(await screen.findByLabelText(/@DisplayPattern@/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
   });
 """;

@@ -493,7 +493,7 @@ public sealed class WebEntityTests : IDisposable
     {
         MakeWebProject();
         await AddCustomerAsync();
-        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "customer:string:required", "--field", "customerId:guid:required:ref=Customer", "--field", "customerNote:string", "--ui"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "customer:string:required", "--field", "customerId:guid:required:ref=Customer", "--field", "customerNote:string", "--ui", "--delete"));
         var messages = File.ReadAllText(Web("billing", "order.messages.ts"));
         Assert.Contains("\"billing.order.field.customer\": \"Customer\"", messages, StringComparison.Ordinal);
         Assert.Contains("\"billing.order.field.customerId\": \"Customer id\"", messages, StringComparison.Ordinal);
@@ -501,6 +501,9 @@ public sealed class WebEntityTests : IDisposable
         // The plain "Customer" would also be the start of "Customer id" and "Customer note": it is anchored, as is the reference.
         Assert.Contains("LabelText(/^Customer$/)", test, StringComparison.Ordinal);
         Assert.Contains("findByLabelText(/^Customer\\ id$/)", test, StringComparison.Ordinal);
+        Assert.DoesNotContain("@DisplayPattern@", test, StringComparison.Ordinal);
+        // Neither the fill step nor the remove test (--delete) looks the plain "Customer" up as a bare prefix.
+        Assert.DoesNotContain("LabelText(/^Customer/)", test, StringComparison.Ordinal);
     }
 
     [Fact]
