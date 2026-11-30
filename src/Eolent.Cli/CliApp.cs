@@ -18,7 +18,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
     private const string Usage = """
         eolent new <Name> [--eolentVersion <version>] [--here] [--web]
-            Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates) in a new folder <Name>; --here makes it in the current folder instead (which must be empty apart from hidden files such as .git; the name still names the projects);
+            Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates) in a new folder <Name>; --here makes it in the current folder instead (which must be empty apart from hidden files such as .git; a hidden file that the template also writes, such as .gitignore, stops the command, because the template never overwrites; the name still names the projects);
             --web (give it last) also creates its web project from the eolent-web template.
             [--auth oidc|own] chooses how people sign in: --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
             and a deployment kit that asks for TOKENS_SIGNINGKEY instead of the identity provider's settings. The default, oidc, signs people in at an external identity provider. With --web the web project signs in with a password form
@@ -188,7 +188,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             }
 
             var other = Directory.Exists(folder)
-                ? Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName).Where(static n => n is not null && !n.StartsWith('.')).Order(StringComparer.Ordinal).FirstOrDefault()
+                ? Directory.EnumerateFileSystemEntries(folder).Select(static e => Path.GetFileName(e)).Where(static n => !n.StartsWith('.')).Order(StringComparer.Ordinal).FirstOrDefault()
                 : null;
             if (other is not null)
             {
@@ -229,6 +229,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (session.Failed)
         {
             session.Hint("If the template is missing: dotnet new install Eolent.Templates");
+            if (here)
+            {
+                // A hidden file of the folder that the template also writes (.gitignore, .editorconfig) is never overwritten: dotnet new stops and names it.
+                session.Hint("With --here, a hidden file that the template also writes (.gitignore, .editorconfig, .dockerignore, .mcp.json) is not overwritten and stops the command: move it away and merge it into the new one afterwards.");
+            }
         }
 
         return null;

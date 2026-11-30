@@ -37,7 +37,11 @@ diff <(cd Acme && find . -type f | sort) <(cd here-app && find . -type f -not -p
 mkdir not-empty && touch not-empty/notes.txt
 if (cd not-empty && "$eolent" new Acme --here --json) > not-empty.out; then echo "eolent new --here accepted a folder that is not empty."; exit 1; fi
 grep -q 'notes.txt' not-empty.out || { echo "eolent new --here did not name the file that is in the way."; exit 1; }
-rm -rf here-app not-empty not-empty.out
+# A hidden file that the template also writes is never overwritten: the command fails and the file stays as it was.
+mkdir clash && echo mine > clash/.gitignore
+if (cd clash && "$eolent" new Acme --here >/dev/null 2>&1); then echo "eolent new --here overwrote or accepted an existing .gitignore."; exit 1; fi
+[[ "$(cat clash/.gitignore)" == "mine" ]] || { echo "eolent new --here changed an existing .gitignore."; exit 1; }
+rm -rf here-app not-empty not-empty.out clash
 cd Acme
 "$eolent" module add Billing --entity Invoice --plural Invoices >/dev/null
 again=$("$eolent" module add Billing --entity Invoice --plural Invoices --json) || { echo "The second module add failed: $again"; exit 1; }

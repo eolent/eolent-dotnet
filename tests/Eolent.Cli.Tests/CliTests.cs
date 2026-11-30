@@ -372,6 +372,14 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task New_here_that_the_template_stops_on_a_hidden_file_says_what_to_do()
+    {
+        _runner.FailOn = "eolent-saas";
+        Assert.Equal(1, await RunAsync("new", "Acme", "--here"));
+        Assert.Contains("is not overwritten", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task New_here_in_a_folder_that_already_holds_the_application_does_nothing()
     {
         File.WriteAllText(Path.Combine(_root, "Acme.slnx"), "<Solution />");
