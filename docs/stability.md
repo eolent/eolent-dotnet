@@ -71,6 +71,17 @@ Until 1.0 only the **latest** release is supported, and fixes go into it. From 1
 2. If it needs work from you, the pull request also has an upgrade note (the [template](upgrade-notes-template.md)), which becomes part of that release's notes.
 3. The notes of a tag are the `CHANGELOG.md` section of that version plus the upgrade notes (*proposed*: a CI check that fails a pull request which changes a public surface without a `CHANGELOG.md` line; today a person reads the pull request).
 
+## 8. Known limitations of the first alphas
+
+As of 2026-11-30. These are known, not hidden; the release notes of each alpha say which are gone.
+
+- **Conformance:** the hub's suite against a generated application: 40 pass, 0 fail, 9 skipped. Three skips are the fixed-tenant tests (the application has no fixed tenant, so it does not claim them); six need a host principal inside a tenant, a rule the specification has not settled.
+- **Roles, grants and assignment together are administrator-equivalent.** A user who may create roles, grant permissions to them and assign roles can make themselves an administrator. Give those three permissions to administrators only, until the specification has a rule that a grantor may grant only what they hold.
+- **A tenant's existence can be observed without a token** on the operations that need none (a caller learns whether a tenant id or slug exists); the answer is the specification's, and a decision about it is open.
+- **Background work:** the outbox is delivered by an in-process dispatcher and delivered rows are pruned, but there is no job scheduler yet.
+- **Screens:** the platform has screens for identity, tenants and the audit log; there are none yet for settings, jobs and files. There is no documentation site yet: the documents are in the repositories.
+- **Security review:** the first review was made by the maintainers' tooling, and its probes run in CI (`build/check-security-probes.sh`); an outside review has not happened.
+
 ## What this page does not decide
 
 - The number of the first stable release, and what must be true before it (the gates are in the hub's release checklist).
