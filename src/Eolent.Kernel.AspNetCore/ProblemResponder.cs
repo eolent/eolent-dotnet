@@ -26,7 +26,12 @@ public sealed record ProblemSpec(string Code, int Status, IReadOnlyDictionary<st
     public static ProblemSpec From(EolentException exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
-        return new ProblemSpec(exception.Code, exception.Status, exception.Arguments, (exception as EolentValidationException)?.Items);
+        return new ProblemSpec(exception.Code, exception.Status, exception.Arguments, exception switch
+        {
+            EolentValidationException validation => validation.Items,
+            EolentPermissionNotHeldException notHeld => notHeld.Items,
+            _ => null,
+        });
     }
 
     /// <summary>The platform code of a status that the framework answered with an empty body (spec/error-format.md section 2).</summary>

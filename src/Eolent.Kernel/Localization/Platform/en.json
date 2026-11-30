@@ -6,6 +6,7 @@
   "Eolent.TenantMismatch.Title": "The request names different tenants",
   "Eolent.TenantSuspended.Title": "The tenant is suspended",
   "Eolent.FeatureDisabled.Title": "The feature is not enabled",
+  "Eolent.PermissionNotHeld.Title": "A permission that you do not hold cannot be given",
   "Eolent.NotFound.Title": "Not found",
   "Eolent.TenantNotFound.Title": "The tenant does not exist",
   "Eolent.MethodNotAllowed.Title": "Method not allowed",
@@ -25,5 +26,6 @@
   "Eolent.Validation.TooLong.Detail": "The value is too long.",
   "Eolent.Validation.TooShort.Detail": "The value is too short.",
   "Eolent.Validation.UnknownValue.Detail": "The value is not known.",
-  "Eolent.Validation.Malformed.Detail": "The request body cannot be read."
+  "Eolent.Validation.Malformed.Detail": "The request body cannot be read.",
+  "Eolent.PermissionNotHeld.Detail": "You do not hold the permission {permission}, so you cannot give it."
 }

@@ -9,7 +9,7 @@
 #   - the same Idempotency-Key from two tenants gives each its own result;
 #   - errors are problem details with a trace id and no stack, and the host sends no stack trace or internal name;
 #   - a disabled user is refused on the next call with a token that is still valid.
-# What the review recorded and this check does NOT assert (a decision, not a regression): that roles, grants and assignment together are administrator-equivalent (S1).
+#   - a grantor gives only what they hold: a role manager cannot grant a permission it lacks, nor give itself or anyone the administrator role (S1 of the review, ADR 0011).
 # Usage: build/check-security-probes.sh   (from the repository root, after `dotnet build Eolent.sln -c Release`, with deploy/reference-idp/up.sh and bootstrap.sh done; Docker for a PostgreSQL; jq, curl)
 # It creates the organisation Hooli, so a stack that has run it before is refused (up.sh reset, up.sh, bootstrap.sh).
 set -euo pipefail
@@ -222,6 +222,27 @@ expect "$(call "$acme_admin" GET /api/v1/tickets/not-a-guid)" 404 "an id that is
 expect "$(call "$acme_admin" GET /api/v1/nothing)" 404 "an unknown route"
 if grep -qiE 'stack|exception|   at |System\.|Microsoft\.|npgsql|select ' "$work/body"; then bad "an error body names an internal: $(cat "$work/body")"; else ok "no internal name in the error body"; fi
 expect "$(call "$acme_admin" TRACE /api/v1/tickets)" 405 "a method that is not allowed"
+
+echo "-- a grantor gives only what they hold (finding S1 of the review, ADR 0011): a role manager cannot reach a permission it lacks, nor the administrator role"
+call "$acme_admin" POST /api/v1/roles '{"name":"Role manager","description":"manages roles, holds nothing of the tracker"}' -H "Idempotency-Key: probe-s1-manager" >/dev/null
+manager_role="$(jq -r .id "$work/body")"
+expect "$(call "$acme_admin" POST "/api/v1/roles/$manager_role/grants" '{"permissions":["Identity.Roles.Create","Identity.Roles.Read","Identity.Roles.Grant","Identity.Users.AssignRoles","Identity.Users.Read"]}')" 200 "the administrator makes a role manager"
+expect "$(call "$acme_admin" PUT "/api/v1/users/$acme_user_id/roles/$manager_role")" 200 "the administrator gives the user the role manager role"
+# The grants of a user are cached for up to 30 seconds: the first call that needs them is repeated until they are seen.
+manager_ready=0
+for attempt in $(seq 1 45); do
+  if [ "$(call "$limited" POST /api/v1/roles "{\"name\":\"Made by the manager $attempt\"}" -H "Idempotency-Key: probe-s1-role-$attempt")" = 201 ]; then manager_ready=1; break; fi
+  sleep 1
+done
+[ "$manager_ready" = 1 ] && ok "the role manager can create a role (control)" || bad "the role manager could not create a role: $(cat "$work/body")"
+own_role="$(jq -r .id "$work/body")"
+expect "$(call "$limited" POST "/api/v1/roles/$own_role/grants" '{"permissions":["Tracker.Tickets.Read"]}')" 403 "a role manager granting a permission it does not hold"
+expect "$(jq -r .code "$work/body")" Eolent.PermissionNotHeld "the refusal says that the permission is not held"
+expect "$(jq -r '.errors | length' "$work/body")" 1 "one item for the one permission"
+expect "$(call "$limited" PUT "/api/v1/users/$acme_user_id/roles/$admin_role")" 403 "a role manager making itself an administrator"
+expect "$(jq -r .code "$work/body")" Eolent.PermissionNotHeld "the refusal of the administrator role says the same"
+expect "$(call "$limited" GET /api/v1/tickets)" 403 "the role manager still holds nothing of the tracker"
+expect "$(call "$limited" POST /api/v1/users '{"email":"escalated@acme.test","roleIds":["'"$admin_role"'"]}' -H "Idempotency-Key: probe-s1-invite")" 403 "a role manager inviting a user with the administrator role"
 
 echo "-- a disabled user is refused on the next call, with a token that is still valid"
 expect "$(call "$limited" GET /api/v1/me/access)" 200 "the user before"

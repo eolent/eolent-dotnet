@@ -6,7 +6,9 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Breaking changes
 
-Nothing has been published yet, but the version in `Directory.Build.props` is already `0.1.0-alpha.0`: a change that breaks an application written against the previous commit is listed here from now on, with the surface it belongs to (the names in the table of `docs/stability.md`). There is none yet.
+Nothing has been published yet, but the version in `Directory.Build.props` is already `0.1.0-alpha.0`: a change that breaks an application written against the previous commit is listed here from now on, with the surface it belongs to (the names in the table of `docs/stability.md`). 
+
+- **The HTTP contract, permissions (the identity module): a grantor gives only what they hold** (finding S1 of the first security review; [ADR 0011](https://github.com/eolent/eolent/blob/main/docs/adr/0011-grants-within-the-callers-permissions.md), spec/permissions.md section 2). `POST /api/v1/roles/{roleId}/grants`, `PUT /api/v1/users/{userId}/roles/{roleId}` and `POST /api/v1/users` with `roleIds` now answer `403 Eolent.PermissionNotHeld` (one error item per permission) unless the caller holds every permission that is given; the administrator role needs a caller who holds every tenant permission, in practice an administrator, and so does taking it from a user. The refusal is audited as a denied attempt. **Upgrade:** a role manager who is not an administrator needs the permissions it delegates, in addition to `Identity.Roles.Grant` and `Identity.Users.AssignRoles`; administrators are not affected; there is no schema change. In code, `IdentityService` takes an `IPermissionChecker` and an `ICallerAccessor` (the module registers it, so only code that constructs it by hand changes), and a call without a current caller is refused.
 
 ### Added
 
