@@ -343,6 +343,60 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task New_here_makes_the_application_in_the_working_directory_and_a_hidden_file_does_not_matter()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, ".git"));
+        File.WriteAllText(Path.Combine(_root, ".gitignore"), "bin/\n");
+        Assert.Equal(0, await RunAsync("new", "Acme", "--here", "--eolentVersion", "0.1.0-alpha.1"));
+        Assert.Equal("dotnet new eolent-saas -n Acme -o . --eolentVersion 0.1.0-alpha.1", Assert.Single(_runner.Commands));
+    }
+
+    [Fact]
+    public async Task New_here_with_a_flag_before_the_name_still_takes_the_name()
+    {
+        Assert.Equal(0, await RunAsync("new", "--here", "Acme"));
+        Assert.Equal("dotnet new eolent-saas -n Acme -o .", Assert.Single(_runner.Commands));
+    }
+
+    [Fact]
+    public async Task New_here_refuses_a_folder_that_holds_another_file_and_names_the_first_one()
+    {
+        File.WriteAllText(Path.Combine(_root, "zebra.txt"), "z");
+        File.WriteAllText(Path.Combine(_root, "notes.txt"), "n");
+        Assert.Equal(1, await RunAsync("new", "Acme", "--here", "--json"));
+        Assert.Empty(_runner.Commands);
+        using var report = System.Text.Json.JsonDocument.Parse(_output.ToString());
+        var error = report.RootElement.GetProperty("error").GetString();
+        Assert.Contains("\"notes.txt\"", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("zebra.txt", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task New_here_in_a_folder_that_already_holds_the_application_does_nothing()
+    {
+        File.WriteAllText(Path.Combine(_root, "Acme.slnx"), "<Solution />");
+        Assert.Equal(0, await RunAsync("new", "Acme", "--here"));
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task New_here_with_web_makes_the_web_project_in_the_working_directory_and_says_where_to_run_npm()
+    {
+        Assert.Equal(0, await RunAsync("new", "Acme", "--here", "--web"));
+        Assert.Equal(["dotnet new eolent-saas -n Acme -o .", "dotnet new eolent-web -n Acme -o web"], _runner.Commands);
+        Assert.Contains("cd web && npm install", _output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("cd Acme/web", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task New_here_in_a_dry_run_lists_the_step_and_changes_nothing()
+    {
+        Assert.Equal(0, await RunAsync("new", "Acme", "--here", "--dry-run"));
+        Assert.Empty(_runner.Commands);
+        Assert.Contains("-o .", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task New_with_auth_own_asks_the_template_for_a_host_with_its_own_tokens()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--auth", "own"));
