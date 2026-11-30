@@ -582,7 +582,7 @@ internal static class EntityGenerator
                     ArgumentNullException.ThrowIfNull(endpoints);
                     endpoints.MapGet("/api/v1/@plural@", (Func<HttpContext, @Entity@Service, ListCursorCodec, Task<IResult>>)ListAsync)
                         .RequirePermission("@Module@.@Plural@.Read")
-                        .EolentOperation(Module, "@modulekey@@Plural@List", Tenancy.TenantScoped, "@Entity@", "The @Plural@ of the current tenant, newest first; q searches by @Display@ (the case does not matter) and answers the first matches in the order of @Display@, without a cursor or a total.")
+                        .EolentOperation(Module, "@modulekey@@Plural@List", Tenancy.TenantScoped, "@Entity@", "The @Plural@ of the current tenant.")
                         .EolentList(Spec)
                         .Produces<@Entity@ListResponse>(StatusCodes.Status200OK);
             @CreateBegin@
