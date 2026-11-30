@@ -22,6 +22,7 @@ const kinds = {
 @@KINDS@@
 } as const;
 
+@@REFERENCE_FIELDS@@
 function use@Entity@Specs(): readonly FieldSpec[] {
   const t = useT();
   return [
@@ -178,7 +179,7 @@ function New@Entity@(props: { readonly onCreated: (id: string) => void; readonly
     >
       <Fields
         prefix="new-@entitykey@"
-        specs={specs}
+        specs={@@PLAIN_SPECS@@}
         values={values}
         errors={{ ...validation.errors, ...change.fields }}
         disabled={change.pending}
@@ -187,6 +188,7 @@ function New@Entity@(props: { readonly onCreated: (id: string) => void; readonly
           validation.edit(name, { ...values, [name]: value });
         }}
       />
+@@NEW_PICKERS@@
       {change.problem === undefined ? null : <ProblemAlert problem={change.problem} />}
       <FormActions>
         <Button variant="outline" onClick={props.onCancel}>
@@ -291,7 +293,7 @@ function @Entity@Form(props: { readonly @entity@: @Entity@Record; readonly onSav
       <Fields
         prefix="@entitykey@"
         columns={2}
-        specs={specs}
+        specs={@@PLAIN_SPECS@@}
         values={values}
         errors={{ ...validation.errors, ...change.fields }}
         disabled={change.pending || !allowed}
@@ -300,6 +302,7 @@ function @Entity@Form(props: { readonly @entity@: @Entity@Record; readonly onSav
           validation.edit(name, { ...values, [name]: value });
         }}
       />
+@@FORM_PICKERS@@
       <StaleNotice
         stale={change.stale}
         onReload={() => {
@@ -325,17 +328,21 @@ function @Entity@Form(props: { readonly @entity@: @Entity@Record; readonly onSav
 @NoUpdateBegin@
 
 function @Entity@View(props: { readonly @entity@: @Entity@Record }): ReactNode {
+@@VIEW_T@@
   const specs = use@Entity@Specs();
   return (
+@@VIEW_OPEN@@
     <Fields
       prefix="@entitykey@"
       columns={2}
-      specs={specs}
+      specs={@@PLAIN_SPECS@@}
       values={valuesOfRecord(props.@entity@, kinds)}
       errors={{}}
       disabled
       onChange={() => undefined}
     />
+@@VIEW_PICKERS@@
+@@VIEW_CLOSE@@
   );
 }
 @NoUpdateEnd@

@@ -58,15 +58,15 @@ cat > nuget.config <<NUGET
 NUGET
 echo "2. A module and five entities, with their screens (module add --ui, entity add --ui, with and without --delete, --no-create and --no-update), and the host that describes its API (--openapi)."
 "$eolent" module add Tracker --entity Ticket --plural Tickets --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
-"$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticket:guid:required --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --field email:string:required --ui --delete --delete-permission Moderate > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
+"$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticketId:guid:required:ref=Ticket --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --field email:string:required --ui --delete --delete-permission Moderate > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 "$eolent" entity add Note --module Tracker --field text:string:required --field done:bool --ui --no-create > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 "$eolent" entity add Entry --plural Entries --module Tracker --field text:string:required --ui --no-update --delete > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 "$eolent" entity add Label --module Tracker --field name:string:required --ui --no-create --no-update --delete > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
-for file in index.ts ticket.tsx ticket.messages.ts ticket.test.tsx comment.tsx comment.messages.ts comment.test.tsx; do
+for file in index.ts ticket.tsx ticket.messages.ts ticket.test.tsx comment.tsx comment.messages.ts comment.test.tsx ticket-picker.tsx; do
   test -f "web/src/modules/tracker/$file" || { echo "web/src/modules/tracker/$file was not generated."; exit 1; }
 done
 grep -q "trackerModule()" web/src/modules/index.ts || { echo "The Tracker module was not registered in web/src/modules/index.ts."; exit 1; }
-again=$("$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticket:guid:required --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --field email:string:required --ui --delete --delete-permission Moderate --json) || { echo "The second entity add failed: $again"; exit 1; }
+again=$("$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticketId:guid:required:ref=Ticket --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --field email:string:required --ui --delete --delete-permission Moderate --json) || { echo "The second entity add failed: $again"; exit 1; }
 echo "$again" | python3 -c 'import json,sys; steps=json.load(sys.stdin)["steps"]; changed=[s["target"] for s in steps if s["action"] in ("create","edit") and s["status"]=="done"]; sys.exit("The second entity add changed: "+", ".join(changed)) if changed else None'
 dotnet restore src/Tickets.Host >/dev/null
 dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2>&1 || { grep -E "error" "$work/host-build.log" | sort -u | head -20; echo "The host does not build."; exit 1; }

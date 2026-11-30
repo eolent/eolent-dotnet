@@ -69,7 +69,7 @@ dotnet restore Acme.slnx >/dev/null
 dotnet build Acme.slnx --no-restore -c Release 2>&1 | grep -E "error|warn|Build succeeded" | sort -u | head -20
 tests=$(dotnet test Acme.slnx --no-build -c Release 2>&1) || { echo "$tests"; exit 1; }
 echo "$tests" | grep -E "Passed!|Failed"
-echo "$tests" | grep -qE "Passed!.* Passed: +13,.*Acme.Billing.Tests" || { echo "Expected 13 module tests."; exit 1; }
+echo "$tests" | grep -qE "Passed!.* Passed: +14,.*Acme.Billing.Tests" || { echo "Expected 14 module tests (the first entity is written by the generator, which adds the test of the list search)."; exit 1; }
 echo "$tests" | grep -qE "Passed!.*Acme.Orders.Tests" || { echo "The module with fields did not pass its tests."; exit 1; }
 echo "$tests" | grep -qE "Passed!.* Passed: +6,.*Acme.Architecture.Tests" || { echo "Expected 6 architecture tests."; exit 1; }
 

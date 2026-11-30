@@ -14,8 +14,10 @@ A module is five projects (Domain, Application, Contracts, Infrastructure, Api) 
 eolent module add Tracker --entity Ticket --plural Tickets --ui \
   --field title:string:required --field status:string:20:required --field description:string:2000 > /dev/null
 eolent entity add Comment --module Tracker --ui \
-  --field ticketId:guid:required --field body:string:2000:required > /dev/null
+  --field ticketId:guid:required:ref=Ticket --field body:string:2000:required > /dev/null
 ```
+
+`ref=Ticket` says that `ticketId` holds the id of a `Ticket` of this module. The backend keeps a plain `Guid`; the comment's screen gets a picker of tickets (a box that searches the ticket list as you type) instead of a text box that wants a pasted id. The target must exist, have its screens, and have a list that searches, which every entity `eolent module add` and `eolent entity add` writes does.
 
 Each entity got its model class, its validation, its store, its service (the use cases), its lookup contract for other modules, its endpoints, its tests, and four permissions (the group, Read, Create, Update) in the module's manifest, `module.json`. Nothing was copied by hand and nothing needs editing to work. Look at the permissions:
 
@@ -234,7 +236,7 @@ EOLENT_API_URL=http://127.0.0.1:5190 npm run dev    # http://localhost:5173
 
 The same project has the **platform screens** from the start, so the parts of this tutorial that you did with `curl` (a role, a user, the audit entry) can also be done in the browser: *Users* invites a person and gives them roles, *Roles* has the grid of permissions (a tick is a grant), and *Audit log* finds the entry of the ticket's creation (filter the operation `trackerTicketsCreate`). *Tenants* appears only for a host operator. The browser proof of the project does exactly those steps.
 
-Open `http://localhost:5173`, sign in as `admin@acme.test` (the password of the test users is the second column of `$IDP/.stack/secrets/users.tsv`: login name, password, organisation, tenant; the provider's login pages answer slowly, several seconds, so wait for a field to appear before typing, or the text lands in the wrong field), open *Tickets*, create one, open it and add a comment (the comment's form asks for the ticket's id, a plain text field: no list of tickets is generated yet; copy the id from the address of the ticket's page, `/tickets/<id>`). Then sign out and in as `user@acme.test` (the read-only user that part 4 made; do part 4 first. The web application's *Sign out* ends only its own session, so the provider's page may show an account picker: choose *Add another account*): the list is there, and the *Create* button is not.
+Open `http://localhost:5173`, sign in as `admin@acme.test` (the password of the test users is the second column of `$IDP/.stack/secrets/users.tsv`: login name, password, organisation, tenant; the provider's login pages answer slowly, several seconds, so wait for a field to appear before typing, or the text lands in the wrong field), open *Tickets*, create one, open it and add a comment (the comment's form has a picker for the ticket: click in the box and type part of the ticket's title, then choose it from the list). Then sign out and in as `user@acme.test` (the read-only user that part 4 made; do part 4 first. The web application's *Sign out* ends only its own session, so the provider's page may show an account picker: choose *Add another account*): the list is there, and the *Create* button is not.
 
 ## 6. The audit entry (step 7)
 

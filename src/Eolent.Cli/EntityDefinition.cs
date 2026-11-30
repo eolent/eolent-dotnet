@@ -26,7 +26,8 @@ internal enum FieldType
 /// <param name="Length">The longest text (a string field).</param>
 /// <param name="Precision">The number of digits of a decimal.</param>
 /// <param name="Scale">The number of digits after the decimal point.</param>
-internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale)
+/// <param name="Reference">The entity of the same module whose id this guid field holds (<c>ref=Ticket</c>), or null: the screens then offer a picker of that entity instead of a text box.</param>
+internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null)
 {
     /// <summary>The name on the wire (camelCase).</summary>
     public string Wire => char.ToLowerInvariant(Name[0]) + Name[1..];
@@ -157,6 +158,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         var required = false;
         int? length = null;
         (int, int)? precision = null;
+        string? reference = null;
         foreach (var option in parts.Skip(2))
         {
             if (option.Equals("required", StringComparison.OrdinalIgnoreCase) && !required)
@@ -186,13 +188,23 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
 
                 precision = (p, s);
             }
+            else if (reference is null && option.StartsWith("ref=", StringComparison.OrdinalIgnoreCase))
+            {
+                var target = option["ref=".Length..];
+                if (type != FieldType.Guid || !Identifier().IsMatch(target) || !char.IsAsciiLetterUpper(target[0]))
+                {
+                    return (null, $"ref=Entity is for a guid field and names an entity of the module (one word starting with a capital letter); \"{name}\" has \"{option}\"");
+                }
+
+                reference = target;
+            }
             else
             {
-                return (null, $"the option \"{option}\" of \"{name}\" is not required, a length, or precision=P,S (each once)");
+                return (null, $"the option \"{option}\" of \"{name}\" is not required, a length, precision=P,S or ref=Entity (each once)");
             }
         }
 
-        return (new EntityField(name, type.Value, required, length ?? 100, precision?.Item1 ?? 18, precision?.Item2 ?? 4), null);
+        return (new EntityField(name, type.Value, required, length ?? 100, precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference), null);
     }
 
     private const int MaxLength = 4000;

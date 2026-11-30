@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 @CreateBegin@
 import { ApiError } from "@eolent/api-client";
 @CreateEnd@
-import { Providers, fakeClient, stubDialogs } from "../../test-support.tsx";
+import { Providers, @@FAKE_CLIENT_IMPORT@@, stubDialogs } from "../../test-support.tsx";
 import { @Entity@Page } from "./@file@.tsx";
 import { @modulekey@Messages } from "./index.ts";
 
@@ -16,6 +16,7 @@ const @entity@ = {
 };
 const readAndCreate = @@PERMISSIONS@@;
 const list = (items: readonly unknown[]) => () => ({ items, nextCursor: null });
+@@PICKER_ANSWERS@@
 
 function page(client: ReturnType<typeof fakeClient>["client"], permissions: readonly string[]) {
   render(

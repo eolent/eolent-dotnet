@@ -26,10 +26,10 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             Creates the web project (web/) of an existing application from the eolent-web template.
         eolent web sync [--host <Host.csproj>]
             Writes the host's OpenAPI description to web/openapi/v1.json (the host runs with --openapi and exits) and generates the typed client from it (npm run api:generate). Needs npm install in web/.
-        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S]]... [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
+        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity]]... [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project.
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S]]... [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity]]... [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
             --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>) and registers them; it needs the web project (eolent web add)
@@ -248,6 +248,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return $"the field \"{entity}\" has the name of the entity, which C# does not allow for a member; choose another name";
         }
 
+        if (fields.FirstOrDefault(static f => f.Reference is not null) is { } reference)
+        {
+            return $"{reference.Name} is ref={reference.Reference}: the first entity of a module has no other entity of the module to pick from; add the entity that holds the reference with `eolent entity add` once {reference.Reference} and its screens exist";
+        }
+
         var root = HostWiring.FindRoot(session.WorkingDirectory);
         if (root is null)
         {
@@ -301,8 +306,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return null;
         }
 
-        // The template gives its first entity the one field name. Other fields are written with the generator of `entity add`, over the files the template has just written (or, for a module that exists, they must already be so).
-        if (givenFields.Count > 0 && !WriteFirstEntity(session, projectFolder, prefix, module, new EntityDefinition(entity, plural, fields), created))
+        // The template gives its first entity the one field name and a list without search. The generator of `entity add` writes the entity it was given (the one field name when none is given) over the files the template has just written, so
+        // that the first entity is the same as every later one: its list searches (a picker of it works) and its fields are the ones asked for. For a module that exists, they must already be so when fields are given.
+        if ((givenFields.Count > 0 || created) && !WriteFirstEntity(session, projectFolder, prefix, module, new EntityDefinition(entity, plural, fields), created))
         {
             return null;
         }
@@ -310,7 +316,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (host is null)
         {
             session.Skip("edit", "host project", "no *.Host project under src: the module is created but not wired; add the reference, the registration and the endpoint mapping by hand");
-            AddModuleNext(session, prefix, module, givenFields.Count > 0 && created);
+            AddModuleNext(session, prefix, module, created);
             return null;
         }
 
@@ -335,13 +341,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             }
             else
             {
-                AddWebScreens(session, web, module, new EntityDefinition(entity, plural, fields));
+                AddWebScreens(session, web, module, new EntityDefinition(entity, plural, fields), new Dictionary<string, ReferenceTarget>());
             }
         }
 
         if (!session.Failed)
         {
-            AddModuleNext(session, prefix, module, givenFields.Count > 0 && created);
+            AddModuleNext(session, prefix, module, created);
         }
 
         return null;
