@@ -117,6 +117,6 @@ echo "The web project works."
 
 if [ "$browser" = yes ]; then
   cd "$root"
-  echo "6. The browser proof: sign in at the reference identity provider, create a ticket, a read-only user has no create button."
+  echo "6. The browser proof: sign in at the reference identity provider, create a ticket, create a comment through the ticket picker, a read-only user has no create button."
   build/web-browser/run.sh "$work/Tickets"
 fi
