@@ -223,10 +223,11 @@ expect "$(call "$acme_admin" GET /api/v1/nothing)" 404 "an unknown route"
 if grep -qiE 'stack|exception|   at |System\.|Microsoft\.|npgsql|select ' "$work/body"; then bad "an error body names an internal: $(cat "$work/body")"; else ok "no internal name in the error body"; fi
 expect "$(call "$acme_admin" TRACE /api/v1/tickets)" 405 "a method that is not allowed"
 
+expect "$(call "$limited" GET /api/v1/tickets)" 403 "the user holds nothing of the tracker before it is made a role manager (control)"
 echo "-- a grantor gives only what they hold (finding S1 of the review, ADR 0011): a role manager cannot reach a permission it lacks, nor the administrator role"
 call "$acme_admin" POST /api/v1/roles '{"name":"Role manager","description":"manages roles, holds nothing of the tracker"}' -H "Idempotency-Key: probe-s1-manager" >/dev/null
 manager_role="$(jq -r .id "$work/body")"
-expect "$(call "$acme_admin" POST "/api/v1/roles/$manager_role/grants" '{"permissions":["Identity.Roles.Create","Identity.Roles.Read","Identity.Roles.Grant","Identity.Users.AssignRoles","Identity.Users.Read"]}')" 200 "the administrator makes a role manager"
+expect "$(call "$acme_admin" POST "/api/v1/roles/$manager_role/grants" '{"permissions":["Identity.Roles.Create","Identity.Roles.Read","Identity.Roles.Grant","Identity.Users.AssignRoles","Identity.Users.Invite","Identity.Users.Read"]}')" 200 "the administrator makes a role manager"
 expect "$(call "$acme_admin" PUT "/api/v1/users/$acme_user_id/roles/$manager_role")" 200 "the administrator gives the user the role manager role"
 # The grants of a user are cached for up to 30 seconds: the first call that needs them is repeated until they are seen.
 manager_ready=0
@@ -243,6 +244,7 @@ expect "$(call "$limited" PUT "/api/v1/users/$acme_user_id/roles/$admin_role")" 
 expect "$(jq -r .code "$work/body")" Eolent.PermissionNotHeld "the refusal of the administrator role says the same"
 expect "$(call "$limited" GET /api/v1/tickets)" 403 "the role manager still holds nothing of the tracker"
 expect "$(call "$limited" POST /api/v1/users '{"email":"escalated@acme.test","roleIds":["'"$admin_role"'"]}' -H "Idempotency-Key: probe-s1-invite")" 403 "a role manager inviting a user with the administrator role"
+expect "$(jq -r .code "$work/body")" Eolent.PermissionNotHeld "the refusal of the invitation says that the permission is not held (not that the invitation is forbidden)"
 
 echo "-- a disabled user is refused on the next call, with a token that is still valid"
 expect "$(call "$limited" GET /api/v1/me/access)" 200 "the user before"

@@ -76,12 +76,13 @@ public sealed class IdentityService : IPrincipalLookup
     /// </summary>
     private async Task RequireHeldAsync(IReadOnlyList<string> permissions, IReadOnlyList<string?>? pointers, CancellationToken cancellationToken)
     {
+        // Without a caller nothing is given, whatever the list: the refusal does not depend on the role having permissions.
+        var caller = _callers.Current ?? throw EolentException.Forbidden();
         if (permissions.Count == 0)
         {
             return;
         }
 
-        var caller = _callers.Current ?? throw EolentException.Forbidden();
         var held = await _checker.GetEffectivePermissionsAsync(caller, cancellationToken).ConfigureAwait(false);
         var missing = new List<string>();
         var missingPointers = new List<string?>();
