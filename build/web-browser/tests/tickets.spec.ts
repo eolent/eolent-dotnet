@@ -82,7 +82,13 @@ test("the administrator creates a comment by choosing its ticket in the picker, 
   await dialog.getByLabel("Email", { exact: true }).fill("reader@acme.test");
   // Typing asks the host for the matches (the list's q): the ticket whose name has the text is offered, the other is not.
   await picker.click();
+  // The wait is registered before the typing, so the request is not missed; the matches come from the host's search, not from a list the page already had.
+  const search = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return request.method() === "GET" && url.pathname === "/api/v1/tickets" && url.searchParams.get("q") === "First";
+  });
   await picker.fill("First");
+  await search;
   await expect(page.getByRole("option", { name: "First ticket" })).toBeVisible();
   await expect(page.getByRole("option", { name: "Another ticket" })).toHaveCount(0);
   await page.getByRole("option", { name: "First ticket" }).click();
