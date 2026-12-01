@@ -42,6 +42,21 @@ internal static class RepositoryRules
             }
 
             // The lock file lists the packages a project resolves to, transitive ones too, so a driver package that arrives through another package is found as well.
+            // The test package resolves the driver, and only through the SQL Server project. That holds while it references that project and
+            // the container package and nothing else, so anything more is refused: a second path to the driver could not be told apart.
+            if (project.Name == SqlServerTestPackage)
+            {
+                foreach (var other in project.ProjectReferences.Where(static r => r != SqlServerProject))
+                {
+                    problems.Add($"{project.Name} references {other}: the SQL Server test package references only {SqlServerProject}, so the driver reaches it by that path alone (ADR 0005, extended by ADR 0013)");
+                }
+
+                foreach (var other in project.PackageReferences.Where(static r => r != "Testcontainers.MsSql"))
+                {
+                    problems.Add($"{project.Name} references the package {other}: the SQL Server test package references only Testcontainers.MsSql, so the driver reaches it through {SqlServerProject} alone (ADR 0005, extended by ADR 0013)");
+                }
+            }
+
             var packages = project.Name == SqlServerTestPackage ? project.PackageReferences : project.PackageReferences.Concat(project.Resolved);
             foreach (var package in packages.Intersect(sqlServerPackages, StringComparer.Ordinal))
             {
