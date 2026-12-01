@@ -20,7 +20,7 @@ Eolent is built to be read and extended by people and by coding agents alike: ev
 You need the .NET SDK named in [global.json](https://github.com/eolent/eolent-dotnet/blob/main/global.json) (10.0), and Docker for the local database and identity provider. For the web project (`--web`) you also need Node.js 22 or later (22.18 or later to build the kit); until the kit is on npm, `pnpm` and a clone of [eolent-react](https://github.com/eolent/eolent-react) are needed too (see Getting started).
 
 ```bash
-dotnet new install Eolent.Templates::0.1.0-alpha.1
+dotnet new install Eolent.Templates@0.1.0-alpha.1
 dotnet tool install --global Eolent.Cli --prerelease
 dotnet tool install --global dotnet-ef
 eolent new Tickets --web
