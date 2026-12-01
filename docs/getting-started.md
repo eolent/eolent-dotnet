@@ -2,7 +2,7 @@
 
 From an empty folder to an application that runs, that you can sign in to, and that answers for its tenant. About 20 minutes, most of it waiting for downloads (as an example only, not an expected duration: in one run, by one agent on one machine and network with a cold cache, about 3 minutes for `dotnet pack`, up to 5 for the first restore and about 2 for `npm install` in the web project. During the first restore nuget.org may time out on some packages and NuGet retries them, which shows as warnings; a restore that ends with an error or a missing-package message is **not** complete: run it again until it exits with 0: `echo $?` right after the command; the commands here hide the output, so the exit code is what tells). The [tutorial](tutorial-ticket-tracker.md) continues where this page ends.
 
-> **Status: alpha, local only.** The Eolent packages are not on nuget.org yet, so this page builds them from a clone of this repository into a local feed (step 2). Every command here is run by [`build/check-tutorial.sh`](../build/check-tutorial.sh) in CI, except the blocks that say **Documented only**; those say why. When the packages are published, step 2 shrinks to two commands, shown at its end.
+> **Status: alpha.** The packages are on nuget.org and the web kit is on npm, as `0.1.0-alpha.1`. To use them, do the three commands at the end of step 2 and skip the rest of that step and the feed file in step 3. Every command here is run by [`build/check-tutorial.sh`](../build/check-tutorial.sh) in CI, except the blocks that say **Documented only**; those say why. CI builds the packages from a clone of this repository into a local feed (step 2), so the sources are what is proved; installing from nuget.org and npm was checked by hand on the published `0.1.0-alpha.1` (the templates, the tool, `eolent new Tickets --web`, the build and the tests of both projects, `npm install` of the web project).
 
 What you get at the end: a .NET host with the kernel and the identity, tenants and audit modules; a PostgreSQL database with its first migration; and a local identity provider ([ZITADEL](https://zitadel.com), the *reference provider*) that signs people in and puts the tenant into their tokens.
 
@@ -11,7 +11,7 @@ What you get at the end: a .NET host with the kernel and the identity, tenants a
 - The .NET SDK named in [`global.json`](../global.json) (10.0).
 - Docker with Compose v2 (the database and the reference provider run in it), `curl` and `jq`.
 - `git`, to clone this repository.
-- Node.js 22 or later, only for the web project, which the tutorial adds at the end. Until the packages are published, that project also needs `pnpm` and a clone of [`eolent/eolent-react`](https://github.com/eolent/eolent-react) to build the kit from, and building the kit needs Node.js 22.18 or later (the tutorial's part 5 has the commands).
+- Node.js 22 or later, only for the web project, which the tutorial adds at the end. Its `@eolent/*` packages install from npm.
 
 The commands are for bash or zsh. Two folders are named once and used everywhere:
 
@@ -53,7 +53,7 @@ The `tenant_id` is a UUID (36 characters). The issuer, the audience, the tenant 
 
 ## 2. The packages, the templates and the command line
 
-An application is made by `eolent new` from the **eolent-saas** template; modules by `eolent module add` from **eolent-module**. Both are in this repository. Build the packages into a feed folder and install the templates and the tool from it:
+An application is made by `eolent new` from the **eolent-saas** template; modules by `eolent module add` from **eolent-module**. Both are in this repository and on nuget.org. To use the published ones, run the three commands at the end of this step and go on to step 3. The commands below build the same packages from your clone into a feed folder and install the templates and the tool from it, which is what CI does to prove the sources:
 
 ```bash run
 dotnet pack "$EOLENT_DOTNET/Eolent.sln" -c Release -o "$WORK/feed" > "$WORK/pack.log" 2>&1 || { tail -n 20 "$WORK/pack.log"; false; }
@@ -70,10 +70,10 @@ eolent new <Name> [--eolentVersion <version>] [--here] [--web]
 
 `dotnet-ef` is what `eolent migrations add` calls. If you pack a second time under the same version, clear NuGet's copy of the old packages first (`dotnet nuget locals all --clear`), or the restore keeps using them.
 
-When the packages are on nuget.org (plan item GL3) this step is, documented only:
+From nuget.org, the whole step is these three commands (documented only: CI uses the feed above). Only prerelease versions exist, so `--prerelease` is what lets the tool install:
 
 ```bash documented
-dotnet new install Eolent.Templates
+dotnet new install Eolent.Templates@0.1.0-alpha.1
 dotnet tool install --global Eolent.Cli --prerelease
 dotnet tool install --global dotnet-ef
 ```
@@ -99,7 +99,7 @@ Tickets/
 
 A module (next page) adds `src/Tickets.<Module>/` with five projects, one per layer: Domain, Application, Contracts, Infrastructure, Api. The host references the modules and wires them in `Program.cs`; it contains no business code of its own.
 
-Until the packages are on nuget.org the application restores them from your feed:
+If you built the packages into a feed in step 2, the application restores them from it. Skip this block when you installed from nuget.org: the default NuGet sources already have them.
 
 ```bash run
 cat > nuget.config <<NUGET

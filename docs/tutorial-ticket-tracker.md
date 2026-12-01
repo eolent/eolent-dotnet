@@ -190,45 +190,17 @@ The access response lists exactly what the user may do, which is what the web pr
 
 `--ui` in part 1 wrote, for each entity, a list page, a create form, a detail page, its texts and tests, into `web/src/modules/tracker/`, and registered the module in `web/src/modules/index.ts`. The texts are in `ticket.messages.ts` and `comment.messages.ts`, in English and in Czech. The Czech block is complete: the buttons, the states and the sentences ("nothing here yet", "changed meanwhile", "remove this record?") are translated, with the word *záznam* (record) where the entity's own name would need Czech grammar. **The names of the entity and its fields (the title, the menu entry, the field labels) are still the English words in the Czech block**, because a tool cannot translate your domain; the first entries of each `cs` block say so. Translate them there and the screens are Czech from end to end.
 
-### The kit, before it is published
+### The kit
 
-The web project depends on the `@eolent/*` packages (the *kit*: seven of them, six for an application with its own tokens), which are not on npm until plan item GL3. Until then you build their tarballs from your clone of `eolent/eolent-react` and point the web project at them (tested with `npm install` on a freshly generated web project). Without this, `npm install` in `web/` fails with `404 Not Found - @eolent/api-client`.
+The web project depends on the `@eolent/*` packages (the *kit*: seven of them, six for an application with its own tokens). They are on npm as `0.1.0-alpha.1`, so `npm install` in `web/` fetches them and there is nothing to build first (checked on a freshly generated web project: `npm install`, `eolent web sync`, `npm run build` and `npm test` pass).
 
-Documented only (it needs your clone of the `eolent-react` repository at `$EOLENT_REACT`, `pnpm` 10 (`corepack enable` gives it) and Node.js 22.18 or later; a CI job of that repository does the same on every pull request):
+If you built the packages from the sources instead (a change to the kit itself), build the tarballs from your clone of [`eolent/eolent-react`](https://github.com/eolent/eolent-react) with `pnpm install && pnpm check:packages`, put them in `web/kit/` and point each `@eolent/*` dependency at its tarball with a relative path (`file:./kit/<file>.tgz`): the web image of the deployment kit copies `kit/` before it installs, and an absolute path works on your machine only. The `AGENTS.md` of a generated application says the same in fewer words ("Until the Eolent packages are published").
 
-```bash documented
-# 0. Your clone of eolent/eolent-react (read access to the repository is needed until it is public); $WORK is the folder of getting started.
-: "${EOLENT_REACT:=$HOME/src/eolent-react}"
-: "${WORK:=$HOME/eolent-work}"
-[ -d "$EOLENT_REACT" ] || git clone https://github.com/eolent/eolent-react.git "$EOLENT_REACT"
-
-# 1. Build the tarballs (nine of them, one per package, in $EOLENT_REACT/artifacts).
-(cd "$EOLENT_REACT" && pnpm install && pnpm check:packages)
-
-# 2. Put them in the web project and point every @eolent/* dependency at its tarball.
-cd "$WORK/Tickets/web"
-mkdir -p kit && cp "$EOLENT_REACT"/artifacts/*.tgz kit/
-node --input-type=module -e '
-import { readFileSync, writeFileSync, readdirSync } from "node:fs";
-const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-const kit = readdirSync("kit");
-for (const name of Object.keys(pkg.dependencies).filter((n) => n.startsWith("@eolent/"))) {
-  const prefix = "eolent-" + name.slice(8) + "-";
-  const file = kit.find((f) => f.startsWith(prefix) && /^\d/.test(f.slice(prefix.length)));
-  if (!file) throw new Error("no tarball for " + name);
-  pkg.dependencies[name] = "file:./kit/" + file;
-}
-writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");'
-cd ..                                # back in the application, where the next block starts
-```
-
-The paths are relative (`file:./kit/...`) on purpose: the web image of the deployment kit copies `kit/` before it installs, and an absolute path works on your machine only. Commit `kit/` with the application. When the packages are published this section goes away and `npm install` is all there is; the same idea in fewer words, for an application you already have, is in its `AGENTS.md` ("Until the Eolent packages are published").
-
-Then the rest of this part, documented only (the kit packages the web project depends on, `@eolent/*`, are not on npm until plan item GL3, and the sign-in needs a browser; a CI job of the `eolent-react` repository runs these same commands with the kit's tarballs and a browser that signs in, creates a ticket, creates a comment by choosing that ticket in the picker and checks a read-only user, on an application generated like this one):
+Then the rest of this part, documented only (the sign-in needs a browser; a CI job of the `eolent-react` repository runs these same commands with the kit's tarballs and a browser that signs in, creates a ticket, creates a comment by choosing that ticket in the picker and checks a read-only user, on an application generated like this one):
 
 ```bash documented
 cd web
-npm install                          # until the kit is published: after "The kit, before it is published" above
+npm install                          # the kit comes from npm
 "$IDP/web-env.sh" > .env.local       # the issuer, the client and the scopes of the reference provider
 cd ..
 eolent web sync                      # the host's OpenAPI description -> web/openapi/v1.json -> the typed client
