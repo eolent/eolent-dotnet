@@ -2,6 +2,8 @@
 """Checks the packages in a folder before they are published (plan item P0): every .nupkg has the metadata nuget.org and the ID prefix reservation expect, and a symbol package.
 
 Usage: check-packages.py <folder> [expected-version]
+The template package (Eolent.Templates) is compared with the template folders of THIS checkout (templates/), or with the folder named by the environment variable EOLENT_TEMPLATES_DIR: a package that
+was built from another checkout needs that variable, or the comparison is against the wrong files.
 Exit code 1 when a package is missing something; the problems are printed one per line.
 """
 import glob
@@ -72,9 +74,10 @@ for path in packages:
         # content/<template>/content/Dockerfile/content/Dockerfile, so dotnet new wrote directories and no image could be built from a generated application).
         if text("id") == "Eolent.Templates":
             repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            templates_dir = os.environ.get("EOLENT_TEMPLATES_DIR") or os.path.join(repo, "templates")
             skip = ("bin", "obj", "node_modules")
-            for tpl in sorted(d for d in os.listdir(os.path.join(repo, "templates")) if os.path.isdir(os.path.join(repo, "templates", d)) and d.startswith("eolent-")):
-                base = os.path.join(repo, "templates", tpl)
+            for tpl in sorted(d for d in os.listdir(templates_dir) if os.path.isdir(os.path.join(templates_dir, d)) and d.startswith("eolent-")):
+                base = os.path.join(templates_dir, tpl)
                 disk = set()
                 for dirpath, dirnames, filenames in os.walk(base):
                     dirnames[:] = [d for d in dirnames if d not in skip]
