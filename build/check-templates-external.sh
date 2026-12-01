@@ -96,6 +96,13 @@ dotnet run --project src/Acme.Host -c Release --no-build -- --manifests=check 2>
 
 echo "6. The development-time MCP server of the packaged tool answers over stdio, and the template registers it."
 test -f .mcp.json && grep -q '"mcp"' .mcp.json || { echo "The application has no .mcp.json for eolent mcp."; exit 1; }
+python3 - "$version" <<'PY' || exit 1
+import json, sys
+server = json.load(open('.mcp.json'))['mcpServers']['eolent']
+expected = {'command': 'dnx', 'args': ['Eolent.Cli@' + sys.argv[1], '--yes', 'mcp'], 'env': {'DOTNET_NUGET_SIGNATURE_VERIFICATION': 'true'}}
+if server != expected:
+    sys.exit('The .mcp.json of the application does not start the server with dnx at the application\'s Eolent version: ' + json.dumps(server))
+PY
 python3 "$root/build/mcp-smoke.py" "$eolent" "$PWD"
 
 echo "The templates work for an application of your own."

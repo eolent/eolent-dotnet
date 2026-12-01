@@ -27,6 +27,8 @@ Exit codes: 0 done, 1 a step failed, 2 the command line is wrong.
 claude mcp add eolent -- eolent mcp
 ```
 
+An application made from the `eolent-saas` template registers the server in its `.mcp.json` without a global install: `dnx Eolent.Cli@<the application's Eolent version> --yes mcp`, with `DOTNET_NUGET_SIGNATURE_VERIFICATION=true` in its `env`.
+
 `eolent mcp` serves the development-time MCP server over stdin and stdout, for the application in the folder it is started in (`--root <folder>` to name another). Tools (names and parameters are a contract, `tests/Eolent.Cli.Tests/approved/tools.v1.json`):
 
 - read: `list_modules`, `get_manifest`, `list_operations`, `get_module_guide`, `search_docs`, `read_doc` (Markdown and text files only);
