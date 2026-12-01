@@ -272,6 +272,16 @@ public sealed class CliTests : IDisposable
         Assert.DoesNotContain("A module of Eolent (ADR 0004 layout). Say here", module, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void The_templates_carry_a_CLAUDE_md_that_imports_their_AGENTS_md()
+    {
+        // Claude Code reads CLAUDE.md, and AGENTS.md only when there is no CLAUDE.md beside it; the import keeps one set of rules for every agent.
+        var saas = TemplateFile("eolent-saas", "content", "CLAUDE.md");
+        Assert.StartsWith("@AGENTS.md", saas, StringComparison.Ordinal);
+        var module = TemplateFile("eolent-module", "content", "src", "AppPrefix.ModuleName", "CLAUDE.md");
+        Assert.StartsWith("@AGENTS.md", module, StringComparison.Ordinal);
+    }
+
     private static string TemplateFile(params string[] parts)
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
