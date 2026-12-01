@@ -42,7 +42,7 @@
       "type": "parameter",
       "datatype": "text",
       "description": "The version of the Eolent packages (they are released together).",
-      "defaultValue": "0.1.0-alpha.1",
+      "defaultValue": "0.1.0-alpha.2",
       "replaces": "EOLENT_VERSION"
     },
     "appSlug": {
