@@ -1,5 +1,5 @@
 # Dependency updates, grouped so that each ecosystem opens at most one minor/patch pull request a week.
-# Major versions arrive one pull request each. Every update still passes CI, including the licence scan of ADR 0005.
+# Major versions arrive one pull request each. Every update still passes CI; the licence scan of ADR 0005 covers the runtime dependencies.
 # Dependabot commits carry no sign-off; the DCO check exempts them (ADR 0002 as amended).
 version: 2
 updates:
