@@ -8,7 +8,7 @@ Nothing yet.
 
 ## 0.1.0-alpha.1 (first public alpha; not released yet)
 
-**The first published version.** `0.1.0-alpha.1` is the first version of the `Eolent.*` packages that is published (the repository carried `0.1.0-alpha.0` before, which was never released). It is an alpha: anything may change in any release, every breaking change is recorded here, and [docs/stability.md](docs/stability.md) says what an alpha promises. **Read section 8 of that page first: it lists what this alpha does not have or decide yet.**
+**The first version to be published.** `0.1.0-alpha.1` is the version of the `Eolent.*` packages that the first publication will carry (the repository carried `0.1.0-alpha.0` before, which was never released); until the release is made, nothing is published. It is an alpha: anything may change in any release, every breaking change is recorded here, and [docs/stability.md](docs/stability.md) says what an alpha promises. **Read section 8 of that page first: it lists what this alpha does not have or decide yet.**
 
 What it contains: the kernel (`Eolent.Kernel*`: modules, tenancy, permissions, the outbox, audit, validation, the data layer on PostgreSQL and SQL Server), the platform modules (`Eolent.Identity`, `Eolent.Tenants`, `Eolent.Audit`, `Eolent.Localization`, each in its layer packages), the sales modules `Eolent.Parties` and `Eolent.Invoicing`, `Eolent.Architecture` (the architecture rules as a package), the `eolent` command line tool (`Eolent.Cli`, with the hub documents and the API reference inside) and the `dotnet new` templates (`Eolent.Templates`: `eolent-saas`, `eolent-web`, `eolent-module`).
 
