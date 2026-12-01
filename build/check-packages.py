@@ -4,6 +4,7 @@
 Usage: check-packages.py <folder> [expected-version]
 Exit code 1 when a package is missing something; the problems are printed one per line.
 """
+import struct
 import glob
 import os
 import re
@@ -55,6 +56,11 @@ for path in packages:
             data = z.read(icon)
             if len(data) < 100 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
                 problems.append(f"{name}: the icon {icon} is not a valid PNG")
+            else:
+                # The brand sheet's package icon is 128 x 128 (IHDR: width and height are the 4-byte integers at offset 16).
+                width, height = struct.unpack(">II", data[16:24])
+                if (width, height) != (128, 128):
+                    problems.append(f"{name}: the icon {icon} is {width}x{height}, not 128x128")
         # The CLI ships the API reference of the kernel packages (search_docs and read_doc answer from it; docs/plans/agent-api-reference.md).
         if text("id") == "Eolent.Cli":
             for api in ("Eolent.Kernel", "Eolent.Kernel.AspNetCore", "Eolent.Kernel.Data", "Eolent.Kernel.Data.PostgreSql", "Eolent.Kernel.Data.SqlServer", "Eolent.Kernel.Validation", "Eolent.Kernel.Testing", "Eolent.Architecture"):
