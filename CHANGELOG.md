@@ -8,7 +8,7 @@ Nothing yet.
 
 ## 0.1.0-alpha.2 (second alpha)
 
-The version of the `Eolent.*` packages that fixes the template package of `0.1.0-alpha.1` (below). The kernel, the modules and the HTTP contract are unchanged; the web kit (`@eolent/*` on npm) is released with the same version, because a generated web project asks npm for the kit at the version of the tool that made it. **Upgrade from `0.1.0-alpha.1`:** change `EolentVersion` in `Directory.Packages.props` to `0.1.0-alpha.2` and restore; there is no schema change and nothing in the source changes. New applications: `dotnet new install Eolent.Templates@0.1.0-alpha.2`.
+The version of the `Eolent.*` packages that fixes the template package of `0.1.0-alpha.1` (below). The kernel, the modules and the HTTP contract are unchanged; the web kit (`@eolent/*` on npm) is released with the same version, because a generated web project asks npm for the kit at the version of the tool that made it. **Upgrade from `0.1.0-alpha.1`:** change `EolentVersion` in `Directory.Packages.props` to `0.1.0-alpha.2` and restore; there is no schema change and nothing in the source changes. **The add-on packages `Eolent.Parties*` and `Eolent.Invoicing*` are not part of this release** (see the change below): an application that references them keeps `0.1.0-alpha.1` for those packages. New applications: `dotnet new install Eolent.Templates@0.1.0-alpha.2` (the install lines in the documents name `0.1.0-alpha.1` until `0.1.0-alpha.2` is published, and are changed right after).
 
 ### Changed
 
