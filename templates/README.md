@@ -13,7 +13,7 @@ dotnet new eolent-saas -n Acme
 cd Acme
 ```
 
-A solution on the Eolent packages (all released together; the templates default to the version they were released with, `--eolent-version` changes it): a host with tenancy, permissions, audit, localization and the OpenAPI description, central package management, warnings as errors, an architecture test project that applies the rules of the `Eolent.Architecture` package to your solution, and an `AGENTS.md` for agents. The host validates the tokens of your identity provider (`Authentication:Authority` and `:Audience`); the tenants and the administrators come from the configuration until the tenants and identity modules exist.
+A solution on the Eolent packages (all released together; the templates default to the version they were released with, `--eolent-version` changes it): a host with tenancy, permissions, audit, localization and the OpenAPI description, central package management, warnings as errors, an architecture test project that applies the rules of the `Eolent.Architecture` package to your solution, and an `AGENTS.md` for agents (with a `CLAUDE.md` that imports it, for Claude Code). The host validates the tokens of your identity provider (`Authentication:Authority` and `:Audience`); the tenants and the administrators come from the configuration until the tenants and identity modules exist.
 
 ## eolent-web: the web project of an application
 
@@ -43,7 +43,7 @@ dotnet restore
 dotnet test tests/Eolent.Parties.Tests
 ```
 
-Both create the five layer projects, the package that references them, a manifest, one tenant-scoped and versioned entity with create, read, list and change operations, a lookup for other modules, a test project, and an `AGENTS.md` and `llms.txt` for the module. The projects are added to the solution; run `dotnet restore` once afterwards and commit the new `packages.lock.json` files.
+Both create the five layer projects, the package that references them, a manifest, one tenant-scoped and versioned entity with create, read, list and change operations, a lookup for other modules, a test project, and an `AGENTS.md` (with a `CLAUDE.md` that imports it; the application's root `CLAUDE.md` is expected beside the root `AGENTS.md`) and `llms.txt` for the module. The projects are added to the solution; run `dotnet restore` once afterwards and commit the new `packages.lock.json` files.
 
 | Option | Meaning |
 |---|---|
