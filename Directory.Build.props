@@ -36,7 +36,7 @@
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
   </PropertyGroup>
 
-  <!-- The readme and the icon of every package (nuget.org shows them; the ID prefix reservation asks for them). The icon is a placeholder until the project has its logo. -->
+  <!-- The readme and the icon of every package (nuget.org shows them; the ID prefix reservation asks for them). The icon is the mark of the brand sheet in the hub (docs/brand/png/package-icon.png); an icon is stored in every published version, so change it only with a new version. -->
   <ItemGroup Condition="'$(IsPackable)' != 'false'">
     <None Include="$(EolentPackageReadme)" Pack="true" PackagePath="\" Visible="false" />
     <None Include="$(MSBuildThisFileDirectory)build/package-icon.png" Pack="true" PackagePath="\" Visible="false" />
