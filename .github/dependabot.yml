@@ -24,6 +24,8 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: dotnet-sdk
     directory: "/"
+    exclude-paths:
+      - "templates/**"
     schedule:
       interval: weekly
       day: monday

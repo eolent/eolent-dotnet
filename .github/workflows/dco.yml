@@ -22,7 +22,7 @@ jobs:
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           # Files a Dependabot update in this repository may change (ADR 0002). Keep in step with .github/dependabot.yml.
-          DEPENDABOT_PATHS: '^(Directory\.Packages\.props|global\.json|\.config/dotnet-tools\.json|(.+/)?packages\.lock\.json|build/web-browser/package(-lock)?\.json|\.github/workflows/[^/]+\.ya?ml)$'
+          DEPENDABOT_PATHS: '^(Directory\.Packages\.props|global\.json|\.config/dotnet-tools\.json|(src|tests|samples|deploy)/.+/packages\.lock\.json|build/web-browser/package(-lock)?\.json|\.github/workflows/[^/]+\.ya?ml)$'
         run: |
           missing=0
           dependabot_email='49699333+dependabot[bot]@users.noreply.github.com'
@@ -40,7 +40,9 @@ jobs:
                 echo "::error::Commit $sha is authored as Dependabot but is not committed and signed by GitHub, so it needs a sign-off."
               else
                 other=$(git diff-tree --no-commit-id --name-only -r "$sha" | { grep -vE "$DEPENDABOT_PATHS" || true; })
-                other="$other$(git diff-tree --no-commit-id --name-only -r "$sha" | { grep -xF '.github/workflows/dco.yml' || true; })"
+                if git diff-tree --no-commit-id --name-only -r "$sha" | grep -qxF '.github/workflows/dco.yml'; then
+                  other=$(printf '%s\n%s' "$other" '.github/workflows/dco.yml' | sed '/^$/d')
+                fi
                 if [ -z "$other" ]; then
                   echo "Commit $sha is a Dependabot update, exempt (ADR 0002)."
                   continue
