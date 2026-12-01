@@ -2,7 +2,7 @@
 
 The C# reference implementation of [Eolent](https://github.com/eolent/eolent), an open-source framework for multi-tenant business applications: modules, tenancy, permissions, audit and localization that work together, a .NET backend, a [React kit](https://github.com/eolent/eolent-react) and a [specification](https://github.com/eolent/eolent/tree/main/spec) that other backends can follow. By [Eolentis Labs](https://eolentislabs.com).
 
-> **Status: alpha (`0.1.0-alpha.N`).** Anything may change in any release; every breaking change is recorded in the [changelog](https://github.com/eolent/eolent-dotnet/blob/main/CHANGELOG.md). Read [Stability and upgrades](https://github.com/eolent/eolent-dotnet/blob/main/docs/stability.md) for what is promised and the known limitations of this alpha before you build something you want to keep. There has been no outside security review.
+> **Status: alpha (`0.1.0-alpha.N`).** Anything may change in any release; every breaking change is recorded in the [changelog](https://github.com/eolent/eolent-dotnet/blob/main/CHANGELOG.md). Read [Stability and upgrades](https://github.com/eolent/eolent-dotnet/blob/main/docs/stability.md) for the proposed rules and the known limitations of this alpha before you build something you want to keep. There has been no outside security review.
 
 ## What is in it
 
