@@ -25,7 +25,7 @@
     <RepositoryUrl>https://github.com/eolent/eolent-dotnet</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
-    <PackageProjectUrl>https://github.com/eolent/eolent</PackageProjectUrl>
+    <PackageProjectUrl>https://eolentislabs.com/eolent/</PackageProjectUrl>
     <PackageTags>eolent;modular;multi-tenant;saas</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <EolentPackageReadme Condition="'$(EolentPackageReadme)' == ''">$(MSBuildThisFileDirectory)README.md</EolentPackageReadme>
