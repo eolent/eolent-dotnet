@@ -32,15 +32,22 @@ jobs:
             # cannot carry that signature, but one made through GitHub's commit API by a person with push access can,
             # a residual risk ADR 0002 accepts and leaves to the maintainer's review), and changing nothing except the files Dependabot updates
             # (DEPENDABOT_PATHS). Any other commit on such a pull request needs a sign-off.
-            if [ "$PR_AUTHOR" = "dependabot[bot]" ] && [ "$(git show -s --format=%ae "$sha")" = "$dependabot_email" ] \
-              && [ "$(gh api "repos/$REPO/commits/$sha" --jq '"\(.commit.verification.verified) \(.commit.committer.email)"')" = "true noreply@github.com" ]; then
-              other=$(git diff-tree --no-commit-id --name-only -r "$sha" | grep -vE "$DEPENDABOT_PATHS" || true)
-              if [ -z "$other" ]; then
-                echo "Commit $sha is a Dependabot update, exempt (ADR 0002)."
-                continue
+            # This workflow file is never exempt, so an exempt commit cannot change the check that grants the exemption.
+            if [ "$PR_AUTHOR" = "dependabot[bot]" ] && [ "$(git show -s --format=%ae "$sha")" = "$dependabot_email" ]; then
+              if ! signature=$(gh api "repos/$REPO/commits/$sha" --jq '"\(.commit.verification.verified) \(.commit.committer.email)"'); then
+                echo "::error::Commit $sha: could not ask GitHub whether it is signed (API error), so it is treated as needing a sign-off; re-run the check."
+              elif [ "$signature" != "true noreply@github.com" ]; then
+                echo "::error::Commit $sha is authored as Dependabot but is not committed and signed by GitHub, so it needs a sign-off."
+              else
+                other=$(git diff-tree --no-commit-id --name-only -r "$sha" | { grep -vE "$DEPENDABOT_PATHS" || true; })
+                other="$other$(git diff-tree --no-commit-id --name-only -r "$sha" | { grep -xF '.github/workflows/dco.yml' || true; })"
+                if [ -z "$other" ]; then
+                  echo "Commit $sha is a Dependabot update, exempt (ADR 0002)."
+                  continue
+                fi
+                echo "::error::Commit $sha is authored as Dependabot but changes files outside its updates (or this workflow), so it needs a sign-off:"
+                echo "$other" | sed 's/^/  /'
               fi
-              echo "::error::Commit $sha is authored as Dependabot but changes files outside its updates, so it needs a sign-off:"
-              echo "$other" | sed 's/^/  /'
             fi
             if ! git show -s --format=%B "$sha" | grep -qE '^Signed-off-by: .+ <.+@.+>$'; then
               echo "::error::Commit $sha has no Signed-off-by line"
