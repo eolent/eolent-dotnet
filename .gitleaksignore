@@ -1,0 +1,2 @@
+# A header value of a test request in the security probe, not a secret (a placeholder idempotency key): gitleaks rule generic-api-key.
+cddea9235c9ed54d7a8571e7ed13a62f2e1d584f:build/check-security-probes.sh:generic-api-key:245
