@@ -4,6 +4,12 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.1.0-alpha.2 (second alpha)
+
+The version of the `Eolent.*` packages that fixes the template package of `0.1.0-alpha.1` (below). The kernel, the modules and the HTTP contract are unchanged; the web kit (`@eolent/*` on npm) is released with the same version, because a generated web project asks npm for the kit at the version of the tool that made it. **Upgrade from `0.1.0-alpha.1`:** change `EolentVersion` in `Directory.Packages.props` to `0.1.0-alpha.2` and restore; there is no schema change and nothing in the source changes. New applications: `dotnet new install Eolent.Templates@0.1.0-alpha.2`.
+
 ### Changed
 
 - **`Eolent.Parties*` and `Eolent.Invoicing*` are no longer packed from this repository.** They become add-on modules with repositories of their own (`eolent-parties-dotnet`, `eolent-invoicing-dotnet`; [ADR 0013](https://github.com/eolent/eolent/blob/main/docs/adr/0013-add-on-modules.md)). Their package ids do not change. `0.1.0-alpha.1` was the last version published from here, and their next version, `0.2.0-alpha.1`, will come from the new repositories. `0.1.0-alpha.1` itself is on nuget.org and contains them, and stays there. Until the new repositories exist, the code stays here and is built and tested as before. The version in `Directory.Build.props` moves to `0.2.0-alpha.1` with the next kernel release. **Upgrade:** none for now. An application that references them keeps `0.1.0-alpha.1` until the `0.2` add-ons are released, and taking those will also need the `0.2` kernel.
