@@ -19,16 +19,20 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
           # Files a Dependabot update in this repository may change (ADR 0002). Keep in step with .github/dependabot.yml.
           DEPENDABOT_PATHS: '^(Directory\.Packages\.props|global\.json|\.config/dotnet-tools\.json|(.+/)?packages\.lock\.json|build/web-browser/package(-lock)?\.json|\.github/workflows/[^/]+\.ya?ml)$'
         run: |
           missing=0
           dependabot_email='49699333+dependabot[bot]@users.noreply.github.com'
           for sha in $(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA"); do
-            # ADR 0002: a commit authored by Dependabot on a pull request that Dependabot opened is exempt,
-            # but only if it changes nothing except dependency manifests, lock files and the files
-            # Dependabot updates (DEPENDABOT_PATHS). Any other commit on such a pull request needs a sign-off.
-            if [ "$PR_AUTHOR" = "dependabot[bot]" ] && [ "$(git show -s --format=%ae "$sha")" = "$dependabot_email" ]; then
+            # Hub ADR 0002 as amended by eolent/eolent#71: a commit on a pull request that Dependabot opened is exempt only if it is Dependabot's own:
+            # authored by Dependabot, committed and signed by GitHub (verified by GitHub's API; a local commit
+            # cannot carry that signature), and changing nothing except the files Dependabot updates
+            # (DEPENDABOT_PATHS). Any other commit on such a pull request needs a sign-off.
+            if [ "$PR_AUTHOR" = "dependabot[bot]" ] && [ "$(git show -s --format=%ae "$sha")" = "$dependabot_email" ] \
+              && [ "$(gh api "repos/$REPO/commits/$sha" --jq '"\(.commit.verification.verified) \(.commit.committer.email)"')" = "true noreply@github.com" ]; then
               other=$(git diff-tree --no-commit-id --name-only -r "$sha" | grep -vE "$DEPENDABOT_PATHS" || true)
               if [ -z "$other" ]; then
                 echo "Commit $sha is a Dependabot update, exempt (ADR 0002)."
