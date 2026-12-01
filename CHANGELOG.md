@@ -4,7 +4,9 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
-Nothing yet.
+### Changed
+
+- **`Eolent.Parties*` and `Eolent.Invoicing*` are no longer packed from this repository.** They become add-on modules with repositories of their own (`eolent-parties-dotnet`, `eolent-invoicing-dotnet`; [ADR 0013](https://github.com/eolent/eolent/blob/main/docs/adr/0013-add-on-modules.md)). Their package ids do not change. `0.1.0-alpha.1` was the last version published from here, and their next version, `0.2.0-alpha.1`, will come from the new repositories. Until those exist, the code stays here and is built and tested as before. **Upgrade:** none for now. An application that references them keeps `0.1.0-alpha.1` until the `0.2` add-ons are released, and taking those will also need the `0.2` kernel.
 
 ## 0.1.0-alpha.1 (first public alpha; not released yet)
 

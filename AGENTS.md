@@ -54,7 +54,7 @@ src/Eolent.Identity/Eolent.Identity.Api/
 
 ## Packages and releases (P0)
 
-Every source project is a package and `build/check-packages.py` checks them in CI (prefix `Eolent.`, licence, readme, icon, repository commit, symbols). Releases are described in `docs/releasing.md`: `release.yml` packs and attests on a tag and publishes only with the variable `PUBLISH_ENABLED` and the approval of the `release` environment. A new package needs no setting beyond its project file; a test project sets `IsPackable` false (done for every folder under `tests/`).
+Every source project is a package and `build/check-packages.py` checks them in CI (prefix `Eolent.`, licence, readme, icon, repository commit, symbols). Releases are described in `docs/releasing.md`: `release.yml` packs and attests on a tag and publishes only with the variable `PUBLISH_ENABLED` and the approval of the `release` environment. A new package needs no setting beyond its project file; a test project sets `IsPackable` false (done for every folder under `tests/`). Parties and Invoicing are built and tested here but not packed (`Directory.Build.props`): they are add-on modules that move to their own repositories (hub ADR 0013), and their next versions are published from there.
 
 ## Templates (C3)
 
