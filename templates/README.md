@@ -43,7 +43,7 @@ dotnet restore
 dotnet test tests/Eolent.Parties.Tests
 ```
 
-Both create the five layer projects, the package that references them, a manifest, one tenant-scoped and versioned entity with create, read, list and change operations, a lookup for other modules, a test project, and an `AGENTS.md` (with a `CLAUDE.md` that imports it) and `llms.txt` for the module. The projects are added to the solution; run `dotnet restore` once afterwards and commit the new `packages.lock.json` files.
+Both create the five layer projects, the package that references them, a manifest, one tenant-scoped and versioned entity with create, read, list and change operations, a lookup for other modules, a test project, and an `AGENTS.md` (with a `CLAUDE.md` that imports it; the application's root `CLAUDE.md` is expected beside the root `AGENTS.md`) and `llms.txt` for the module. The projects are added to the solution; run `dotnet restore` once afterwards and commit the new `packages.lock.json` files.
 
 | Option | Meaning |
 |---|---|

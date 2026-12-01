@@ -185,5 +185,5 @@ Items marked (ZITADEL) or (reference setup) are specific to them; the others hol
 ```bash
 dotnet build
 dotnet test
-dotnet run --project src/AppPrefix.Host -- --manifests=check   # manifest operations match the endpoints; needs no database
+ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host -- --manifests=check   # manifest operations match the endpoints; needs no database; Development because a Production host refuses the empty signing key
 ```
