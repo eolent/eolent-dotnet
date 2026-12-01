@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Npgsql;
@@ -43,7 +45,7 @@ public sealed class PostgreSqlTestServer : IAsyncDisposable
     public string Database(string name, Action<string> createSchema)
     {
         ArgumentNullException.ThrowIfNull(createSchema);
-        var database = "t" + Normalize(name);
+        var database = DatabaseName("t", name);
         _ = _created.GetOrAdd(database, d => new Lazy<bool>(() =>
         {
             CreateDatabase(d);
@@ -56,7 +58,7 @@ public sealed class PostgreSqlTestServer : IAsyncDisposable
     /// <summary>The connection string of a new, empty database for <paramref name="name"/> (nothing is created in it).</summary>
     public string EmptyDatabase(string name)
     {
-        var database = "e" + Normalize(name);
+        var database = DatabaseName("e", name);
         CreateDatabase(database);
         return For(database);
     }
@@ -79,6 +81,22 @@ public sealed class PostgreSqlTestServer : IAsyncDisposable
         admin.Open();
         using var command = new NpgsqlCommand($"CREATE DATABASE \"{database}\"", admin);
         command.ExecuteNonQuery();
+    }
+
+    // The longest database name the server keeps as it is: PostgreSQL truncates a longer identifier silently (NAMEDATALEN). A longer one keeps its start and ends with a hash of the whole
+    // name, so two long names that share a start still get two databases, and the same name always gets the same database.
+    private const int MaxDatabaseName = 63;
+
+    private static string DatabaseName(string prefix, string name)
+    {
+        var database = prefix + Normalize(name);
+        if (database.Length <= MaxDatabaseName)
+        {
+            return database;
+        }
+
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(database)))[..16];
+        return database[..(MaxDatabaseName - hash.Length - 1)] + "_" + hash;
     }
 
     private static string Normalize(string name)
