@@ -59,4 +59,3 @@ A published version cannot be changed or reused. A mistake is fixed with a new v
 
 - Signing the packages with a certificate of our own (nuget.org signs every package it accepts as the repository; the attestation proves the build origin).
 - The architecture rules as a package that applications reference (plan item P0, next pull request).
-- A real logo: `build/package-icon.png` is a placeholder.
