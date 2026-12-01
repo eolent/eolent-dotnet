@@ -39,7 +39,7 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-While the Eolent packages are not on nuget.org, the build needs them from somewhere: put the `.nupkg` files in a folder `.nuget-feed` next to the solution and let `nuget.config` name it (`<add key="local" value="./.nuget-feed" />`). The `Dockerfile` copes with that folder. This note goes away when the packages are published.
+The Eolent packages come from nuget.org and the web kit from npm, so the build needs nothing prepared. Only if you build the packages yourself from code that is not released: put the `.nupkg` files in a folder `.nuget-feed` next to the solution and let `nuget.config` name it (`<add key="local" value="./.nuget-feed" />`); the `Dockerfile` copes with that folder.
 
 ## 3. Fill in `deploy/.env`
 

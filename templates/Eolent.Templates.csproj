@@ -20,10 +20,13 @@
     <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
   </PropertyGroup>
 
+  <!-- PackagePath is a folder (it ends in a separator) and NuGet adds the file's own relative path to it. It used to name each file (...\%(RecursiveDir)%(Filename)%(Extension)), but NuGet takes a path with
+       no extension for a folder and adds the relative path again, so Dockerfile and Caddyfile were packed as content/<template>/content/Dockerfile/content/Dockerfile and dotnet new wrote folders instead of
+       files. build/check-packages.py compares the package with the template folders. -->
   <ItemGroup>
-    <Content Include="eolent-module\**\*" Exclude="eolent-module\**\bin\**;eolent-module\**\obj\**" PackagePath="content\eolent-module\%(RecursiveDir)%(Filename)%(Extension)" />
-    <Content Include="eolent-web\**\*" Exclude="eolent-web\**\bin\**;eolent-web\**\obj\**;eolent-web\**\node_modules\**" PackagePath="content\eolent-web\%(RecursiveDir)%(Filename)%(Extension)" />
-    <Content Include="eolent-saas\**\*" Exclude="eolent-saas\**\bin\**;eolent-saas\**\obj\**" PackagePath="content\eolent-saas\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Include="eolent-module\**\*" Exclude="eolent-module\**\bin\**;eolent-module\**\obj\**" PackagePath="content\eolent-module" />
+    <Content Include="eolent-web\**\*" Exclude="eolent-web\**\bin\**;eolent-web\**\obj\**;eolent-web\**\node_modules\**" PackagePath="content\eolent-web" />
+    <Content Include="eolent-saas\**\*" Exclude="eolent-saas\**\bin\**;eolent-saas\**\obj\**" PackagePath="content\eolent-saas" />
     <Compile Remove="**\*" />
   </ItemGroup>
 

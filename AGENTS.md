@@ -58,7 +58,7 @@ Every source project is a package and `build/check-packages.py` checks them in C
 
 ## Templates (C3)
 
-`templates/` holds the `dotnet new` templates, packed as `Eolent.Templates` (not published yet). See `templates/README.md` for the options. Two templates:
+`templates/` holds the `dotnet new` templates, packed as `Eolent.Templates` (on nuget.org since `0.1.0-alpha.1`; `build/check-packages.py` compares the package with the template folders, and `build/check-templates-external.sh` installs the templates from the packed package, so a file that is packed at another path fails CI). See `templates/README.md` for the options. Two templates:
 
 - **`eolent-module`**, in a clone of this repository (the default mode):
 

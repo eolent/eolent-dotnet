@@ -2,6 +2,8 @@
 """Checks the packages in a folder before they are published (plan item P0): every .nupkg has the metadata nuget.org and the ID prefix reservation expect, and a symbol package.
 
 Usage: check-packages.py <folder> [expected-version]
+The template package (Eolent.Templates) is compared with the template folders of THIS checkout (templates/), or with the folder named by the environment variable EOLENT_TEMPLATES_DIR: a package that
+was built from another checkout needs that variable, or the comparison is against the wrong files.
 Exit code 1 when a package is missing something; the problems are printed one per line.
 """
 import glob
@@ -68,6 +70,24 @@ for path in packages:
                 # The icon is stored in every published version, so its bytes are pinned: changing the mark means changing build/package-icon.sha256 in the same pull request.
                 if icon_sha256 and hashlib.sha256(data).hexdigest() != icon_sha256:
                     problems.append(f"{name}: the icon {icon} is not the pinned one (build/package-icon.sha256)")
+        # The template pack holds exactly the files of the template folders, each at the path it has there (the first alpha packed Dockerfile and Caddyfile, which have no extension, as folders:
+        # content/<template>/content/Dockerfile/content/Dockerfile, so dotnet new wrote directories and no image could be built from a generated application).
+        if text("id") == "Eolent.Templates":
+            repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            templates_dir = os.environ.get("EOLENT_TEMPLATES_DIR") or os.path.join(repo, "templates")
+            skip = ("bin", "obj", "node_modules")
+            for tpl in sorted(d for d in os.listdir(templates_dir) if os.path.isdir(os.path.join(templates_dir, d)) and d.startswith("eolent-")):
+                base = os.path.join(templates_dir, tpl)
+                disk = set()
+                for dirpath, dirnames, filenames in os.walk(base):
+                    dirnames[:] = [d for d in dirnames if d not in skip]
+                    for f in filenames:
+                        disk.add(f"content/{tpl}/" + os.path.relpath(os.path.join(dirpath, f), base).replace(os.sep, "/"))
+                packed = {n for n in z.namelist() if n.startswith(f"content/{tpl}/")}
+                for missing in sorted(disk - packed):
+                    problems.append(f"{name}: {missing} is in the template folder but not in the package at that path")
+                for extra in sorted(packed - disk):
+                    problems.append(f"{name}: {extra} is in the package but is not a file of the template folder at that path")
         # The CLI ships the API reference of the kernel packages (search_docs and read_doc answer from it; docs/plans/agent-api-reference.md).
         if text("id") == "Eolent.Cli":
             for api in ("Eolent.Kernel", "Eolent.Kernel.AspNetCore", "Eolent.Kernel.Data", "Eolent.Kernel.Data.PostgreSql", "Eolent.Kernel.Data.SqlServer", "Eolent.Kernel.Validation", "Eolent.Kernel.Testing", "Eolent.Architecture"):
