@@ -53,3 +53,4 @@ Issues and pull requests are welcome; read [CONTRIBUTING.md](https://github.com/
 ## Licence
 
 Apache-2.0, see [LICENSE](https://github.com/eolent/eolent-dotnet/blob/main/LICENSE). What is free and what Eolentis Labs may offer commercially: [free-and-commercial](https://github.com/eolent/eolent/blob/main/docs/free-and-commercial.md).
+
