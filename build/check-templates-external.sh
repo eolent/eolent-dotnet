@@ -7,7 +7,7 @@ set -euo pipefail
 
 root="$(pwd)"
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
+uninstall() { dotnet new uninstall Eolent.Templates >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
 # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
 trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
 uninstall
@@ -21,7 +21,8 @@ default=$(sed -n 's/.*"defaultValue": "\([^"]*\)".*/\1/p' templates/eolent-saas/
 [[ "$version" == "$default" ]] || { echo "The Eolent version in the eolent-saas template ($default) is not the version of the repository ($version): update it."; exit 1; }
 
 dotnet pack Eolent.sln -c Release -o "$feed" --no-build >/dev/null
-dotnet new install "$root/templates/eolent-saas" "$root/templates/eolent-module" >/dev/null
+# From the packed package, as a person installs it from nuget.org (not from the template folders: the first alpha packed files with no extension, Dockerfile and Caddyfile, as folders and this check did not see it).
+dotnet new install "$feed/Eolent.Templates.$version.nupkg" >/dev/null
 
 cd "$work"
 echo "1. Generate an application and a module with the eolent command line (installed from the feed)."
@@ -30,6 +31,8 @@ eolent="$work/tools/eolent"
 "$eolent" new Acme --dry-run --json | grep -q '"dryRun": true' || { echo "The dry run did not report itself."; exit 1; }
 test ! -e Acme || { echo "The dry run created the application."; exit 1; }
 "$eolent" new Acme >/dev/null
+# The files that have no extension are files (they were folders in the first alpha package).
+for f in Dockerfile .dockerignore; do test -f "Acme/$f" || { echo "Acme/$f is not a file: the template package puts it somewhere else."; exit 1; }; done
 # --here makes the same application in the current folder (hidden files such as .git may be there already) and refuses a folder that holds anything else.
 mkdir here-app && mkdir here-app/.git
 (cd here-app && "$eolent" new Acme --here >/dev/null)

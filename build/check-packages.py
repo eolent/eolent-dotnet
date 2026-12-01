@@ -68,6 +68,23 @@ for path in packages:
                 # The icon is stored in every published version, so its bytes are pinned: changing the mark means changing build/package-icon.sha256 in the same pull request.
                 if icon_sha256 and hashlib.sha256(data).hexdigest() != icon_sha256:
                     problems.append(f"{name}: the icon {icon} is not the pinned one (build/package-icon.sha256)")
+        # The template pack holds exactly the files of the template folders, each at the path it has there (the first alpha packed Dockerfile and Caddyfile, which have no extension, as folders:
+        # content/<template>/content/Dockerfile/content/Dockerfile, so dotnet new wrote directories and no image could be built from a generated application).
+        if text("id") == "Eolent.Templates":
+            repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            skip = ("bin", "obj", "node_modules")
+            for tpl in sorted(d for d in os.listdir(os.path.join(repo, "templates")) if os.path.isdir(os.path.join(repo, "templates", d)) and d.startswith("eolent-")):
+                base = os.path.join(repo, "templates", tpl)
+                disk = set()
+                for dirpath, dirnames, filenames in os.walk(base):
+                    dirnames[:] = [d for d in dirnames if d not in skip]
+                    for f in filenames:
+                        disk.add(f"content/{tpl}/" + os.path.relpath(os.path.join(dirpath, f), base).replace(os.sep, "/"))
+                packed = {n for n in z.namelist() if n.startswith(f"content/{tpl}/")}
+                for missing in sorted(disk - packed):
+                    problems.append(f"{name}: {missing} is in the template folder but not in the package at that path")
+                for extra in sorted(packed - disk):
+                    problems.append(f"{name}: {extra} is in the package but is not a file of the template folder at that path")
         # The CLI ships the API reference of the kernel packages (search_docs and read_doc answer from it; docs/plans/agent-api-reference.md).
         if text("id") == "Eolent.Cli":
             for api in ("Eolent.Kernel", "Eolent.Kernel.AspNetCore", "Eolent.Kernel.Data", "Eolent.Kernel.Data.PostgreSql", "Eolent.Kernel.Data.SqlServer", "Eolent.Kernel.Validation", "Eolent.Kernel.Testing", "Eolent.Architecture"):

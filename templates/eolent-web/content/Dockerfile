@@ -8,7 +8,7 @@
 #   docker build --build-arg VITE_AUTHORITY=https://idp.example.com --build-arg VITE_CLIENT_ID=... --build-arg VITE_SCOPE="openid profile email ..." -t web .
 #endif
 
-# What decides the install (package.json, the lock file, and a folder kit/ of tarballs while the Eolent packages are not on npm) is picked out first, so that an edit of code does not install the packages again.
+# What decides the install (package.json, the lock file, and a folder kit/ of tarballs, only if you install the kit from files you built yourself) is picked out first, so that an edit of code does not install the packages again.
 FROM node:24-alpine AS inputs
 WORKDIR /ctx
 COPY . .

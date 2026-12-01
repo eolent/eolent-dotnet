@@ -4,7 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **`Eolent.Templates` `0.1.0-alpha.1` packed `Dockerfile` and `Caddyfile` as folders.** The template files with no extension (`Dockerfile` of `eolent-saas` and `eolent-web`, `deploy/Caddyfile`, `Caddyfile`) were stored in the package at doubled paths (`content/eolent-saas/content/Dockerfile/content/Dockerfile`), so `dotnet new eolent-saas` and `eolent-web` from the published package wrote **folders** named `Dockerfile` and `Caddyfile`, and no image or Compose build of a generated application worked until they were fixed by hand. The pack now puts every file at the path it has in the template folder, and `build/check-packages.py` compares the template package with the folders, so a file cannot be packed anywhere else again; `build/check-templates-external.sh` installs the templates from the packed package (before, from the folders, which is why the fault was not seen). **Upgrade:** none needed beyond installing a version with the fix (`dotnet new install Eolent.Templates@<version>`); an application that was generated from the broken package and fixed by hand has nothing to change.
+- **The `eolent-saas` template's `AGENTS.md` said the packages are not published.** It told the agent or the person to build a feed folder, a source mapping and kit tarballs before the first image build. The packages are on nuget.org and npm, so that section now says nothing needs preparing and keeps the feed and tarball steps only for packages you build yourself; the template's `DEPLOYMENT.md` and the comments of its `Dockerfile`s say the same.
 
 ## 0.1.0-alpha.1 (first public alpha; not released yet)
 

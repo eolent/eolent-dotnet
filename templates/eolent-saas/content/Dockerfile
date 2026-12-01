@@ -1,7 +1,7 @@
 # The image of the AppPrefix host (docs/plans/deployment-kit.md of eolent-dotnet). Build it from the folder of the solution:  docker build -t eolent-app-slug-host .
-# The Eolent packages come from the sources of nuget.config (nuget.org, or a local feed that is inside this folder when the packages are not published yet).
+# The Eolent packages come from the sources of nuget.config (nuget.org; a local feed inside this folder only when you build the packages yourself from code that is not released).
 
-# The files that decide a restore (projects, lock files, Directory.*.props, nuget.config, the local feed folder) are picked out first, so that an edit of code does not restore the packages again.
+# The files that decide a restore (projects, lock files, Directory.*.props, nuget.config, the local feed folder, if there is one) are picked out first, so that an edit of code does not restore the packages again.
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS inputs
 WORKDIR /ctx
 COPY . .
@@ -9,7 +9,7 @@ RUN mkdir /inputs && find . -type f \( -name '*.csproj' -o -name 'packages.lock.
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-# Lock files are committed (`dotnet restore` writes them) and the restore holds to them. When the Eolent packages are not published yet, nuget.config names a feed folder inside this folder (.nuget-feed).
+# Lock files are committed (`dotnet restore` writes them) and the restore holds to them. A feed folder inside this folder (.nuget-feed) is for packages you built yourself.
 COPY --from=inputs /inputs ./
 RUN dotnet restore src/AppPrefix.Host -p:RestoreLockedMode=true
 COPY . .
