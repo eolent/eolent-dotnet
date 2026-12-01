@@ -18,9 +18,17 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           missing=0
+          dependabot_email='49699333+dependabot[bot]@users.noreply.github.com'
           for sha in $(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA"); do
+            # ADR 0002: a commit authored by Dependabot on a pull request that Dependabot opened is exempt.
+            # Any other commit on such a pull request still needs a sign-off.
+            if [ "$PR_AUTHOR" = "dependabot[bot]" ] && [ "$(git show -s --format=%ae "$sha")" = "$dependabot_email" ]; then
+              echo "Commit $sha is a Dependabot update, exempt (ADR 0002)."
+              continue
+            fi
             if ! git show -s --format=%B "$sha" | grep -qE '^Signed-off-by: .+ <.+@.+>$'; then
               echo "::error::Commit $sha has no Signed-off-by line"
               git show -s --format='  %h %s' "$sha"

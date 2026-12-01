@@ -1,0 +1,67 @@
+# Dependency updates, grouped so that each ecosystem opens at most one minor/patch pull request a week.
+# Major versions arrive one pull request each. Every update still passes CI, including the licence scan of ADR 0005.
+# Dependabot commits carry no sign-off; the DCO check exempts them (ADR 0002 as amended).
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: "/"
+    exclude-paths:
+      - "templates/**"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+    groups:
+      nuget-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      nuget-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+  - package-ecosystem: dotnet-sdk
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+    groups:
+      sdk-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      sdk-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: "/build/web-browser"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      npm-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+    groups:
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      actions-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
