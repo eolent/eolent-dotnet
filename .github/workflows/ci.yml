@@ -30,6 +30,8 @@ jobs:
         run: |
           dotnet pack --no-build -c Release -o artifacts
           ls artifacts/*.nupkg
+          # Parties and Invoicing are published from their own repositories (hub ADR 0013); a package of theirs from here would be a second source of the same id.
+          if ls artifacts/Eolent.Parties*.nupkg artifacts/Eolent.Invoicing*.nupkg 2>/dev/null; then echo "Parties and Invoicing must not be packed from this repository (Directory.Build.props)."; exit 1; fi
       - name: Check the packages (metadata, readme, icon, licence, symbols, prefix)
         run: python3 build/check-packages.py artifacts
       # The trademark gate of the release workflow (docs/releasing.md): the rule is tested here, and the workflow must call it, and must call it before it packs.
