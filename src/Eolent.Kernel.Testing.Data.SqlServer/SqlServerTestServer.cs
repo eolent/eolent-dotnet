@@ -54,7 +54,10 @@ public sealed class SqlServerTestServer : IAsyncDisposable
         return For(database);
     }
 
-    /// <summary>The connection string of a new, empty database for <paramref name="name"/> (nothing is created in it).</summary>
+    /// <summary>
+    /// The connection string of a new, empty database for <paramref name="name"/> (nothing is created in it). Each call creates the database,
+    /// so a second call with the same name fails because the database exists: use a name of its own per call (for example a new GUID).
+    /// </summary>
     public string EmptyDatabase(string name)
     {
         var database = DatabaseName("e", name);
