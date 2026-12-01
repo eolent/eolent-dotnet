@@ -269,40 +269,40 @@
       "eolent.audit": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Audit.Api": "[0.1.0-alpha.0, )",
-          "Eolent.Audit.Application": "[0.1.0-alpha.0, )",
-          "Eolent.Audit.Domain": "[0.1.0-alpha.0, )",
-          "Eolent.Audit.Infrastructure": "[0.1.0-alpha.0, )"
+          "Eolent.Audit.Api": "[0.1.0-alpha.1, )",
+          "Eolent.Audit.Application": "[0.1.0-alpha.1, )",
+          "Eolent.Audit.Domain": "[0.1.0-alpha.1, )",
+          "Eolent.Audit.Infrastructure": "[0.1.0-alpha.1, )"
         }
       },
       "eolent.audit.api": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Audit.Application": "[0.1.0-alpha.0, )",
-          "Eolent.Audit.Infrastructure": "[0.1.0-alpha.0, )",
-          "Eolent.Kernel": "[0.1.0-alpha.0, )",
-          "Eolent.Kernel.AspNetCore": "[0.1.0-alpha.0, )"
+          "Eolent.Audit.Application": "[0.1.0-alpha.1, )",
+          "Eolent.Audit.Infrastructure": "[0.1.0-alpha.1, )",
+          "Eolent.Kernel": "[0.1.0-alpha.1, )",
+          "Eolent.Kernel.AspNetCore": "[0.1.0-alpha.1, )"
         }
       },
       "eolent.audit.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Audit.Domain": "[0.1.0-alpha.0, )",
-          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+          "Eolent.Audit.Domain": "[0.1.0-alpha.1, )",
+          "Eolent.Kernel": "[0.1.0-alpha.1, )"
         }
       },
       "eolent.audit.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.0, )"
+          "Eolent.Kernel": "[0.1.0-alpha.1, )"
         }
       },
       "eolent.audit.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Audit.Application": "[0.1.0-alpha.0, )",
-          "Eolent.Audit.Domain": "[0.1.0-alpha.0, )",
-          "Eolent.Kernel.Data": "[0.1.0-alpha.0, )"
+          "Eolent.Audit.Application": "[0.1.0-alpha.1, )",
+          "Eolent.Audit.Domain": "[0.1.0-alpha.1, )",
+          "Eolent.Kernel.Data": "[0.1.0-alpha.1, )"
         }
       },
       "eolent.kernel": {
@@ -318,14 +318,14 @@
       "eolent.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel": "[0.1.0-alpha.1, )",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.15, )"
         }
       },
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.0, )",
+          "Eolent.Kernel": "[0.1.0-alpha.1, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
         }
