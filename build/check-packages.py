@@ -4,10 +4,11 @@
 Usage: check-packages.py <folder> [expected-version]
 Exit code 1 when a package is missing something; the problems are printed one per line.
 """
-import struct
 import glob
+import hashlib
 import os
 import re
+import struct
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
@@ -15,6 +16,9 @@ import zipfile
 folder = sys.argv[1] if len(sys.argv) > 1 else "artifacts"
 expected_version = sys.argv[2] if len(sys.argv) > 2 else None
 problems = []
+# The sha256 of the approved icon (see the comment in Directory.Build.props); empty when the file is absent.
+_pin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "package-icon.sha256")
+icon_sha256 = open(_pin).read().split()[0] if os.path.exists(_pin) else ""
 packages = sorted(glob.glob(os.path.join(folder, "*.nupkg")))
 if not packages:
     problems.append(f"no .nupkg in {folder}")
@@ -61,6 +65,9 @@ for path in packages:
                 width, height = struct.unpack(">II", data[16:24])
                 if (width, height) != (128, 128):
                     problems.append(f"{name}: the icon {icon} is {width}x{height}, not 128x128")
+                # The icon is stored in every published version, so its bytes are pinned: changing the mark means changing build/package-icon.sha256 in the same pull request.
+                if icon_sha256 and hashlib.sha256(data).hexdigest() != icon_sha256:
+                    problems.append(f"{name}: the icon {icon} is not the pinned one (build/package-icon.sha256)")
         # The CLI ships the API reference of the kernel packages (search_docs and read_doc answer from it; docs/plans/agent-api-reference.md).
         if text("id") == "Eolent.Cli":
             for api in ("Eolent.Kernel", "Eolent.Kernel.AspNetCore", "Eolent.Kernel.Data", "Eolent.Kernel.Data.PostgreSql", "Eolent.Kernel.Data.SqlServer", "Eolent.Kernel.Validation", "Eolent.Kernel.Testing", "Eolent.Architecture"):
