@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Kernel.Testing.Data.PostgreSql</RootNamespace>
+    <Description>A real PostgreSQL server in Docker for the data tests of Eolent modules: one server per test run, a database of its own per test, the schema built from your model. For tests only, never for production; a development dependency (hub ADR 0013).</Description>
+    <PackageTags>$(PackageTags);testing;postgresql</PackageTags>
+    <EolentPackageReadme>$(MSBuildProjectDirectory)/README.md</EolentPackageReadme>
+    <!-- A development dependency: a project that references the package gets PrivateAssets=all, so nothing built on that project carries it. -->
+    <DevelopmentDependency>true</DevelopmentDependency>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Testcontainers.PostgreSql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Kernel.Data.PostgreSql\Eolent.Kernel.Data.PostgreSql.csproj" />
+  </ItemGroup>
+
+</Project>

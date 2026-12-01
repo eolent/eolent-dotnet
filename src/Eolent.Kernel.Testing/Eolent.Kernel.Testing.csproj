@@ -2,8 +2,11 @@
 
   <PropertyGroup>
     <RootNamespace>Eolent.Kernel.Testing</RootNamespace>
-    <IsPackable>false</IsPackable>
-    <Description>A test token issuer for Eolent hosts: signed JWTs for the principals of the conformance fixtures, and the bearer authentication that accepts them. For tests, samples and conformance runs, never for production.</Description>
+    <Description>A test token issuer for Eolent hosts: signed JWTs for the principals of the conformance fixtures, and the bearer authentication that accepts them. For tests, samples and conformance runs, never for production; a development dependency (hub ADR 0013).</Description>
+    <PackageTags>$(PackageTags);testing</PackageTags>
+    <EolentPackageReadme>$(MSBuildProjectDirectory)/README.md</EolentPackageReadme>
+    <!-- Published since hub ADR 0013 so that add-on repositories can use it, as a development dependency: a project that references the package gets PrivateAssets=all, so nothing built on that project carries it (or its JwtBearer dependency). -->
+    <DevelopmentDependency>true</DevelopmentDependency>
   </PropertyGroup>
 
   <ItemGroup>

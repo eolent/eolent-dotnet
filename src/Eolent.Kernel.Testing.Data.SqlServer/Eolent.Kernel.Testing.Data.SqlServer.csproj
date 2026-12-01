@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Kernel.Testing.Data.SqlServer</RootNamespace>
+    <Description>A real SQL Server in Docker for the data tests of Eolent modules: one server per test run, a database of its own per test, the schema built from your model. For tests only, never for production; a development dependency (hub ADR 0013). Running it starts Microsoft's SQL Server image with ACCEPT_EULA=Y, which accepts Microsoft's terms for that image.</Description>
+    <PackageTags>$(PackageTags);testing;sqlserver</PackageTags>
+    <EolentPackageReadme>$(MSBuildProjectDirectory)/README.md</EolentPackageReadme>
+    <!-- A development dependency: a project that references the package gets PrivateAssets=all, so nothing built on that project carries it. -->
+    <DevelopmentDependency>true</DevelopmentDependency>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Testcontainers.MsSql" />
+  </ItemGroup>
+
+  <!-- The SQL Server driver, and the two Microsoft-licensed binaries it brings, come only through the optional SQL Server package (ADR 0005 rules 1 and 2, extended to this test package by ADR 0013). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Kernel.Data.SqlServer\Eolent.Kernel.Data.SqlServer.csproj" />
+  </ItemGroup>
+
+</Project>
