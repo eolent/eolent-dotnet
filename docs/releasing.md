@@ -6,7 +6,7 @@ Every `Eolent.*` package of this repository is released together, with one versi
 
 | Step | Where | What it guarantees |
 |---|---|---|
-| Pack and check on every pull request | `ci.yml`, job `build` | every source project packs, and `build/check-packages.py` finds in every package: id with the reserved prefix `Eolent.`, authors, licence expression Apache-2.0, readme, icon (a PNG of 128 x 128 whose bytes are the ones pinned in `build/package-icon.sha256`), project URL, repository URL and commit, a symbol package |
+| Pack and check on every pull request | `ci.yml`, job `build` | every source project packs except Parties and Invoicing (add-on modules published from their own repositories, hub ADR 0013; the step fails if either is packed), and `build/check-packages.py` finds in every package: id with the reserved prefix `Eolent.`, authors, licence expression Apache-2.0, readme, icon (a PNG of 128 x 128 whose bytes are the ones pinned in `build/package-icon.sha256`), project URL, repository URL and commit, a symbol package |
 | The module template generates, builds and tests a module | `ci.yml`, job `template` | the template follows the kernel |
 | Licence scan of the dependencies | `ci.yml`, job `licences` | ADR 0005 |
 | Pack, check, SBOM, attestation | `release.yml`, job `pack`, on a `v*` tag or a manual run | the tag equals the version in `Directory.Build.props`; the software bill of materials (CycloneDX, JSON) is built; where the repository is public, GitHub attests where each package was built (a signature without a key of ours) |
