@@ -11,6 +11,8 @@ namespace Eolent.Architecture.Tests.Fixtures.Kinds;
     [TypeArg(typeof(HttpClient))] public sealed class FromAttributeTypeof { }
     [Mode(Mode = HttpCompletionOption.ResponseHeadersRead)] public sealed class FromAttributeEnum { }
     public sealed class FromParameterAttribute { public int Run([TypeArg(typeof(HttpClient))] int id) => id; }
+    [TypeArg(typeof(HttpClient[]))] public sealed class FromAttributeArray { }
+    [TypeArg(typeof(List<HttpClient>))] public sealed class FromAttributeGeneric { }
     public sealed class FromBase : HttpClient { }
     public sealed class FromInterface : IEquatable<HttpClient> { public bool Equals(HttpClient? other) => false; }
     public sealed class FromField { private readonly List<HttpClient> clients = []; public int Count => clients.Count; }

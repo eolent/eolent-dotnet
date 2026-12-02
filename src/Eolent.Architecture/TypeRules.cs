@@ -358,7 +358,7 @@ public static partial class TypeRules
 
         public PrimitiveTypeCode GetUnderlyingEnumType(string type) => PrimitiveTypeCode.Int32;
 
-        [System.Text.RegularExpressions.GeneratedRegex(@"(?:^|\[\[)([\w.+`]+)\s*(?:,|$)")]
+        [System.Text.RegularExpressions.GeneratedRegex(@"(?:^|\[\[|\],\[)([\w.+`]+)(?=\[|\s*,|$)")]
         private static partial System.Text.RegularExpressions.Regex SerializedTypeName();
     }
 }
