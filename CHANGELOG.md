@@ -10,7 +10,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Added
 
-- **An error status an operation answers beyond the standard ones** (for example the `410` of a link that can be used once) is declared on the endpoint with `.ProducesProblem(status)` and is described as a problem response (`application/problem+json`, the `Problem` schema), with the operation's summary as its description. A `4xx` declared with `Produces<T>(status)` keeps the schema of its type, and one declared with `Produces(status)` is described with no body. Before, every declared `4xx` was left out of the description, so the description of an endpoint that declares one changes (none here does).
+- **An error status an operation answers beyond the standard ones** (for example the `410` of a link that can be used once) is declared on the endpoint with `.ProducesProblem(status)` and is described as a problem response (`application/problem+json`, the `Problem` schema), with the operation's summary as its description. A `4xx` declared with `Produces<T>(status)` keeps the schema of its type, and one declared with `Produces(status)` is described with no body. A status the kernel already describes (400, 401, 403, 404, 412, 428, 422, 503) keeps the kernel's description; an operation with no summary gets "The request failed.", so give an operation that declares an error status a summary that says when it happens. Before, every declared `4xx` was left out of the description, so the description of an endpoint that declares one changes (none here does).
 
 ## 0.2.0-alpha.1 (the kernel without the sales modules)
 
