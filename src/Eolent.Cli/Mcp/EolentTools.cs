@@ -220,6 +220,11 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
+        if (FieldProblem(fields) is { } fieldProblem)
+        {
+            return Task.FromResult(Failed(fieldProblem));
+        }
+
         var words = new List<string> { "module", "add", name, "--entity", entity };
         words.AddRange(Opt("plural", plural));
         words.AddRange(Opt("prefix", prefix));
@@ -256,6 +261,11 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
+        if (FieldProblem(fields) is { } fieldProblem)
+        {
+            return Task.FromResult(Failed(fieldProblem));
+        }
+
         var words = new List<string> { "entity", "add", entity, "--module", module };
         words.AddRange(Opt("plural", plural));
         words.AddRange(Opt("prefix", prefix));
@@ -302,6 +312,29 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
         => RunCliAsync(["migrations", "apply"], dryRun, cancellationToken);
+
+    /// <summary>
+    /// A field's name, type and reference become parts of the command line's <c>name:type:option</c> text, so none of them may hold the separator: a value such as <c>Ticket:len=5</c> would add an option
+    /// the caller did not set as one. The command line checks everything else (names, types, options).
+    /// </summary>
+    private static string? FieldProblem(FieldInput[]? fields)
+    {
+        foreach (var field in fields ?? [])
+        {
+            // Name and Type are required in the schema, but a client may still send a null field, name or type: refuse it here instead of failing on it below.
+            if (field is null || string.IsNullOrEmpty(field.Name) || string.IsNullOrEmpty(field.Type))
+            {
+                return "every field needs a name and a type";
+            }
+
+            if (field.Name.Contains(':', StringComparison.Ordinal) || field.Type.Contains(':', StringComparison.Ordinal) || (field.Reference?.Contains(':', StringComparison.Ordinal) ?? false))
+            {
+                return $"the field \"{field.Name}\" has a ':' in its name, type or reference; each is one word (options such as required, length or reference are properties of the field)";
+            }
+        }
+
+        return null;
+    }
 
     private static IEnumerable<string> FieldWords(FieldInput[]? fields) => (fields ?? []).SelectMany(static field => new[] { "--field", field.ToCommandLineText() });
 

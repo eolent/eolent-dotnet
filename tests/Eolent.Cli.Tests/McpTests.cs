@@ -230,6 +230,28 @@ public sealed class McpTests : IDisposable
             // The fixture's module has no entity Invoice: the command line's reference check names the field and its target, so the reference arrived as ref=Invoice.
             Assert.True(planned.IsError);
             Assert.Contains("InvoiceId is ref=Invoice", Text(planned), StringComparison.Ordinal);
+
+            // A ':' would add options the caller did not set as properties: refused before the command line runs.
+            foreach (var (key, value) in new[] { ("reference", "Invoice:len=5"), ("type", "guid:required"), ("name", "invoiceId:len=5") })
+            {
+                var field = new Dictionary<string, object?> { ["name"] = "invoiceId", ["type"] = "guid", [key] = value };
+                var refused = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { field }, ["dryRun"] = true });
+                Assert.True(refused.IsError);
+                Assert.Contains("has a ':' in its name, type or reference", Text(refused), StringComparison.Ordinal);
+            }
+
+            // A field without a name or a type is refused the same way, not with an exception.
+            var nameless = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = null, ["type"] = "guid" } }, ["dryRun"] = true });
+            Assert.True(nameless.IsError);
+            Assert.Contains("every field needs a name and a type", Text(nameless), StringComparison.Ordinal);
+            var nullField = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object?[] { null }, ["dryRun"] = true });
+            Assert.True(nullField.IsError);
+            Assert.Contains("every field needs a name and a type", Text(nullField), StringComparison.Ordinal);
+
+            // add_module builds the same text for its first entity's fields, and refuses the same way.
+            var module = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Notes", ["entity"] = "Note", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "title", ["type"] = "string:required" } }, ["dryRun"] = true });
+            Assert.True(module.IsError);
+            Assert.Contains("has a ':' in its name, type or reference", Text(module), StringComparison.Ordinal);
         }
         finally
         {
