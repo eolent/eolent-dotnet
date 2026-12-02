@@ -66,6 +66,13 @@
                   "integer",
                   "null"
                 ]
+              },
+              "reference": {
+                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, and with ui it needs its screens too, which then offer a picker of it. Not for the first entity of add_module.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -253,6 +260,13 @@
                 "description": "The number of digits after the decimal point, for a decimal field (default 4).",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "reference": {
+                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, and with ui it needs its screens too, which then offer a picker of it. Not for the first entity of add_module.",
+                "type": [
+                  "string",
                   "null"
                 ]
               }
