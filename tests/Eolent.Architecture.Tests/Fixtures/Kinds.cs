@@ -2,14 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Threading.Tasks;
+using Eolent.Architecture.Tests.Fixtures.Support;
 
 // One type per way of depending on a namespace; each must be found by the type rule (see RuleTests).
 namespace Eolent.Architecture.Tests.Fixtures.Kinds;
 
 #pragma warning disable CA1822, CA1051, CA1812, CA1852, CA1815, CA1716, CA1034, CA1003, CA1711, CA1050, CS0067, CA1062, CA2000, CA1307, CA2201
-    [AttributeUsage(AttributeTargets.All)]
-    public sealed class MarkerAttribute : Attribute { }
-
+    [TypeArg(typeof(HttpClient))] public sealed class FromAttributeTypeof { }
+    [Mode(Mode = HttpCompletionOption.ResponseHeadersRead)] public sealed class FromAttributeEnum { }
+    public sealed class FromParameterAttribute { public int Run([TypeArg(typeof(HttpClient))] int id) => id; }
     public sealed class FromBase : HttpClient { }
     public sealed class FromInterface : IEquatable<HttpClient> { public bool Equals(HttpClient? other) => false; }
     public sealed class FromField { private readonly List<HttpClient> clients = []; public int Count => clients.Count; }

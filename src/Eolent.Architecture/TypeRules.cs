@@ -14,10 +14,10 @@ namespace Eolent.Architecture;
 /// <remarks>
 /// Reads the assembly's metadata with <c>System.Reflection.Metadata</c> (part of the runtime, no package) and collects, per type, the namespace of every type it
 /// names: base type, interfaces, generic constraints, attributes, field/property/event types, method signatures, local variables, catch types and every type,
-/// method or field a method body refers to. Types the compiler generates inside another type (closures, state machines, names starting with <c>&lt;</c>) count for
+/// method or field a method body refers to; attribute arguments are decoded too (typeof(X), enum values). Types the compiler generates inside another type (closures, state machines, names starting with <c>&lt;</c>) count for
 /// the type that contains them. A namespace is banned when it equals a banned namespace or lies below it.
 /// </remarks>
-public static class TypeRules
+public static partial class TypeRules
 {
     private static readonly Dictionary<ushort, OpCode> OpCodeTable = typeof(OpCodes)
         .GetFields(BindingFlags.Public | BindingFlags.Static)
@@ -108,7 +108,7 @@ public static class TypeRules
             : FullName(reader, def.GetDeclaringType()) + "/" + name;
     }
 
-    private sealed class Collector(MetadataReader reader, PEReader pe) : ISignatureTypeProvider<string, object?>
+    private sealed partial class Collector(MetadataReader reader, PEReader pe) : ISignatureTypeProvider<string, object?>, ICustomAttributeTypeProvider<string>
     {
         private HashSet<string> sink = [];
 
@@ -179,7 +179,17 @@ public static class TypeRules
         {
             foreach (var a in attributes)
             {
-                Entity(reader.GetCustomAttribute(a).Constructor);
+                var attribute = reader.GetCustomAttribute(a);
+                Entity(attribute.Constructor);
+                try
+                {
+                    // The arguments are a blob: typeof(X) and enum values name types that no metadata token points to. Decoding records them through the provider.
+                    attribute.DecodeValue(this);
+                }
+                catch (Exception e) when (e is BadImageFormatException or ArgumentException or InvalidOperationException or NotSupportedException)
+                {
+                    // An argument that cannot be decoded (an enum from an assembly that is not loaded, with an underlying type other than int) is skipped; the constructor above still counts.
+                }
             }
         }
 
@@ -296,7 +306,8 @@ public static class TypeRules
         public string GetTypeFromReference(MetadataReader metadata, TypeReferenceHandle handle, byte rawTypeKind)
         {
             Entity(handle);
-            return metadata.GetString(metadata.GetTypeReference(handle).Name);
+            var reference = metadata.GetTypeReference(handle);
+            return RefNamespace(handle) + "." + metadata.GetString(reference.Name);
         }
 
         public string GetTypeFromSpecification(MetadataReader metadata, object? genericContext, TypeSpecificationHandle handle, byte rawTypeKind)
@@ -321,5 +332,33 @@ public static class TypeRules
         public string GetModifiedType(string modifier, string unmodifiedType, bool isRequired) => unmodifiedType;
 
         public string GetPinnedType(string elementType) => elementType;
+
+        public string GetSystemType()
+        {
+            sink.Add("System");
+            return "System.Type";
+        }
+
+        public bool IsSystemType(string type) => type == "System.Type";
+
+        // The serialized name of a type in an attribute argument: "Ns.Outer+Inner, Assembly, Version=..." (generic arguments follow in [[...]]).
+        public string GetTypeFromSerializedName(string name)
+        {
+            foreach (System.Text.RegularExpressions.Match m in SerializedTypeName().Matches(name))
+            {
+                var typeName = m.Groups[1].Value;
+                var plus = typeName.IndexOf('+', StringComparison.Ordinal);
+                var outer = plus < 0 ? typeName : typeName[..plus];
+                var dot = outer.LastIndexOf('.');
+                sink.Add(dot < 0 ? string.Empty : outer[..dot]);
+            }
+
+            return name;
+        }
+
+        public PrimitiveTypeCode GetUnderlyingEnumType(string type) => PrimitiveTypeCode.Int32;
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"(?:^|\[\[)([\w.+`]+)\s*(?:,|$)")]
+        private static partial System.Text.RegularExpressions.Regex SerializedTypeName();
     }
 }

@@ -35,6 +35,7 @@
   <!-- Transitive pins (CentralPackageTransitivePinningEnabled): packages nothing here references directly, held at a
        supported version instead of the old floor a dependency asks for. LateApexEarlySpeed.Json.Schema asks for
        Microsoft.Extensions.Http >= 3.1.0 (and so Logging, Configuration and Configuration.Binder 3.1.0, out of support
+       since December 2022). Pinned packages also become dependencies of
        the packages this repository publishes, so an application gets these versions too. The old ones were also signed
        with a timestamp whose certificate chain macOS distrusts, so a restore with NuGet's signature check on failed. -->
   <ItemGroup>
