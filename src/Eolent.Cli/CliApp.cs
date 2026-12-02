@@ -82,7 +82,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
                 return 2;
             }
 
-            return await Mcp.McpHost.RunAsync(Path.GetFullPath(args.Get("root") ?? workingDirectory, workingDirectory), args.Flag("allow-database"), runner, default).ConfigureAwait(false);
+            // The server's environment comes from an application's .mcp.json, whose signature variable is meant for dnx only.
+            var serverRunner = runner is ProcessRunner ? new ProcessRunner { DropsSignatureVerification = true } : runner;
+            return await Mcp.McpHost.RunAsync(Path.GetFullPath(args.Get("root") ?? workingDirectory, workingDirectory), args.Flag("allow-database"), serverRunner, default).ConfigureAwait(false);
         }
 
         var session = new Session(runner, workingDirectory, dryRun);
