@@ -6,9 +6,9 @@ Status: proposed 2026-12-02. Found by the agent dry runs of the Claude Code plug
 
 **What happens.** On a fresh application (right after `eolent new`), `eolent migrations add Initial` (and the MCP tool `add_migration`, which runs the same code) fails: `dotnet ef` answers "Unable to retrieve project metadata", because the host has no `obj/project.assets.json` yet. In dry run 3 the agent ran `dotnet restore` by itself and retried; the plugin's `start` skill now tells it to (eolent-claude-plugin#5).
 
-**Change.** `migrations add` and `migrations apply` run `dotnet restore <host>` first when the host project has no `obj/project.assets.json`, and report it as a step. When the file is there, nothing changes (no extra restore). The restore runs through the same process runner as every other command, so the MCP server's runner keeps `DOTNET_NUGET_SIGNATURE_VERIFICATION` out of it (#187), and a shell run keeps the shell's setting.
+**Change.** `migrations add` and `migrations apply` run `dotnet restore <host>` first when the host project has no `obj/project.assets.json`, **or when the host's `.csproj` is newer than that file** (after `module add` or `entity add` wired a new module, the host has a project reference its assets do not list yet), and report it as a step. When the assets file is there and newer than the `.csproj`, nothing changes (no extra restore). The restore runs through the same process runner as every other command, so the MCP server's runner keeps `DOTNET_NUGET_SIGNATURE_VERIFICATION` out of it (#187), and a shell run keeps the shell's setting.
 
-**Tests.** In `CliTests`: a host without `obj/project.assets.json` gets `dotnet restore <host>` before `dotnet ef`; a host with it gets `dotnet ef` only (the existing expectations); a failing restore stops before `dotnet ef` and fails the command.
+**Tests.** In `CliTests`: a host without `obj/project.assets.json` gets `dotnet restore <host>` before `dotnet ef`; a host whose `.csproj` is newer than its assets file gets it too; a host with a current assets file gets `dotnet ef` only (the existing expectations); a failing restore stops before `dotnet ef` and fails the command.
 
 ## 2. `add_entity` has no way to say "this field refers to that entity"
 
