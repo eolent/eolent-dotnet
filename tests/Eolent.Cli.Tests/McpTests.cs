@@ -230,6 +230,15 @@ public sealed class McpTests : IDisposable
             // The fixture's module has no entity Invoice: the command line's reference check names the field and its target, so the reference arrived as ref=Invoice.
             Assert.True(planned.IsError);
             Assert.Contains("InvoiceId is ref=Invoice", Text(planned), StringComparison.Ordinal);
+
+            // A ':' would add options the caller did not set as properties: refused before the command line runs.
+            foreach (var (key, value) in new[] { ("reference", "Invoice:len=5"), ("type", "guid:required"), ("name", "invoiceId:len=5") })
+            {
+                var field = new Dictionary<string, object?> { ["name"] = "invoiceId", ["type"] = "guid", [key] = value };
+                var refused = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { field }, ["dryRun"] = true });
+                Assert.True(refused.IsError);
+                Assert.Contains("has a ':' in its name, type or reference", Text(refused), StringComparison.Ordinal);
+            }
         }
         finally
         {
