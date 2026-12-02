@@ -7,13 +7,13 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
-    <PackageReference Include="Testcontainers.MsSql" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Eolent.Kernel.Data.SqlServer\Eolent.Kernel.Data.SqlServer.csproj" />
+    <ProjectReference Include="..\..\src\Eolent.Kernel.Testing.Data.SqlServer\Eolent.Kernel.Testing.Data.SqlServer.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Audit\Eolent.Audit\Eolent.Audit.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Parties\Eolent.Parties\Eolent.Parties.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Invoicing\Eolent.Invoicing\Eolent.Invoicing.csproj" />

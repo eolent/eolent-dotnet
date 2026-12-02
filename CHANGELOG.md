@@ -4,7 +4,14 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- **Test packages for add-on modules** ([hub ADR 0013](https://github.com/eolent/eolent/blob/main/docs/adr/0013-add-on-modules.md)), all three for tests only and NuGet development dependencies, so nothing built on a project that references them carries them:
+  - `Eolent.Kernel.Testing`, the test token issuer, is now published. Before, it was used here by project reference only.
+  - `Eolent.Kernel.Testing.Data.PostgreSql` (new): `PostgreSqlTestServer`, a PostgreSQL in Docker with a database per test.
+  - `Eolent.Kernel.Testing.Data.SqlServer` (new): `SqlServerTestServer`, the same for SQL Server. It depends on the optional `Eolent.Kernel.Data.SqlServer` and so brings its two Microsoft-licensed binaries, which hub ADR 0005 accepts in this test package too.
+
+  The kernel's own data tests run on these servers.
 
 ## 0.1.0-alpha.2 (second alpha)
 
