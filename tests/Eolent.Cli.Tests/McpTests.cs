@@ -239,6 +239,11 @@ public sealed class McpTests : IDisposable
                 Assert.True(refused.IsError);
                 Assert.Contains("has a ':' in its name, type or reference", Text(refused), StringComparison.Ordinal);
             }
+
+            // A field without a name or a type is refused the same way, not with an exception.
+            var nameless = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = null, ["type"] = "guid" } }, ["dryRun"] = true });
+            Assert.True(nameless.IsError);
+            Assert.Contains("every field needs a name and a type", Text(nameless), StringComparison.Ordinal);
         }
         finally
         {
