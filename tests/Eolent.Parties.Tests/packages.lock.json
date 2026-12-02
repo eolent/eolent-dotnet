@@ -279,14 +279,14 @@
       "eolent.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.2, )",
+          "Eolent.Kernel": "[0.2.0-alpha.1, )",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.15, )"
         }
       },
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.2, )",
+          "Eolent.Kernel": "[0.2.0-alpha.1, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
         }
@@ -294,45 +294,45 @@
       "eolent.kernel.testing": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.2, )",
-          "Eolent.Kernel.AspNetCore": "[0.1.0-alpha.2, )",
+          "Eolent.Kernel": "[0.2.0-alpha.1, )",
+          "Eolent.Kernel.AspNetCore": "[0.2.0-alpha.1, )",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.15, )"
         }
       },
       "eolent.kernel.validation": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.2, )",
+          "Eolent.Kernel": "[0.2.0-alpha.1, )",
           "FluentValidation": "[12.2.0, )"
         }
       },
       "eolent.parties": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Parties.Api": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Application": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Contracts": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Domain": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Infrastructure": "[0.1.0-alpha.2, )"
+          "Eolent.Parties.Api": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Application": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Contracts": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Domain": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Infrastructure": "[0.2.0-alpha.1, )"
         }
       },
       "eolent.parties.api": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.2, )",
-          "Eolent.Kernel.AspNetCore": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Application": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Contracts": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Infrastructure": "[0.1.0-alpha.2, )"
+          "Eolent.Kernel": "[0.2.0-alpha.1, )",
+          "Eolent.Kernel.AspNetCore": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Application": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Contracts": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Infrastructure": "[0.2.0-alpha.1, )"
         }
       },
       "eolent.parties.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.2, )",
-          "Eolent.Kernel.Validation": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Contracts": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Domain": "[0.1.0-alpha.2, )"
+          "Eolent.Kernel": "[0.2.0-alpha.1, )",
+          "Eolent.Kernel.Validation": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Contracts": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Domain": "[0.2.0-alpha.1, )"
         }
       },
       "eolent.parties.contracts": {
@@ -341,16 +341,16 @@
       "eolent.parties.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.2, )"
+          "Eolent.Kernel": "[0.2.0-alpha.1, )"
         }
       },
       "eolent.parties.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel.Data": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Application": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Contracts": "[0.1.0-alpha.2, )",
-          "Eolent.Parties.Domain": "[0.1.0-alpha.2, )"
+          "Eolent.Kernel.Data": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Application": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Contracts": "[0.2.0-alpha.1, )",
+          "Eolent.Parties.Domain": "[0.2.0-alpha.1, )"
         }
       },
       "FluentValidation": {

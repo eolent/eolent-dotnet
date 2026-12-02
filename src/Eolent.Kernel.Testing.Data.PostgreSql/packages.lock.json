@@ -218,7 +218,7 @@
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.1, )",
+          "Eolent.Kernel": "[0.2.0-alpha.1, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
         }
@@ -226,7 +226,7 @@
       "eolent.kernel.data.postgresql": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel.Data": "[0.1.0-alpha.1, )",
+          "Eolent.Kernel.Data": "[0.2.0-alpha.1, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.3, )"
         }
       },
