@@ -574,6 +574,23 @@ public sealed class CliTests : IDisposable
         Assert.Equal($"dotnet restore {hostFile}", _runner.Commands[0]);
         Assert.StartsWith("dotnet ef database update", _runner.Commands[1], StringComparison.Ordinal);
 
+        // Restored, and the project file not changed since: no restore.
+        var assets = Path.Combine(host, "obj", "project.assets.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(assets)!);
+        File.WriteAllText(assets, "{}");
+        File.SetLastWriteTimeUtc(hostFile, DateTime.UtcNow.AddMinutes(-5));
+        File.SetLastWriteTimeUtc(assets, DateTime.UtcNow.AddMinutes(-1));
+        _runner.Commands.Clear();
+        Assert.Equal(0, await RunAsync("migrations", "add", "Third"));
+        Assert.StartsWith("dotnet ef migrations add Third", _runner.Commands[0], StringComparison.Ordinal);
+
+        // A module was wired in since the restore (the project file is newer): restore again.
+        File.SetLastWriteTimeUtc(hostFile, DateTime.UtcNow);
+        _runner.Commands.Clear();
+        Assert.Equal(0, await RunAsync("migrations", "add", "Fourth"));
+        Assert.Equal($"dotnet restore {hostFile}", _runner.Commands[0]);
+
+        File.Delete(assets);
         _runner.Commands.Clear();
         _runner.FailOn = "dotnet restore";
         Assert.NotEqual(0, await RunAsync("migrations", "add", "Second"));

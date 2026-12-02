@@ -492,12 +492,14 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
     }
 
     /// <summary>
-    /// Restores the host when it was never restored (no <c>obj/project.assets.json</c>): <c>dotnet ef</c> cannot read the project's metadata without it ("Unable to retrieve project metadata"),
-    /// which is what a fresh application from <c>eolent new</c> looks like (docs/plans/cli-agent-gaps.md). A restored host is left alone. False when the restore failed, so nothing runs after it.
+    /// Restores the host when it was never restored (no <c>obj/project.assets.json</c>, a fresh application from <c>eolent new</c>) or when its project file is newer than that file (a module was wired
+    /// in since, so the assets lack its reference): <c>dotnet ef</c> cannot read the project's metadata otherwise ("Unable to retrieve project metadata"; docs/plans/cli-agent-gaps.md).
+    /// A host whose assets are newer than its project file is left alone. False when the restore failed, so nothing runs after it.
     /// </summary>
     private static async Task<bool> RestoreIfNeededAsync(Session session, string host)
     {
-        if (File.Exists(Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json")))
+        var assets = Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json");
+        if (File.Exists(assets) && File.GetLastWriteTimeUtc(assets) >= File.GetLastWriteTimeUtc(host))
         {
             return true;
         }
