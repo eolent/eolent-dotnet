@@ -4,6 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Fixed
+
+- **`TenantProvisioner` threw a conflict for the tenant it was asked to ensure, when another instance created it at the same moment.** `FindAsync` reads the tenant by slug and, when that finds nothing, by id; the two reads are not one snapshot, so a tenant committed between them was found by id only and reported as "exists with another slug (\"x\") than the configured \"x\"", with the same slug twice. `TenantsBootstrap` then failed the start of every instance but one when several started together on an empty database (seen in the CI of the RealWorld example application, `BootstrapTests.Concurrent_starts_make_one_moderator...`). A tenant with the wanted id and the wanted slug is now the wanted tenant, whichever read finds it; the same id under another slug is still a conflict.
+
 ## 0.2.0-alpha.1 (the kernel without the sales modules)
 
 The kernel release of the add-on split ([hub ADR 0013](https://github.com/eolent/eolent/blob/main/docs/adr/0013-add-on-modules.md)). `Eolent.Parties*` and `Eolent.Invoicing*` are not in it: their `0.2.0-alpha.1` comes from their own repositories (`eolent-parties-dotnet`, `eolent-invoicing-dotnet`), built against this release. The kernel, the platform modules and the HTTP contract are unchanged since `0.1.0-alpha.2`; the web kit (`@eolent/*` on npm) is released with the same version, without `@eolent/parties` and `@eolent/invoicing`. The command line tool carries the hub documents of `eolent/eolent` at `90c4c97` (before, `c507ba4`), which adds ADR 0013 and the module catalog among others; the conformance suite and the specification did not change between the two. None of the known limitations of [stability](docs/stability.md), section 8, is gone in this release.
