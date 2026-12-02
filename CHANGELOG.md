@@ -4,7 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## 0.2.0-alpha.3 (the CLI for agents, Eolent.Architecture without NetArchTest.Rules and Mono.Cecil)
 
-A small release. The `eolent` command line tool and its MCP server close two gaps that agent dry runs found (#192, #193), and `Eolent.Architecture` no longer ships an abandoned library to every application (hub ADR 0015). None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+A small release. The `eolent` command line tool and its MCP server close two gaps that agent dry runs found (#192, #193, with #194), and `Eolent.Architecture` no longer ships an abandoned library to every application (hub ADR 0015). None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
 
 **Upgrade from `0.2.0-alpha.2`:** change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` to `0.2.0-alpha.3`, and restore. There is no schema change. Run the architecture tests: they can report violations that were invisible before (see Changed). New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.3`.
 
@@ -13,6 +13,7 @@ The hub documents the command line tool packs for `search_docs` are those of `eo
 ### Fixed
 
 - **`eolent migrations add` and `migrations apply` restore the host first when it needs it** (#193). A fresh application from `eolent new`, or a host whose `.csproj` is newer than `obj/project.assets.json` (a module was wired in since), made `dotnet ef` fail with "Unable to retrieve project metadata". The commands now run `dotnet restore` on the host in those cases; a host with current assets is left alone, and a failed restore stops before `dotnet ef`. The MCP tools go through the same runner. An agent or script that ran `dotnet restore` itself before migrations can drop that step.
+- **`add_entity` and `add_module` refuse a field whose name, type or reference holds a `:`, or a field without a name or type** (#194). These parts become the command line's `name:type:option` text, so a `:` (for example `Invoice:len=5`) added an option the caller had not set as a property, and a missing name or type failed with an exception instead of an error. The tools now answer with an error before the command line runs.
 
 ### Added
 
