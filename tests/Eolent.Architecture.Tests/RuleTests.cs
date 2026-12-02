@@ -360,7 +360,7 @@ public sealed class RuleTests
 
         string[] expected =
         [
-            "FromAsync", "FromAttributeArray", "FromAttributeEnum", "FromAttributeGeneric", "FromAttributeTypeof", "FromBase", "FromCatch", "FromEvent", "FromField", "FromGenericArgument", "FromGenericConstraint", "FromInterface",
+            "FromAsync", "FromAttributeArray", "FromAttributeByteEnum", "FromAttributeEnum", "FromAttributeGeneric", "FromAttributeTypeof", "FromBase", "FromCatch", "FromEvent", "FromField", "FromGenericArgument", "FromGenericConstraint", "FromInterface",
             "FromLambda", "FromLocalAndCall", "FromMethodParameter", "FromNested/Inner", "FromParameterAttribute", "FromStaticCall",
         ];
         Assert.Equal(expected.Select(n => "Eolent.Architecture.Tests.Fixtures.Kinds." + n), found);

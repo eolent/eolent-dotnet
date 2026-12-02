@@ -188,7 +188,7 @@ public static partial class TypeRules
                 }
                 catch (Exception e) when (e is BadImageFormatException or ArgumentException or InvalidOperationException or NotSupportedException)
                 {
-                    // An argument that cannot be decoded (an enum from an assembly that is not loaded, with an underlying type other than int) is skipped; the constructor above still counts.
+                    // An argument that cannot be decoded (an enum from an assembly that is not loaded, with an underlying type other than int, read at the wrong width) is skipped; the constructor above still counts.
                 }
             }
         }
@@ -356,7 +356,52 @@ public static partial class TypeRules
             return name;
         }
 
-        public PrimitiveTypeCode GetUnderlyingEnumType(string type) => PrimitiveTypeCode.Int32;
+        // The width of an enum argument in the attribute blob depends on the enum's underlying type. An enum of this assembly is read from its value__ field; any other
+        // is looked up among the assemblies loaded in this process (the BCL enums an attribute usually names). Only an enum found nowhere falls back to int.
+        public PrimitiveTypeCode GetUnderlyingEnumType(string type)
+        {
+            foreach (var handle in reader.TypeDefinitions)
+            {
+                if (FullName(reader, handle) != type)
+                {
+                    continue;
+                }
+
+                foreach (var fieldHandle in reader.GetTypeDefinition(handle).GetFields())
+                {
+                    var field = reader.GetFieldDefinition(fieldHandle);
+                    if (reader.GetString(field.Name) == "value__")
+                    {
+                        var blob = reader.GetBlobReader(field.Signature);
+                        blob.ReadByte(); // FIELD calling convention
+                        return (PrimitiveTypeCode)blob.ReadByte();
+                    }
+                }
+            }
+
+            var comma = type.IndexOf(',', StringComparison.Ordinal);
+            var name = comma < 0 ? type : type[..comma];
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                var found = assembly.GetType(name, throwOnError: false);
+                if (found is { IsEnum: true })
+                {
+                    return Type.GetTypeCode(Enum.GetUnderlyingType(found)) switch
+                    {
+                        TypeCode.SByte => PrimitiveTypeCode.SByte,
+                        TypeCode.Byte => PrimitiveTypeCode.Byte,
+                        TypeCode.Int16 => PrimitiveTypeCode.Int16,
+                        TypeCode.UInt16 => PrimitiveTypeCode.UInt16,
+                        TypeCode.UInt32 => PrimitiveTypeCode.UInt32,
+                        TypeCode.Int64 => PrimitiveTypeCode.Int64,
+                        TypeCode.UInt64 => PrimitiveTypeCode.UInt64,
+                        _ => PrimitiveTypeCode.Int32,
+                    };
+                }
+            }
+
+            return PrimitiveTypeCode.Int32;
+        }
 
         [System.Text.RegularExpressions.GeneratedRegex(@"(?:^|\[\[|\],\[)([\w.+`]+)(?=\[|\s*,|$)")]
         private static partial System.Text.RegularExpressions.Regex SerializedTypeName();
