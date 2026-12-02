@@ -94,6 +94,9 @@ public sealed class OpenApiPipelineTests
                 {
                     endpoints.MapPut("/api/v1/things/{id}", (string id) => Results.NoContent()).Produces(204).EolentOperation("shop", "shopThingsUpdate", Tenancy.None).RetriesOnConflict();
                     endpoints.MapPut("/api/v1/guarded/{id}", (string id) => Results.NoContent()).Produces(204).EolentOperation("shop", "shopGuardedUpdate", Tenancy.None).RequiresIfMatch();
+                    endpoints.MapPatch("/api/v1/patched/{id}", (string id) => Results.NoContent()).Accepts<PatchBody>("application/merge-patch+json", "application/json").Produces(204).EolentOperation("shop", "shopPatchedUpdate", Tenancy.None);
+                    endpoints.MapGet("/api/v1/links/{token}", (string token) => Results.Ok()).EolentOperation("shop", "shopLinksOpen", Tenancy.None, null, "Open a link once; a used or unknown link is 410.").ProducesProblem(StatusCodes.Status410Gone);
+                    endpoints.MapGet("/api/v1/holds/{id}", (string id) => Results.Ok()).EolentOperation("shop", "shopHoldsGet", Tenancy.None, null, "A hold; a released hold answers 409 with the hold that replaced it.").Produces<HoldConflict>(StatusCodes.Status409Conflict);
                     endpoints.MapEolentOpenApi(options => options.CheckManifests = false);
                 });
             })).StartAsync();
@@ -116,6 +119,45 @@ public sealed class OpenApiPipelineTests
         Assert.True(guarded.TryGetProperty("412", out _));
         Assert.False(guarded.TryGetProperty("503", out _));
     }
+
+    [Fact]
+    public async Task Every_body_of_a_patch_is_a_merge_patch_so_no_content_type_lists_required_properties()
+    {
+        var doc = await DescribeUpdatesAsync();
+
+        var content = doc.GetProperty("paths").GetProperty("/api/v1/patched/{id}").GetProperty("patch").GetProperty("requestBody").GetProperty("content");
+        foreach (var type in new[] { "application/merge-patch+json", "application/json" })
+        {
+            var schema = content.GetProperty(type).GetProperty("schema");
+            Assert.False(schema.TryGetProperty("required", out _), type);
+            Assert.True(schema.GetProperty("properties").TryGetProperty("name", out _), type);
+        }
+    }
+
+    [Fact]
+    public async Task An_error_status_declared_with_ProducesProblem_is_a_problem_response_of_the_operation()
+    {
+        var doc = await DescribeUpdatesAsync();
+
+        var gone = doc.GetProperty("paths").GetProperty("/api/v1/links/{token}").GetProperty("get").GetProperty("responses").GetProperty("410");
+        Assert.Equal("Open a link once; a used or unknown link is 410.", gone.GetProperty("description").GetString());
+        Assert.Equal("#/components/schemas/Problem", gone.GetProperty("content").GetProperty("application/problem+json").GetProperty("schema").GetProperty("$ref").GetString());
+    }
+
+    [Fact]
+    public async Task An_error_status_declared_with_a_type_keeps_the_schema_of_its_type_and_is_no_problem_response()
+    {
+        var doc = await DescribeUpdatesAsync();
+
+        var conflict = doc.GetProperty("paths").GetProperty("/api/v1/holds/{id}").GetProperty("get").GetProperty("responses").GetProperty("409");
+        var content = conflict.GetProperty("content");
+        Assert.False(content.TryGetProperty("application/problem+json", out _));
+        Assert.True(content.GetProperty("application/json").GetProperty("schema").GetProperty("properties").TryGetProperty("replacedBy", out _));
+    }
+
+    private sealed record PatchBody(string Name, string? Note);
+
+    private sealed record HoldConflict(string ReplacedBy);
 
     [Fact]
     public async Task The_access_operation_is_described_under_the_module_that_owns_it()

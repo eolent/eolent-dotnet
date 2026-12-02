@@ -87,8 +87,8 @@ public sealed class TenantProvisioner
 
         if (id is { } wanted && await _store.GetAsync(wanted, cancellationToken).ConfigureAwait(false) is { } byId)
         {
-            // The two reads are not one snapshot: another instance may have committed this very tenant between them (the slug read found nothing, the id read finds it). That is the tenant that was wanted, not a conflict.
-            return string.Equals(byId.Slug, slug, StringComparison.OrdinalIgnoreCase)
+            // The two reads are not one snapshot: another instance may have committed this very tenant between them (the slug read found nothing, the id read finds it). That is the tenant that was wanted, not a conflict. The slug is compared exactly, as the slug read compares it: a different spelling is not found by the slug read either.
+            return string.Equals(byId.Slug, slug, StringComparison.Ordinal)
                 ? byId.Id
                 : throw new InvalidOperationException($"A tenant with the id {wanted} exists with another slug (\"{byId.Slug}\") than the configured \"{slug}\".");
         }

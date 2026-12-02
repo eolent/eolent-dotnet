@@ -1318,18 +1318,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "name",
-                  "kind",
-                  "registrationNumber",
-                  "taxNumber",
-                  "country",
-                  "email",
-                  "phone",
-                  "language",
-                  "note"
-                ]
+                }
               }
             }
           }
@@ -2336,17 +2325,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "type",
-                  "line1",
-                  "line2",
-                  "city",
-                  "postalCode",
-                  "region",
-                  "country",
-                  "isPrimary"
-                ]
+                }
               }
             }
           }
@@ -3989,10 +3968,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "name"
-                ]
+                }
               }
             }
           }
@@ -7472,20 +7448,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "customerCompanyId",
-                  "currency",
-                  "issueDate",
-                  "taxPointDate",
-                  "dueDate",
-                  "paymentTermDays",
-                  "printLanguage",
-                  "isReverseCharge",
-                  "bankAccountId",
-                  "note",
-                  "conversionRate"
-                ]
+                }
               }
             }
           }
@@ -9431,15 +9394,7 @@
                     ],
                     "format": "uuid"
                   }
-                },
-                "required": [
-                  "narration",
-                  "quantity",
-                  "unitPrice",
-                  "lineTotal",
-                  "taxRateId",
-                  "productId"
-                ]
+                }
               }
             }
           }
@@ -10963,12 +10918,7 @@
                     ],
                     "format": "uuid"
                   }
-                },
-                "required": [
-                  "position",
-                  "validFrom",
-                  "reportsToMembershipId"
-                ]
+                }
               }
             }
           }
@@ -12627,17 +12577,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "firstName",
-                  "lastName",
-                  "title",
-                  "email",
-                  "phone",
-                  "language",
-                  "note",
-                  "confirmDistinct"
-                ]
+                }
               }
             }
           }
@@ -14208,13 +14148,7 @@
                     ],
                     "format": "date"
                   }
-                },
-                "required": [
-                  "name",
-                  "customerGroupId",
-                  "validFrom",
-                  "validTo"
-                ]
+                }
               }
             }
           }
@@ -15184,11 +15118,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "unitPrice",
-                  "currency"
-                ]
+                }
               }
             }
           }
@@ -15874,12 +15804,7 @@
                     ],
                     "format": "uuid"
                   }
-                },
-                "required": [
-                  "name",
-                  "sku",
-                  "unitId"
-                ]
+                }
               }
             }
           }
@@ -16902,10 +16827,7 @@
                       "type": "string"
                     }
                   }
-                },
-                "required": [
-                  "texts"
-                ]
+                }
               }
             }
           }
@@ -19091,13 +19013,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "defaultCurrency",
-                  "accountingCurrency",
-                  "defaultPaymentTermDays",
-                  "defaultPrintLanguage"
-                ]
+                }
               }
             }
           }
@@ -21255,14 +21171,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "name",
-                  "ratePercent",
-                  "validFrom",
-                  "validTo",
-                  "isStandard"
-                ]
+                }
               }
             }
           }
@@ -23160,10 +23069,7 @@
                       "null"
                     ]
                   }
-                },
-                "required": [
-                  "name"
-                ]
+                }
               }
             }
           }

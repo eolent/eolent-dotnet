@@ -232,7 +232,11 @@ public sealed class BootstrapTests
         var racing = new CommittedBetweenReadsStore();
         racing.Rows.AddRange(plain.Rows);
 
-        Assert.Equal(FixedId, await Provisioner(racing).FindAsync(FixedId, "alpha", default));
+        var provisioner = Provisioner(racing);
+        Assert.Equal(FixedId, await provisioner.FindAsync(FixedId, "alpha", default));
+
+        // Only the first slug read missed: the next call finds the tenant by its slug, as before.
+        Assert.Equal(FixedId, await provisioner.FindAsync(FixedId, "alpha", default));
 
         // The same id under another slug stays a conflict.
         var other = new CommittedBetweenReadsStore();
