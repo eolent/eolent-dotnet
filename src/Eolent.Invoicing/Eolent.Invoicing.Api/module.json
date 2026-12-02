@@ -1,7 +1,7 @@
 {
   "manifestVersion": "0.2",
   "name": "invoicing",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0-alpha.2",
   "displayName": "Invoicing",
   "description": "Sales invoices: sellers with number series, tax rates, draft and confirmed invoices with VAT per rate and a frozen record of the parties (PRD docs/prd/invoicing.md in the hub).",
   "permissions": [
