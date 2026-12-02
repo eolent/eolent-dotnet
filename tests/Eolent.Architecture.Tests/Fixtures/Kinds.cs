@@ -19,7 +19,7 @@ namespace Eolent.Architecture.Tests.Fixtures.Kinds;
     public sealed class FromStaticCall { public object Run() => HttpMethod.Get; }
     public sealed class FromLambda { public Func<object> Make() => () => new HttpClient(); }
     public sealed class FromAsync { public async Task<int> Run() { await Task.Delay(1); using var c = new HttpClient(); return c.MaxResponseContentBufferSize > 0 ? 1 : 0; } }
-    public sealed class FromCatch { public void Run() { try { } catch (HttpRequestException) { } } }
+    public sealed class FromCatch { public void Run() { try { GC.KeepAlive(this); } catch (HttpRequestException) { } } }
     public sealed class FromEvent { public event EventHandler<HttpRequestMessage>? Raised; public void Raise() => Raised?.Invoke(this, null!); }
     public sealed class FromNested { public sealed class Inner { public HttpClient? Client; } }
     public sealed class FromGenericConstraint { public void Run<T>() where T : HttpClient { } }
