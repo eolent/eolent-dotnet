@@ -27,6 +27,6 @@ Assert.Empty(rules.DeclaredDependencies(graph)); // module.json lists every modu
 Assert.Empty(rules.Packages(graph, rulesFolder)); // layer projects reference no banned package
 ```
 
-`TypeRules.Violations(assembly, LayerRules.Load(rulesFolder, layer))` checks the compiled types of a layer assembly against the layer's banned namespaces (it uses NetArchTest).
+`TypeRules.Violations(assembly, LayerRules.Load(rulesFolder, layer))` checks the compiled types of a layer assembly against the layer's banned namespaces (it reads the assembly's metadata with `System.Reflection.Metadata`; [hub ADR 0015](https://github.com/eolent/eolent/blob/main/docs/adr/0015-own-compiled-type-check.md)). The assembly must be loaded from a file: a dynamic or in-memory assembly throws `ArgumentException`.
 
 The rules are described in the [module template guide](https://github.com/eolent/eolent-dotnet/blob/main/AGENTS.md) of the repository. Licence: Apache-2.0.

@@ -6,7 +6,7 @@ The same files are enforced three ways, so there is one list to maintain:
 
 1. **Compile time**: `Directory.Build.targets` hands the file of a project's layer to `Microsoft.CodeAnalysis.BannedApiAnalyzers`, so the build (and the IDE) rejects code that names a banned namespace. The analyzer sees a namespace only where it is written out, not every use of a type from it, so it is a fast first line and the compiled-type check below is the one that catches the rest.
 2. **Project files**: the architecture tests fail when a layer project references a package or framework whose id starts with a banned namespace.
-3. **Compiled types**: the architecture tests (NetArchTest) fail when a type in a layer assembly depends on a banned namespace, which also catches a reference that came in through a project reference.
+3. **Compiled types**: the architecture tests (`TypeRules`, which reads the assembly metadata) fail when a type in a layer assembly depends on a banned namespace, which also catches a reference that came in through a project reference.
 
 These files are also packed into the `Eolent.Architecture` package, so applications that install it are held to the same rules.
 

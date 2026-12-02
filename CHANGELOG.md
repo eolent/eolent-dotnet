@@ -4,6 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Changed
+
+- **`Eolent.Architecture` no longer depends on `NetArchTest.Rules` and `Mono.Cecil`.** `TypeRules.Violations` is implemented on `System.Reflection.Metadata` ([hub ADR 0015](https://github.com/eolent/eolent/blob/main/docs/adr/0015-own-compiled-type-check.md)); the signature is unchanged. It finds banned dependencies NetArchTest missed (in `catch` clauses, in lambda and async bodies, in attributes on parameters, and in attribute arguments such as `typeof(X)`), so an architecture test that was green can report a violation after the upgrade, rightly. It throws `ArgumentException` for a dynamic or in-memory assembly. **Upgrade:** an application that used `NetArchTest.Rules` directly and got it only through `Eolent.Architecture` adds its own `PackageReference`; one that pinned `Mono.Cecil` only for it can drop the pin.
+
 ## 0.2.0-alpha.2 (the MCP server with NuGet's signature check, supported transitive packages)
 
 A small release. Mainly for applications driven by a coding agent through the `eolent` MCP server: its tools failed on a clean machine when the signature check was on, which the application's `.mcp.json` turns on (found by an agent dry run of the stranger task with the Claude Code plugin). Also a fix for a tenant bootstrap race between instances that start together (#188), a fix to the OpenAPI description of PATCH bodies, and `.ProducesProblem(status)` for an operation's own error statuses (#186). The web kit (`@eolent/*` on npm) is released with the same version and no change. The command line tool carries the hub documents of `eolent/eolent` at `dfd1b83` (before, `90c4c97`): ADR 0005 and ADR 0014 amendments; the conformance suite and the specification did not change between the two.
