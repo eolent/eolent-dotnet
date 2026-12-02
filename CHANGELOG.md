@@ -6,6 +6,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Fixed
 
+- **`TenantProvisioner` threw a conflict for the tenant it was asked to ensure, when another instance created it at the same moment.** `FindAsync` reads the tenant by slug and, when that finds nothing, by id; the two reads are not one snapshot, so a tenant committed between them was found by id only and reported as "exists with another slug (\"x\") than the configured \"x\"", with the same slug twice. `TenantsBootstrap` then failed the start of every instance but one when several started together on an empty database (seen in the CI of the RealWorld example application, `BootstrapTests.Concurrent_starts_make_one_moderator...`). A tenant with the wanted id and exactly the wanted slug is now the wanted tenant, whichever read finds it; the same id under another slug is still a conflict.
 - **The OpenAPI description of a PATCH no longer lists required properties in any body.** A PATCH reads every content type it accepts as a JSON Merge Patch, so a partial body is valid in `application/json` as well as in `application/merge-patch+json`; before, only the merge-patch body dropped the `required` list, and a client generated from the description had to send every field with `application/json`. The descriptions of hosts with PATCH operations that accept both types change (in the ERP sample, 14 bodies); the API itself does not.
 
 ### Added

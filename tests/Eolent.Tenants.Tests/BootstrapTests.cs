@@ -24,6 +24,23 @@ public sealed class BootstrapTests
         public override Task<int> CountAsync(TenantStatus? status, string? text, CancellationToken cancellationToken) => throw new InvalidOperationException("relation \"tenants_tenants\" does not exist");
     }
 
+    /// <summary>The slug read misses the tenant (not committed yet) and the id read, which comes after it, finds it: another instance committed between the two reads.</summary>
+    private sealed class CommittedBetweenReadsStore : MemoryStore
+    {
+        private bool _missed;
+
+        public override Task<Tenant?> FindBySlugAsync(string slug, CancellationToken cancellationToken)
+        {
+            if (_missed)
+            {
+                return base.FindBySlugAsync(slug, cancellationToken);
+            }
+
+            _missed = true;
+            return Task.FromResult<Tenant?>(null);
+        }
+    }
+
     private sealed record Setup(TenantsBootstrap Bootstrap, MemoryStore Store, CountingUnit Unit, RecordingOutbox Outbox);
 
     private static Setup Create(Action<TenantsBootstrapOptions> configure, MemoryStore? store = null)
@@ -204,6 +221,43 @@ public sealed class BootstrapTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => provisioner.EnsureAsync(Guid.CreateVersion7(), "alpha", "Alpha", null, default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => provisioner.EnsureAsync(FixedId, "other", "Other", null, default));
         Assert.Single(s.Store.Rows.Concat(store.Rows).DistinctBy(static t => t.Id));
+    }
+
+    [Fact]
+    public async Task A_tenant_committed_by_another_instance_between_the_slug_read_and_the_id_read_is_the_wanted_tenant_not_a_conflict()
+    {
+        // The tenant is created in an ordinary store; the store under test holds the same rows but misses the first slug read, as when the other instance commits after it.
+        var plain = new MemoryStore();
+        Assert.Equal(new Provisioned(ProvisionOutcome.Created, FixedId), await Provisioner(plain).EnsureAsync(FixedId, "alpha", "Alpha", null, default));
+        var racing = new CommittedBetweenReadsStore();
+        racing.Rows.AddRange(plain.Rows);
+
+        var provisioner = Provisioner(racing);
+        Assert.Equal(FixedId, await provisioner.FindAsync(FixedId, "alpha", default));
+
+        // Only the first slug read missed: the next call finds the tenant by its slug, as before.
+        Assert.Equal(FixedId, await provisioner.FindAsync(FixedId, "alpha", default));
+
+        // The same id under another slug stays a conflict.
+        var other = new CommittedBetweenReadsStore();
+        other.Rows.AddRange(plain.Rows);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Provisioner(other).FindAsync(FixedId, "other", default));
+    }
+
+    private static TenantProvisioner Provisioner(MemoryStore store)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ITenantStore>(store);
+        services.AddSingleton<IUnitOfWork>(new CountingUnit());
+        services.AddSingleton<Eolent.Kernel.Outbox.IOutbox>(new RecordingOutbox());
+        services.AddSingleton<Eolent.Kernel.Identifiers.IIdGenerator>(new Ids());
+        services.AddSingleton<TimeProvider>(new Clock());
+        services.AddSingleton<IReservedSlugs>(new Reserved());
+        services.AddSingleton<ITenantCacheInvalidator>(new Invalidations());
+        services.AddSingleton(new TenantsOptions());
+        services.AddScoped<TenantService>();
+        services.AddScoped<TenantProvisioner>();
+        return services.BuildServiceProvider().GetRequiredService<TenantProvisioner>();
     }
 
     [Fact]
