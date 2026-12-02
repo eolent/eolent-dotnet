@@ -1,7 +1,7 @@
 {
   "manifestVersion": "0.2",
   "name": "widgets",
-  "version": "0.2.0-alpha.2",
+  "version": "0.2.0-alpha.3",
   "displayName": "Widgets",
   "description": "The sample module: one tenant-scoped entity with create, read, list and update.",
   "permissions": [
