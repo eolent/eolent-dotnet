@@ -354,6 +354,27 @@ public sealed class RuleTests
     }
 
     [Fact]
+    public void The_type_rule_finds_every_way_of_depending_on_a_namespace()
+    {
+        var found = TypeRules.Violations(Assembly.GetExecutingAssembly(), ["System.Net.Http"], "Eolent.Architecture.Tests.Fixtures.Kinds");
+
+        string[] expected =
+        [
+            "FromAsync", "FromBase", "FromCatch", "FromEvent", "FromField", "FromGenericArgument", "FromGenericConstraint", "FromInterface",
+            "FromLambda", "FromLocalAndCall", "FromMethodParameter", "FromNested/Inner", "FromStaticCall",
+        ];
+        Assert.Equal(expected.Select(n => "Eolent.Architecture.Tests.Fixtures.Kinds." + n), found);
+    }
+
+    [Fact]
+    public void A_type_that_uses_only_primitives_depends_on_the_System_namespace()
+    {
+        var found = TypeRules.Violations(Assembly.GetExecutingAssembly(), ["System"], "Eolent.Architecture.Tests.Fixtures.Kinds");
+
+        Assert.Contains("Eolent.Architecture.Tests.Fixtures.Kinds.IOnlyPrimitives", found);
+    }
+
+    [Fact]
     public void Layer_rule_files_accept_symbol_lines_but_reject_unknown_ones_and_return_only_namespaces()
     {
         var directory = Directory.CreateTempSubdirectory().FullName;
