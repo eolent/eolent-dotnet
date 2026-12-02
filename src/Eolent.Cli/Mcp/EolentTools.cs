@@ -40,6 +40,10 @@ public sealed class FieldInput
     [Description("The number of digits after the decimal point, for a decimal field (default 4).")]
     public int? Scale { get; init; }
 
+    /// <summary>The entity of the same module whose id this field holds (<c>ref=Ticket</c>).</summary>
+    [Description("For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, and with ui it needs its screens too, which then offer a picker of it. Not for the first entity of add_module.")]
+    public string? Reference { get; init; }
+
     /// <summary>The <c>--field</c> text of the command line for this field.</summary>
     internal string ToCommandLineText()
     {
@@ -57,6 +61,11 @@ public sealed class FieldInput
         if (Precision is not null || Scale is not null)
         {
             text += ":precision=" + (Precision ?? 18).ToString(CultureInfo.InvariantCulture) + "," + (Scale ?? 4).ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (Reference is { } reference)
+        {
+            text += ":ref=" + reference;
         }
 
         return text;

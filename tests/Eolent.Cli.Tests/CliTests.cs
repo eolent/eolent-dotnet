@@ -544,6 +544,8 @@ public sealed class CliTests : IDisposable
     public async Task Migrations_run_dotnet_ef_in_the_host_with_a_folder_per_provider()
     {
         var host = MakeApplication();
+        Directory.CreateDirectory(Path.Combine(host, "obj"));
+        File.WriteAllText(Path.Combine(host, "obj", "project.assets.json"), "{}");
         Assert.Equal(0, await RunAsync("migrations", "add", "Initial", "--provider", "sqlserver"));
         var hostFile = Path.Combine(host, "Acme.Host.csproj");
         Assert.Equal($"dotnet ef migrations add Initial --project {hostFile} --startup-project {hostFile} --output-dir Migrations/SqlServer", _runner.Commands[0]);
@@ -557,6 +559,25 @@ public sealed class CliTests : IDisposable
         _runner.Commands.Clear();
         Assert.Equal(0, await RunAsync("migrations", "add", "Initial", "--provider", "sqlserver"));
         Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task Migrations_restore_a_host_that_was_never_restored_and_stop_when_the_restore_fails()
+    {
+        var host = MakeApplication();
+        var hostFile = Path.Combine(host, "Acme.Host.csproj");
+        Assert.Equal(0, await RunAsync("migrations", "add", "Initial"));
+        Assert.Equal([$"dotnet restore {hostFile}", $"dotnet ef migrations add Initial --project {hostFile} --startup-project {hostFile} --output-dir Migrations/PostgreSql"], _runner.Commands);
+
+        _runner.Commands.Clear();
+        Assert.Equal(0, await RunAsync("migrations", "apply"));
+        Assert.Equal($"dotnet restore {hostFile}", _runner.Commands[0]);
+        Assert.StartsWith("dotnet ef database update", _runner.Commands[1], StringComparison.Ordinal);
+
+        _runner.Commands.Clear();
+        _runner.FailOn = "dotnet restore";
+        Assert.NotEqual(0, await RunAsync("migrations", "add", "Second"));
+        Assert.Equal([$"dotnet restore {hostFile}"], _runner.Commands);
     }
 
     private sealed class FakeRunner : IProcessRunner

@@ -80,6 +80,8 @@ public sealed class McpTests : IDisposable
         });
     }
 
+    private static string Text(CallToolResult result) => Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+
     private static JsonNode? Json(CallToolResult result) => JsonNode.Parse(Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
 
     [Fact]
@@ -183,6 +185,51 @@ public sealed class McpTests : IDisposable
 
             var again = Json(await client.CallToolAsync("add_entity", arguments))!;
             Assert.All(again["steps"]!.AsArray().Where(static s => s!["action"]!.GetValue<string>() != "run"), static s => Assert.Equal("skipped", s!["status"]!.GetValue<string>()));
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public void A_reference_field_is_written_as_the_ref_option_of_the_command_line()
+    {
+        Assert.Equal("ticketId:guid:required:ref=Ticket", new FieldInput { Name = "ticketId", Type = "guid", Required = true, Reference = "Ticket" }.ToCommandLineText());
+        Assert.Equal("name:string:required:len=50", new FieldInput { Name = "name", Type = "string", Required = true, Length = 50 }.ToCommandLineText());
+    }
+
+    [Fact]
+    public async Task Add_entity_passes_a_reference_field_to_the_command_line_which_checks_it()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            // ref= is for a guid field: the command line's own check answers, so the tool's field reached it.
+            var wrongType = await client.CallToolAsync("add_entity", new Dictionary<string, object?>
+            {
+                ["entity"] = "Note",
+                ["module"] = "Billing",
+                ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "invoiceId", ["type"] = "string", ["reference"] = "Invoice" } },
+                ["dryRun"] = true,
+            });
+            Assert.True(wrongType.IsError);
+            Assert.Contains("ref=Entity is for a guid field", Text(wrongType), StringComparison.Ordinal);
+
+            var planned = await client.CallToolAsync("add_entity", new Dictionary<string, object?>
+            {
+                ["entity"] = "Note",
+                ["module"] = "Billing",
+                ["fields"] = new object[]
+                {
+                    new Dictionary<string, object?> { ["name"] = "text", ["type"] = "string", ["required"] = true },
+                    new Dictionary<string, object?> { ["name"] = "invoiceId", ["type"] = "guid", ["required"] = true, ["reference"] = "Invoice" },
+                },
+                ["dryRun"] = true,
+            });
+            // The fixture's module has no entity Invoice: the command line's reference check names the field and its target, so the reference arrived as ref=Invoice.
+            Assert.True(planned.IsError);
+            Assert.Contains("InvoiceId is ref=Invoice", Text(planned), StringComparison.Ordinal);
         }
         finally
         {
@@ -341,6 +388,8 @@ public sealed class McpTests : IDisposable
         var host = Path.Combine(_root, "src", "Acme.Host");
         Directory.CreateDirectory(host);
         File.WriteAllText(Path.Combine(host, "Acme.Host.csproj"), "<Project />");
+        Directory.CreateDirectory(Path.Combine(host, "obj"));
+        File.WriteAllText(Path.Combine(host, "obj", "project.assets.json"), "{}"); // restored, so the first command is dotnet ef
         _runner.Results.Enqueue((1, "fail: Host=db;Password=hunter2;User ID=sa; Authorization: Bearer abc.def"));
         var (client, stop) = await ConnectAsync(allowDatabase: true);
         try
