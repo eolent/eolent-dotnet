@@ -244,6 +244,11 @@ public sealed class McpTests : IDisposable
             var nameless = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = null, ["type"] = "guid" } }, ["dryRun"] = true });
             Assert.True(nameless.IsError);
             Assert.Contains("every field needs a name and a type", Text(nameless), StringComparison.Ordinal);
+
+            // add_module builds the same text for its first entity's fields, and refuses the same way.
+            var module = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Notes", ["entity"] = "Note", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "title", ["type"] = "string:required" } }, ["dryRun"] = true });
+            Assert.True(module.IsError);
+            Assert.Contains("has a ':' in its name, type or reference", Text(module), StringComparison.Ordinal);
         }
         finally
         {
