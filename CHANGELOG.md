@@ -8,6 +8,8 @@ A small release. The `eolent` command line tool and its MCP server close two gap
 
 **Upgrade from `0.2.0-alpha.2`:** change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` to `0.2.0-alpha.3`, and restore. There is no schema change. Run the architecture tests: they can report violations that were invisible before (see Changed). New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.3`.
 
+The hub documents the command line tool packs for `search_docs` are those of `eolent/eolent` at `eea5d88` (before, `dfd1b83`): ADR 0005 and ADR 0014 amendments, the new ADR 0015, and an update of `using-with-coding-agents`; the conformance suite and the specification did not change between the two.
+
 ### Fixed
 
 - **`eolent migrations add` and `migrations apply` restore the host first when it needs it** (#193). A fresh application from `eolent new`, or a host whose `.csproj` is newer than `obj/project.assets.json` (a module was wired in since), made `dotnet ef` fail with "Unable to retrieve project metadata". The commands now run `dotnet restore` on the host in those cases; a host with current assets is left alone, and a failed restore stops before `dotnet ef`. The MCP tools go through the same runner. An agent or script that ran `dotnet restore` itself before migrations can drop that step.
