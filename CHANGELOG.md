@@ -2,7 +2,11 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
-## Unreleased
+## 0.2.0-alpha.3 (Eolent.Architecture without NetArchTest.Rules and Mono.Cecil)
+
+A small release. `Eolent.Architecture` no longer ships an abandoned library to every application (hub ADR 0015). Nothing else changes, and none of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.2.0-alpha.2`:** change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` to `0.2.0-alpha.3`, and restore. There is no schema change. Run the architecture tests: they can report violations that were invisible before (see Changed). New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.3`.
 
 ### Changed
 
