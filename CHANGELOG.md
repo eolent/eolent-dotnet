@@ -4,6 +4,12 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+## 0.2.0-alpha.1 (the kernel without the sales modules)
+
+The kernel release of the add-on split ([hub ADR 0013](https://github.com/eolent/eolent/blob/main/docs/adr/0013-add-on-modules.md)). `Eolent.Parties*` and `Eolent.Invoicing*` are not in it: their `0.2.0-alpha.1` comes from their own repositories (`eolent-parties-dotnet`, `eolent-invoicing-dotnet`), built against this release. The kernel, the platform modules and the HTTP contract are unchanged since `0.1.0-alpha.2`; the web kit (`@eolent/*` on npm) is released with the same version, without `@eolent/parties` and `@eolent/invoicing`. The command line tool carries the hub documents of `eolent/eolent` at `90c4c97` (before, `c507ba4`), which adds ADR 0013 and the module catalog among others; the conformance suite and the specification did not change between the two. None of the known limitations of [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.1.0-alpha.2`:** change `EolentVersion` in `Directory.Packages.props` to `0.2.0-alpha.1` and restore; there is no schema change and nothing in the source changes. An application that references `Eolent.Parties*` or `Eolent.Invoicing*` does not take this release yet: it keeps `EolentVersion` at `0.1.0-alpha.2` (those two stay at `0.1.0-alpha.1`, the last version published from here, which works with the `0.1.0-alpha.2` kernel) and does not mix them with the `0.2` kernel. When their `0.2.0-alpha.1` is published from the new repositories, it moves the kernel and them to `0.2.0-alpha.1` in one change. New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.1`.
+
 ### Added
 
 - **Test packages for add-on modules** ([hub ADR 0013](https://github.com/eolent/eolent/blob/main/docs/adr/0013-add-on-modules.md)), all three for tests only and NuGet development dependencies, so nothing built on a project that references them carries them:
@@ -12,6 +18,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
   - `Eolent.Kernel.Testing.Data.SqlServer` (new): `SqlServerTestServer`, the same for SQL Server. It depends on the optional `Eolent.Kernel.Data.SqlServer` and so brings its two Microsoft-licensed binaries, which hub ADR 0005 accepts in this test package too.
 
   The kernel's own data tests run on these servers.
+
+### Changed
+
+- **The `eolent-saas` template's `.mcp.json` starts the MCP server through `dnx`** (`dnx Eolent.Cli@<version> --yes mcp`, with `DOTNET_NUGET_SIGNATURE_VERIFICATION=true`) at the application's Eolent version, instead of `eolent mcp`, which needed a global install of the tool. The template's `AGENTS.md` and `CLAUDE.md` say to raise that version together with `EolentVersion`, and to use `eolent mcp` from an installed tool when the packages come from a local feed. **Upgrade:** none needed; an application generated before can keep its entry, or take the new one from a freshly generated project.
 
 ## 0.1.0-alpha.2 (second alpha)
 

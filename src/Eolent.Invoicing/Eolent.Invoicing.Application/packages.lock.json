@@ -95,7 +95,7 @@
       "eolent.invoicing.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.2, )"
+          "Eolent.Kernel": "[0.2.0-alpha.1, )"
         }
       },
       "eolent.kernel": {
@@ -111,7 +111,7 @@
       "eolent.kernel.validation": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.1.0-alpha.2, )",
+          "Eolent.Kernel": "[0.2.0-alpha.1, )",
           "FluentValidation": "[12.2.0, )"
         }
       },
