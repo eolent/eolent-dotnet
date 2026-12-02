@@ -133,13 +133,13 @@ public static class OpenApiDocument
         return schema;
     }
 
-    /// <summary>The content of a request body by content type: the schema of the type for each, and for <c>application/merge-patch+json</c> (RFC 7396) with no required property, whatever the C# type of the body says; another content type of the same endpoint keeps the required properties.</summary>
-    internal static JsonObject BodyContentOf(IEnumerable<string> contentTypes, Type type)
+    /// <summary>The content of a request body by content type: the schema of the type for each. A body of <c>application/merge-patch+json</c> (RFC 7396), and every body of a PATCH operation, has no required property, whatever the C# type of the body says: a PATCH reads any content type it accepts as a merge patch, so a partial body is valid in each. Another content type of another method keeps the required properties.</summary>
+    internal static JsonObject BodyContentOf(IEnumerable<string> contentTypes, Type type, bool patch = false)
     {
         var content = new JsonObject();
         foreach (var contentType in contentTypes)
         {
-            content[contentType] = new JsonObject { ["schema"] = BodySchemaOf(type, string.Equals(contentType, "application/merge-patch+json", StringComparison.OrdinalIgnoreCase)) };
+            content[contentType] = new JsonObject { ["schema"] = BodySchemaOf(type, patch || string.Equals(contentType, "application/merge-patch+json", StringComparison.OrdinalIgnoreCase)) };
         }
 
         return content;
@@ -255,7 +255,7 @@ public static class OpenApiDocument
         // The body the endpoint accepts (Accepts<T>): required unless the endpoint says the body is optional.
         if (metadata.GetMetadata<IAcceptsMetadata>() is { RequestType: { } bodyType } accepts)
         {
-            var content = BodyContentOf(accepts.ContentTypes, bodyType);
+            var content = BodyContentOf(accepts.ContentTypes, bodyType, operation.Method == "PATCH");
 
             description["requestBody"] = new JsonObject { ["required"] = !accepts.IsOptional, ["content"] = content };
         }
@@ -359,6 +359,16 @@ public static class OpenApiDocument
         if (operation.Endpoint.RoutePattern.Parameters.Count > 0)
         {
             responses["404"] = ProblemResponse("The resource does not exist or is not visible to the caller.");
+        }
+
+        // An error status the operation answers beyond the ones above, declared on the endpoint with ProducesProblem(status): a problem response, described by the operation's summary, which names when it happens.
+        foreach (var status in metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Select(static p => p.StatusCode).Where(static s => s >= 400).Distinct())
+        {
+            var key = status.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!responses.ContainsKey(key))
+            {
+                responses[key] = ProblemResponse(operation.Summary ?? "The request failed.");
+            }
         }
 
         return responses;

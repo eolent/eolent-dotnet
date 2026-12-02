@@ -4,6 +4,14 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Fixed
+
+- **The OpenAPI description of a PATCH no longer lists required properties in any body.** A PATCH reads every content type it accepts as a JSON Merge Patch, so a partial body is valid in `application/json` as well as in `application/merge-patch+json`; before, only the merge-patch body dropped the `required` list, and a client generated from the description had to send every field with `application/json`. The descriptions of hosts with PATCH operations that accept both types change (in the ERP sample, 14 bodies); the API itself does not.
+
+### Added
+
+- **An error status an operation answers beyond the standard ones** (for example the `410` of a link that can be used once) is declared on the endpoint with `.ProducesProblem(status)` and is described as a problem response (`application/problem+json`, the `Problem` schema), with the operation's summary as its description. Before, a `4xx` declared with `Produces` was left out of the description.
+
 ## 0.2.0-alpha.1 (the kernel without the sales modules)
 
 The kernel release of the add-on split ([hub ADR 0013](https://github.com/eolent/eolent/blob/main/docs/adr/0013-add-on-modules.md)). `Eolent.Parties*` and `Eolent.Invoicing*` are not in it: their `0.2.0-alpha.1` comes from their own repositories (`eolent-parties-dotnet`, `eolent-invoicing-dotnet`), built against this release. The kernel, the platform modules and the HTTP contract are unchanged since `0.1.0-alpha.2`; the web kit (`@eolent/*` on npm) is released with the same version, without `@eolent/parties` and `@eolent/invoicing`. The command line tool carries the hub documents of `eolent/eolent` at `90c4c97` (before, `c507ba4`), which adds ADR 0013 and the module catalog among others; the conformance suite and the specification did not change between the two. None of the known limitations of [stability](docs/stability.md), section 8, is gone in this release.
