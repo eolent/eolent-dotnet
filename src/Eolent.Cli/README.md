@@ -27,7 +27,7 @@ Exit codes: 0 done, 1 a step failed, 2 the command line is wrong.
 claude mcp add eolent -- eolent mcp
 ```
 
-An application made from the `eolent-saas` template registers the server in its `.mcp.json` without a global install: `dnx Eolent.Cli@<the application's Eolent version> --yes mcp`, with `DOTNET_NUGET_SIGNATURE_VERIFICATION=true` in its `env`.
+An application made from the `eolent-saas` template registers the server in its `.mcp.json` without a global install: `dnx Eolent.Cli@<the application's Eolent version> --yes mcp`, with `DOTNET_NUGET_SIGNATURE_VERIFICATION=true` in its `env`. That variable checks the download of this tool only: the tool removes it from the environment of the programs it starts (`dotnet new`, `restore`, `build`, `test`, `ef`, `npm`), because a restore with the check on fails on some packages applications depend on (old signatures whose timestamp chain macOS distrusts, NU3037 and NU3028), so those programs run as they would from the person's own shell.
 
 `eolent mcp` serves the development-time MCP server over stdin and stdout, for the application in the folder it is started in (`--root <folder>` to name another). Tools (names and parameters are a contract, `tests/Eolent.Cli.Tests/approved/tools.v1.json`):
 

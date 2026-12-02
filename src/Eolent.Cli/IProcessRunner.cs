@@ -38,10 +38,7 @@ public sealed class ProcessRunner : IProcessRunner
             info.ArgumentList.Add(argument);
         }
 
-        foreach (var (name, value) in environment)
-        {
-            info.Environment[name] = value;
-        }
+        ChildEnvironment.Apply(info.Environment, environment);
 
         try
         {
@@ -54,6 +51,31 @@ public sealed class ProcessRunner : IProcessRunner
         catch (System.ComponentModel.Win32Exception exception)
         {
             return (127, exception.Message);
+        }
+    }
+}
+
+/// <summary>The environment of a program the command line starts.</summary>
+internal static class ChildEnvironment
+{
+    /// <summary>
+    /// The variable that turns on NuGet's package signature check. An application's <c>.mcp.json</c> sets it for
+    /// <c>dnx</c>, so that the download of this tool is checked; it is not passed on to the programs the tool starts,
+    /// because a restore with the check on fails on some packages that applications depend on (signed long ago, with
+    /// a timestamp whose certificate chain macOS distrusts: <c>NU3037</c>, <c>NU3028</c>), and those restores
+    /// should behave as when the person runs <c>dotnet build</c> themselves.
+    /// </summary>
+    public const string SignatureVerification = "DOTNET_NUGET_SIGNATURE_VERIFICATION";
+
+    /// <summary>Removes the variables that stay with this process, then sets the ones the command asks for (which win).</summary>
+    public static void Apply(IDictionary<string, string?> target, IReadOnlyDictionary<string, string> extra)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(extra);
+        target.Remove(SignatureVerification);
+        foreach (var (name, value) in extra)
+        {
+            target[name] = value;
         }
     }
 }
