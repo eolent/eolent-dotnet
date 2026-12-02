@@ -80,7 +80,7 @@
       "eolent.identity.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.1, )"
+          "Eolent.Kernel": "[0.2.0-alpha.2, )"
         }
       },
       "eolent.kernel": {
@@ -96,7 +96,7 @@
       "eolent.kernel.validation": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.1, )",
+          "Eolent.Kernel": "[0.2.0-alpha.2, )",
           "FluentValidation": "[12.2.0, )"
         }
       },
