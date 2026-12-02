@@ -12,7 +12,11 @@ pg="eolent-image-pg-$$"
 host="eolent-image-host-$$"
 cleanup() {
   local status=$?
-  if [ "$status" != 0 ]; then { echo "--- the host container's log"; docker logs "$host" 2>&1 | tail -n 40; } >&2 || true; fi
+  if [ "$status" != 0 ]; then
+    { echo "--- the host container's log"; docker logs "$host" 2>&1 | tail -n 40; } >&2 || true
+    # The host has stopped a second after "Application started" with nothing in its log (a lost console buffer): its state says how it ended (ExitCode 137 a kill, OOMKilled, Error from the container runtime; 139 is an abort, which an unhandled .NET exception in this image also gives, so read it with the log).
+    { echo "--- the host container's state"; docker inspect -f '{{json .State}}' "$host" 2>&1; } >&2 || true
+  fi
   docker rm -f "$host" "$pg" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   docker image rm -f "eolent-image-check:$$" >/dev/null 2>&1 || true
@@ -104,7 +108,14 @@ for _ in $(seq 1 60); do
   [ "$(docker inspect -f '{{.State.Running}}' "$host")" = true ] || break
   sleep 1
 done
-[ "$healthy" = 1 ] || { echo "The host did not become ready: $(docker exec "$host" wget -S -q -O - http://localhost:8080/health/ready 2>&1 | tr -d '\n' | cut -c1-300)"; exit 1; }
+if [ "$healthy" != 1 ]; then
+  if [ "$(docker inspect -f '{{.State.Running}}' "$host")" != true ]; then
+    echo "The host did not become ready: its container stopped (exit code $(docker inspect -f '{{.State.ExitCode}}' "$host"), OOMKilled $(docker inspect -f '{{.State.OOMKilled}}' "$host"))."
+  else
+    echo "The host did not become ready: $(docker exec "$host" wget -S -q -O - http://localhost:8080/health/ready 2>&1 | tr -d '\n' | cut -c1-300)"
+  fi
+  exit 1
+fi
 # A call without a token is refused (401), and the trace id that its problem details quote is in the JSON log lines of the host.
 body="$(docker run --rm --network "$net" curlimages/curl -s -w '\n%{http_code}' "http://$host:8080/api/v1/me/access")"
 [ "$(tail -n 1 <<<"$body")" = 401 ] || { echo "An unauthenticated call did not answer 401: $body"; exit 1; }
