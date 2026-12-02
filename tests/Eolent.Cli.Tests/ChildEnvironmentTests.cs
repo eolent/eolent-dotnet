@@ -30,6 +30,15 @@ public sealed class ChildEnvironmentTests
     }
 
     [Fact]
+    public void The_mcp_server_gets_a_runner_that_drops_the_variable()
+    {
+        var server = Assert.IsType<ProcessRunner>(CliApp.ServerRunner(new ProcessRunner()));
+
+        Assert.True(server.DropsSignatureVerification);
+        Assert.False(new ProcessRunner().DropsSignatureVerification); // the shell commands keep the person's own setting
+    }
+
+    [Fact]
     public void A_command_that_asks_for_the_variable_gets_it()
     {
         var target = new Dictionary<string, string?> { [ChildEnvironment.SignatureVerification] = "true" };
@@ -43,17 +52,15 @@ public sealed class ChildEnvironmentTests
     [Fact]
     public async Task A_program_the_server_starts_does_not_see_the_variable_and_one_from_a_shell_does()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return; // `env` is a Unix program; the logic above is the same on every platform.
-        }
+        // `env` lists the environment on Unix, `cmd /c set` on Windows.
+        var (file, arguments) = OperatingSystem.IsWindows() ? ("cmd", new[] { "/c", "set" }) : ("env", Array.Empty<string>());
 
         // A process-wide variable: this class runs in a collection that is never parallel with the others.
         Environment.SetEnvironmentVariable(ChildEnvironment.SignatureVerification, "true");
         try
         {
-            var (serverExit, serverOutput) = await new ProcessRunner { DropsSignatureVerification = true }.RunAsync("env", [], Environment.CurrentDirectory);
-            var (shellExit, shellOutput) = await new ProcessRunner().RunAsync("env", [], Environment.CurrentDirectory);
+            var (serverExit, serverOutput) = await new ProcessRunner { DropsSignatureVerification = true }.RunAsync(file, arguments, Environment.CurrentDirectory);
+            var (shellExit, shellOutput) = await new ProcessRunner().RunAsync(file, arguments, Environment.CurrentDirectory);
 
             Assert.Equal(0, serverExit);
             Assert.DoesNotContain(ChildEnvironment.SignatureVerification + "=", serverOutput, StringComparison.Ordinal);
