@@ -321,8 +321,8 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
     {
         foreach (var field in fields ?? [])
         {
-            // Name and Type are required in the schema, but a client may still send null: refuse it here instead of failing on it below.
-            if (string.IsNullOrEmpty(field.Name) || string.IsNullOrEmpty(field.Type))
+            // Name and Type are required in the schema, but a client may still send a null field, name or type: refuse it here instead of failing on it below.
+            if (field is null || string.IsNullOrEmpty(field.Name) || string.IsNullOrEmpty(field.Type))
             {
                 return "every field needs a name and a type";
             }
