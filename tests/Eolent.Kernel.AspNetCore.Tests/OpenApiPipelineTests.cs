@@ -96,6 +96,7 @@ public sealed class OpenApiPipelineTests
                     endpoints.MapPut("/api/v1/guarded/{id}", (string id) => Results.NoContent()).Produces(204).EolentOperation("shop", "shopGuardedUpdate", Tenancy.None).RequiresIfMatch();
                     endpoints.MapPatch("/api/v1/patched/{id}", (string id) => Results.NoContent()).Accepts<PatchBody>("application/merge-patch+json", "application/json").Produces(204).EolentOperation("shop", "shopPatchedUpdate", Tenancy.None);
                     endpoints.MapGet("/api/v1/links/{token}", (string token) => Results.Ok()).EolentOperation("shop", "shopLinksOpen", Tenancy.None, null, "Open a link once; a used or unknown link is 410.").ProducesProblem(StatusCodes.Status410Gone);
+                    endpoints.MapGet("/api/v1/holds/{id}", (string id) => Results.Ok()).EolentOperation("shop", "shopHoldsGet", Tenancy.None, null, "A hold; a released hold answers 409 with the hold that replaced it.").Produces<HoldConflict>(StatusCodes.Status409Conflict);
                     endpoints.MapEolentOpenApi(options => options.CheckManifests = false);
                 });
             })).StartAsync();
@@ -143,7 +144,20 @@ public sealed class OpenApiPipelineTests
         Assert.Equal("#/components/schemas/Problem", gone.GetProperty("content").GetProperty("application/problem+json").GetProperty("schema").GetProperty("$ref").GetString());
     }
 
+    [Fact]
+    public async Task An_error_status_declared_with_a_type_keeps_the_schema_of_its_type_and_is_no_problem_response()
+    {
+        var doc = await DescribeUpdatesAsync();
+
+        var conflict = doc.GetProperty("paths").GetProperty("/api/v1/holds/{id}").GetProperty("get").GetProperty("responses").GetProperty("409");
+        var content = conflict.GetProperty("content");
+        Assert.False(content.TryGetProperty("application/problem+json", out _));
+        Assert.True(content.GetProperty("application/json").GetProperty("schema").GetProperty("properties").TryGetProperty("replacedBy", out _));
+    }
+
     private sealed record PatchBody(string Name, string? Note);
+
+    private sealed record HoldConflict(string ReplacedBy);
 
     [Fact]
     public async Task The_access_operation_is_described_under_the_module_that_owns_it()

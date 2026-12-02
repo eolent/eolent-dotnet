@@ -361,13 +361,28 @@ public static class OpenApiDocument
             responses["404"] = ProblemResponse("The resource does not exist or is not visible to the caller.");
         }
 
-        // An error status the operation answers beyond the ones above, declared on the endpoint with ProducesProblem(status): a problem response, described by the operation's summary, which names when it happens.
-        foreach (var status in metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Select(static p => p.StatusCode).Where(static s => s >= 400).Distinct())
+        // An error status the operation answers beyond the ones above, declared on the endpoint. ProducesProblem(status) gives a problem response (application/problem+json, the Problem schema); Produces<T>(status) keeps the schema of its own type, and Produces(status) has no body. Each is described by the operation's summary, which names when it happens. A status above already described keeps its description.
+        foreach (var declared in metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Where(static p => p.StatusCode >= 400))
         {
-            var key = status.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (!responses.ContainsKey(key))
+            var key = declared.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (responses.ContainsKey(key))
             {
-                responses[key] = ProblemResponse(operation.Summary ?? "The request failed.");
+                continue;
+            }
+
+            var summary = operation.Summary ?? "The request failed.";
+            if (declared.ContentTypes.Contains("application/problem+json", StringComparer.OrdinalIgnoreCase))
+            {
+                responses[key] = ProblemResponse(summary);
+            }
+            else if (declared.Type is { } type && type != typeof(void))
+            {
+                var contentType = declared.ContentTypes.FirstOrDefault() ?? "application/json";
+                responses[key] = new JsonObject { ["description"] = summary, ["content"] = new JsonObject { [contentType] = new JsonObject { ["schema"] = SchemaOf(type) } } };
+            }
+            else
+            {
+                responses[key] = new JsonObject { ["description"] = summary };
             }
         }
 
