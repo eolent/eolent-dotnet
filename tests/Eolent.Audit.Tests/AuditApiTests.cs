@@ -224,7 +224,7 @@ public sealed class AuditApiTests : IDisposable
         request.Headers.Add("X-Test-Tenant", (tenant ?? TenantA).ToString());
         var response = await host.GetTestClient().SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
-        return (response, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+        return (response, text.Length == 0 ? default : JsonElement.Parse(text));
     }
 
     // A host principal: no tenant claim, the tenant named by header.
@@ -239,7 +239,7 @@ public sealed class AuditApiTests : IDisposable
 
         var response = await host.GetTestClient().SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
-        return (response, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+        return (response, text.Length == 0 ? default : JsonElement.Parse(text));
     }
 
     // The entry of a refused switch is written after the response has been sent, so a test waits for it to reach the outbox.
@@ -276,7 +276,7 @@ public sealed class AuditApiTests : IDisposable
 
         var response = await host.GetTestClient().SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
-        return (response, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+        return (response, text.Length == 0 ? default : JsonElement.Parse(text));
     }
 
     private static List<string> Ids(JsonElement body) => [.. body.GetProperty("items").EnumerateArray().Select(static i => i.GetProperty("id").GetString()!)];

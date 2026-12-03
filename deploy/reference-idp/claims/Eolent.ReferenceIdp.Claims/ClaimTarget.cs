@@ -52,7 +52,7 @@ internal sealed partial class ClaimTarget(Func<string?> signingKey, IOrganisatio
         JsonElement root;
         try
         {
-            root = JsonDocument.Parse(body).RootElement;
+            root = JsonElement.Parse(body.Span);
         }
         catch (JsonException)
         {

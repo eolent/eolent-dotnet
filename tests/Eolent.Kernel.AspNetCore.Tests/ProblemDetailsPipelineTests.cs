@@ -137,7 +137,7 @@ public sealed class ProblemDetailsPipelineTests
         configure?.Invoke(request);
         var response = await client.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
-        return (response, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+        return (response, text.Length == 0 ? default : JsonElement.Parse(text));
     }
 
     private static void AssertProblem(HttpResponseMessage response, JsonElement body, int status, string code)

@@ -184,7 +184,7 @@ public sealed class MembershipServiceTests
 
     private static async Task<EolentValidationException> RefusedAsync(Func<Task> action) => await Assert.ThrowsAsync<EolentValidationException>(action);
 
-    private static MergePatch Patch(string json) => MergePatch.Read(JsonDocument.Parse(json).RootElement, MembershipDraft.PatchNames);
+    private static MergePatch Patch(string json) => MergePatch.Read(JsonElement.Parse(json), MembershipDraft.PatchNames);
 
     [Fact]
     [Trait("requirement", "R2")]

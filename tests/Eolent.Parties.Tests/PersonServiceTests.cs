@@ -98,7 +98,7 @@ public sealed class PersonServiceTests
         return (new PersonService(store, new Unit(), new Ids(), TimeProvider.System, outbox, new Confirmer(mayConfirm ? Admin : null)), store, outbox);
     }
 
-    private static MergePatch Patch(string json) => MergePatch.Read(JsonDocument.Parse(json).RootElement, PersonDraft.PatchNames, PersonDraft.PatchBooleans);
+    private static MergePatch Patch(string json) => MergePatch.Read(JsonElement.Parse(json), PersonDraft.PatchNames, PersonDraft.PatchBooleans);
 
     private static async Task<EolentValidationException> RefusedAsync(Func<Task> action) => await Assert.ThrowsAsync<EolentValidationException>(action);
 

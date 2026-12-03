@@ -167,7 +167,7 @@ public sealed class AuditModuleTests
         Assert.Equal("Shop.Customer", entry.ResourceType);
         Assert.Equal(id.ToString(), entry.ResourceId);
         Assert.Matches("^[0-9a-f]{32}$", entry.TraceId);
-        Assert.Equal("Jana", JsonDocument.Parse(entry.Json).RootElement.GetProperty("changes")[1].GetProperty("new").GetString());
+        Assert.Equal("Jana", JsonElement.Parse(entry.Json).GetProperty("changes")[1].GetProperty("new").GetString());
         Assert.Empty(await host.EntriesAsync(TenantB));
         Assert.Empty(await host.HostEntriesAsync());
         Assert.All(await host.OutboxAsync(), static r => Assert.NotNull(r.DeliveredAt));

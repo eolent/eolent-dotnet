@@ -40,7 +40,7 @@ public sealed class CatalogTests
         return (new CatalogService(store, new Commit(), new Ids(), new Clock()), store);
     }
 
-    private static Patch PatchOf(string json) => Patch.Read(JsonDocument.Parse(json).RootElement, ["name", "sku", "unitId", "customerGroupId", "validFrom", "validTo", "unitPrice", "currency"], null, ["unitPrice"]);
+    private static Patch PatchOf(string json) => Patch.Read(JsonElement.Parse(json), ["name", "sku", "unitId", "customerGroupId", "validFrom", "validTo", "unitPrice", "currency"], null, ["unitPrice"]);
 
     private static async Task<EolentValidationException> RefusedAsync(Func<Task> action) => await Assert.ThrowsAsync<EolentValidationException>(action);
 

@@ -361,7 +361,7 @@ public sealed class TenantContextTests
             Source = "urn:eolent:module:identity",
             Type = "identity.user.created",
             Time = DateTimeOffset.UtcNow,
-            Data = System.Text.Json.JsonDocument.Parse("{}").RootElement,
+            Data = System.Text.Json.JsonElement.Parse("{}"),
             TraceParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
             ActorType = Eolent.Kernel.Events.ActorType.User,
             ActorId = actor,
@@ -390,7 +390,7 @@ public sealed class TenantContextTests
                 Source = "urn:eolent:module:audit",
                 Type = "audit.host-entry.recorded",
                 Time = DateTimeOffset.UtcNow,
-                Data = System.Text.Json.JsonDocument.Parse("{}").RootElement,
+                Data = System.Text.Json.JsonElement.Parse("{}"),
                 TraceParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
                 ActorType = Eolent.Kernel.Events.ActorType.System,
             };
