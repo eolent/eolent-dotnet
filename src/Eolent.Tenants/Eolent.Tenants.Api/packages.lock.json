@@ -101,14 +101,14 @@
       "eolent.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.3, )",
+          "Eolent.Kernel": "[0.2.0-alpha.4, )",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.15, )"
         }
       },
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.3, )",
+          "Eolent.Kernel": "[0.2.0-alpha.4, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
         }
@@ -116,17 +116,17 @@
       "eolent.kernel.validation": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.3, )",
+          "Eolent.Kernel": "[0.2.0-alpha.4, )",
           "FluentValidation": "[12.2.0, )"
         }
       },
       "eolent.tenants.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.3, )",
-          "Eolent.Kernel.Validation": "[0.2.0-alpha.3, )",
-          "Eolent.Tenants.Contracts": "[0.2.0-alpha.3, )",
-          "Eolent.Tenants.Domain": "[0.2.0-alpha.3, )"
+          "Eolent.Kernel": "[0.2.0-alpha.4, )",
+          "Eolent.Kernel.Validation": "[0.2.0-alpha.4, )",
+          "Eolent.Tenants.Contracts": "[0.2.0-alpha.4, )",
+          "Eolent.Tenants.Domain": "[0.2.0-alpha.4, )"
         }
       },
       "eolent.tenants.contracts": {
@@ -135,16 +135,16 @@
       "eolent.tenants.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.3, )"
+          "Eolent.Kernel": "[0.2.0-alpha.4, )"
         }
       },
       "eolent.tenants.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel.Data": "[0.2.0-alpha.3, )",
-          "Eolent.Tenants.Application": "[0.2.0-alpha.3, )",
-          "Eolent.Tenants.Contracts": "[0.2.0-alpha.3, )",
-          "Eolent.Tenants.Domain": "[0.2.0-alpha.3, )"
+          "Eolent.Kernel.Data": "[0.2.0-alpha.4, )",
+          "Eolent.Tenants.Application": "[0.2.0-alpha.4, )",
+          "Eolent.Tenants.Contracts": "[0.2.0-alpha.4, )",
+          "Eolent.Tenants.Domain": "[0.2.0-alpha.4, )"
         }
       },
       "FluentValidation": {

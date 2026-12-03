@@ -2,6 +2,32 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
+## 0.2.0-alpha.4 (a reference identity provider per clone)
+
+A small release. The reference identity provider of `deploy/reference-idp` gives each folder its own Docker Compose project, so a reset in one clone no longer deletes another clone's data (#196). The `Microsoft.Extensions.*` dependencies of the packages move to 11.0.0 (#177, #179). None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.2.0-alpha.3`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` to `0.2.0-alpha.4`.
+- Restore, and commit the `packages.lock.json` files it rewrites: the `Microsoft.Extensions.*` entries move to 11.0.0 (see Changed).
+- There is no schema change.
+- A reference identity provider started before this release keeps its old project name until its next `./up.sh reset`, which deletes its data (see Fixed).
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.4`.
+
+The hub documents of the command line tool are unchanged (`eolent/eolent` at `eea5d88`).
+
+### Fixed
+
+- **Each folder of the reference identity provider has its own Docker Compose project** (#196). Every clone of `deploy/reference-idp` used the project `eolent-idp`, so two clones on one machine shared containers and volumes. A fresh clone mounted another clone's database and failed on its password, and `./up.sh reset` in one clone deleted the other clone's data. An agent dry run of the Claude Code plugin hit exactly this.
+  - The first `./up.sh` in a folder now picks `eolent-idp-<8 hex of the folder's path>` and keeps it in `.stack/project`.
+  - A stack made before this release keeps `eolent-idp`, so its data stays where it is.
+  - `./up.sh` names another running provider, or one whose network was left behind by `docker stop`, instead of failing on port 8080. Two providers still cannot run at the same time.
+  - `./up.sh` and `./up.sh reset` refuse a `.stack` copied or moved from another folder while that folder's containers exist. Do not copy `.stack` between clones: after `./up.sh down` the copy cannot be detected.
+
+### Changed
+
+- **`Microsoft.Extensions.DependencyInjection`, `Microsoft.Extensions.DependencyInjection.Abstractions` and `Microsoft.Extensions.Logging.Abstractions` move from 10.0.15 to 11.0.0** (#177, #179). The packages still target .NET 10. An application on .NET 10 gets these three libraries at 11.0.0 through Eolent; CI builds, tests and runs the image of a generated application with them. An application that pins any of them below 11.0.0 gets a downgrade error at restore: raise the pin or remove it.
+- The code compiles cleanly with the analyzers of the .NET 11 SDK (CA1860, CA2026; #197). The behaviour is unchanged; the SDK of this repository is still .NET 10.
+
 ## 0.2.0-alpha.3 (the CLI for agents, Eolent.Architecture without NetArchTest.Rules and Mono.Cecil)
 
 A small release. The `eolent` command line tool and its MCP server close two gaps that agent dry runs found (#192, #193, with #194), and `Eolent.Architecture` no longer ships an abandoned library to every application (hub ADR 0015). None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
