@@ -8,7 +8,15 @@ STACK="$IDP_DIR/.stack"
 SECRETS="$STACK/secrets"
 CLAIMS_DIR="$STACK/claims"
 CLAIMS_STATE="$STACK/claims-state"
-PROJECT=eolent-idp
+# The compose project of this stack, and so the names of its containers and volumes. Each folder gets its own (eolent-idp-<8 hex of its path>), kept in .stack/project, so that
+# `up.sh reset` in one clone never deletes the data of another clone's stack on the same machine. A stack made before the file existed keeps the old shared name eolent-idp.
+if [ -f "$STACK/project" ]; then
+  PROJECT="$(tr -d '[:space:]' < "$STACK/project")"
+elif [ -f "$STACK/.env" ]; then
+  PROJECT=eolent-idp
+else
+  PROJECT="eolent-idp-$(printf '%s' "$IDP_DIR" | openssl dgst -sha256 -r | cut -c1-8)"
+fi
 
 die() { echo "error: $*" >&2; exit 1; }
 
