@@ -1,8 +1,9 @@
 {
   "mcpServers": {
     "eolent": {
-      "command": "eolent",
-      "args": ["mcp"]
+      "command": "dnx",
+      "args": ["Eolent.Cli@EOLENT_VERSION", "--yes", "mcp"],
+      "env": { "DOTNET_NUGET_SIGNATURE_VERIFICATION": "true" }
     }
   }
 }

@@ -1,53 +1,38 @@
 using System;
-using System.Collections.Concurrent;
 using System.Threading.Tasks;
 using Eolent.Kernel.Data.Contract;
 using Eolent.Kernel.Tenants;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Testcontainers.MsSql;
+using Eolent.Kernel.Testing.Data.SqlServer;
 
 namespace Eolent.Kernel.Data.SqlServer.Tests;
 
 /// <summary>
-/// One real SQL Server (Docker, through Testcontainers) for all tests; each test gets its own database. The container runs the
-/// Developer edition of the Microsoft image, which the Testcontainers module starts with <c>ACCEPT_EULA=Y</c>: running these tests accepts
-/// Microsoft's licence terms for that image, on the machine or CI runner that runs them.
+/// One real SQL Server (Docker, through Testcontainers) for all tests; each test gets its own database. The server is the published test
+/// package's (Eolent.Kernel.Testing.Data.SqlServer), so the add-on repositories use the same one. It runs the Developer edition of the
+/// Microsoft image with <c>ACCEPT_EULA=Y</c>: running these tests accepts Microsoft's licence terms for that image, on the machine or CI
+/// runner that runs them.
 /// </summary>
-public sealed class SqlServerFixture : IAsyncLifetime
+public sealed class SqlServerFixture : IAsyncLifetime, IAsyncDisposable
 {
-    private readonly MsSqlContainer _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
-    private readonly ConcurrentDictionary<string, bool> _created = new();
+    private readonly SqlServerTestServer _server = new();
 
-    public Task InitializeAsync() => _container.StartAsync();
+    public Task InitializeAsync() => _server.StartAsync();
 
-    public async Task DisposeAsync() => await _container.DisposeAsync();
+    public async Task DisposeAsync() => await _server.DisposeAsync();
+
+    ValueTask IAsyncDisposable.DisposeAsync() => _server.DisposeAsync();
 
     /// <summary>The connection string of the database for <paramref name="name"/>; the database and the schema of the model are created on first use.</summary>
-    public string ConnectionString(string name)
+    public string ConnectionString(string name) => _server.Database(name, CreateSchema);
+
+    // Migrations belong to the application; the tests build the schema from the model.
+    private static void CreateSchema(string connectionString)
     {
-        var database = "t" + name.Replace("-", string.Empty, StringComparison.Ordinal);
-        _created.GetOrAdd(database, Create);
-        return For(database);
-    }
-
-    private string For(string database) => new SqlConnectionStringBuilder(_container.GetConnectionString()) { InitialCatalog = database }.ConnectionString;
-
-    private bool Create(string database)
-    {
-        using (var admin = new SqlConnection(_container.GetConnectionString()))
-        {
-            admin.Open();
-            using var command = new SqlCommand($"CREATE DATABASE [{database}]", admin);
-            command.ExecuteNonQuery();
-        }
-
-        // Migrations belong to the application; the tests build the schema from the model.
         var builder = new DbContextOptionsBuilder<BillingContext>();
-        builder.UseEolentSqlServer(For(database));
+        builder.UseEolentSqlServer(connectionString);
         using var context = new BillingContext(builder.Options, new AmbientTenantContext(), null, [new Eolent.Audit.Infrastructure.AuditModel(), new Eolent.Parties.Infrastructure.PartiesModel(), new Eolent.Invoicing.Infrastructure.InvoicingModel(), new Eolent.Tenants.Infrastructure.TenantsModel(), new Eolent.Identity.Infrastructure.IdentityModel()]);
         context.Database.EnsureCreated();
-        return true;
     }
 }
 

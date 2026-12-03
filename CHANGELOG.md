@@ -2,11 +2,78 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
-## Unreleased
+## 0.2.0-alpha.3 (the CLI for agents, Eolent.Architecture without NetArchTest.Rules and Mono.Cecil)
+
+A small release. The `eolent` command line tool and its MCP server close two gaps that agent dry runs found (#192, #193, with #194), and `Eolent.Architecture` no longer ships an abandoned library to every application (hub ADR 0015). None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.2.0-alpha.2`:** change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` to `0.2.0-alpha.3`, and restore. There is no schema change. Run the architecture tests: they can report violations that were invisible before (see Changed). New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.3`.
+
+The hub documents the command line tool packs for `search_docs` are those of `eolent/eolent` at `eea5d88` (before, `dfd1b83`): ADR 0005 and ADR 0014 amendments, the new ADR 0015, and an update of `using-with-coding-agents`; the conformance suite and the specification did not change between the two.
+
+### Fixed
+
+- **`eolent migrations add` and `migrations apply` restore the host first when it needs it** (#193). A fresh application from `eolent new`, or a host whose `.csproj` is newer than `obj/project.assets.json` (a module was wired in since), made `dotnet ef` fail with "Unable to retrieve project metadata". The commands now run `dotnet restore` on the host in those cases; a host with current assets is left alone, and a failed restore stops before `dotnet ef`. The MCP tools go through the same runner. An agent or script that ran `dotnet restore` itself before migrations can drop that step.
+- **`add_entity` and `add_module` refuse a field whose name, type or reference holds a `:`, or a field without a name or type** (#194). These parts become the command line's `name:type:option` text, so a `:` (for example `Invoice:len=5`) added an option the caller had not set as a property, and a missing name or type failed with an exception instead of an error. The tools now answer with an error before the command line runs.
+
+### Added
+
+- **`add_entity` and the fields of `add_module` take a `reference`** (#193): the entity a guid field points to, written as `:ref=<Entity>` on the command line, which keeps all its checks. The approved tool list is extended with the optional property; nothing is renamed or removed. A caller that used the shell route for reference fields can use the tool.
+
+### Changed
+
+- **`Eolent.Architecture` no longer depends on `NetArchTest.Rules` and `Mono.Cecil`.** `TypeRules.Violations` is implemented on `System.Reflection.Metadata` ([hub ADR 0015](https://github.com/eolent/eolent/blob/main/docs/adr/0015-own-compiled-type-check.md)); the signature is unchanged. It finds banned dependencies NetArchTest missed (in `catch` clauses, in lambda and async bodies, in attributes on parameters, and in attribute arguments such as `typeof(X)`), so an architecture test that was green can report a violation after the upgrade, rightly. It throws `ArgumentException` for a dynamic or in-memory assembly. **Upgrade:** an application that used `NetArchTest.Rules` directly and got it only through `Eolent.Architecture` adds its own `PackageReference`; one that pinned `Mono.Cecil` only for it can drop the pin.
+
+## 0.2.0-alpha.2 (the MCP server with NuGet's signature check, supported transitive packages)
+
+A small release. Mainly for applications driven by a coding agent through the `eolent` MCP server: its tools failed on a clean machine when the signature check was on, which the application's `.mcp.json` turns on (found by an agent dry run of the stranger task with the Claude Code plugin). Also a fix for a tenant bootstrap race between instances that start together (#188), a fix to the OpenAPI description of PATCH bodies, and `.ProducesProblem(status)` for an operation's own error statuses (#186). The web kit (`@eolent/*` on npm) is released with the same version and no change. The command line tool carries the hub documents of `eolent/eolent` at `dfd1b83` (before, `90c4c97`): ADR 0005 and ADR 0014 amendments; the conformance suite and the specification did not change between the two.
+
+**Upgrade from `0.2.0-alpha.1`:** change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` to `0.2.0-alpha.2`, and restore. There is no schema change and nothing in the source changes. Optionally add the transitive pins of the `eolent-saas` template (below) to `Directory.Packages.props`; the Eolent packages bring four of them already. New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.2`.
+
+### Fixed
+
+- **The MCP server no longer passes NuGet's signature check on to the programs it starts** (#187). An application's `.mcp.json` sets `DOTNET_NUGET_SIGNATURE_VERIFICATION=true` for `dnx`, so that the download of `Eolent.Cli` is checked. The server passed the variable to every `dotnet` command its tools run (`add_entity`, `add_module`, `add_migration`, `sync_web_client` ...), and a restore with the check on fails with `NU3037`/`NU3028` on packages signed long ago with a timestamp whose certificate chain macOS distrusts. `eolent mcp` now removes the variable for the programs it starts; the commands run from a shell pass the person's own environment on unchanged.
+- **`TenantProvisioner` threw a conflict for the tenant it was asked to ensure, when another instance created it at the same moment.** `FindAsync` reads the tenant by slug and, when that finds nothing, by id; the two reads are not one snapshot, so a tenant committed between them was found by id only and reported as "exists with another slug (\"x\") than the configured \"x\"", with the same slug twice. `TenantsBootstrap` then failed the start of every instance but one when several started together on an empty database (seen in the CI of the RealWorld example application, `BootstrapTests.Concurrent_starts_make_one_moderator...`). A tenant with the wanted id and exactly the wanted slug is now the wanted tenant, whichever read finds it; the same id under another slug is still a conflict.
+- **The OpenAPI description of a PATCH no longer lists required properties in any body.** A PATCH reads every content type it accepts as a JSON Merge Patch, so a partial body is valid in `application/json` as well as in `application/merge-patch+json`; before, only the merge-patch body dropped the `required` list, and a client generated from the description had to send every field with `application/json`. The descriptions of hosts with PATCH operations that accept both types change (in the ERP sample, 14 bodies); the API itself does not.
+
+### Changed
+
+- **Old transitive packages are pinned to supported versions** (#189). `Microsoft.Extensions.Http`, `.Logging`, `.Configuration` and `.Configuration.Binder` came at 3.1.0 (out of support since December 2022) through the JSON Schema validator, and are now 10.0.15; the pins make them dependencies of the Eolent packages, so applications get them too. `Mono.Cecil` 0.11.3 → 0.11.6 (through `NetArchTest.Rules`, tests only). The `eolent-saas` template pins the same and `System.CodeDom` 10.0.15 (6.0.0, out of support since November 2024, came through `Microsoft.EntityFrameworkCore.Design`). Also: `Npgsql.EntityFrameworkCore.PostgreSQL` 10.0.4; `Microsoft.NET.Test.Sdk` 18.12.0 and `xunit.runner.visualstudio` 4.0.1 (it still runs xUnit v2 tests: the same 1401 tests are discovered); in the template `Npgsql.OpenTelemetry` 10.0.4 and `OpenTelemetry.*` 1.21.0.
+
+### Added
+
+- **An error status an operation answers beyond the standard ones** (for example the `410` of a link that can be used once) is declared on the endpoint with `.ProducesProblem(status)` and is described as a problem response (`application/problem+json`, the `Problem` schema), with the operation's summary as its description. A `4xx` declared with `Produces<T>(status)` keeps the schema of its type, and one declared with `Produces(status)` is described with no body. A status the kernel already describes for that operation (each of 400, 401, 403, 404, 412, 428, 422 and 503 only where it applies: 400 for a list, a path parameter or a tenant-scoped operation, for example) keeps the kernel's description; an operation with no summary gets "The request failed.", so give an operation that declares an error status a summary that says when it happens. Before, every declared `4xx` was left out of the description, so the description of an endpoint that declares one changes (none here does).
+
+## 0.2.0-alpha.1 (the kernel without the sales modules)
+
+The kernel release of the add-on split ([hub ADR 0013](https://github.com/eolent/eolent/blob/main/docs/adr/0013-add-on-modules.md)). `Eolent.Parties*` and `Eolent.Invoicing*` are not in it: their `0.2.0-alpha.1` comes from their own repositories (`eolent-parties-dotnet`, `eolent-invoicing-dotnet`), built against this release. The kernel, the platform modules and the HTTP contract are unchanged since `0.1.0-alpha.2`; the web kit (`@eolent/*` on npm) is released with the same version, without `@eolent/parties` and `@eolent/invoicing`. The command line tool carries the hub documents of `eolent/eolent` at `90c4c97` (before, `c507ba4`), which adds ADR 0013 and the module catalog among others; the conformance suite and the specification did not change between the two. None of the known limitations of [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.1.0-alpha.2`:** change `EolentVersion` in `Directory.Packages.props` to `0.2.0-alpha.1` and restore; there is no schema change and nothing in the source changes. An application that references `Eolent.Parties*` or `Eolent.Invoicing*` does not take this release yet: it keeps `EolentVersion` at `0.1.0-alpha.2` (those two stay at `0.1.0-alpha.1`, the last version published from here, which works with the `0.1.0-alpha.2` kernel) and does not mix them with the `0.2` kernel. When their `0.2.0-alpha.1` is published from the new repositories, it moves the kernel and them to `0.2.0-alpha.1` in one change. New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.1`.
+
+### Added
+
+- **Test packages for add-on modules** ([hub ADR 0013](https://github.com/eolent/eolent/blob/main/docs/adr/0013-add-on-modules.md)), all three for tests only and NuGet development dependencies, so nothing built on a project that references them carries them:
+  - `Eolent.Kernel.Testing`, the test token issuer, is now published. Before, it was used here by project reference only.
+  - `Eolent.Kernel.Testing.Data.PostgreSql` (new): `PostgreSqlTestServer`, a PostgreSQL in Docker with a database per test.
+  - `Eolent.Kernel.Testing.Data.SqlServer` (new): `SqlServerTestServer`, the same for SQL Server. It depends on the optional `Eolent.Kernel.Data.SqlServer` and so brings its two Microsoft-licensed binaries, which hub ADR 0005 accepts in this test package too.
+
+  The kernel's own data tests run on these servers.
+
+### Changed
+
+- **The `eolent-saas` template's `.mcp.json` starts the MCP server through `dnx`** (`dnx Eolent.Cli@<version> --yes mcp`, with `DOTNET_NUGET_SIGNATURE_VERIFICATION=true`) at the application's Eolent version, instead of `eolent mcp`, which needed a global install of the tool. The template's `AGENTS.md` and `CLAUDE.md` say to raise that version together with `EolentVersion`, and to use `eolent mcp` from an installed tool when the packages come from a local feed. **Upgrade:** none needed; an application generated before can keep its entry, or take the new one from a freshly generated project.
+
+## 0.1.0-alpha.2 (second alpha)
+
+The version of the `Eolent.*` packages that fixes the template package of `0.1.0-alpha.1` (below). The kernel, the modules and the HTTP contract are unchanged; the web kit (`@eolent/*` on npm) is released with the same version, because a generated web project asks npm for the kit at the version of the tool that made it. **Upgrade from `0.1.0-alpha.1`:** change `EolentVersion` in `Directory.Packages.props` to `0.1.0-alpha.2` and restore; there is no schema change and nothing in the source changes. New applications: `dotnet new install Eolent.Templates@0.1.0-alpha.2`.
 
 ### Changed
 
 - **`Eolent.Parties*` and `Eolent.Invoicing*` are no longer packed from this repository.** They become add-on modules with repositories of their own (`eolent-parties-dotnet`, `eolent-invoicing-dotnet`; [ADR 0013](https://github.com/eolent/eolent/blob/main/docs/adr/0013-add-on-modules.md)). Their package ids do not change. `0.1.0-alpha.1` was the last version published from here, and their next version, `0.2.0-alpha.1`, will come from the new repositories. `0.1.0-alpha.1` itself is on nuget.org and contains them, and stays there. Until the new repositories exist, the code stays here and is built and tested as before. The version in `Directory.Build.props` moves to `0.2.0-alpha.1` with the next kernel release. **Upgrade:** none for now. An application that references them keeps `0.1.0-alpha.1` until the `0.2` add-ons are released, and taking those will also need the `0.2` kernel.
+
+### Fixed
+
+- **`Eolent.Templates` `0.1.0-alpha.1` packed `Dockerfile` and `Caddyfile` as folders.** The template files with no extension (`Dockerfile` of `eolent-saas` and `eolent-web`, `deploy/Caddyfile`, `Caddyfile`) were stored in the package at doubled paths (`content/eolent-saas/content/Dockerfile/content/Dockerfile`), so `dotnet new eolent-saas` and `eolent-web` from the published package wrote **folders** named `Dockerfile` and `Caddyfile`, and no image or Compose build of a generated application worked until they were fixed by hand. The pack now puts every file at the path it has in the template folder, and `build/check-packages.py` compares the template package with the folders, so a file cannot be packed anywhere else again; `build/check-templates-external.sh` installs the templates from the packed package (before, from the folders, which is why the fault was not seen). **Upgrade:** none needed beyond installing a version with the fix (`dotnet new install Eolent.Templates@<version>`); an application that was generated from the broken package and fixed by hand has nothing to change.
+- **The `eolent-saas` template's `AGENTS.md` said the packages are not published.** It told the agent or the person to build a feed folder, a source mapping and kit tarballs before the first image build. The packages are on nuget.org and npm, so that section now says nothing needs preparing and keeps the feed and tarball steps only for packages you build yourself; the template's `DEPLOYMENT.md` and the comments of its `Dockerfile`s say the same.
 
 ## 0.1.0-alpha.1 (first public alpha, published on nuget.org)
 

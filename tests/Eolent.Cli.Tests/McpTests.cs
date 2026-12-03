@@ -80,6 +80,8 @@ public sealed class McpTests : IDisposable
         });
     }
 
+    private static string Text(CallToolResult result) => Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+
     private static JsonNode? Json(CallToolResult result) => JsonNode.Parse(Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
 
     [Fact]
@@ -183,6 +185,73 @@ public sealed class McpTests : IDisposable
 
             var again = Json(await client.CallToolAsync("add_entity", arguments))!;
             Assert.All(again["steps"]!.AsArray().Where(static s => s!["action"]!.GetValue<string>() != "run"), static s => Assert.Equal("skipped", s!["status"]!.GetValue<string>()));
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public void A_reference_field_is_written_as_the_ref_option_of_the_command_line()
+    {
+        Assert.Equal("ticketId:guid:required:ref=Ticket", new FieldInput { Name = "ticketId", Type = "guid", Required = true, Reference = "Ticket" }.ToCommandLineText());
+        Assert.Equal("name:string:required:len=50", new FieldInput { Name = "name", Type = "string", Required = true, Length = 50 }.ToCommandLineText());
+    }
+
+    [Fact]
+    public async Task Add_entity_passes_a_reference_field_to_the_command_line_which_checks_it()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            // ref= is for a guid field: the command line's own check answers, so the tool's field reached it.
+            var wrongType = await client.CallToolAsync("add_entity", new Dictionary<string, object?>
+            {
+                ["entity"] = "Note",
+                ["module"] = "Billing",
+                ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "invoiceId", ["type"] = "string", ["reference"] = "Invoice" } },
+                ["dryRun"] = true,
+            });
+            Assert.True(wrongType.IsError);
+            Assert.Contains("ref=Entity is for a guid field", Text(wrongType), StringComparison.Ordinal);
+
+            var planned = await client.CallToolAsync("add_entity", new Dictionary<string, object?>
+            {
+                ["entity"] = "Note",
+                ["module"] = "Billing",
+                ["fields"] = new object[]
+                {
+                    new Dictionary<string, object?> { ["name"] = "text", ["type"] = "string", ["required"] = true },
+                    new Dictionary<string, object?> { ["name"] = "invoiceId", ["type"] = "guid", ["required"] = true, ["reference"] = "Invoice" },
+                },
+                ["dryRun"] = true,
+            });
+            // The fixture's module has no entity Invoice: the command line's reference check names the field and its target, so the reference arrived as ref=Invoice.
+            Assert.True(planned.IsError);
+            Assert.Contains("InvoiceId is ref=Invoice", Text(planned), StringComparison.Ordinal);
+
+            // A ':' would add options the caller did not set as properties: refused before the command line runs.
+            foreach (var (key, value) in new[] { ("reference", "Invoice:len=5"), ("type", "guid:required"), ("name", "invoiceId:len=5") })
+            {
+                var field = new Dictionary<string, object?> { ["name"] = "invoiceId", ["type"] = "guid", [key] = value };
+                var refused = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { field }, ["dryRun"] = true });
+                Assert.True(refused.IsError);
+                Assert.Contains("has a ':' in its name, type or reference", Text(refused), StringComparison.Ordinal);
+            }
+
+            // A field without a name or a type is refused the same way, not with an exception.
+            var nameless = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = null, ["type"] = "guid" } }, ["dryRun"] = true });
+            Assert.True(nameless.IsError);
+            Assert.Contains("every field needs a name and a type", Text(nameless), StringComparison.Ordinal);
+            var nullField = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object?[] { null }, ["dryRun"] = true });
+            Assert.True(nullField.IsError);
+            Assert.Contains("every field needs a name and a type", Text(nullField), StringComparison.Ordinal);
+
+            // add_module builds the same text for its first entity's fields, and refuses the same way.
+            var module = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Notes", ["entity"] = "Note", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "title", ["type"] = "string:required" } }, ["dryRun"] = true });
+            Assert.True(module.IsError);
+            Assert.Contains("has a ':' in its name, type or reference", Text(module), StringComparison.Ordinal);
         }
         finally
         {
@@ -341,6 +410,8 @@ public sealed class McpTests : IDisposable
         var host = Path.Combine(_root, "src", "Acme.Host");
         Directory.CreateDirectory(host);
         File.WriteAllText(Path.Combine(host, "Acme.Host.csproj"), "<Project />");
+        Directory.CreateDirectory(Path.Combine(host, "obj"));
+        File.WriteAllText(Path.Combine(host, "obj", "project.assets.json"), "{}"); // restored, so the first command is dotnet ef
         _runner.Results.Enqueue((1, "fail: Host=db;Password=hunter2;User ID=sa; Authorization: Bearer abc.def"));
         var (client, stop) = await ConnectAsync(allowDatabase: true);
         try

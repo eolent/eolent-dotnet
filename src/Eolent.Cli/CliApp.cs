@@ -14,6 +14,14 @@ namespace Eolent.Cli;
 /// </summary>
 public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 {
+    /// <summary>
+    /// The runner of the MCP server (<c>eolent mcp</c>): a real runner that drops the signature variable, because the
+    /// server's environment comes from an application's <c>.mcp.json</c>, which sets it for <c>dnx</c> only. A test's own
+    /// runner is used as it is.
+    /// </summary>
+    internal static IProcessRunner ServerRunner(IProcessRunner runner)
+        => runner is ProcessRunner ? new ProcessRunner { DropsSignatureVerification = true } : runner;
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     private const string Usage = """
@@ -82,7 +90,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
                 return 2;
             }
 
-            return await Mcp.McpHost.RunAsync(Path.GetFullPath(args.Get("root") ?? workingDirectory, workingDirectory), args.Flag("allow-database"), runner, default).ConfigureAwait(false);
+            return await Mcp.McpHost.RunAsync(Path.GetFullPath(args.Get("root") ?? workingDirectory, workingDirectory), args.Flag("allow-database"), ServerRunner(runner), default).ConfigureAwait(false);
         }
 
         var session = new Session(runner, workingDirectory, dryRun);
@@ -456,7 +464,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         {
             session.Skip("check", "migration " + args.Positional[2], "the migration already exists");
         }
-        else if (host is not null)
+        else if (host is not null && await RestoreIfNeededAsync(session, host).ConfigureAwait(false))
         {
             await session.RunAsync(Path.GetDirectoryName(host)!, "dotnet", "ef", "migrations", "add", args.Positional[2], "--project", host, "--startup-project", host, "--output-dir", "Migrations/" + folder).ConfigureAwait(false);
             HintEf(session);
@@ -474,13 +482,29 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         }
 
         var host = FindHost(session, args);
-        if (host is not null)
+        if (host is not null && await RestoreIfNeededAsync(session, host).ConfigureAwait(false))
         {
             await session.RunAsync(Path.GetDirectoryName(host)!, "dotnet", "ef", "database", "update", "--project", host, "--startup-project", host).ConfigureAwait(false);
             HintEf(session);
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Restores the host when it was never restored (no <c>obj/project.assets.json</c>, a fresh application from <c>eolent new</c>) or when its project file is newer than that file (a module was wired
+    /// in since, so the assets lack its reference): <c>dotnet ef</c> cannot read the project's metadata otherwise ("Unable to retrieve project metadata"; docs/plans/cli-agent-gaps.md).
+    /// A host whose assets are newer than its project file is left alone. False when the restore failed, so nothing runs after it.
+    /// </summary>
+    private static async Task<bool> RestoreIfNeededAsync(Session session, string host)
+    {
+        var assets = Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json");
+        if (File.Exists(assets) && File.GetLastWriteTimeUtc(assets) >= File.GetLastWriteTimeUtc(host))
+        {
+            return true;
+        }
+
+        return await session.RunAsync(Path.GetDirectoryName(host)!, "dotnet", "restore", host).ConfigureAwait(false);
     }
 
     private static string? FindHost(Session session, Args args)

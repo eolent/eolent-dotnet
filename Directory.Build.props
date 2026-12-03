@@ -17,7 +17,7 @@
 
   <!-- One version for every Eolent.* package in this repository (ADR 0004: lockstep). -->
   <PropertyGroup>
-    <Version>0.1.0-alpha.1</Version>
+    <Version>0.2.0-alpha.3</Version>
     <Authors>Eolentis Labs</Authors>
     <Company>Eolentis Labs</Company>
     <Copyright>Copyright (c) Eolentis Labs</Copyright>

@@ -2,7 +2,7 @@
 
 From an empty folder to an application that runs, that you can sign in to, and that answers for its tenant. About 20 minutes, most of it waiting for downloads (as an example only, not an expected duration: in one run, by one agent on one machine and network with a cold cache, about 3 minutes for `dotnet pack`, up to 5 for the first restore and about 2 for `npm install` in the web project. During the first restore nuget.org may time out on some packages and NuGet retries them, which shows as warnings; a restore that ends with an error or a missing-package message is **not** complete: run it again until it exits with 0: `echo $?` right after the command; the commands here hide the output, so the exit code is what tells). The [tutorial](tutorial-ticket-tracker.md) continues where this page ends.
 
-> **Status: alpha.** The packages are on nuget.org and the web kit is on npm, as `0.1.0-alpha.1`. To use them, do the three commands at the end of step 2 and skip the rest of that step and the feed file in step 3. Every command here is run by [`build/check-tutorial.sh`](../build/check-tutorial.sh) in CI, except the blocks that say **Documented only**; those say why. CI builds the packages from a clone of this repository into a local feed (step 2), so the sources are what is proved; installing from nuget.org and npm was checked by hand on the published `0.1.0-alpha.1` (the templates, the tool, `eolent new Tickets --web`, the build and the tests of both projects, `npm install` of the web project).
+> **Status: alpha.** The packages are on nuget.org and the web kit is on npm, as `0.2.0-alpha.3`. To use them, do the three commands at the end of step 2 and skip the rest of that step and the feed file in step 3. Every command here is run by [`build/check-tutorial.sh`](../build/check-tutorial.sh) in CI, except the blocks that say **Documented only**; those say why. CI builds the packages from a clone of this repository into a local feed (step 2), so the sources are what is proved; installing from nuget.org and npm was checked by hand on the published `0.1.0-alpha.1` (the templates, the tool, `eolent new Tickets --web`, the build and the tests of both projects, `npm install` of the web project).
 
 What you get at the end: a .NET host with the kernel and the identity, tenants and audit modules; a PostgreSQL database with its first migration; and a local identity provider ([ZITADEL](https://zitadel.com), the *reference provider*) that signs people in and puts the tenant into their tokens.
 
@@ -73,7 +73,7 @@ eolent new <Name> [--eolentVersion <version>] [--here] [--web]
 From nuget.org, the whole step is these three commands (documented only: CI uses the feed above). Only prerelease versions exist, so `--prerelease` is what lets the tool install:
 
 ```bash documented
-dotnet new install Eolent.Templates@0.1.0-alpha.1
+dotnet new install Eolent.Templates@0.2.0-alpha.3
 dotnet tool install --global Eolent.Cli --prerelease
 dotnet tool install --global dotnet-ef
 ```
