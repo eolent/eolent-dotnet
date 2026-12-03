@@ -479,7 +479,7 @@ public static class OpenApiChecks
             // A GET answers 200 unless it says otherwise; any other operation says what it answers (201 for a create, 204 for a delete, 202 for work that goes on), or the description would guess.
             if (declared is not null && methods is { Count: 1 } && !string.Equals(methods[0], "GET", StringComparison.OrdinalIgnoreCase)
                 && !endpoint.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Any(static p => p.StatusCode is >= 200 and < 300)
-                && !endpoint.Metadata.GetOrderedMetadata<EolentResponseSchemaAttribute>().Any())
+                && endpoint.Metadata.GetOrderedMetadata<EolentResponseSchemaAttribute>().Count == 0)
             {
                 problems.Add($"the operation \"{declared.OperationId}\" ({methods[0]}) does not declare its success status: add Produces(201), Produces(204), Produces<T>(..) or ProducesSchema(..)");
             }

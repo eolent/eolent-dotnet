@@ -19,7 +19,7 @@ public sealed class EventEnvelopeTests
         return provider.GetRequiredService<EventEnvelopeFactory>();
     }
 
-    private static JsonElement Obj(string json) => JsonDocument.Parse(json).RootElement.Clone();
+    private static JsonElement Obj(string json) => JsonElement.Parse(json);
 
     [Fact]
     public void A_declared_event_gets_source_type_ids_tenant_actor_and_trace()

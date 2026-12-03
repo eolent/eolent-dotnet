@@ -214,7 +214,7 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("RequirePermission(\"Billing.Customers.Create\")", File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs")), StringComparison.Ordinal);
         Assert.Contains("IModuleModel, CustomerModel>", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
         Assert.Contains("endpoints.MapCustomerOperations();", File.ReadAllText(Api("BillingEndpoints.cs")), StringComparison.Ordinal);
-        var manifest = JsonDocument.Parse(File.ReadAllText(Api("module.json"))).RootElement;
+        var manifest = JsonElement.Parse(File.ReadAllText(Api("module.json")));
         Assert.Contains(manifest.GetProperty("permissions").EnumerateArray(), static p => p.GetProperty("name").GetString() == "Billing.Customers.Update");
         Assert.Contains(manifest.GetProperty("entities").EnumerateArray(), static e => e.GetProperty("name").GetString() == "Customer");
         Assert.Contains("Next: eolent migrations add AddCustomer", _output.ToString(), StringComparison.Ordinal);
@@ -253,7 +253,7 @@ public sealed class EntityAddTests : IDisposable
         var before = Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).ToDictionary(static f => f, File.ReadAllText);
         _output.GetStringBuilder().Clear();
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--json"));
-        var report = JsonDocument.Parse(_output.ToString()).RootElement;
+        var report = JsonElement.Parse(_output.ToString());
         Assert.True(report.GetProperty("ok").GetBoolean());
         Assert.All(report.GetProperty("steps").EnumerateArray(), static s => Assert.Equal("skipped", s.GetProperty("status").GetString()));
         Assert.Equal(before, Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).ToDictionary(static f => f, File.ReadAllText));
@@ -265,7 +265,7 @@ public sealed class EntityAddTests : IDisposable
         var before = Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).Count();
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--dry-run", "--json"));
         Assert.Equal(before, Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).Count());
-        var report = JsonDocument.Parse(_output.ToString()).RootElement;
+        var report = JsonElement.Parse(_output.ToString());
         Assert.True(report.GetProperty("dryRun").GetBoolean());
         Assert.Contains(report.GetProperty("steps").EnumerateArray(), static s => s.GetProperty("status").GetString() == "planned");
         Assert.Empty(_runner.Commands);

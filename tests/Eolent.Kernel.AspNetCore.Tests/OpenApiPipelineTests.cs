@@ -102,7 +102,7 @@ public sealed class OpenApiPipelineTests
             })).StartAsync();
         var response = await host.GetTestClient().GetAsync(new Uri("/openapi/v1.json", UriKind.Relative));
         Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
+        return JsonElement.Parse(await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -167,7 +167,7 @@ public sealed class OpenApiPipelineTests
         var response = await host.GetTestClient().GetAsync(new Uri("/openapi/v1.json", UriKind.Relative));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var doc = JsonElement.Parse(await response.Content.ReadAsStringAsync());
         var operation = doc.GetProperty("paths").GetProperty("/api/v1/me/access").GetProperty("get");
         Assert.Equal("identityMeAccessGet", operation.GetProperty("operationId").GetString());
         Assert.Equal("identity", operation.GetProperty("tags")[0].GetString());

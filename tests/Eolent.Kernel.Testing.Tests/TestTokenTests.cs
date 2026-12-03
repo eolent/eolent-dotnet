@@ -68,7 +68,7 @@ public sealed class TestTokenTests
 
         var response = await host.GetTestClient().SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
-        return (response.StatusCode, text.Length == 0 ? default : System.Text.Json.JsonDocument.Parse(text).RootElement.Clone());
+        return (response.StatusCode, text.Length == 0 ? default : System.Text.Json.JsonElement.Parse(text));
     }
 
     [Fact]

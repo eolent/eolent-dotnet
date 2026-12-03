@@ -104,7 +104,7 @@ public sealed class HealthPipelineTests
     private static async Task<(HttpResponseMessage Response, JsonElement Body)> GetAsync(IHost host, string path)
     {
         var response = await host.GetTestClient().GetAsync(new Uri(path, UriKind.Relative));
-        return (response, JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement);
+        return (response, JsonElement.Parse(await response.Content.ReadAsStringAsync()));
     }
 
     [Fact]

@@ -102,7 +102,7 @@ public sealed class CompanyServiceTests
     private static CreateAddress Address(bool primary = false, string city = "Brno") => new(AddressTypes.Postal, "Main street 1", null, city, "60200", null, "cz", primary);
 
     private static MergePatch Patch(string json, params string[] names)
-        => MergePatch.Read(JsonDocument.Parse(json).RootElement, names.Length == 0 ? CompanyDraft.PatchNames : names, names.Contains("isPrimary") ? AddressDraft.PatchBooleans : null);
+        => MergePatch.Read(JsonElement.Parse(json), names.Length == 0 ? CompanyDraft.PatchNames : names, names.Contains("isPrimary") ? AddressDraft.PatchBooleans : null);
 
     private static async Task<EolentValidationException> RefusedAsync(Func<Task> action) => await Assert.ThrowsAsync<EolentValidationException>(action);
 

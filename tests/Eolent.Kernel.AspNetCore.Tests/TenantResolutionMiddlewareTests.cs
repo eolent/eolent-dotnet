@@ -120,7 +120,7 @@ public sealed class TenantResolutionMiddlewareTests
 
         context.Response.Body.Position = 0;
         var text = await new StreamReader(context.Response.Body).ReadToEndAsync();
-        JsonElement? body = text.Length > 0 ? JsonDocument.Parse(text).RootElement : null;
+        JsonElement? body = text.Length > 0 ? JsonElement.Parse(text) : null;
         return new Outcome(context.Response.StatusCode, body?.GetProperty("code").GetString(), body, seen, ran, context.Response.ContentType);
     }
 
