@@ -90,7 +90,7 @@ public sealed class LocalizationEndpointTests
         configure?.Invoke(request);
         var response = await host.GetTestClient().SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
-        return (response, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+        return (response, text.Length == 0 ? default : JsonElement.Parse(text));
     }
 
     [Fact]

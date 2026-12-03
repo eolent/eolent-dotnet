@@ -271,7 +271,7 @@ public sealed class ServiceTests
 
     private static async Task<EolentValidationException> RefusedAsync(Func<Task> action) => await Assert.ThrowsAsync<EolentValidationException>(action);
 
-    private static Patch PatchOf(string json, params string[] numbers) => Patch.Read(JsonDocument.Parse(json).RootElement, ["customerCompanyId", "currency", "issueDate", "taxPointDate", "dueDate", "paymentTermDays", "printLanguage", "isReverseCharge", "bankAccountId", "note", "conversionRate", "narration", "quantity", "unitPrice", "lineTotal", "taxRateId", "defaultCurrency", "accountingCurrency", "defaultPaymentTermDays", "defaultPrintLanguage", "name", "ratePercent", "isStandard", "validFrom", "validTo"], ["isReverseCharge", "isStandard"], [.. numbers, "paymentTermDays", "conversionRate", "quantity", "unitPrice", "lineTotal", "defaultPaymentTermDays", "ratePercent"]);
+    private static Patch PatchOf(string json, params string[] numbers) => Patch.Read(JsonElement.Parse(json), ["customerCompanyId", "currency", "issueDate", "taxPointDate", "dueDate", "paymentTermDays", "printLanguage", "isReverseCharge", "bankAccountId", "note", "conversionRate", "narration", "quantity", "unitPrice", "lineTotal", "taxRateId", "defaultCurrency", "accountingCurrency", "defaultPaymentTermDays", "defaultPrintLanguage", "name", "ratePercent", "isStandard", "validFrom", "validTo"], ["isReverseCharge", "isStandard"], [.. numbers, "paymentTermDays", "conversionRate", "quantity", "unitPrice", "lineTotal", "defaultPaymentTermDays", "ratePercent"]);
 
     [Fact]
     [Trait("requirement", "I1")]

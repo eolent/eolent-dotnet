@@ -119,7 +119,7 @@ public sealed class SignInTests : IDisposable
         using var open = new SignInTests(autoProvision: true);
         var response = await open._host.ClientWith(Token("9000003", "stranger@alpha.example", true, name: "Stranger")).GetAsync("/api/v1/me/access");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("[]", System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("permissions").GetRawText());
+        Assert.Equal("[]", System.Text.Json.JsonElement.Parse(await response.Content.ReadAsStringAsync()).GetProperty("permissions").GetRawText());
         await using var scope = open._host.Services.CreateAsyncScope();
         using var tenant = AmbientTenantContext.Use(ConformanceFixture.TenantA);
         var created = (await scope.ServiceProvider.GetRequiredService<IdentityService>().ListUsersAsync(50, null, [], "stranger", CancellationToken.None)).Items.Single();

@@ -163,7 +163,7 @@ public sealed class AuthorizationPipelineTests
 
         var response = await host.GetTestClient().SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
-        return (response, text.StartsWith('{') ? JsonDocument.Parse(text).RootElement.Clone() : default);
+        return (response, text.StartsWith('{') ? JsonElement.Parse(text) : default);
     }
 
     private static (string, string)[] AsUser(Guid user, Guid tenant) => [("X-Test-Sub", user.ToString()), ("X-Test-Tenant", tenant.ToString())];
