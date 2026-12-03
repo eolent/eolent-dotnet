@@ -22,6 +22,8 @@ export $(./host-env.sh)   # the settings of a host that signs in with this provi
 ./up.sh reset      # stop and delete everything (data, generated secrets, the claim target's bindings)
 ```
 
+**One stack per folder, one running at a time.** Each folder's stack has its own Docker Compose project, `eolent-idp-<8 hex of the folder's path>`, kept in `.stack/project`, so its containers and volumes are its own: `./up.sh reset` in one clone never deletes another clone's data. A stack made before `.stack/project` existed keeps the old shared name `eolent-idp` until its next `./up.sh reset`. Two stacks cannot run at the same time (they share port 8080, the network `zitadel` and its subnet); `./up.sh` says which other one is running, and `./up.sh down` in that one's folder stops it and keeps its data. Do not copy a `.stack` folder to another clone: it carries the first folder's project. `./up.sh` and `./up.sh reset` refuse such a copy while the first folder's containers exist, but not after `./up.sh down` has removed them (volumes do not record their folder).
+
 Everything generated lives in the git-ignored `.stack/`: ZITADEL's own compose file and `.env` (new random master key, cookie secret and database password on the first run), `secrets/` (the host operator's password, the users' passwords in `users.tsv`, the machine users' client secrets in `service-<slug>.env`, the ids), `claims/` (the claim target's signing key and its service token) and `claims-state/` (its first-binding guard).
 
 | What | Value |

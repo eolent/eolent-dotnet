@@ -28,6 +28,14 @@ case "${1:-up}" in
   up)
     refuse_unless_local
     mkdir -p "$STACK" "$SECRETS" "$CLAIMS_DIR" "$CLAIMS_STATE"
+    [ -f "$STACK/project" ] || echo "$PROJECT" > "$STACK/project"
+    # One stack at a time: they share the port 8080, the network name and the subnet. Say which other one runs instead of failing on a port.
+    other="$(docker ps --format '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}' | awk -F'|' -v p="$PROJECT" '$1 ~ /^eolent-idp(-[0-9a-f]+)?$/ && $1 != p {print; exit}')"
+    [ -z "$other" ] || die "another reference identity provider is running (compose project ${other%%|*}, stack ${other#*|}). Stop it with ./up.sh down in its folder first; its data is kept."
+    # A stack stopped with docker stop (not ./up.sh down) keeps the network zitadel.
+    net="$(docker network inspect zitadel --format '{{index .Labels "com.docker.compose.project"}}' 2>/dev/null || true)"
+    [ -z "$net" ] || [ "$net" = "$PROJECT" ] || die "the network zitadel belongs to another reference identity provider (compose project $net), which was stopped without ./up.sh down. Run ./up.sh down in its folder first; its data is kept."
+    refuse_copied_stack
     # ZITADEL's own files are fetched at the pinned tag and are not part of this repository (AGPL-3.0). A checksum file makes a changed tag fail loudly.
     for f in docker-compose.yml .env.example; do
       [ -f "$STACK/$f" ] || curl -fsSL -o "$STACK/$f" "$RAW/$f" || die "cannot fetch $RAW/$f"
@@ -55,10 +63,11 @@ case "${1:-up}" in
     dc down
     ;;
   reset)
+    refuse_copied_stack
     if [ -f "$STACK/.env" ]; then dc down -v --remove-orphans || true; fi
     docker image rm eolent-reference-idp-claims:local >/dev/null 2>&1 || true
     rm -rf "$STACK"
-    echo "reset: the stack, its data and its generated secrets are gone"
+    echo "reset: the stack (compose project $PROJECT), its data and its generated secrets are gone"
     ;;
   status)
     [ -f "$STACK/.env" ] || die "not started (run ./up.sh)"
