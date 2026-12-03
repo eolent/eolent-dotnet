@@ -12,6 +12,7 @@ CLAIMS_STATE="$STACK/claims-state"
 # `up.sh reset` in one clone never deletes the data of another clone's stack on the same machine. A stack made before the file existed keeps the old shared name eolent-idp.
 if [ -f "$STACK/project" ]; then
   PROJECT="$(tr -d '[:space:]' < "$STACK/project")"
+  [ -n "$PROJECT" ] || { echo "error: $STACK/project is empty: write the compose project of this stack into it (docker ps -a shows it, eolent-idp or eolent-idp-<8 hex>)" >&2; exit 1; }
 elif [ -f "$STACK/.env" ]; then
   PROJECT=eolent-idp
 else
@@ -19,6 +20,13 @@ else
 fi
 
 die() { echo "error: $*" >&2; exit 1; }
+
+# A .stack copied from another folder carries that folder's project name, so up and reset would act on the other folder's containers and volumes: refuse.
+refuse_copied_stack() {
+  local owner
+  owner="$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u | grep -vxF "$STACK" | head -n 1 || true)"
+  [ -z "$owner" ] || die "the compose project $PROJECT of $STACK is the one of the stack $owner: this .stack was copied from another folder. Delete this folder's .stack by hand (not with ./up.sh reset, which would delete that stack's data) and run ./up.sh again."
+}
 
 # The setup is for a developer's machine. It refuses to run for a production environment or for any ZITADEL domain but localhost.
 refuse_unless_local() {
