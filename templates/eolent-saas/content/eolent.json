@@ -1,0 +1,6 @@
+{
+  "stack": "dotnet",
+  "eolentVersion": "EOLENT_VERSION",
+  "name": "AppPrefix",
+  "database": "postgresql"
+}

@@ -13,7 +13,7 @@ dotnet new eolent-saas -n Acme
 cd Acme
 ```
 
-A solution on the Eolent packages (all released together; the templates default to the version they were released with, `--eolent-version` changes it): a host with tenancy, permissions, audit, localization and the OpenAPI description, central package management, warnings as errors, an architecture test project that applies the rules of the `Eolent.Architecture` package to your solution, and an `AGENTS.md` for agents (with a `CLAUDE.md` that imports it, for Claude Code). The host validates the tokens of your identity provider (`Authentication:Authority` and `:Audience`); the tenants and the administrators come from the configuration until the tenants and identity modules exist.
+A solution on the Eolent packages (all released together; the templates default to the version they were released with, `--eolent-version` changes it): a host with tenancy, permissions, audit, localization and the OpenAPI description, central package management, warnings as errors, an architecture test project that applies the rules of the `Eolent.Architecture` package to your solution, an `AGENTS.md` for agents (with a `CLAUDE.md` that imports it, for Claude Code), and an `eolent.json` at the root that marks the stack (`dotnet`), the Eolent version and the name for tools such as the Claude plugin. The host validates the tokens of your identity provider (`Authentication:Authority` and `:Audience`); the tenants and the administrators come from the configuration until the tenants and identity modules exist.
 
 ## eolent-web: the web project of an application
 

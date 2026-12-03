@@ -105,4 +105,13 @@ if server != expected:
 PY
 python3 "$root/build/mcp-smoke.py" "$eolent" "$PWD"
 
+echo "7. eolent.json at the application's root marks the stack, the Eolent version and the name for tools such as the Claude plugin."
+python3 - "$version" <<'PY2' || exit 1
+import json, sys
+marker = json.load(open('eolent.json'))
+expected = {'stack': 'dotnet', 'eolentVersion': sys.argv[1], 'name': 'Acme', 'database': 'postgresql'}
+if marker != expected:
+    sys.exit('The eolent.json of the application is not ' + json.dumps(expected) + ': ' + json.dumps(marker))
+PY2
+
 echo "The templates work for an application of your own."

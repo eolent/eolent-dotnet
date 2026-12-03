@@ -69,7 +69,7 @@ dotnet restore
 ```
 
 It creates `src/Eolent.Parties/` (the five layers, the umbrella package, a manifest, an `AGENTS.md` and an `llms.txt` for the module), `tests/Eolent.Parties.Tests/`, and adds the projects to `Eolent.sln`. Commit the new `packages.lock.json` files that the restore creates. Then follow the module's own `AGENTS.md`. The module name is one PascalCase word; the entity and its plural are PascalCase. With `--prefix Acme --external true` the same template makes a module for an application of your own.
-- **`eolent-saas`**: a solution of your own on the Eolent packages (host, central package management at the Eolent version, architecture tests, `AGENTS.md`).
+- **`eolent-saas`**: a solution of your own on the Eolent packages (host, central package management at the Eolent version, architecture tests, `AGENTS.md`). Its `eolent.json` at the root (`stack` `dotnet`, `eolentVersion`, `name`, `database`, the shape the Kotlin stack writes) tells tools such as the Claude plugin which stack and version the application is on; `build/check-templates-external.sh` checks it.
 
 CI generates a module in this repository from the template and builds and tests it (job `template`), and generates an application and a module from the packed packages in a local feed (job `templates-external`, `build/check-templates-external.sh`), so the templates follow the kernel: a kernel change that breaks them fails the pull request, and the fix belongs in the template files in the same pull request. The Eolent version that `eolent-saas` defaults to must equal the version of this repository; the check fails when it does not, so change both when you release.
 
