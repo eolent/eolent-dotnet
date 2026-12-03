@@ -18,7 +18,7 @@ jobs:
     name: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
@@ -71,7 +71,7 @@ jobs:
           - database: sqlserver
             project: tests/Eolent.Kernel.Data.SqlServer.Tests
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
@@ -85,7 +85,7 @@ jobs:
     name: template (generate and build a module)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
@@ -139,7 +139,7 @@ jobs:
     name: architecture package (used from outside)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
@@ -153,7 +153,7 @@ jobs:
     name: templates for an application (local feed)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
@@ -172,7 +172,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
@@ -187,7 +187,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
@@ -203,7 +203,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
@@ -230,20 +230,20 @@ jobs:
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "::warning::The secret EOLENT_REACT_READ_TOKEN is not set: the web project check did NOT run, so this check is not a gate."
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.token.outputs.available == 'true'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.token.outputs.available == 'true'
         with:
           repository: eolent/eolent-react
           token: ${{ secrets.EOLENT_REACT_READ_TOKEN }}
           persist-credentials: false
           path: eolent-react
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         if: steps.token.outputs.available == 'true'
         with:
           package_json_file: eolent-react/package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.token.outputs.available == 'true'
         with:
           node-version: 24
@@ -293,11 +293,11 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: dotnet restore --locked-mode
@@ -332,7 +332,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: The deny list in lib.sh is ZITADEL's default one with only the compose subnet opened
         run: deploy/reference-idp/check-denylist.py
       - run: deploy/reference-idp/up.sh
@@ -354,12 +354,12 @@ jobs:
           ref=$(tr -d '[:space:]' < build/hub-ref.txt)
           [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "build/hub-ref.txt must hold the 40 character commit of eolent/eolent."; exit 1; }
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: eolent/eolent
           ref: ${{ steps.hubref.outputs.ref }}
           path: hub
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: build/check-tutorial.sh
@@ -378,7 +378,7 @@ jobs:
     name: licences
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
@@ -417,7 +417,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
@@ -425,12 +425,12 @@ jobs:
       - run: dotnet build --no-restore -c Release ${{ env.SAMPLE }}
       - name: The manifest operations match the code (they are generated, never written by hand)
         run: dotnet run --no-build -c Release --project ${{ env.SAMPLE }} -- --manifests=check
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: eolent/eolent
           ref: ${{ env.HUB_REF }}
           path: hub
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Start the sample host
@@ -482,13 +482,13 @@ jobs:
     env:
       HUB_REF: 9deee3ba170d4594bc21585b901a7f92bf06b795
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: eolent/eolent
           ref: ${{ env.HUB_REF }}
           path: hub
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: "Parties (D4 has no test of its own: documents in other modules keep their own snapshots and the module reaches into none)"

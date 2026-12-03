@@ -39,7 +39,7 @@ src/Eolent.Identity/Eolent.Identity.Api/
 
 ### Architecture rules (D3)
 
-`tests/Eolent.Architecture.Tests` (NetArchTest) fails a pull request that breaks the layering. It references every project under `src` by glob, so a new module is covered without editing it.
+`tests/Eolent.Architecture.Tests` (the rules of `Eolent.Architecture`) fails a pull request that breaks the layering. It references every project under `src` by glob, so a new module is covered without editing it.
 
 - **Naming and layout**: every `src` project is `Eolent.*` and lives in a folder of the same name; every test project is `Eolent.X.Tests` with a source project `Eolent.X` (the architecture tests are the one exception).
 - **References**: Domain and Contracts reference no other layer; Application references Domain and Contracts; Infrastructure references Application, Domain and Contracts; Api references Application, Infrastructure and Contracts. Another module is used through its `Contracts` project only, and only if its `module.json` lists that module under `dependencies`. The kernel references no module; a module package `Eolent.<Module>` references only its own layers.

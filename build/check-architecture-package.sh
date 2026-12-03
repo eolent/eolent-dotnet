@@ -25,6 +25,10 @@ missing = [n for n in needed if n not in names]
 nuspec = z.read(next(n for n in names if n.endswith(".nuspec"))).decode()
 if "Microsoft.CodeAnalysis.BannedApiAnalyzers" not in nuspec:
     missing.append("the dependency on Microsoft.CodeAnalysis.BannedApiAnalyzers")
+# The type rule is the library's own (hub ADR 0015): no architecture-test package may come back as a dependency.
+for forbidden in ("NetArchTest", "Mono.Cecil"):
+    if forbidden in nuspec:
+        missing.append("a package without the dependency on " + forbidden)
 if missing:
     print("The package is missing: " + ", ".join(missing))
     sys.exit(1)
@@ -78,7 +82,7 @@ echo "1. A clean solution builds."
 dotnet build src/Acme.Billing.Application -c Release 2>&1 | grep -E "error|Build succeeded" | sort -u
 # The layer's output is production code: the library and its dependencies must not be copied into it (the README's ExcludeAssets).
 for layer in Domain Application; do
-  for dll in Eolent.Architecture.dll NetArchTest.Rules.dll Mono.Cecil.dll; do
+  for dll in Eolent.Architecture.dll; do
     if [[ -e "src/Acme.Billing.$layer/bin/Release/net10.0/$dll" ]]; then
       echo "$dll was copied into the output of the $layer layer project."
       exit 1

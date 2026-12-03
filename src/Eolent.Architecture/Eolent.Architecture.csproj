@@ -8,7 +8,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="NetArchTest.Rules" />
     <!-- The compile-time rules are this analyzer's banned-API check, so it travels with the package (PrivateAssets none puts it in the dependencies). -->
     <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="none" />
   </ItemGroup>

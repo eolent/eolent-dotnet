@@ -37,14 +37,12 @@
 
   <!-- Transitive pins: packages the application does not reference itself, held at a supported version instead of the
        old floor a dependency asks for (Microsoft.EntityFrameworkCore.Design brings System.CodeDom 6.0.0, out of support
-       since November 2024; the JSON Schema validator of the Eolent packages asks for Microsoft.Extensions.Http 3.1.0;
-       the architecture tests ask for Mono.Cecil 0.11.3). Raise them with the other Microsoft packages. -->
+       since November 2024; the JSON Schema validator of the Eolent packages asks for Microsoft.Extensions.Http 3.1.0). Raise them with the other Microsoft packages. -->
   <ItemGroup>
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.15" />
-    <PackageVersion Include="Mono.Cecil" Version="0.11.6" />
     <PackageVersion Include="System.CodeDom" Version="10.0.15" />
   </ItemGroup>
 

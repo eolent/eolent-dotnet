@@ -1,7 +1,7 @@
 {
   "manifestVersion": "0.2",
   "name": "modulekey",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0-alpha.3",
   "displayName": "ModuleName",
   "description": "The ModuleName module: say here what it is for.",
   "permissions": [
