@@ -25,7 +25,7 @@ die() { echo "error: $*" >&2; exit 1; }
 refuse_copied_stack() {
   local owner
   owner="$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u | grep -vxF "$STACK" | head -n 1 || true)"
-  [ -z "$owner" ] || die "the compose project $PROJECT of $STACK is the one of the stack $owner: this .stack was copied from another folder. Delete this folder's .stack by hand (not with ./up.sh reset, which would delete that stack's data) and run ./up.sh again."
+  [ -z "$owner" ] || die "the compose project $PROJECT of $STACK is the one of the stack $owner: this .stack was copied or moved from there. Moved: remove the old containers with docker compose -p $PROJECT down (it keeps the volumes) and run ./up.sh again. Copied: delete this folder's .stack by hand (not with ./up.sh reset, which would delete that stack's data) and run ./up.sh again."
 }
 
 # The setup is for a developer's machine. It refuses to run for a production environment or for any ZITADEL domain but localhost.
