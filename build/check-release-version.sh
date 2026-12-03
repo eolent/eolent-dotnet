@@ -26,6 +26,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
   expect accepted 0.2.0-alpha.1
   expect accepted 0.2.0-alpha.2
   expect accepted 0.2.0-alpha.3
+  expect accepted 0.2.0-alpha.4
   expect accepted 0.1.0-alpha.12
   expect accepted 1.2.3-alpha.1
   expect refused 0.1.0

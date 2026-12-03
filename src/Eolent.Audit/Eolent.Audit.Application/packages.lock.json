@@ -82,7 +82,7 @@
       "eolent.audit.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.3, )"
+          "Eolent.Kernel": "[0.2.0-alpha.4, )"
         }
       },
       "eolent.kernel": {
