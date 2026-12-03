@@ -76,7 +76,7 @@ jobs:
         run: python3 build/check-packages.py artifacts "${{ steps.version.outputs.version }}"
       - name: Software bill of materials (CycloneDX)
         run: dotnet dotnet-CycloneDX Eolent.sln -o sbom -fn eolent-dotnet.bom.json -t -dpr
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           path: |
