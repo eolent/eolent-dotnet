@@ -41,14 +41,20 @@ internal static partial class WebTool
 
     /// <summary>
     /// The Eolent version of the application in <paramref name="root"/>: <c>EolentVersion</c> of its
-    /// <c>Directory.Packages.props</c>, which the kit packages of its web project and <c>@eolent/web</c> carry too; this
-    /// command line's own version when the file names none.
+    /// <c>Directory.Packages.props</c>, which the kit packages of its web project and <c>@eolent/web</c> carry too. This
+    /// command line's own version when there is no such file (a folder that is not an application yet); an empty text when
+    /// the file exists but names no version, which <see cref="ProblemAsync"/> reports instead of guessing one.
     /// </summary>
     internal static string ApplicationVersion(string root)
     {
         var props = Path.Combine(root, "Directory.Packages.props");
-        var match = File.Exists(props) ? EolentVersionElement().Match(File.ReadAllText(props)) : Match.Empty;
-        return match.Success ? match.Groups["version"].Value : CliVersion;
+        if (!File.Exists(props))
+        {
+            return CliVersion;
+        }
+
+        var match = EolentVersionElement().Match(File.ReadAllText(props));
+        return match.Success ? match.Groups["version"].Value : string.Empty;
     }
 
     /// <summary>What <c>npx</c> runs: <c>EOLENT_WEB_PACKAGE</c> when it is set, else <c>@eolent/web@version</c>.</summary>
@@ -64,12 +70,28 @@ internal static partial class WebTool
     /// </summary>
     internal static async Task<string?> ProblemAsync(Session session, string folder, string version)
     {
+        if (VersionProblem(version) is { } versionProblem)
+        {
+            return versionProblem;
+        }
+
+        return await NodeProblemAsync(session, folder).ConfigureAwait(false);
+    }
+
+    /// <summary>The version part of <see cref="ProblemAsync"/>: a version that cannot be read, or one older than <see cref="FirstWebVersion"/> with no <c>EOLENT_WEB_PACKAGE</c>; null when it can run.</summary>
+    internal static string? VersionProblem(string version)
+    {
+        if (version.Length == 0)
+        {
+            return "the web commands run @eolent/web of the application's Eolent version, and Directory.Packages.props names none (no EolentVersion with a value): set EolentVersion there";
+        }
+
         if (Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlderThanFirstWebVersion(version))
         {
             return $"the web commands run @eolent/web of the application's Eolent version, and {version} is older than {FirstWebVersion}, the first release that has it: raise EolentVersion in Directory.Packages.props to {FirstWebVersion} or later, or set EOLENT_WEB_PACKAGE to an @eolent/web package";
         }
 
-        return await NodeProblemAsync(session, folder).ConfigureAwait(false);
+        return null;
     }
 
     /// <summary>Whether <paramref name="version"/> (SemVer, a prerelease <c>-alpha.N</c> or none) comes before <see cref="FirstWebVersion"/>; a version that cannot be read is not judged.</summary>
@@ -146,10 +168,12 @@ internal static partial class WebTool
         string[] line = ["--yes", "--package", package, "eolent-web", command, .. arguments, "--json"];
         var (exit, output) = await session.CaptureAsync(folder, Windows ? "npx.cmd" : "npx", line).ConfigureAwait(false);
         var report = Report(output);
+        // A report that says ok from a process that then failed is a failure too: the exit code decides as much as the report.
         string? error = report switch
         {
             null => $"eolent-web {command} did not answer (exit code {exit}): {Tail(output)}",
             { Ok: false } => report.Error ?? $"eolent-web {command} failed",
+            _ when exit != 0 => $"eolent-web {command} reported success but exited with code {exit}: {Tail(output)}",
             _ => null,
         };
         session.Record(new ReportStep("run", target, error is null ? "done" : "failed", error));

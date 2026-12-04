@@ -202,6 +202,27 @@ public sealed class WebDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task An_application_whose_version_cannot_be_read_is_stopped_before_anything_is_written()
+    {
+        MakeWebProject();
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion></EolentVersion></PropertyGroup></Project>");
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Assert.Contains("Directory.Packages.props names none", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+        Assert.False(File.Exists(Definition("Customer")));
+    }
+
+    [Fact]
+    public async Task A_success_report_from_a_process_that_failed_is_a_failure()
+    {
+        MakeWebProject();
+        _runner.WebAnswer = (1, "{\n  \"ok\": true,\n  \"steps\": []\n}\nnpm error code ECONNRESET");
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Assert.Contains("reported success but exited with code 1", _output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("eolent web sync", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_failed_eolent_web_fails_the_command_with_its_error()
     {
         MakeWebProject();

@@ -230,7 +230,14 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         }
 
         await session.RunAsync(session.WorkingDirectory, "dotnet", [.. arguments]).ConfigureAwait(false);
-        if (!session.Failed && args.Flag("web") && await AddWebProjectAsync(session, folder, name, args.Get("eolentVersion") ?? WebTool.ApplicationVersion(folder), auth == "own").ConfigureAwait(false))
+        // The template has now written the application's EolentVersion: the web step runs @eolent/web of that version, so it is checked again before anything is written in web/.
+        var webVersion = args.Get("eolentVersion") ?? WebTool.ApplicationVersion(folder);
+        if (!session.Failed && args.Flag("web") && !session.DryRun && WebTool.VersionProblem(webVersion) is { } webVersionProblem)
+        {
+            session.Fail(webVersionProblem + "; then run `eolent web add` in the application");
+        }
+
+        if (!session.Failed && args.Flag("web") && await AddWebProjectAsync(session, folder, name, webVersion, auth == "own").ConfigureAwait(false))
         {
             // The next steps are said only once the web project exists.
             var webFolder = here ? "web" : name + "/web";
