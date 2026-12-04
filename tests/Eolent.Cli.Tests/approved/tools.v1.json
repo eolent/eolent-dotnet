@@ -541,7 +541,7 @@
   },
   {
     "name": "sync_web_client",
-    "description": "Has the host write its OpenAPI description, then @eolent/web copies it to web/openapi/v1.json and generates the web project\u0027s typed client from it. Run it after add_entity with ui, so the screens type-check. Needs npm install done in web/.",
+    "description": "Has the host write its OpenAPI description, then @eolent/web (Node.js 22.18 or later) copies it to web/openapi/v1.json and generates the web project\u0027s typed client from it. Run it after add_entity with ui, so the screens type-check. Needs npm install done in web/.",
     "inputSchema": {
       "type": "object",
       "properties": {

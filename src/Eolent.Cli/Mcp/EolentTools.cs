@@ -240,7 +240,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         CancellationToken cancellationToken = default)
         => RunCliAsync(["web", "add", .. Opt("eolentVersion", eolentVersion)], dryRun, cancellationToken);
 
-    [Description("Has the host write its OpenAPI description, then @eolent/web copies it to web/openapi/v1.json and generates the web project's typed client from it. Run it after add_entity with ui, so the screens type-check. Needs npm install done in web/.")]
+    [Description("Has the host write its OpenAPI description, then @eolent/web (Node.js 22.18 or later) copies it to web/openapi/v1.json and generates the web project's typed client from it. Run it after add_entity with ui, so the screens type-check. Needs npm install done in web/.")]
     private Task<CallToolResult> SyncWebClient(
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
