@@ -1,8 +1,8 @@
 root = true
 
-# Formatting is enforced in two places (CONTRIBUTING.md, "Formatting"):
+# Formatting is enforced in two places (CONTRIBUTING.md, item 4):
 # - the build: EnforceCodeStyleInBuild and TreatWarningsAsErrors (Directory.Build.props) turn every rule below at warning or error into a build error;
-# - CI: the format job runs `dotnet format --verify-no-changes`, which also checks whitespace and the generic settings of the [*] section.
+# - CI: the format job (a required check) runs `dotnet format whitespace` and `dotnet format style` with --verify-no-changes, which also check whitespace and the order of usings.
 # Run `dotnet format` before pushing. A change to a rule goes in its own pull request (AGENTS.md).
 
 [*]
