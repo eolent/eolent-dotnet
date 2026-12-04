@@ -151,7 +151,7 @@ public sealed class WebDelegationTests : IDisposable
     }
 
     [Fact]
-    public async Task A_rerun_for_an_entity_made_before_definitions_writes_its_definition_and_asks_for_no_migration()
+    public async Task A_rerun_for_an_entity_made_before_definitions_writes_its_definition_and_asks_for_a_migration_only_if_there_is_none()
     {
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
         Assert.Contains("eolent migrations add AddCustomer", _output.ToString(), StringComparison.Ordinal);
@@ -159,7 +159,7 @@ public sealed class WebDelegationTests : IDisposable
         _output.GetStringBuilder().Clear();
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
         Assert.True(File.Exists(Definition("Customer")));
-        Assert.DoesNotContain("migrations add", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("only if Customer has no migration yet", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
