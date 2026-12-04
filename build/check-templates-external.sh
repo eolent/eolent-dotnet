@@ -85,7 +85,7 @@ dotnet build Acme.slnx --no-restore -c Release 2>&1 | grep -E "error|warn|Build 
 # What the template and the generators write follows the application's .editorconfig, so a person's first `dotnet format` changes nothing but the order of the usings:
 # the templates put `using Eolent.*` before the application's own namespaces, which is alphabetical or not depending on the name chosen (Acme sorts before Eolent).
 # So the usings are sorted first (a style run with only the layout rule sorts them; `dotnet format whitespace` reports their order but does not fix it), then nothing may change.
-dotnet format style Acme.slnx --no-restore --diagnostics IDE0055 >/dev/null
+dotnet format style Acme.slnx --no-restore --diagnostics IDE0055 >/dev/null || { echo "Sorting the usings of the generated application failed (dotnet format style --diagnostics IDE0055)."; exit 1; }
 dotnet format whitespace Acme.slnx --verify-no-changes || { echo "The generated application is not laid out by its own .editorconfig (run dotnet format on it to see the differences)."; exit 1; }
 dotnet format style Acme.slnx --no-restore --verify-no-changes || { echo "The generated application breaks a code-style rule of its own .editorconfig (run dotnet format style on it to see where)."; exit 1; }
 tests=$(dotnet test Acme.slnx --no-build -c Release 2>&1) || { echo "$tests"; exit 1; }

@@ -180,7 +180,7 @@ Items marked (ZITADEL) or (reference setup) are specific to them; the others hol
 ## Checks
 
 ```bash
-dotnet format   # lays the code out by .editorconfig and sorts the usings (the build fails on layout and naming); a CI of your own checks with --verify-no-changes
+dotnet format --verify-no-changes   # the layout, usings and naming of .editorconfig (the build fails on layout and naming); `dotnet format` fixes what it reports
 dotnet build
 dotnet test
 ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host -- --manifests=check   # manifest operations match the endpoints; needs no database; Development because a Production host refuses the empty signing key
