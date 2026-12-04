@@ -7,11 +7,11 @@ public sealed class TenantBindingsTests : IDisposable
 {
     private static readonly Guid TenantA = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid TenantB = Guid.Parse("22222222-2222-2222-2222-222222222222");
-    private readonly string folder = Directory.CreateTempSubdirectory("bindings").FullName;
+    private readonly string _folder = Directory.CreateTempSubdirectory("bindings").FullName;
 
-    private string File => Path.Combine(folder, "bindings.json");
+    private string File => Path.Combine(_folder, "bindings.json");
 
-    public void Dispose() => Directory.Delete(folder, recursive: true);
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
 
     [Fact]
     public void The_first_organisation_of_a_tenant_is_bound_and_stays_bound()

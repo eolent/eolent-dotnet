@@ -3,9 +3,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Billing.Domain;
 using Eolent.Kernel.Monetary;
-using KernelCurrency = Eolent.Kernel.Monetary.Currency;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
+using KernelCurrency = Eolent.Kernel.Monetary.Currency;
 
 namespace Eolent.Kernel.Data.Contract;
 

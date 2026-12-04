@@ -110,11 +110,11 @@ public static partial class TypeRules
 
     private sealed partial class Collector(MetadataReader reader, PEReader pe) : ISignatureTypeProvider<string, object?>, ICustomAttributeTypeProvider<string>
     {
-        private HashSet<string> sink = [];
+        private HashSet<string> _sink = [];
 
         public void CollectType(TypeDefinitionHandle handle, HashSet<string> into)
         {
-            sink = into;
+            _sink = into;
             var type = reader.GetTypeDefinition(handle);
             Entity(type.BaseType);
             foreach (var i in type.GetInterfaceImplementations())
@@ -254,10 +254,10 @@ public static partial class TypeRules
             switch (handle.Kind)
             {
                 case HandleKind.TypeDefinition:
-                    sink.Add(NamespaceOf(reader, (TypeDefinitionHandle)handle));
+                    _sink.Add(NamespaceOf(reader, (TypeDefinitionHandle)handle));
                     break;
                 case HandleKind.TypeReference:
-                    sink.Add(RefNamespace((TypeReferenceHandle)handle));
+                    _sink.Add(RefNamespace((TypeReferenceHandle)handle));
                     break;
                 case HandleKind.TypeSpecification:
                     reader.GetTypeSpecification((TypeSpecificationHandle)handle).DecodeSignature(this, null);
@@ -293,7 +293,7 @@ public static partial class TypeRules
 
         public string GetPrimitiveType(PrimitiveTypeCode typeCode)
         {
-            sink.Add("System"); // bool, int, string, object ... are System types
+            _sink.Add("System"); // bool, int, string, object ... are System types
             return typeCode.ToString();
         }
 
@@ -335,7 +335,7 @@ public static partial class TypeRules
 
         public string GetSystemType()
         {
-            sink.Add("System");
+            _sink.Add("System");
             return "System.Type";
         }
 
@@ -350,7 +350,7 @@ public static partial class TypeRules
                 var plus = typeName.IndexOf('+', StringComparison.Ordinal);
                 var outer = plus < 0 ? typeName : typeName[..plus];
                 var dot = outer.LastIndexOf('.');
-                sink.Add(dot < 0 ? string.Empty : outer[..dot]);
+                _sink.Add(dot < 0 ? string.Empty : outer[..dot]);
             }
 
             return name;

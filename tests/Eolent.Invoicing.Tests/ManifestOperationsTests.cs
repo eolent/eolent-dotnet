@@ -1,9 +1,9 @@
 using System;
 using System.IO;
 using System.Linq;
+using Eolent.Invoicing.Api;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Modules;
-using Eolent.Invoicing.Api;
 using Eolent.Parties.Api;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;

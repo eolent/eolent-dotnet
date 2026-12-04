@@ -14,18 +14,18 @@ public sealed class ClaimTargetTests : IDisposable
 {
     private const string Key = "signing-key";
     private static readonly Guid TenantA = Guid.Parse("11111111-1111-1111-1111-111111111111");
-    private readonly string folder = Directory.CreateTempSubdirectory("claims").FullName;
-    private readonly FakeTenants tenants = new();
-    private readonly FixedTime time = new(new DateTimeOffset(2026, 11, 26, 12, 0, 0, TimeSpan.Zero));
+    private readonly string _folder = Directory.CreateTempSubdirectory("claims").FullName;
+    private readonly FakeTenants _tenants = new();
+    private readonly FixedTime _time = new(new DateTimeOffset(2026, 11, 26, 12, 0, 0, TimeSpan.Zero));
 
-    public void Dispose() => Directory.Delete(folder, recursive: true);
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
 
-    private ClaimTarget Target(string? key = Key) => new(() => key, tenants, new TenantBindings(Path.Combine(folder, "bindings.json")), time, NullLogger<ClaimTarget>.Instance);
+    private ClaimTarget Target(string? key = Key) => new(() => key, _tenants, new TenantBindings(Path.Combine(_folder, "bindings.json")), _time, NullLogger<ClaimTarget>.Instance);
 
     private Task<ClaimAnswer> Call(ClaimTarget target, string function, string organisation, string? userinfo = null, bool sign = true, string key = Key)
     {
         var body = Encoding.UTF8.GetBytes($$"""{"function":"function/{{function}}","org":{"id":"{{organisation}}"},"userinfo":{{userinfo ?? "{}"}}}""");
-        var at = time.GetUtcNow().ToUnixTimeSeconds();
+        var at = _time.GetUtcNow().ToUnixTimeSeconds();
         return target.HandleAsync(body, sign ? $"t={at},v1={RequestSignature.Sign(key, at, body)}" : null, CancellationToken.None);
     }
 
@@ -40,7 +40,7 @@ public sealed class ClaimTargetTests : IDisposable
     {
         var answer = await Call(Target(), "preaccesstoken", "1", sign: false);
         Assert.Equal(HttpStatusCode.Unauthorized, answer.Status);
-        Assert.Equal(0, tenants.Lookups);
+        Assert.Equal(0, _tenants.Lookups);
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public sealed class ClaimTargetTests : IDisposable
     {
         var answer = await Call(Target(), "preaccesstoken", "1", key: "other");
         Assert.Equal(HttpStatusCode.Unauthorized, answer.Status);
-        Assert.Equal(0, tenants.Lookups);
+        Assert.Equal(0, _tenants.Lookups);
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public sealed class ClaimTargetTests : IDisposable
     [Fact]
     public async Task An_organisation_with_metadata_gets_its_tenant_in_the_claim()
     {
-        tenants.Set("1", TenantA);
+        _tenants.Set("1", TenantA);
         var answer = await Call(Target(), "preuserinfo", "1");
         Assert.Equal(HttpStatusCode.OK, answer.Status);
         Assert.Equal(["tenant_id=" + TenantA], Claims(answer));
@@ -78,7 +78,7 @@ public sealed class ClaimTargetTests : IDisposable
     [Fact]
     public async Task A_failed_lookup_is_a_503_and_never_a_no_metadata_answer()
     {
-        tenants.Fail = true;
+        _tenants.Fail = true;
         var answer = await Call(Target(), "preaccesstoken", "1");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.Status);
         Assert.Null(answer.Body);
@@ -87,7 +87,7 @@ public sealed class ClaimTargetTests : IDisposable
     [Fact]
     public async Task A_lookup_answered_with_something_that_is_not_JSON_is_also_a_503()
     {
-        tenants.Garbage = true;
+        _tenants.Garbage = true;
         var answer = await Call(Target(), "preaccesstoken", "1");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.Status);
     }
@@ -95,8 +95,8 @@ public sealed class ClaimTargetTests : IDisposable
     [Fact]
     public async Task An_organisation_that_repeats_a_bound_tenant_gets_no_tenant_id()
     {
-        tenants.Set("1", TenantA);
-        tenants.Set("2", TenantA);
+        _tenants.Set("1", TenantA);
+        _tenants.Set("2", TenantA);
         var target = Target();
         Assert.Equal(["tenant_id=" + TenantA], Claims(await Call(target, "preaccesstoken", "1")));
         Assert.Empty(Claims(await Call(target, "preaccesstoken", "2")));
@@ -112,7 +112,7 @@ public sealed class ClaimTargetTests : IDisposable
     [Fact]
     public async Task The_id_token_function_adds_no_email_claims_because_ZITADEL_already_puts_them_there()
     {
-        tenants.Set("1", TenantA);
+        _tenants.Set("1", TenantA);
         var answer = await Call(Target(), "preuserinfo", "1", """{"email":"a@b.test","email_verified":true}""");
         Assert.Equal(["tenant_id=" + TenantA], Claims(answer));
     }
@@ -120,14 +120,14 @@ public sealed class ClaimTargetTests : IDisposable
     [Fact]
     public async Task A_machine_user_without_an_email_gets_the_tenant_only()
     {
-        tenants.Set("1", TenantA);
+        _tenants.Set("1", TenantA);
         var answer = await Call(Target(), "preaccesstoken", "1");
         Assert.Equal(["tenant_id=" + TenantA], Claims(answer));
     }
 
     private sealed class FakeTenants : IOrganisationTenants
     {
-        private readonly System.Collections.Generic.Dictionary<string, Guid> known = [];
+        private readonly System.Collections.Generic.Dictionary<string, Guid> _known = [];
 
         public bool Fail { get; set; }
 
@@ -135,7 +135,7 @@ public sealed class ClaimTargetTests : IDisposable
 
         public int Lookups { get; private set; }
 
-        public void Set(string organisation, Guid tenant) => known[organisation] = tenant;
+        public void Set(string organisation, Guid tenant) => _known[organisation] = tenant;
 
         public Task<Guid?> FindAsync(string organisationId, CancellationToken cancellationToken)
         {
@@ -145,7 +145,7 @@ public sealed class ClaimTargetTests : IDisposable
                 throw new System.Text.Json.JsonException("not json");
             }
 
-            return Fail ? throw new HttpRequestException("unreachable") : Task.FromResult<Guid?>(known.TryGetValue(organisationId, out var t) ? t : null);
+            return Fail ? throw new HttpRequestException("unreachable") : Task.FromResult<Guid?>(_known.TryGetValue(organisationId, out var t) ? t : null);
         }
     }
 

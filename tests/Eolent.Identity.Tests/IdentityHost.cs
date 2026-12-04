@@ -17,10 +17,10 @@ using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
 using Eolent.Kernel.Testing;
 using Eolent.Tenants.Api;
-using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 

@@ -1,10 +1,10 @@
-using Eolent.Kernel.Data.Contract;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.Data.Contract;
 using Eolent.Kernel.Tenants;
 using Eolent.Parties.Application;
 using Eolent.Parties.Domain;

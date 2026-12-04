@@ -1,10 +1,10 @@
 using System;
 using System.IO;
 using System.Linq;
-using Eolent.Kernel.AspNetCore;
-using Eolent.Kernel.Modules;
 using Eolent.Audit.Api;
 using Eolent.Identity.Api;
+using Eolent.Kernel.AspNetCore;
+using Eolent.Kernel.Modules;
 using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
