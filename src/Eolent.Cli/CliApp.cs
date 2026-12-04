@@ -402,7 +402,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             else
             {
                 var first = new EntityDefinition(entity, plural, fields);
-                WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
+                // Written above when the module was created or fields were given; here only for a module that exists and keeps its default first entity.
+                if (givenFields.Count == 0 && !created)
+                {
+                    WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
+                }
+
                 await AddWebScreensAsync(session, root, web, projectFolder, first).ConfigureAwait(false);
             }
         }

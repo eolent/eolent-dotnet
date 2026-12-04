@@ -137,7 +137,6 @@ public sealed partial class CliApp
             session.WriteFile(path, text);
         }
 
-        WriteDefinition(session, moduleFolder, module, entity, targets);
         session.Edit(moduleClass, "register " + name, code => ModuleWiring.AddRegistration(code, name));
         session.Edit(endpoints, "map the operations of " + name, code => ModuleWiring.AddEndpointMapping(code, name, module));
         session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update));
@@ -145,6 +144,9 @@ public sealed partial class CliApp
         {
             return null;
         }
+
+        // The definition for the web project once the entity is wired in, so a failed edit leaves none without the backend it describes.
+        WriteDefinition(session, moduleFolder, module, entity, targets);
 
         // The operations of the manifest come from the endpoints: the manifest test rewrites them (and fails by design when it did), a build makes the module carry the new manifest, and the tests decide.
         var tests = Path.Combine(root, "tests", ns + ".Tests", ns + ".Tests.csproj");
