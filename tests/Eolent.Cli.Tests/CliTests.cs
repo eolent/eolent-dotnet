@@ -553,7 +553,7 @@ public sealed class CliTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
         Assert.Equal(0, await RunAsync("web", "sync"));
         Assert.Equal(
-            [$"dotnet run --project {Path.Combine(host, "Acme.Host.csproj")} -- --openapi={Path.Combine(_root, "obj", "eolent", "openapi.v1.json")}", Node, WebSync()],
+            [Node, $"dotnet run --project {Path.Combine(host, "Acme.Host.csproj")} -- --openapi={Path.Combine(_root, "obj", "eolent", "openapi.v1.json")}", WebSync()],
             _runner.Commands);
     }
 
@@ -569,7 +569,7 @@ public sealed class CliTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
         Assert.Equal(0, await RunAsync("web", "sync"));
         Assert.Equal(
-            [$"ASPNETCORE_ENVIRONMENT=Development dotnet run --project {Path.Combine(host, "Acme.Host.csproj")} -- --openapi={Path.Combine(_root, "obj", "eolent", "openapi.v1.json")}", Node, WebSync()],
+            [Node, $"ASPNETCORE_ENVIRONMENT=Development dotnet run --project {Path.Combine(host, "Acme.Host.csproj")} -- --openapi={Path.Combine(_root, "obj", "eolent", "openapi.v1.json")}", WebSync()],
             _runner.Commands);
     }
 

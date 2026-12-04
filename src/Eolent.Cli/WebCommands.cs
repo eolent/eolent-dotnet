@@ -120,6 +120,13 @@ public sealed partial class CliApp
             return null;
         }
 
+        // Node and the version first: nothing is written (not even the host's description) when @eolent/web cannot run.
+        if (!session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
+        {
+            session.Fail(nodeProblem);
+            return null;
+        }
+
         // The host writes the description outside the web project; @eolent/web sync copies it to web/openapi/v1.json and generates the typed client from it.
         var description = Path.Combine(root, "obj", "eolent", "openapi.v1.json");
         if (!session.DryRun)
@@ -133,12 +140,6 @@ public sealed partial class CliApp
         if (!described)
         {
             session.Hint("The host must build and start far enough to describe its API; fix its build first.");
-            return null;
-        }
-
-        if (!session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
-        {
-            session.Fail(nodeProblem);
             return null;
         }
 
