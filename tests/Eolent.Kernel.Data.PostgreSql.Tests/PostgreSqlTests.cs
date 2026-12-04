@@ -3,9 +3,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Billing.Domain;
+using Eolent.Kernel.Data.Contract;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Persistence;
-using Eolent.Kernel.Data.Contract;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 

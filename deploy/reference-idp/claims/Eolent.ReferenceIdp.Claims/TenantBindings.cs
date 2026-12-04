@@ -23,63 +23,63 @@ internal enum BindingOutcome
 /// </summary>
 internal sealed class TenantBindings
 {
-    private readonly object gate = new();
-    private readonly string path;
-    private readonly Dictionary<string, Guid> organisations = [];
-    private readonly Dictionary<Guid, string> tenants = [];
-    private DateTime loadedAt;
+    private readonly object _gate = new();
+    private readonly string _path;
+    private readonly Dictionary<string, Guid> _organisations = [];
+    private readonly Dictionary<Guid, string> _tenants = [];
+    private DateTime _loadedAt;
 
     public TenantBindings(string path)
     {
-        this.path = path;
+        _path = path;
         Load();
     }
 
     /// <summary>(Re)reads the file. An operator changes a binding by editing or deleting it, which must take effect without a restart.</summary>
     private void Load()
     {
-        organisations.Clear();
-        tenants.Clear();
-        if (File.Exists(path))
+        _organisations.Clear();
+        _tenants.Clear();
+        if (File.Exists(_path))
         {
-            var stored = JsonSerializer.Deserialize<Stored>(File.ReadAllText(path)) ?? new Stored();
+            var stored = JsonSerializer.Deserialize<Stored>(File.ReadAllText(_path)) ?? new Stored();
             foreach (var (organisation, tenant) in stored.Organisations)
             {
-                organisations[organisation] = tenant;
-                tenants[tenant] = organisation;
+                _organisations[organisation] = tenant;
+                _tenants[tenant] = organisation;
             }
 
-            loadedAt = File.GetLastWriteTimeUtc(path);
+            _loadedAt = File.GetLastWriteTimeUtc(_path);
         }
         else
         {
-            loadedAt = DateTime.MinValue;
+            _loadedAt = DateTime.MinValue;
         }
     }
 
     /// <summary>Decides whether the organisation may carry the tenant, recording the binding when it is the first one.</summary>
     public BindingOutcome Bind(string organisation, Guid tenant)
     {
-        lock (gate)
+        lock (_gate)
         {
-            var onDisk = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
-            if (onDisk != loadedAt)
+            var onDisk = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : DateTime.MinValue;
+            if (onDisk != _loadedAt)
             {
                 Load();
             }
 
-            if (organisations.TryGetValue(organisation, out var bound))
+            if (_organisations.TryGetValue(organisation, out var bound))
             {
                 return bound == tenant ? BindingOutcome.Bound : BindingOutcome.Conflict;
             }
 
-            if (tenants.TryGetValue(tenant, out var owner) && owner != organisation)
+            if (_tenants.TryGetValue(tenant, out var owner) && owner != organisation)
             {
                 return BindingOutcome.Conflict;
             }
 
-            organisations[organisation] = tenant;
-            tenants[tenant] = organisation;
+            _organisations[organisation] = tenant;
+            _tenants[tenant] = organisation;
             Save();
             return BindingOutcome.Bound;
         }
@@ -87,10 +87,10 @@ internal sealed class TenantBindings
 
     private void Save()
     {
-        var temporary = path + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(new Stored { Organisations = new Dictionary<string, Guid>(organisations) }));
-        File.Move(temporary, path, overwrite: true);
-        loadedAt = File.GetLastWriteTimeUtc(path);
+        var temporary = _path + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(new Stored { Organisations = new Dictionary<string, Guid>(_organisations) }));
+        File.Move(temporary, _path, overwrite: true);
+        _loadedAt = File.GetLastWriteTimeUtc(_path);
     }
 
     private sealed class Stored

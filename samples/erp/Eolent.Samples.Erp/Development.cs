@@ -4,9 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Testing;
 using Eolent.Tenants.Application;
 using Microsoft.Extensions.DependencyInjection;
-using Eolent.Kernel.Testing;
 
 namespace Eolent.Samples.Erp;
 

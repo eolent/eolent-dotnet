@@ -1,4 +1,3 @@
-using Eolent.Kernel.Data.Contract;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -9,6 +8,7 @@ using Eolent.Invoicing.Application;
 using Eolent.Invoicing.Contracts;
 using Eolent.Invoicing.Domain;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.Data.Contract;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;

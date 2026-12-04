@@ -6,9 +6,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Identity.Application;
 using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Testing;
 using Eolent.Tenants.Application;
 using Microsoft.Extensions.DependencyInjection;
-using Eolent.Kernel.Testing;
 
 namespace Eolent.Samples.Minimal;
 

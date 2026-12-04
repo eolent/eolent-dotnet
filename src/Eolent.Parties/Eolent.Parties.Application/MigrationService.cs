@@ -22,10 +22,10 @@ public interface ILegacyStore
     Task SetAsync(string entityType, Guid id, string legacyId, CancellationToken cancellationToken);
 
     /// <summary>The value <see cref="GetAsync"/> returns for a record that does not exist.</summary>
-    public const string RecordMissing = "\u0000missing";
+    const string RecordMissing = "\u0000missing";
 
     /// <summary>The value <see cref="GetAsync"/> returns for a record that was erased (D3): it takes no legacy identifier any more.</summary>
-    public const string RecordErased = "\u0000erased";
+    const string RecordErased = "\u0000erased";
 }
 
 /// <summary>Lets only a host principal with <c>Parties.Migration.Resolve</c> use the migration side (PRD K3).</summary>

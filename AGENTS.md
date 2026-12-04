@@ -264,6 +264,7 @@ CI generates a module in this repository from the template and builds and tests 
 ## Rules
 
 1. Warnings are errors. Do not suppress an analyzer to make the build pass; fix the code, or discuss a change in `.editorconfig` in its own pull request.
+   Formatting is part of it: run `dotnet format` before pushing. The CI job `format` fails a pull request whose code `dotnet format whitespace` or `dotnet format style` would change (CONTRIBUTING.md).
 2. Target `net10.0`. One version number for all packages (`Version` in `Directory.Build.props`), SemVer, prerelease tags `-alpha.N`, `-beta.N`, `-rc.N` (ADR 0004).
 3. A new NuGet dependency must be permissive (Apache-2.0, MIT, BSD or similar, ADR 0005). Add its version to `Directory.Packages.props` only, never in a project file. The `licences` check in CI fails on a licence that is not in `allowed-licenses.json`; do not add a licence there without a decision in the hub.
 4. Third-party types stay out of public module contracts where a thin abstraction is practical (ADR 0005, rule 3).
@@ -279,9 +280,10 @@ ReviewBot holds pull requests in this repository to the rules the hub generates 
 ## Checks before proposing a change
 
 ```bash
+dotnet format           # then commit what it changed; CI checks with --verify-no-changes
 dotnet build            # warnings are errors
 dotnet test
 dotnet tool restore && dotnet restore && dotnet nuget-license -i Eolent.sln -t -a allowed-licenses.json -mapping license-url-mappings.json -override license-overrides.json -ignore license-ignored-packages.json -o Table
 ```
 
-CI runs the same three on every pull request (`build`, `licences`, and `DCO sign-off`).
+CI runs the same on every pull request (`format`, `build`, `licences`, and `DCO sign-off`).

@@ -66,7 +66,9 @@ public sealed class McpTests : IDisposable
         var server = McpServer.Create(transport, McpHost.Options(_root, allowDatabase, _runner));
         var run = server.RunAsync();
         var client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()));
-        return (client, async () =>
+        return (client, StopAsync);
+
+        async ValueTask StopAsync()
         {
             await client.DisposeAsync();
             await server.DisposeAsync();
@@ -77,7 +79,7 @@ public sealed class McpTests : IDisposable
             catch (OperationCanceledException)
             {
             }
-        });
+        }
     }
 
     private static string Text(CallToolResult result) => Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;

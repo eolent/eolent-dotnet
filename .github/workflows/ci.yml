@@ -59,6 +59,22 @@ jobs:
           ! grep -qE '^ *(shell|working-directory|continue-on-error|if):' <<< "$step" || { echo "The trademark gate step must not set shell:, working-directory:, if: or continue-on-error:."; exit 1; }
           [[ -n "$gate" && -n "$pack" && "$gate" -lt "$pack" ]] || { echo "The release workflow must call build/check-release-version.sh before it packs."; exit 1; }
 
+  # Formatting (CONTRIBUTING.md): the code is laid out as `dotnet format` lays it out, by the rules in .editorconfig. The build already fails on the code-style and naming rules
+  # (EnforceCodeStyleInBuild); this job also checks whitespace, line breaks and the order of usings. Fix a failure with `dotnet format` and commit the result.
+  format:
+    name: format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - name: Whitespace and usings
+        run: dotnet format whitespace Eolent.sln --no-restore --verify-no-changes
+      - name: Code style and naming
+        run: dotnet format style Eolent.sln --no-restore --verify-no-changes
+
   data:
     name: data (${{ matrix.database }})
     runs-on: ubuntu-latest

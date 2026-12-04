@@ -2,8 +2,8 @@ using System;
 using System.Threading.Tasks;
 using Eolent.Kernel.Data.Contract;
 using Eolent.Kernel.Tenants;
-using Microsoft.EntityFrameworkCore;
 using Eolent.Kernel.Testing.Data.PostgreSql;
+using Microsoft.EntityFrameworkCore;
 
 namespace Eolent.Kernel.Data.PostgreSql.Tests;
 
