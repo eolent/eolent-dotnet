@@ -22,18 +22,21 @@ cleanup() {
   [ ! -d "$work/Tickets/deploy" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
   docker image rm -f "tickets-host:$project" "tickets-web:$project" >/dev/null 2>&1 || true
   dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
-  dotnet new uninstall "$root/templates/eolent-web" >/dev/null 2>&1 || true
   # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
 }
 trap cleanup EXIT
 dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
-dotnet new uninstall "$root/templates/eolent-web" >/dev/null 2>&1 || true
 export NUGET_PACKAGES="$work/packages"
+# With the kit, --web runs @eolent/web (docs/plans/web-delegation.md): the one packed with the kit, unless the caller names another.
+if [ -n "${tarballs:-}" ]; then
+  export EOLENT_WEB_PACKAGE="${EOLENT_WEB_PACKAGE:-$(ls "$tarballs"/eolent-web-*.tgz 2>/dev/null | head -n 1)}"
+  [ -n "$EOLENT_WEB_PACKAGE" ] || { echo "No eolent-web-*.tgz in $tarballs: pack eolent-react with pnpm check:packages (it writes @eolent/web too)."; exit 1; }
+fi
 
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
 dotnet pack Eolent.sln -c Release -o "$work/feed" --no-build > "$work/pack.log" 2>&1 || { tail -n 20 "$work/pack.log"; echo "dotnet pack failed."; exit 1; }
-dotnet new install "$root/templates/eolent-saas" "$root/templates/eolent-web" >/dev/null
+dotnet new install "$root/templates/eolent-saas" >/dev/null
 cd "$work"
 dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$work/feed" --version "$version" >/dev/null
 dotnet tool install dotnet-ef --tool-path "$work/tools" >/dev/null

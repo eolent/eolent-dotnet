@@ -93,7 +93,7 @@ If ZITADEL does not accept the list, `bootstrap.sh` fails with the reason; it do
 
 Another tenant: a host operator creates it (`POST /api/v1/tenants`, which returns the tenant id), then `./add-tenant.sh <that id> "Name" admin@name.test` creates its organisation with that id in the metadata.
 
-The **web project** of the application (`web/`, template `eolent-web`, created by `eolent new <Name> --web` or `eolent web add`) signs in at this provider: `./web-env.sh > <application>/web/.env.local` writes its three settings (issuer, client id, scopes with the audience), and the client's redirect URI is `http://localhost:5173/callback`, the Vite dev server.
+The **web project** of the application (`web/`, written by `@eolent/web` through `eolent new <Name> --web` or `eolent web add`) signs in at this provider: `./web-env.sh > <application>/web/.env.local` writes its three settings (issuer, client id, scopes with the audience), and the client's redirect URI is `http://localhost:5173/callback`, the Vite dev server.
 
 `build/check-reference-idp-e2e.sh` (CI runs it after `check.sh --full`) does exactly this with a host generated from the template and a real PostgreSQL, and checks the 401 for a person without an invitation, the invitation path, `GET /api/v1/me/access`, the host operator, a second tenant, and the 403 when a tenant's administrator names another tenant.
 

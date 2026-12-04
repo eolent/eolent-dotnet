@@ -12,12 +12,12 @@ root="$(pwd)"
 work="$(mktemp -d)"
 cleanup() {
   docker rm -f tickets-pg >/dev/null 2>&1 || true
-  for template in eolent-saas eolent-module eolent-web; do dotnet new uninstall "$root/templates/$template" >/dev/null 2>&1 || true; done
+  for template in eolent-saas eolent-module; do dotnet new uninstall "$root/templates/$template" >/dev/null 2>&1 || true; done
   # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
 }
 trap cleanup EXIT
-for template in eolent-saas eolent-module eolent-web; do dotnet new uninstall "$root/templates/$template" >/dev/null 2>&1 || true; done
+for template in eolent-saas eolent-module; do dotnet new uninstall "$root/templates/$template" >/dev/null 2>&1 || true; done
 
 export EOLENT_DOTNET="$root"
 export WORK="$work"

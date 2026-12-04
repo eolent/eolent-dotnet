@@ -151,6 +151,18 @@ public sealed class WebDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_rerun_for_an_entity_made_before_definitions_writes_its_definition_and_asks_for_a_migration_only_if_there_is_none()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Contains("eolent migrations add AddCustomer", _output.ToString(), StringComparison.Ordinal);
+        File.Delete(Definition("Customer"));
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.True(File.Exists(Definition("Customer")));
+        Assert.Contains("only if Customer has no migration yet", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task EOLENT_WEB_PACKAGE_runs_a_packed_web_tool_instead()
     {
         MakeWebProject();
@@ -272,13 +284,17 @@ public sealed class WebDelegationTests : IDisposable
         Assert.Equal(2, await RunAsync(withUi));
         Assert.Contains("the list of Customer does not search", _output.ToString(), StringComparison.Ordinal);
 
-        // A target made before definitions existed and without screens: the picker has nothing to be made from.
+        // A target made before definitions existed has none: the fix is its own entity add again, which writes it and skips its files.
         File.WriteAllText(endpoints, File.ReadAllText(endpoints).Replace("Searchable = false", "Searchable = true", StringComparison.Ordinal));
         File.Delete(Definition("Customer"));
         _output.GetStringBuilder().Clear();
         Assert.Equal(2, await RunAsync(withUi));
-        Assert.Contains("the screens of Customer are not in the web project", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Customer has no definition for the web project", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("eolent entity add Customer --module Billing", _output.ToString(), StringComparison.Ordinal);
         Assert.False(File.Exists(order));
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.True(File.Exists(Definition("Customer")));
+        Assert.Equal(0, await RunAsync(withUi));
     }
 
     [Fact]

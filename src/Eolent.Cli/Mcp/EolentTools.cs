@@ -41,7 +41,7 @@ public sealed class FieldInput
     public int? Scale { get; init; }
 
     /// <summary>The entity of the same module whose id this field holds (<c>ref=Ticket</c>).</summary>
-    [Description("For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, and with ui it needs its screens too, which then offer a picker of it. Not for the first entity of add_module.")]
+    [Description("For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field's screen offers a picker of it. Not for the first entity of add_module.")]
     public string? Reference { get; init; }
 
     /// <summary>The <c>--field</c> text of the command line for this field.</summary>
@@ -202,7 +202,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
     private Task<CallToolResult> NewApplication(
         [Description("The application name: letters and digits, starting with a capital letter.")] string name,
         [Description("The Eolent package version to use.")] string? eolentVersion = null,
-        [Description("Also create the web project (web/) of the application: sign-in (at the identity provider, or a password form with auth own), the shell and a typed client.")] bool web = false,
+        [Description("Also create the web project (web/) of the application with @eolent/web (needs Node.js 22.18 or later): sign-in (at the identity provider, or a password form with auth own), the shell and a typed client.")] bool web = false,
         [Description("How people sign in: oidc (an external identity provider, the default) or own (the host issues and checks its own tokens for the application's accounts: no identity provider, no identity module, a deployment kit with TOKENS_SIGNINGKEY).")] string? auth = null,
         [Description("Make the application in the server's root folder itself instead of a new folder named after it (the root must be empty apart from hidden files such as .git; the name still names the projects).")] bool here = false,
         [Description("List the steps without doing them.")] bool dryRun = false,
@@ -216,7 +216,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The plural of the entity.")] string? plural = null,
         [Description("The first part of the project names (default: that of the host).")] string? prefix = null,
         [Description("The fields of the first entity, as for add_entity. The first text field names a row in lookups; omit for one required text field called name.")] FieldInput[]? fields = null,
-        [Description("Also write the screens of the first entity into the web project (needs web/).")] bool ui = false,
+        [Description("Also write the screens of the first entity into the web project with @eolent/web (needs web/ and Node.js 22.18 or later).")] bool ui = false,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
@@ -233,14 +233,14 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         return RunCliAsync(words, dryRun, cancellationToken);
     }
 
-    [Description("Creates the web project (web/) of an existing application from the eolent-web template: sign-in, the shell, the module registry and a typed client. Needed before add_entity or add_module with ui. Does not run npm.")]
+    [Description("Creates the web project (web/) of an existing application with @eolent/web, run through npx (needs Node.js 22.18 or later): sign-in, the shell, the module registry and a typed client. Needed before add_entity or add_module with ui. Does not run npm install.")]
     private Task<CallToolResult> AddWebProject(
         [Description("The Eolent package version to use.")] string? eolentVersion = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
         => RunCliAsync(["web", "add", .. Opt("eolentVersion", eolentVersion)], dryRun, cancellationToken);
 
-    [Description("Has the host write its OpenAPI description to web/openapi/v1.json and generates the web project's typed client from it. Run it after add_entity with ui, so the screens type-check. Needs npm install done in web/.")]
+    [Description("Has the host write its OpenAPI description, then @eolent/web (Node.js 22.18 or later) copies it to web/openapi/v1.json and generates the web project's typed client from it. Run it after add_entity with ui, so the screens type-check. Needs npm install done in web/.")]
     private Task<CallToolResult> SyncWebClient(
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
@@ -253,7 +253,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The fields. The first text field names a row in lookups; omit for one required text field called name.")] FieldInput[]? fields = null,
         [Description("The plural of the entity.")] string? plural = null,
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
-        [Description("Also write the screens of the entity (list, create form, detail, texts, tests) into the web project and register them; needs web/. Run eolent web sync afterwards.")] bool ui = false,
+        [Description("Also write the screens of the entity (list, create form, detail, texts, tests) into the web project and register them, with @eolent/web from the entity's definition; needs web/ and Node.js 22.18 or later. Run eolent web sync afterwards.")] bool ui = false,
         [Description("Also write the delete operation (DELETE with If-Match, the Delete permission, the service method and the store's Remove); with ui, the detail screen gets a Remove button.")] bool delete = false,
         [Description("Leave out the native create (POST): no endpoint, no Create permission, and with ui no create form. The service keeps CreateAsync for the application's own code.")] bool noCreate = false,
         [Description("Leave out the native update (PATCH): no endpoint, no Update permission, and with ui a read-only detail. The service keeps UpdateAsync.")] bool noUpdate = false,

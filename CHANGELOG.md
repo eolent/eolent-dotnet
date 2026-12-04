@@ -2,6 +2,18 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
+## Unreleased
+
+### Changed
+
+- **The web commands run `@eolent/web`** (docs/plans/web-delegation.md, #206 and this change). `eolent web add`, `eolent web sync`, `eolent new --web` and `--ui` on `entity add` and `module add` run `@eolent/web` of the application's Eolent version through npx, the web tooling the Kotlin command line uses too, so both stacks write the same web project and screens. They need Node.js 22.18 or later, and an application on 0.2.0-alpha.5 or later (`EOLENT_WEB_PACKAGE` names a packed `@eolent/web` to run instead). `entity add` writes each entity's definition, `src/<Prefix>.<Module>/entities/<Entity>.json`, which the screens are written from.
+
+### Removed
+
+- **The `eolent-web` template and the C# screen generator.** `Eolent.Templates` no longer installs `dotnet new eolent-web`: use `eolent web add`. A web project made before keeps working; nothing in it changes.
+
+**Upgrade:** for an entity made before definitions existed, run its `eolent entity add` again with the fields it was made with (they are the properties of its class in the module's Domain project, `src/<Prefix>.<Module>/<Prefix>.<Module>.Domain/<Entity>.cs`) before you add an entity that refers to it with `--ui`. The files that are the same are skipped and the definition is written; if a file differs (the fields given are not the entity's, or the file was edited by hand), the command stops before it writes anything and names the file. It needs no migration of its own if the entity had one; the next steps say so.
+
 ## 0.2.0-alpha.5 (eolent.json and formatting rules)
 
 A small release. An application made with `eolent new` now names its stack in `eolent.json`, so tools such as the Claude Code plugin can tell a .NET application from a Kotlin one (#199). The repository and the application template get complete formatting rules, which the build and CI enforce (#201, #202). The Kotlin implementation joins this version line with its own `0.2.0-alpha.5`, and `@eolent/web` is released for the first time. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.

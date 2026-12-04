@@ -53,11 +53,6 @@
     </ItemGroup>
   </Target>
 
-  <!-- The text templates of the screens that eolent entity add writes with the ui option (with @Placeholder@ words, see WebEntityGenerator). -->
-  <ItemGroup>
-    <EmbeddedResource Include="WebTemplates\*.txt" WithCulture="false" LogicalName="WebTemplates/%(Filename)%(Extension)" />
-  </ItemGroup>
-
   <ItemGroup>
     <InternalsVisibleTo Include="Eolent.Cli.Tests" />
   </ItemGroup>

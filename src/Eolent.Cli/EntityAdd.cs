@@ -107,7 +107,7 @@ public sealed partial class CliApp
             }
             else
             {
-                var (found, referenceProblem) = ReferenceTarget.ReadAll(moduleFolder, Path.Combine(web, "src", "modules", WebEntityGenerator.Kebab(module)), module, entity);
+                var (found, referenceProblem) = ReferenceTarget.ReadAll(moduleFolder, module, entity);
                 if (referenceProblem is not null)
                 {
                     return referenceProblem;
@@ -125,6 +125,8 @@ public sealed partial class CliApp
         }
 
         var files = EntityGenerator.Files(prefix, module, entity).Select(f => (Path: Path.GetFullPath(Path.Combine(moduleFolder, f.Path)), f.Text)).ToList();
+        // A repeat for an entity whose files exist (to finish a half-done run, or to write the definition of an entity made before definitions) cannot tell whether its table has a migration yet.
+        var existed = files.All(static f => File.Exists(f.Path));
         var differing = files.FirstOrDefault(f => Session.Differs(f.Path, f.Text));
         if (differing.Path is not null)
         {
@@ -166,7 +168,9 @@ public sealed partial class CliApp
 
         if (!session.Failed)
         {
-            session.Next.Add("eolent migrations add Add" + name + "   (when you add several entities one after the other, one migration can hold them all: name it after the module, as the tutorial does)");
+            session.Next.Add(existed
+                ? "eolent migrations add Add" + name + "   (only if " + name + " has no migration yet: its files were already there, so this run cannot tell)"
+                : "eolent migrations add Add" + name + "   (when you add several entities one after the other, one migration can hold them all: name it after the module, as the tutorial does)");
         }
 
         if (web is not null && !session.Failed)
