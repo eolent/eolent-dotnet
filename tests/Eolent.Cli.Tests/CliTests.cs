@@ -7,15 +7,35 @@ using System.Threading.Tasks;
 
 namespace Eolent.Cli.Tests;
 
+[Collection(WebToolTests.Name)]
 public sealed class CliTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-cli-" + Guid.NewGuid().ToString("N"));
     private readonly FakeRunner _runner = new();
     private readonly StringWriter _output = new();
 
-    public CliTests() => Directory.CreateDirectory(_root);
+    public CliTests()
+    {
+        Directory.CreateDirectory(_root);
+        WebTool.Environment = static _ => null;
+    }
 
-    public void Dispose() => Directory.Delete(_root, true);
+    public void Dispose()
+    {
+        WebTool.Environment = Environment.GetEnvironmentVariable;
+        Directory.Delete(_root, true);
+    }
+
+    private static string Npx => OperatingSystem.IsWindows() ? "npx.cmd" : "npx";
+
+    private static string Node => (OperatingSystem.IsWindows() ? "node.exe" : "node") + " --version";
+
+    // The command line of `@eolent/web add` for the application Acme, as this command line runs it.
+    private static string WebAdd(string auth, string? version = null)
+    {
+        var v = version ?? WebTool.CliVersion;
+        return $"{Npx} --yes --package @eolent/web@{v} eolent-web add --name Acme --eolent-version {v} --api-url http://localhost:5000 --auth {auth} --json";
+    }
 
     private static string TemplateHost(string file)
     {
@@ -149,7 +169,8 @@ public sealed class CliTests : IDisposable
         Assert.True(report.RootElement.GetProperty("dryRun").GetBoolean());
         Assert.All(report.RootElement.GetProperty("steps").EnumerateArray(), step => Assert.Equal("planned", step.GetProperty("status").GetString()));
         // The module's three steps (create, reference, register), and the nine files of its first entity that the generator writes over the template's (so that its list searches like every later entity's).
-        Assert.Equal(12, report.RootElement.GetProperty("steps").GetArrayLength());
+        // And the first entity's definition for the web project (docs/plans/web-delegation.md).
+        Assert.Equal(13, report.RootElement.GetProperty("steps").GetArrayLength());
     }
 
     private string Billing(string path) => Path.Combine(_root, "src", "Acme.Billing", path.Replace('/', Path.DirectorySeparatorChar));
@@ -191,7 +212,7 @@ public sealed class CliTests : IDisposable
         Assert.False(Directory.Exists(Billing("Acme.Billing.Domain")));
         using var report = JsonDocument.Parse(_output.ToString());
         var steps = report.RootElement.GetProperty("steps").EnumerateArray().ToList();
-        Assert.Equal(1 + 9 + 2, steps.Count);
+        Assert.Equal(1 + 9 + 1 + 2, steps.Count);
         Assert.Equal(9, steps.Count(static s => s.GetProperty("action").GetString() == "replace"));
         Assert.All(steps, static s => Assert.Equal("planned", s.GetProperty("status").GetString()));
         Assert.Contains(report.RootElement.GetProperty("next").EnumerateArray(), static n => n.GetString()!.StartsWith("dotnet test tests/Acme.Billing.Tests", StringComparison.Ordinal));
@@ -404,7 +425,7 @@ public sealed class CliTests : IDisposable
     public async Task New_here_with_web_makes_the_web_project_in_the_working_directory_and_says_where_to_run_npm()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--here", "--web"));
-        Assert.Equal(["dotnet new eolent-saas -n Acme -o .", "dotnet new eolent-web -n Acme -o web"], _runner.Commands);
+        Assert.Equal([Node, "dotnet new eolent-saas -n Acme -o .", WebAdd("oidc")], _runner.Commands);
         Assert.Contains("cd web && npm install", _output.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("cd Acme/web", _output.ToString(), StringComparison.Ordinal);
     }
@@ -439,7 +460,7 @@ public sealed class CliTests : IDisposable
     public async Task New_with_auth_own_and_web_asks_both_templates_for_the_own_variant_and_says_what_is_yours_to_write()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--auth", "own", "--web"));
-        Assert.Equal(["dotnet new eolent-saas -n Acme --auth own", "dotnet new eolent-web -n Acme -o web --auth own"], _runner.Commands);
+        Assert.Equal([Node, "dotnet new eolent-saas -n Acme --auth own", WebAdd("own")], _runner.Commands);
         var said = _output.ToString();
         Assert.Contains("eolent web sync", said, StringComparison.Ordinal);
         Assert.Contains("POST /api/v1/login", said, StringComparison.Ordinal);
@@ -454,7 +475,7 @@ public sealed class CliTests : IDisposable
         Directory.CreateDirectory(host);
         File.WriteAllText(Path.Combine(host, "Program.cs"), "builder.AddEolentOwnTokens(options => options.Issuer = \"Acme\");\n");
         Assert.Equal(0, await RunAsync("web", "add"));
-        Assert.Equal("dotnet new eolent-web -n Acme -o web --auth own", Assert.Single(_runner.Commands));
+        Assert.Equal([Node, WebAdd("own")], _runner.Commands);
         Assert.Contains("MapEolentAccess", _output.ToString(), StringComparison.Ordinal);
     }
 
@@ -462,25 +483,34 @@ public sealed class CliTests : IDisposable
     public async Task New_with_web_also_creates_the_web_project_and_says_what_to_do_next()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--web"));
-        Assert.Equal(["dotnet new eolent-saas -n Acme", "dotnet new eolent-web -n Acme -o web"], _runner.Commands);
+        Assert.Equal([Node, "dotnet new eolent-saas -n Acme", WebAdd("oidc")], _runner.Commands);
         Assert.Contains("eolent web sync", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task New_with_web_says_nothing_about_next_steps_when_the_web_template_failed()
+    public async Task New_with_web_says_nothing_about_next_steps_when_the_web_project_failed()
     {
-        _runner.FailOn = "eolent-web";
+        _runner.FailOn = "eolent-web add";
         Assert.Equal(1, await RunAsync("new", "Acme", "--web"));
         Assert.DoesNotContain("npm install", _output.ToString(), StringComparison.Ordinal);
-        Assert.Contains("dotnet new install Eolent.Templates", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("the folder web is not empty", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task New_with_web_and_an_old_node_creates_nothing_and_says_which_node_is_needed()
+    {
+        _runner.NodeVersion = "v20.11.0";
+        Assert.Equal(1, await RunAsync("new", "Acme", "--web"));
+        Assert.Equal([Node], _runner.Commands);
+        Assert.Contains("Node.js 22.18 or newer; node is v20.11.0", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task Web_add_creates_the_web_project_of_the_application_once()
     {
         MakeApplication();
-        Assert.Equal(0, await RunAsync("web", "add", "--eolentVersion", "0.1.0-alpha.1"));
-        Assert.Equal("dotnet new eolent-web -n Acme -o web --eolentVersion 0.1.0-alpha.1", Assert.Single(_runner.Commands));
+        Assert.Equal(0, await RunAsync("web", "add", "--eolentVersion", "0.2.0-alpha.6"));
+        Assert.Equal([Node, WebAdd("oidc", "0.2.0-alpha.6")], _runner.Commands);
 
         Directory.CreateDirectory(Path.Combine(_root, "web"));
         File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
@@ -523,9 +553,12 @@ public sealed class CliTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
         Assert.Equal(0, await RunAsync("web", "sync"));
         Assert.Equal(
-            [$"dotnet run --project {Path.Combine(host, "Acme.Host.csproj")} -- --openapi={Path.Combine(_root, "web", "openapi", "v1.json")}", "npm run api:generate"],
+            [$"dotnet run --project {Path.Combine(host, "Acme.Host.csproj")} -- --openapi={Path.Combine(_root, "obj", "eolent", "openapi.v1.json")}", Node, WebSync()],
             _runner.Commands);
     }
+
+    private string WebSync()
+        => $"{Npx} --yes --package @eolent/web@{WebTool.CliVersion} eolent-web sync --openapi {Path.Combine(_root, "obj", "eolent", "openapi.v1.json")} --web {Path.Combine(_root, "web")} --json";
 
     [Fact]
     public async Task Web_sync_asks_a_host_with_its_own_tokens_for_its_description_in_development()
@@ -536,7 +569,7 @@ public sealed class CliTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
         Assert.Equal(0, await RunAsync("web", "sync"));
         Assert.Equal(
-            [$"ASPNETCORE_ENVIRONMENT=Development dotnet run --project {Path.Combine(host, "Acme.Host.csproj")} -- --openapi={Path.Combine(_root, "web", "openapi", "v1.json")}", "npm run api:generate"],
+            [$"ASPNETCORE_ENVIRONMENT=Development dotnet run --project {Path.Combine(host, "Acme.Host.csproj")} -- --openapi={Path.Combine(_root, "obj", "eolent", "openapi.v1.json")}", Node, WebSync()],
             _runner.Commands);
     }
 
@@ -606,10 +639,27 @@ public sealed class CliTests : IDisposable
         /// <summary>When set, a command line that contains it fails.</summary>
         public string? FailOn { get; set; }
 
+        /// <summary>What <c>node --version</c> answers.</summary>
+        public string NodeVersion { get; set; } = "v24.13.1";
+
         public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory)
         {
             Commands.Add(file + " " + string.Join(' ', arguments));
-            return Task.FromResult(FailOn is not null && Commands[^1].Contains(FailOn, StringComparison.Ordinal) ? (1, "the template is not installed") : Fail);
+            var failed = FailOn is not null && Commands[^1].Contains(FailOn, StringComparison.Ordinal);
+            if (file.StartsWith("node", StringComparison.Ordinal))
+            {
+                return Task.FromResult((0, NodeVersion));
+            }
+
+            // @eolent/web answers with its JSON report on stdout (and npx may add warnings on stderr, after it).
+            if (file.StartsWith("npx", StringComparison.Ordinal))
+            {
+                return Task.FromResult(failed
+                    ? (1, "{\n  \"ok\": false,\n  \"steps\": [],\n  \"error\": \"the folder web is not empty\"\n}\nnpm warn exec")
+                    : (0, "{\n  \"ok\": true,\n  \"steps\": [{ \"action\": \"edit\", \"target\": \"web\", \"status\": \"done\" }]\n}\n"));
+            }
+
+            return Task.FromResult(failed ? (1, "the template is not installed") : Fail);
         }
 
         public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)

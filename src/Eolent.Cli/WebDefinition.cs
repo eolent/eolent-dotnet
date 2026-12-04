@@ -1,0 +1,135 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+
+namespace Eolent.Cli;
+
+/// <summary>
+/// The entity definition that <c>@eolent/web</c> writes an entity's screens from (its <c>definition.schema.json</c>), with
+/// the names this command line serves the entity under (docs/plans/web-delegation.md): the API path is the plural in
+/// lower case, the id parameter the entity in lower case plus <c>Id</c>, the operation ids' prefix the module in camel case
+/// plus the plural. <c>entity add</c> writes it to <c>src/&lt;Prefix&gt;.&lt;Module&gt;/entities/&lt;Entity&gt;.json</c>, with or without <c>--ui</c>.
+/// </summary>
+internal static class WebDefinition
+{
+    /// <summary>The definition's file of an entity in a module's folder (<c>src/Acme.Tracker</c>).</summary>
+    public static string PathOf(string moduleFolder, string entity) => Path.Combine(moduleFolder, "entities", entity + ".json");
+
+    /// <summary>The API path of an entity's list under <c>/api/v1</c> (<c>workitems</c>).</summary>
+    public static string ApiPath(string plural) => plural.ToLowerInvariant();
+
+    /// <summary>The id parameter of an entity's record path (<c>workitemId</c>).</summary>
+    public static string IdParam(string entity) => entity.ToLowerInvariant() + "Id";
+
+    /// <summary>The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline).</summary>
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        ArgumentNullException.ThrowIfNull(targets);
+        using var stream = new MemoryStream();
+        using (var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, IndentSize = 2 }))
+        {
+            json.WriteStartObject();
+            json.WriteNumber("definitionVersion", 1);
+            json.WriteString("module", module);
+            json.WriteString("entity", entity.Name);
+            json.WriteString("plural", entity.Plural);
+            json.WriteString("apiPath", ApiPath(entity.Plural));
+            json.WriteString("idParam", IdParam(entity.Name));
+            json.WriteString("operationPrefix", char.ToLowerInvariant(module[0]) + module[1..] + entity.Plural);
+            json.WriteStartArray("fields");
+            foreach (var field in entity.Fields)
+            {
+                json.WriteStartObject();
+                json.WriteString("name", field.Wire);
+                json.WriteString("type", TypeName(field.Type));
+                json.WriteBoolean("required", field.Required);
+                if (field.Type == FieldType.String)
+                {
+                    json.WriteNumber("length", field.Length);
+                }
+
+                if (field.Reference is not null)
+                {
+                    json.WriteString("reference", field.Reference);
+                }
+
+                json.WriteEndObject();
+            }
+
+            json.WriteEndArray();
+            json.WriteBoolean("create", entity.Create);
+            json.WriteBoolean("update", entity.Update);
+            json.WriteBoolean("delete", entity.Delete);
+            json.WriteString("deletePermission", entity.DeletePermission);
+            json.WriteStartObject("references");
+            foreach (var field in entity.Fields.Where(static f => f.Reference is not null))
+            {
+                if (!targets.TryGetValue(field.Name, out var target))
+                {
+                    continue;
+                }
+
+                json.WriteStartObject(field.Wire);
+                json.WriteString("entity", target.Entity);
+                json.WriteString("apiPath", target.Plural);
+                json.WriteString("idParam", target.IdParam);
+                json.WriteString("display", target.Display);
+                json.WriteEndObject();
+            }
+
+            json.WriteEndObject();
+            json.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
+    }
+
+    /// <summary>
+    /// The reference target <paramref name="target"/> as its own definition describes it (its API path, id parameter and
+    /// the field that names a row: the first required text field, else the first text field), or null when the module has
+    /// no definition of it (an entity made before definitions were written) or the file is not one.
+    /// </summary>
+    public static ReferenceTarget? Target(string moduleFolder, string target)
+    {
+        var path = PathOf(moduleFolder, target);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+            var texts = root.GetProperty("fields").EnumerateArray()
+                .Where(static f => f.GetProperty("type").GetString() == "string")
+                .Select(static f => (Name: f.GetProperty("name").GetString()!, Required: f.GetProperty("required").GetBoolean()))
+                .ToList();
+            var display = texts.FirstOrDefault(static f => f.Required).Name ?? texts.FirstOrDefault().Name;
+            return display is null
+                ? null
+                : new ReferenceTarget(target, root.GetProperty("apiPath").GetString()!, root.GetProperty("idParam").GetString()!, display);
+        }
+        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static string TypeName(FieldType type) => type switch
+    {
+        FieldType.String => "string",
+        FieldType.Int => "int",
+        FieldType.Long => "long",
+        FieldType.Decimal => "decimal",
+        FieldType.Bool => "bool",
+        FieldType.Date => "date",
+        FieldType.DateTime => "datetime",
+        FieldType.Guid => "guid",
+        _ => throw new ArgumentOutOfRangeException(nameof(type), type, "a field type the definition has no name for"),
+    };
+}

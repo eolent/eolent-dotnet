@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace Eolent.Cli;
+
+/// <summary>
+/// <c>@eolent/web</c>, the web project tooling every Eolent command line shares (eolent-react), run through <c>npx</c>
+/// (docs/plans/web-delegation.md). It writes the web project, regenerates its typed client and writes an entity's screens
+/// from the entity's definition. <c>EOLENT_WEB_PACKAGE</c> names a packed tarball (or another version) to run instead,
+/// for a release that is not on npm yet and for CI.
+/// </summary>
+internal static partial class WebTool
+{
+    /// <summary>The oldest Node.js the web tooling runs on, as on the Kotlin command line.</summary>
+    internal const int NodeMajor = 22;
+
+    /// <summary>The minor version of <see cref="NodeMajor"/>.</summary>
+    internal const int NodeMinor = 18;
+
+    /// <summary>The environment the tool reads (<c>EOLENT_WEB_PACKAGE</c>); tests replace it.</summary>
+    internal static Func<string, string?> Environment { get; set; } = System.Environment.GetEnvironmentVariable;
+
+    [GeneratedRegex("<EolentVersion>\\s*(?<version>[^<\\s]+)\\s*</EolentVersion>", RegexOptions.CultureInvariant)]
+    private static partial Regex EolentVersionElement();
+
+    [GeneratedRegex("^v(?<major>\\d+)\\.(?<minor>\\d+)", RegexOptions.CultureInvariant)]
+    private static partial Regex NodeVersion();
+
+    private static bool Windows => OperatingSystem.IsWindows();
+
+    /// <summary>The version of this command line (the one it was released as).</summary>
+    internal static string CliVersion
+        => typeof(WebTool).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
+
+    /// <summary>
+    /// The Eolent version of the application in <paramref name="root"/>: <c>EolentVersion</c> of its
+    /// <c>Directory.Packages.props</c>, which the kit packages of its web project and <c>@eolent/web</c> carry too; this
+    /// command line's own version when the file names none.
+    /// </summary>
+    internal static string ApplicationVersion(string root)
+    {
+        var props = Path.Combine(root, "Directory.Packages.props");
+        var match = File.Exists(props) ? EolentVersionElement().Match(File.ReadAllText(props)) : Match.Empty;
+        return match.Success ? match.Groups["version"].Value : CliVersion;
+    }
+
+    /// <summary>What <c>npx</c> runs: <c>EOLENT_WEB_PACKAGE</c> when it is set, else <c>@eolent/web@version</c>.</summary>
+    internal static string PackageSpec(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is { Length: > 0 } package ? package : "@eolent/web@" + version;
+
+    /// <summary>The first Eolent release that published <c>@eolent/web</c>.</summary>
+    internal const string FirstWebVersion = "0.2.0-alpha.5";
+
+    /// <summary>
+    /// What stops a web command before anything is written: an application older than <see cref="FirstWebVersion"/> (no <c>@eolent/web</c> of its version exists) unless
+    /// <c>EOLENT_WEB_PACKAGE</c> names a package, then a missing or old Node.js. Null when it can run.
+    /// </summary>
+    internal static async Task<string?> ProblemAsync(Session session, string folder, string version)
+    {
+        if (Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlderThanFirstWebVersion(version))
+        {
+            return $"the web commands run @eolent/web of the application's Eolent version, and {version} is older than {FirstWebVersion}, the first release that has it: raise EolentVersion in Directory.Packages.props to {FirstWebVersion} or later, or set EOLENT_WEB_PACKAGE to an @eolent/web package";
+        }
+
+        return await NodeProblemAsync(session, folder).ConfigureAwait(false);
+    }
+
+    /// <summary>Whether <paramref name="version"/> (SemVer, a prerelease <c>-alpha.N</c> or none) comes before <see cref="FirstWebVersion"/>; a version that cannot be read is not judged.</summary>
+    internal static bool IsOlderThanFirstWebVersion(string version)
+    {
+        static (int[] Core, int Pre)? Parse(string text)
+        {
+            var parts = text.Split('-', 2);
+            var core = parts[0].Split('.');
+            if (core.Length != 3 || !core.All(static c => int.TryParse(c, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _)))
+            {
+                return null;
+            }
+
+            var numbers = core.Select(static c => int.Parse(c, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            if (parts.Length == 1)
+            {
+                return (numbers, int.MaxValue);
+            }
+
+            var pre = parts[1].Split('.');
+            return pre.Length == 2 && pre[0] == "alpha" && int.TryParse(pre[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? (numbers, n) : null;
+        }
+
+        if (Parse(version) is not { } given || Parse(FirstWebVersion) is not { } first)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < 3; i++)
+        {
+            if (given.Core[i] != first.Core[i])
+            {
+                return given.Core[i] < first.Core[i];
+            }
+        }
+
+        return given.Pre < first.Pre;
+    }
+
+    /// <summary>Null when Node.js is there and new enough, else what to do about it (the message of the Kotlin command line).</summary>
+    internal static async Task<string?> NodeProblemAsync(Session session, string folder)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var (exit, output) = await session.CaptureAsync(folder, Windows ? "node.exe" : "node", "--version").ConfigureAwait(false);
+        var version = NodeVersion().Match(output.Trim());
+        if (exit != 0 || !version.Success)
+        {
+            return $"the web project needs Node.js {NodeMajor}.{NodeMinor} or newer, and node was not found: install it (nodejs.org) and run again";
+        }
+
+        var major = int.Parse(version.Groups["major"].Value, System.Globalization.CultureInfo.InvariantCulture);
+        var minor = int.Parse(version.Groups["minor"].Value, System.Globalization.CultureInfo.InvariantCulture);
+        return major > NodeMajor || (major == NodeMajor && minor >= NodeMinor)
+            ? null
+            : $"the web project needs Node.js {NodeMajor}.{NodeMinor} or newer; node is {output.Trim()}";
+    }
+
+    /// <summary>
+    /// Runs <c>eolent-web &lt;command&gt;</c> with <c>--json</c> in <paramref name="folder"/>: a <c>run</c> step for it, then
+    /// the steps it reports; its error fails the session. In a dry run the step is planned and nothing runs.
+    /// </summary>
+    internal static async Task<bool> RunAsync(Session session, string folder, string version, string command, params string[] arguments)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var package = PackageSpec(version);
+        var target = $"eolent-web {command} ({package})";
+        if (session.DryRun)
+        {
+            session.Record(new ReportStep("run", target, "planned"));
+            return true;
+        }
+
+        string[] line = ["--yes", "--package", package, "eolent-web", command, .. arguments, "--json"];
+        var (exit, output) = await session.CaptureAsync(folder, Windows ? "npx.cmd" : "npx", line).ConfigureAwait(false);
+        var report = Report(output);
+        string? error = report switch
+        {
+            null => $"eolent-web {command} did not answer (exit code {exit}): {Tail(output)}",
+            { Ok: false } => report.Error ?? $"eolent-web {command} failed",
+            _ => null,
+        };
+        session.Record(new ReportStep("run", target, error is null ? "done" : "failed", error));
+        foreach (var step in report?.Steps ?? [])
+        {
+            session.Record(step);
+        }
+
+        if (error is not null)
+        {
+            session.Fail(error);
+        }
+
+        return error is null;
+    }
+
+    private sealed record ToolReport(bool Ok, string? Error, IReadOnlyList<ReportStep> Steps);
+
+    // The JSON report is the first value on stdout; the runner gives stdout and then stderr as one text, so the value is read from its first brace and whatever follows it is ignored.
+    private static ToolReport? Report(string output)
+    {
+        var start = output.IndexOf('{', StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return null;
+        }
+
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(output[start..]), new JsonReaderOptions { AllowTrailingCommas = false });
+        if (!JsonDocument.TryParseValue(ref reader, out var document))
+        {
+            return null;
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("ok", out var ok) || ok.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                return null;
+            }
+
+            var steps = root.TryGetProperty("steps", out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray().Select(static s => new ReportStep(
+                    Text(s, "action") ?? "run",
+                    Text(s, "target") ?? string.Empty,
+                    Text(s, "status") ?? "done",
+                    Text(s, "detail"))).ToList()
+                : [];
+            return new ToolReport(ok.GetBoolean(), Text(root, "error"), steps);
+        }
+    }
+
+    private static string? Text(JsonElement element, string name)
+        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static string Tail(string text)
+    {
+        var trimmed = text.Trim();
+        return trimmed.Length == 0 ? "no output" : trimmed.Length <= 600 ? trimmed : trimmed[^600..];
+    }
+}

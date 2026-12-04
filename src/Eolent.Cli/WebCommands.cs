@@ -17,22 +17,15 @@ public sealed partial class CliApp
         => Directory.EnumerateFiles(root).Where(static f => f.EndsWith(".slnx", StringComparison.Ordinal) || f.EndsWith(".sln", StringComparison.Ordinal))
             .Select(Path.GetFileNameWithoutExtension).FirstOrDefault();
 
-    /// <summary>The arguments of <c>dotnet new eolent-web</c> for a web project in <paramref name="folder"/>; <paramref name="own"/> is a host that issues its own tokens: the project signs in with a password form.</summary>
-    private static string[] WebTemplateArguments(string name, string folder, string? version, bool own = false)
-    {
-        var arguments = new List<string> { "new", "eolent-web", "-n", name, "-o", folder };
-        if (version is not null)
-        {
-            arguments.AddRange(["--eolentVersion", version]);
-        }
+    /// <summary>The address of the host in development that a new web project's development server passes the API to (the port of the template's host).</summary>
+    internal const string DevelopmentApiUrl = "http://localhost:5000";
 
-        if (own)
-        {
-            arguments.AddRange(["--auth", "own"]);
-        }
-
-        return [.. arguments];
-    }
+    /// <summary>
+    /// Writes the web project into <c>web/</c> of the application in <paramref name="folder"/> with <c>@eolent/web add</c> (docs/plans/web-delegation.md); <paramref name="own"/> is a host that issues its own tokens: the
+    /// project signs in with a password form.
+    /// </summary>
+    private static Task<bool> AddWebProjectAsync(Session session, string folder, string name, string version, bool own)
+        => WebTool.RunAsync(session, folder, version, "add", "--name", name, "--eolent-version", version, "--api-url", DevelopmentApiUrl, "--auth", own ? "own" : "oidc");
 
     // A host made with --auth own (or changed as the guide says) wires AddEolentOwnTokens: its web project signs in with a password form, not at an identity provider, which that host does not have.
     private static bool HostIssuesOwnTokens(string root)
@@ -71,10 +64,15 @@ public sealed partial class CliApp
         }
 
         var own = HostIssuesOwnTokens(root);
-        await session.RunAsync(root, "dotnet", WebTemplateArguments(name, WebFolder, args.Get("eolentVersion"), own)).ConfigureAwait(false);
-        if (session.Failed)
+        var version = args.Get("eolentVersion") ?? WebTool.ApplicationVersion(root);
+        if (!session.DryRun && await WebTool.ProblemAsync(session, root, version).ConfigureAwait(false) is { } webProblem)
         {
-            session.Hint("If the template is missing: dotnet new install Eolent.Templates");
+            session.Fail(webProblem);
+            return null;
+        }
+
+        if (!await AddWebProjectAsync(session, root, name, version, own).ConfigureAwait(false))
+        {
             return null;
         }
 
@@ -122,7 +120,12 @@ public sealed partial class CliApp
             return null;
         }
 
-        var description = Path.Combine(web, "openapi", "v1.json");
+        // The host writes the description outside the web project; @eolent/web sync copies it to web/openapi/v1.json and generates the typed client from it.
+        var description = Path.Combine(root, "obj", "eolent", "openapi.v1.json");
+        if (!session.DryRun)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(description)!);
+        }
         // `dotnet run` without a launch profile is a Production run, and a host that issues its own tokens refuses to start in Production without a real signing key: the description does not depend on the environment, so it is asked for in Development.
         var described = HostIssuesOwnTokens(root)
             ? await session.RunWithEnvironmentAsync(root, "dotnet", new Dictionary<string, string> { ["ASPNETCORE_ENVIRONMENT"] = "Development" }, "run", "--project", host, "--", "--openapi=" + description).ConfigureAwait(false)
@@ -133,7 +136,13 @@ public sealed partial class CliApp
             return null;
         }
 
-        if (await session.RunAsync(web, "npm", "run", "api:generate").ConfigureAwait(false))
+        if (!session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
+        {
+            session.Fail(nodeProblem);
+            return null;
+        }
+
+        if (await WebTool.RunAsync(session, root, WebTool.ApplicationVersion(root), "sync", "--openapi", description, "--web", web).ConfigureAwait(false))
         {
             session.Next.Add("cd web && npm run typecheck");
         }
