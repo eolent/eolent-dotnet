@@ -71,7 +71,7 @@ jobs:
           global-json-file: global.json
       - run: dotnet restore --locked-mode
       - name: Whitespace and usings
-        run: dotnet format whitespace Eolent.sln --verify-no-changes --verbosity diagnostic
+        run: dotnet format whitespace Eolent.sln --no-restore --verify-no-changes --verbosity diagnostic
       - name: Code style and naming
         run: dotnet format style Eolent.sln --no-restore --verify-no-changes --verbosity diagnostic
 
