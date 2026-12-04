@@ -61,6 +61,8 @@ internal static partial class WebTool
     internal static string PackageSpec(string version)
         => Environment("EOLENT_WEB_PACKAGE") is { Length: > 0 } package ? package : "@eolent/web@" + version;
 
+    private static readonly string[] Prereleases = ["alpha", "beta", "rc"];
+
     /// <summary>The first Eolent release that published <c>@eolent/web</c>.</summary>
     internal const string FirstWebVersion = "0.2.0-alpha.5";
 
@@ -112,8 +114,12 @@ internal static partial class WebTool
                 return (numbers, int.MaxValue);
             }
 
+            // A prerelease is -alpha.N, -beta.N or -rc.N (ADR 0004): alpha before beta before rc before the release.
             var pre = parts[1].Split('.');
-            return pre.Length == 2 && pre[0] == "alpha" && int.TryParse(pre[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? (numbers, n) : null;
+            var rank = pre.Length == 2 ? Array.IndexOf(Prereleases, pre[0]) : -1;
+            return rank >= 0 && int.TryParse(pre[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) && n < 1_000_000
+                ? (numbers, (rank * 1_000_000) + n)
+                : null;
         }
 
         if (Parse(version) is not { } given || Parse(FirstWebVersion) is not { } first)

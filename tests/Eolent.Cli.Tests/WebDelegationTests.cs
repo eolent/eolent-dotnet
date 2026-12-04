@@ -181,6 +181,10 @@ public sealed class WebDelegationTests : IDisposable
     [InlineData("0.2.0-alpha.12", false)]
     [InlineData("0.2.0", false)]
     [InlineData("0.3.0-alpha.1", false)]
+    [InlineData("0.1.0-beta.1", true)]
+    [InlineData("0.1.0-rc.2", true)]
+    [InlineData("0.2.0-beta.1", false)]
+    [InlineData("0.2.0-rc.1", false)]
     [InlineData("EOLENT_VERSION", false)]
     public void Only_a_version_before_the_first_with_eolent_web_is_too_old(string version, bool older)
         => Assert.Equal(older, WebTool.IsOlderThanFirstWebVersion(version));
