@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The settings of the web project of an application (web/, template eolent-web) for this reference identity provider, as the lines of its .env.local. LOCAL USE ONLY.
+# The settings of the web project of an application (web/, written by @eolent/web) for this reference identity provider, as the lines of its .env.local. LOCAL USE ONLY.
 #   ./web-env.sh > <your application>/web/.env.local
 # The client is the one bootstrap.sh created (authorization code with PKCE, redirect URI http://localhost:5173/callback by default; set EOLENT_IDP_REDIRECT_URIS before bootstrap.sh for another one).
 # shellcheck source=lib.sh

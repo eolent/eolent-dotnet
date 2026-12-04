@@ -107,7 +107,7 @@ public sealed partial class CliApp
             }
             else
             {
-                var (found, referenceProblem) = ReferenceTarget.ReadAll(moduleFolder, Path.Combine(web, "src", "modules", WebEntityGenerator.Kebab(module)), module, entity);
+                var (found, referenceProblem) = ReferenceTarget.ReadAll(moduleFolder, module, entity);
                 if (referenceProblem is not null)
                 {
                     return referenceProblem;

@@ -21,7 +21,7 @@ auth="${CHECK_AUTH:-oidc}"
 export EOLENT_WEB_PACKAGE="${EOLENT_WEB_PACKAGE:-$(ls "$tarballs"/eolent-web-*.tgz 2>/dev/null | head -n 1)}"
 [ -n "$EOLENT_WEB_PACKAGE" ] || { echo "No eolent-web-*.tgz in $tarballs: pack eolent-react with pnpm check:packages (it writes @eolent/web too)."; exit 1; }
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-web" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
+uninstall() { dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
 # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
 trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
 uninstall
@@ -29,13 +29,13 @@ feed="$work/feed"; mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"
 
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
-for template in eolent-saas eolent-web; do
+for template in eolent-saas; do
   default=$(sed -n 's/.*"defaultValue": "\([^"]*\)".*/\1/p' "templates/$template/.template.config/template.json" | head -n 1)
   [[ "$default" == "$version" ]] || { echo "The Eolent version in the $template template ($default) is not the version of the repository ($version): update it."; exit 1; }
 done
 
 dotnet pack Eolent.sln -c Release -o "$feed" --no-build >/dev/null 2>&1
-dotnet new install "$root/templates/eolent-saas" "$root/templates/eolent-web" "$root/templates/eolent-module" >/dev/null
+dotnet new install "$root/templates/eolent-saas" "$root/templates/eolent-module" >/dev/null
 cd "$work"
 dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$feed" --version "$version" >/dev/null
 eolent="$work/tools/eolent"

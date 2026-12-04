@@ -11,7 +11,7 @@ What you get at the end: a .NET host with the kernel and the identity, tenants a
 - The .NET SDK named in [`global.json`](../global.json) (10.0).
 - Docker with Compose v2 (the database and the reference provider run in it), `curl` and `jq`.
 - `git`, to clone this repository.
-- Node.js 22 or later, only for the web project, which the tutorial adds at the end. Its `@eolent/*` packages install from npm.
+- Node.js 22.18 or later, only for the web project, which the tutorial adds at the end. The web project is written by `@eolent/web` and its `@eolent/*` packages install from npm.
 
 The commands are for bash or zsh. Two folders are named once and used everywhere:
 
@@ -57,7 +57,7 @@ An application is made by `eolent new` from the **eolent-saas** template; module
 
 ```bash run
 dotnet pack "$EOLENT_DOTNET/Eolent.sln" -c Release -o "$WORK/feed" > "$WORK/pack.log" 2>&1 || { tail -n 20 "$WORK/pack.log"; false; }
-dotnet new install --force "$EOLENT_DOTNET/templates/eolent-saas" "$EOLENT_DOTNET/templates/eolent-module" "$EOLENT_DOTNET/templates/eolent-web" > /dev/null
+dotnet new install --force "$EOLENT_DOTNET/templates/eolent-saas" "$EOLENT_DOTNET/templates/eolent-module" > /dev/null
 dotnet tool install Eolent.Cli --tool-path "$WORK/tools" --add-source "$WORK/feed" --prerelease > /dev/null
 dotnet tool install dotnet-ef --tool-path "$WORK/tools" > /dev/null
 export PATH="$WORK/tools:$PATH"
@@ -86,7 +86,7 @@ eolent new Tickets --web > /dev/null
 cd Tickets
 ```
 
-`--web` also creates the web project from the **eolent-web** template (leave it out for an API-only application; `eolent web add` adds it later). Everything is in `Tickets/`: a solution, a host, a test project for the architecture rules, a `Dockerfile` and the `deploy/` folder (see the [deployment guide](../templates/eolent-saas/content/DEPLOYMENT.md) the application carries), and `AGENTS.md`, which tells a coding agent (or you) the layout and the rules. The layout:
+`--web` also creates the web project, with `@eolent/web` run through npx (it needs Node.js 22.18 or later; leave `--web` out for an API-only application; `eolent web add` adds it later). Everything is in `Tickets/`: a solution, a host, a test project for the architecture rules, a `Dockerfile` and the `deploy/` folder (see the [deployment guide](../templates/eolent-saas/content/DEPLOYMENT.md) the application carries), and `AGENTS.md`, which tells a coding agent (or you) the layout and the rules. The layout:
 
 ```
 Tickets/

@@ -15,16 +15,18 @@ cd Acme
 
 A solution on the Eolent packages (all released together; the templates default to the version they were released with, `--eolent-version` changes it): a host with tenancy, permissions, audit, localization and the OpenAPI description, central package management, warnings as errors, an architecture test project that applies the rules of the `Eolent.Architecture` package to your solution, an `AGENTS.md` for agents (with a `CLAUDE.md` that imports it, for Claude Code), and an `eolent.json` at the root that marks the stack (`dotnet`), the Eolent version and the name for tools such as the Claude plugin. The host validates the tokens of your identity provider (`Authentication:Authority` and `:Audience`); the tenants and the administrators come from the configuration until the tenants and identity modules exist.
 
-## eolent-web: the web project of an application
+## The web project of an application
+
+There is no `dotnet new` template for it any more: `eolent new Acme --web` or, in an existing application, `eolent web add` writes it with `@eolent/web` (eolent-react, run through npx; Node.js 22.18 or later), the same web tooling the Kotlin command line uses (docs/plans/web-delegation.md).
 
 ```bash
 eolent new Acme --web            # or, in an existing application: eolent web add
 cd Acme/web && npm install && cp .env.example .env.local
-eolent web sync                  # the host writes its OpenAPI description; the typed client is generated from it
+eolent web sync                  # the host writes its OpenAPI description; @eolent/web generates the typed client from it
 npm run dev
 ```
 
-A Vite and React project (`web/`) on the Eolent kit: sign-in at your identity provider (authorization code with PKCE), the shell, the module registry and a client typed from your host's API. It needs node 22 or later and the `@eolent/*` packages (on npm since `0.1.0-alpha.1`; `npm install` in `web/` installs them at the version of the tool, and `build/check-web-template.sh` installs them from tarballs built from the sources, to prove the sources). Screens for an entity come from `eolent entity add ... --ui`.
+A Vite and React project (`web/`) on the Eolent kit: sign-in at your identity provider (authorization code with PKCE), the shell, the module registry and a client typed from your host's API. Screens for an entity come from `eolent entity add ... --ui`, from the entity's definition (`src/<Prefix>.<Module>/entities/<Entity>.json`, which `entity add` writes). `build/check-web-template.sh` proves it with the kit and `@eolent/web` packed from eolent-react's sources.
 
 ## eolent-module: a module
 
