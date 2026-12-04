@@ -27,6 +27,12 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
 
     public void Skip(string action, string target, string detail) => _steps.Add(new ReportStep(action, target, "skipped", detail));
 
+    /// <summary>Records a step that another tool reported (the steps of <c>eolent-web</c>).</summary>
+    public void Record(ReportStep step) => _steps.Add(step);
+
+    /// <summary>Runs a program for its answer and records nothing: the caller decides what the answer means (a version check, a tool's JSON report).</summary>
+    public Task<(int ExitCode, string Output)> CaptureAsync(string folder, string file, params string[] arguments) => runner.RunAsync(file, arguments, folder);
+
     /// <summary>Runs a command line (or plans it).</summary>
     public async Task<bool> RunAsync(string folder, string file, params string[] arguments)
     {

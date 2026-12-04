@@ -17,6 +17,9 @@ browser=no
 auth="${CHECK_AUTH:-oidc}"
 [[ "$auth" == oidc || "$auth" == own ]] || { echo "CHECK_AUTH is oidc or own." >&2; exit 2; }
 [[ "$auth" == oidc || "$browser" == no ]] || { echo "--browser signs in at the reference identity provider: CHECK_AUTH=own has none." >&2; exit 2; }
+# The web commands run @eolent/web (docs/plans/web-delegation.md): the one packed with the kit, unless the caller names another.
+export EOLENT_WEB_PACKAGE="${EOLENT_WEB_PACKAGE:-$(ls "$tarballs"/eolent-web-*.tgz 2>/dev/null | head -n 1)}"
+[ -n "$EOLENT_WEB_PACKAGE" ] || { echo "No eolent-web-*.tgz in $tarballs: pack eolent-react with pnpm check:packages (it writes @eolent/web too)."; exit 1; }
 work="$(mktemp -d)"
 uninstall() { dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-web" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
 # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.

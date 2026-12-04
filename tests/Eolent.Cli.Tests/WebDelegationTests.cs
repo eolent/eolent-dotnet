@@ -1,0 +1,331 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+
+namespace Eolent.Cli.Tests;
+
+/// <summary>
+/// <c>--ui</c> on <c>entity add</c> and <c>module add</c>: the entity's definition and <c>@eolent/web screens</c> (docs/plans/web-delegation.md). What the screens look like is <c>@eolent/web</c>'s, tested in
+/// eolent-react (its golden test holds it to what this command line wrote at 0.2.0-alpha.4); CI type-checks, tests and builds a web project made through this command line (build/check-web-template.sh).
+/// </summary>
+[Collection(WebToolTests.Name)]
+public sealed class WebDelegationTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-web-" + Guid.NewGuid().ToString("N"));
+    private readonly Recorder _runner = new();
+    private readonly StringWriter _output = new();
+    private readonly Dictionary<string, string> _environment = new(StringComparer.Ordinal);
+
+    public WebDelegationTests()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "Acme.slnx"), "<Solution />");
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>9.9.9-alpha.1</EolentVersion></PropertyGroup></Project>");
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        Directory.CreateDirectory(Path.Combine(module, "Acme.Billing.Domain"));
+        var api = Path.Combine(module, "Acme.Billing.Api");
+        Directory.CreateDirectory(api);
+        foreach (var (from, to) in new[] { ("ModuleNameModule.cs", "BillingModule.cs"), ("ModuleNameEndpoints.cs", "BillingEndpoints.cs"), ("module.json", "module.json") })
+        {
+            File.WriteAllText(Path.Combine(api, to), Template(from));
+        }
+
+        WebTool.Environment = name => _environment.GetValueOrDefault(name);
+    }
+
+    public void Dispose()
+    {
+        WebTool.Environment = Environment.GetEnvironmentVariable;
+        Directory.Delete(_root, true);
+    }
+
+    private static string Npx => OperatingSystem.IsWindows() ? "npx.cmd" : "npx";
+
+    private static string Root(params string[] path)
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var found = Path.Combine([directory.FullName, .. path]);
+            if (File.Exists(found))
+            {
+                return File.ReadAllText(found);
+            }
+        }
+
+        throw new FileNotFoundException(Path.Combine(path));
+    }
+
+    private static string Template(string file)
+        => Root("templates", "eolent-module", "content", "src", "AppPrefix.ModuleName", "AppPrefix.ModuleName.Api", file)
+            .Replace("AppPrefix", "Acme", StringComparison.Ordinal).Replace("ModuleName", "Billing", StringComparison.Ordinal)
+            .Replace("EntityName", "Invoice", StringComparison.Ordinal).Replace("EntityPlural", "Invoices", StringComparison.Ordinal)
+            .Replace("entityname", "invoice", StringComparison.Ordinal).Replace("entityplural", "invoices", StringComparison.Ordinal)
+            .Replace("modulekey", "billing", StringComparison.Ordinal);
+
+    private string Web => Path.Combine(_root, "web");
+
+    private void MakeWebProject()
+    {
+        Directory.CreateDirectory(Path.Combine(Web, "src", "modules"));
+        File.WriteAllText(Path.Combine(Web, "package.json"), "{}");
+        File.WriteAllText(Path.Combine(Web, "src", "modules", "index.ts"), "// the web project's module registry\n");
+    }
+
+    private string Definition(string entity) => Path.Combine(_root, "src", "Acme.Billing", "entities", entity + ".json");
+
+    private Task<int> RunAsync(params string[] words) => new CliApp(_runner, _output).RunAsync(words, _root);
+
+    private string Screens(string entity, string package = "@eolent/web@9.9.9-alpha.1")
+        => $"{Npx} --yes --package {package} eolent-web screens --definition {Definition(entity)} --web {Web} --json";
+
+    [Fact]
+    public void The_definition_has_the_names_this_command_line_serves_an_entity_under()
+    {
+        // The WorkItem of eolent-react's golden test (packages/web/src/golden.test.ts): the definition @eolent/web was held to against this command line's screens of 0.2.0-alpha.4.
+        var (fields, problem) = EntityDefinition.ParseFields(
+            ["title:string:required:120", "estimate:int", "cost:decimal", "done:bool:required", "due:date", "closedAt:datetime", "ticketId:guid:ref=Ticket", "notes:string:500", "email:string"]);
+        Assert.Null(problem);
+        var entity = new EntityDefinition("WorkItem", "WorkItems", fields, Delete: true);
+        var targets = new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal) { ["TicketId"] = new("Ticket", "tickets", "ticketId", "name") };
+        var written = JsonNode.Parse(WebDefinition.Text("Tracker", entity, targets));
+        var expected = JsonNode.Parse("""
+            {
+              "definitionVersion": 1, "module": "Tracker", "entity": "WorkItem", "plural": "WorkItems",
+              "apiPath": "workitems", "idParam": "workitemId", "operationPrefix": "trackerWorkItems",
+              "fields": [
+                { "name": "title", "type": "string", "required": true, "length": 120 },
+                { "name": "estimate", "type": "int", "required": false },
+                { "name": "cost", "type": "decimal", "required": false },
+                { "name": "done", "type": "bool", "required": true },
+                { "name": "due", "type": "date", "required": false },
+                { "name": "closedAt", "type": "datetime", "required": false },
+                { "name": "ticketId", "type": "guid", "required": false, "reference": "Ticket" },
+                { "name": "notes", "type": "string", "required": false, "length": 500 },
+                { "name": "email", "type": "string", "required": false, "length": 100 }
+              ],
+              "create": true, "update": true, "delete": true, "deletePermission": "Delete",
+              "references": { "ticketId": { "entity": "Ticket", "apiPath": "tickets", "idParam": "ticketId", "display": "name" } }
+            }
+            """);
+        Assert.True(JsonNode.DeepEquals(expected, written), written!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Ui_without_a_web_project_is_refused_before_anything_runs_with_the_one_line_fix()
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--ui"));
+        Assert.Contains("eolent web add", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+        Assert.False(File.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Customer.cs")));
+    }
+
+    [Fact]
+    public async Task Ui_writes_the_definition_and_runs_eolent_web_screens_at_the_application_s_version()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--delete", "--no-update", "--ui", "--json"));
+        Assert.Equal([(OperatingSystem.IsWindows() ? "node.exe" : "node") + " --version", Screens("Customer")], _runner.Commands);
+        using var definition = JsonDocument.Parse(File.ReadAllText(Definition("Customer")));
+        Assert.Equal("customers", definition.RootElement.GetProperty("apiPath").GetString());
+        Assert.False(definition.RootElement.GetProperty("update").GetBoolean());
+        Assert.True(definition.RootElement.GetProperty("delete").GetBoolean());
+
+        // The tool's own steps are part of the report, after the step that ran it.
+        using var report = JsonDocument.Parse(_output.ToString());
+        var steps = report.RootElement.GetProperty("steps").EnumerateArray().Select(static s => s.GetProperty("target").GetString()).ToList();
+        Assert.Contains("eolent-web screens (@eolent/web@9.9.9-alpha.1)", steps);
+        Assert.Contains("web/src/modules/billing/customer.tsx", steps);
+        Assert.Contains(report.RootElement.GetProperty("next").EnumerateArray(), static n => n.GetString()!.StartsWith("eolent web sync", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Without_ui_the_definition_is_written_and_nothing_runs()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Empty(_runner.Commands);
+        Assert.True(File.Exists(Definition("Customer")));
+    }
+
+    [Fact]
+    public async Task EOLENT_WEB_PACKAGE_runs_a_packed_web_tool_instead()
+    {
+        MakeWebProject();
+        _environment["EOLENT_WEB_PACKAGE"] = "/tmp/eolent-web-1.0.0.tgz";
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Assert.Equal(Screens("Customer", "/tmp/eolent-web-1.0.0.tgz"), _runner.Commands[^1]);
+    }
+
+    [Theory]
+    [InlineData("v20.11.0", "node is v20.11.0")]
+    [InlineData("v22.17.1", "node is v22.17.1")]
+    [InlineData(null, "node was not found")]
+    public async Task An_old_or_missing_node_stops_ui_before_anything_is_written(string? version, string problem)
+    {
+        MakeWebProject();
+        _runner.NodeVersion = version;
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Assert.Contains("Node.js 22.18 or newer", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains(problem, _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Definition("Customer")));
+        Assert.DoesNotContain(_runner.Commands, static c => c.Contains("eolent-web", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("0.2.0-alpha.4", true)]
+    [InlineData("0.1.0-alpha.2", true)]
+    [InlineData("0.2.0-alpha.5", false)]
+    [InlineData("0.2.0-alpha.12", false)]
+    [InlineData("0.2.0", false)]
+    [InlineData("0.3.0-alpha.1", false)]
+    [InlineData("0.1.0-beta.1", true)]
+    [InlineData("0.1.0-rc.2", true)]
+    [InlineData("0.2.0-beta.1", false)]
+    [InlineData("0.2.0-rc.1", false)]
+    [InlineData("EOLENT_VERSION", false)]
+    public void Only_a_version_before_the_first_with_eolent_web_is_too_old(string version, bool older)
+        => Assert.Equal(older, WebTool.IsOlderThanFirstWebVersion(version));
+
+    [Fact]
+    public async Task An_application_older_than_eolent_web_is_stopped_before_anything_is_written_unless_a_package_is_named()
+    {
+        MakeWebProject();
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>0.2.0-alpha.4</EolentVersion></PropertyGroup></Project>");
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Assert.Contains("0.2.0-alpha.4 is older than 0.2.0-alpha.5", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("EOLENT_WEB_PACKAGE", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+        Assert.False(File.Exists(Definition("Customer")));
+
+        _environment["EOLENT_WEB_PACKAGE"] = "/tmp/eolent-web-0.2.0-alpha.5.tgz";
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Assert.Equal(Screens("Customer", "/tmp/eolent-web-0.2.0-alpha.5.tgz"), _runner.Commands[^1]);
+    }
+
+    [Fact]
+    public async Task An_application_whose_version_cannot_be_read_is_stopped_before_anything_is_written()
+    {
+        MakeWebProject();
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion></EolentVersion></PropertyGroup></Project>");
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Assert.Contains("Directory.Packages.props names none", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+        Assert.False(File.Exists(Definition("Customer")));
+    }
+
+    [Fact]
+    public async Task A_success_report_from_a_process_that_failed_is_a_failure()
+    {
+        MakeWebProject();
+        _runner.WebAnswer = (1, "{\n  \"ok\": true,\n  \"steps\": []\n}\nnpm error code ECONNRESET");
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Assert.Contains("reported success but exited with code 1", _output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("eolent web sync", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failed_eolent_web_fails_the_command_with_its_error()
+    {
+        MakeWebProject();
+        _runner.WebAnswer = (1, "{\n  \"ok\": false,\n  \"steps\": [],\n  \"error\": \"web/src/modules/billing/customer.tsx exists with other content; not overwritten\"\n}\n");
+        Assert.Equal(1, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Assert.Contains("exists with other content", _output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("eolent web sync", _output.ToString(), StringComparison.Ordinal);
+
+        // An answer that is no report at all (npx could not fetch the package) is said with what it printed.
+        _runner.WebAnswer = (1, "npm error 404 Not Found - GET https://registry.npmjs.org/@eolent%2fweb");
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(1, await RunAsync("entity", "add", "Supplier", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Assert.Contains("eolent-web screens did not answer (exit code 1): npm error 404", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_reference_takes_its_target_from_the_target_s_definition()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--plural", "Clients", "--field", "code:string:required:10", "--field", "name:string:required"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:ref=Customer", "--ui"));
+        using var definition = JsonDocument.Parse(File.ReadAllText(Definition("Order")));
+        var target = definition.RootElement.GetProperty("references").GetProperty("customerId");
+        Assert.Equal("clients", target.GetProperty("apiPath").GetString());
+        Assert.Equal("customerId", target.GetProperty("idParam").GetString());
+        Assert.Equal("code", target.GetProperty("display").GetString());
+    }
+
+    [Fact]
+    public async Task A_reference_that_cannot_be_a_picker_is_refused_with_the_fix_and_nothing_is_written()
+    {
+        MakeWebProject();
+        var order = Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Order.cs");
+        string[] withUi = ["entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:ref=Customer", "--ui"];
+        Assert.Equal(2, await RunAsync(withUi));
+        Assert.Contains("the module Billing has no entity Customer", _output.ToString(), StringComparison.Ordinal);
+
+        // A target whose list does not search cannot be a picker.
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        var endpoints = Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", "CustomerEndpoints.cs");
+        File.WriteAllText(endpoints, File.ReadAllText(endpoints).Replace("Searchable = true", "Searchable = false", StringComparison.Ordinal));
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync(withUi));
+        Assert.Contains("the list of Customer does not search", _output.ToString(), StringComparison.Ordinal);
+
+        // A target made before definitions existed and without screens: the picker has nothing to be made from.
+        File.WriteAllText(endpoints, File.ReadAllText(endpoints).Replace("Searchable = false", "Searchable = true", StringComparison.Ordinal));
+        File.Delete(Definition("Customer"));
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync(withUi));
+        Assert.Contains("the screens of Customer are not in the web project", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(order));
+    }
+
+    [Fact]
+    public async Task An_entity_cannot_reference_itself()
+    {
+        MakeWebProject();
+        Assert.Equal(2, await RunAsync("entity", "add", "Category", "--module", "Billing", "--field", "name:string:required", "--field", "parentId:guid:ref=Category", "--ui"));
+        Assert.Contains("an entity cannot pick from its own list yet", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task Dry_run_plans_the_definition_and_the_screens_and_runs_nothing()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui", "--dry-run", "--json"));
+        Assert.Empty(_runner.Commands);
+        Assert.False(File.Exists(Definition("Customer")));
+        using var report = JsonDocument.Parse(_output.ToString());
+        var steps = report.RootElement.GetProperty("steps").EnumerateArray().ToList();
+        Assert.Contains(steps, s => s.GetProperty("target").GetString() == Definition("Customer"));
+        Assert.Contains(steps, static s => s.GetProperty("target").GetString() == "eolent-web screens (@eolent/web@9.9.9-alpha.1)" && s.GetProperty("status").GetString() == "planned");
+    }
+
+    private sealed class Recorder : IProcessRunner
+    {
+        public List<string> Commands { get; } = [];
+
+        /// <summary>What <c>node --version</c> answers; null is a machine without Node.</summary>
+        public string? NodeVersion { get; set; } = "v22.18.0";
+
+        /// <summary>What <c>npx</c> answers: <c>@eolent/web</c>'s JSON report.</summary>
+        public (int ExitCode, string Output) WebAnswer { get; set; } =
+            (0, "{\n  \"ok\": true,\n  \"steps\": [\n    { \"action\": \"edit\", \"target\": \"web/src/modules/billing/customer.tsx\", \"status\": \"done\" }\n  ]\n}\n");
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory)
+        {
+            Commands.Add(file + " " + string.Join(' ', arguments));
+            if (file.StartsWith("node", StringComparison.Ordinal))
+            {
+                return Task.FromResult(NodeVersion is null ? (127, "No such file or directory") : (0, NodeVersion + "\n"));
+            }
+
+            return Task.FromResult(file.StartsWith("npx", StringComparison.Ordinal) ? WebAnswer : (0, string.Empty));
+        }
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)
+            => RunAsync(file, arguments, workingDirectory);
+    }
+}

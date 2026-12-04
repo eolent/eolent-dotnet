@@ -27,22 +27,23 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
     private const string Usage = """
         eolent new <Name> [--eolentVersion <version>] [--here] [--web]
             Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates) in a new folder <Name>; --here makes it in the current folder instead (which must be empty apart from hidden files such as .git; a hidden file that the template also writes, such as .gitignore, stops the command, because the template never overwrites; the name still names the projects);
-            --web (give it last) also creates its web project from the eolent-web template.
+            --web (give it last) also creates its web project, with @eolent/web (see web add).
             [--auth oidc|own] chooses how people sign in: --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
             and a deployment kit that asks for TOKENS_SIGNINGKEY instead of the identity provider's settings. The default, oidc, signs people in at an external identity provider. With --web the web project signs in with a password form
             over the application's own login (a login endpoint is yours to write).
         eolent web add [--eolentVersion <version>]
-            Creates the web project (web/) of an existing application from the eolent-web template.
+            Creates the web project (web/) of an existing application. The web commands and --ui run @eolent/web of the application's Eolent version (0.2.0-alpha.5 or later) through npx: they need Node.js 22.18 or newer;
+            EOLENT_WEB_PACKAGE names a packed @eolent/web to run instead.
         eolent web sync [--host <Host.csproj>]
-            Writes the host's OpenAPI description to web/openapi/v1.json (the host runs with --openapi and exits) and generates the typed client from it (npm run api:generate). Needs npm install in web/.
+            Has the host write its OpenAPI description (the host runs with --openapi and exits), then @eolent/web copies it to web/openapi/v1.json and generates the typed client from it. Needs npm install in web/.
         eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity]]... [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project.
         eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity]]... [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
-            --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>) and registers them; it needs the web project (eolent web add)
-            and writes files only: run `eolent web sync` and the web project's tests afterwards.
+            Every entity gets its definition for the web project, src/<Prefix>.<Module>/entities/<Entity>.json. --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>)
+            from that definition, with @eolent/web, and registers them; it needs the web project (eolent web add) and writes files only: run `eolent web sync` and the web project's tests afterwards.
             --delete also writes the delete operation: DELETE /api/v1/<plural>/{id} with If-Match, the <Module>.<Plural>.Delete permission, the service's DeleteAsync and the store's Remove, with their tests. With --ui the detail of the entity also gets a Remove button (a question first, If-Match, a stale notice) shown to a person who holds that permission.
             --delete-permission <Name> gates the operation, the manifest row and the button by <Module>.<Plural>.<Name> (for example Moderate) instead of Delete.
             --no-create / --no-update leave out the native create (POST) or update (PATCH) of an entity whose rows are made or changed by something else (an account made by registration, a comment that is never edited): the endpoint, its permission and manifest row,
@@ -181,6 +182,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         // --here makes the application in the working directory, which must hold nothing but hidden files (.git, .gitignore of a new repository); the name still names the projects.
         var here = args.Flag("here");
         var folder = here ? session.WorkingDirectory : Path.Combine(session.WorkingDirectory, name);
+        // --web runs @eolent/web through npx: an old or missing Node stops the command before the application is created.
+        if (args.Flag("web") && !session.DryRun && await WebTool.ProblemAsync(session, session.WorkingDirectory, args.Get("eolentVersion") ?? WebTool.CliVersion).ConfigureAwait(false) is { } nodeProblem)
+        {
+            session.Fail(nodeProblem);
+            return null;
+        }
+
         if (here || Directory.Exists(folder))
         {
             if (File.Exists(Path.Combine(folder, name + ".slnx")))
@@ -222,7 +230,14 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         }
 
         await session.RunAsync(session.WorkingDirectory, "dotnet", [.. arguments]).ConfigureAwait(false);
-        if (!session.Failed && args.Flag("web") && await session.RunAsync(folder, "dotnet", WebTemplateArguments(name, WebFolder, args.Get("eolentVersion"), auth == "own")).ConfigureAwait(false))
+        // The template has now written the application's EolentVersion: the web step runs @eolent/web of that version, so it is checked again before anything is written in web/.
+        var webVersion = args.Get("eolentVersion") ?? WebTool.ApplicationVersion(folder);
+        if (!session.Failed && args.Flag("web") && !session.DryRun && WebTool.VersionProblem(webVersion) is { } webVersionProblem)
+        {
+            session.Fail(webVersionProblem + "; then run `eolent web add` in the application");
+        }
+
+        if (!session.Failed && args.Flag("web") && await AddWebProjectAsync(session, folder, name, webVersion, auth == "own").ConfigureAwait(false))
         {
             // The next steps are said only once the web project exists.
             var webFolder = here ? "web" : name + "/web";
@@ -313,6 +328,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             }
         }
 
+        // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
+        if (web is not null && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
+        {
+            session.Fail(nodeProblem);
+            return null;
+        }
+
         var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
         var external = args.Get("external") is { } e ? args.Flag("external") : !inRepository;
         var prefix = args.Get("prefix") ?? (host is not null ? Path.GetFileNameWithoutExtension(host).Replace(".Host", string.Empty, StringComparison.Ordinal) : inRepository ? "Eolent" : null);
@@ -345,6 +367,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return null;
         }
 
+        // The first entity's definition for the web project (a first entity refers to nothing).
+        if (givenFields.Count > 0 || created)
+        {
+            WriteDefinition(session, projectFolder, module, new EntityDefinition(entity, plural, fields), new Dictionary<string, ReferenceTarget>());
+        }
+
         if (host is null)
         {
             session.Skip("edit", "host project", "no *.Host project under src: the module is created but not wired; add the reference, the registration and the endpoint mapping by hand");
@@ -373,7 +401,14 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             }
             else
             {
-                AddWebScreens(session, web, module, new EntityDefinition(entity, plural, fields), new Dictionary<string, ReferenceTarget>());
+                var first = new EntityDefinition(entity, plural, fields);
+                // Written above when the module was created or fields were given; here only for a module that exists and keeps its default first entity.
+                if (givenFields.Count == 0 && !created)
+                {
+                    WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
+                }
+
+                await AddWebScreensAsync(session, root, web, projectFolder, first).ConfigureAwait(false);
             }
         }
 

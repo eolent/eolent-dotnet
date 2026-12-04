@@ -57,6 +57,12 @@ internal sealed partial record ReferenceTarget(string Entity, string Plural, str
             return (null, $"{field} is ref={target}, and the list of {target} does not search ({endpoints} does not declare Searchable = true), so a picker could only show its first page: give the list the search that `entity add` writes now (the spec's q), or leave the field a plain guid");
         }
 
+        // The target's definition (entity add writes it since 0.2.0-alpha.6) names its API path, id parameter and naming field; an entity made before that is read from its page, as before.
+        if (WebDefinition.Target(moduleFolder, target) is { } defined)
+        {
+            return (defined, null);
+        }
+
         var page = Path.Combine(webModuleFolder, WebEntityGenerator.Kebab(target) + ".tsx");
         if (!File.Exists(page))
         {

@@ -15,6 +15,7 @@ using ModelContextProtocol.Server;
 namespace Eolent.Cli.Tests;
 
 /// <summary>The development-time MCP server over an in-memory pair of streams, against a small application with a Billing module made from the template's files.</summary>
+[Collection(WebToolTests.Name)]
 public sealed class McpTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-mcp-" + Guid.NewGuid().ToString("N"));
@@ -22,6 +23,7 @@ public sealed class McpTests : IDisposable
 
     public McpTests()
     {
+        WebTool.Environment = static _ => null;
         Directory.CreateDirectory(_root);
         File.WriteAllText(Path.Combine(_root, "Acme.slnx"), "<Solution />");
         var module = Path.Combine(_root, "src", "Acme.Billing");
@@ -38,7 +40,11 @@ public sealed class McpTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "appsettings.Development.json"), "{ \"ConnectionStrings\": { \"Default\": \"Host=x;Password=secret\" } }");
     }
 
-    public void Dispose() => Directory.Delete(_root, true);
+    public void Dispose()
+    {
+        WebTool.Environment = Environment.GetEnvironmentVariable;
+        Directory.Delete(_root, true);
+    }
 
     private static string Template(string file)
     {
@@ -364,9 +370,14 @@ public sealed class McpTests : IDisposable
         var (client, stop) = await ConnectAsync();
         try
         {
+            // add_web_project runs @eolent/web add (docs/plans/web-delegation.md): node is checked first, then npx answers with the tool's report.
+            _runner.Results.Enqueue((0, "v24.13.1"));
+            _runner.Results.Enqueue((0, "{\"ok\": true, \"steps\": []}"));
             var added = await client.CallToolAsync("add_web_project", new Dictionary<string, object?>());
             Assert.False(added.IsError);
-            Assert.Equal("dotnet new eolent-web -n Acme -o web", Assert.Single(_runner.Commands));
+            Assert.Equal(2, _runner.Commands.Count);
+            Assert.EndsWith("--version", _runner.Commands[0], StringComparison.Ordinal);
+            Assert.Contains("eolent-web add --name Acme", _runner.Commands[1], StringComparison.Ordinal);
 
             var sync = await client.CallToolAsync("sync_web_client", new Dictionary<string, object?>());
             Assert.True(sync.IsError);
