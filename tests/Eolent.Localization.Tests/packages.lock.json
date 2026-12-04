@@ -239,31 +239,31 @@
       "eolent.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.4, )",
+          "Eolent.Kernel": "[0.2.0-alpha.5, )",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.15, )"
         }
       },
       "eolent.localization": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Localization.Api": "[0.2.0-alpha.4, )",
-          "Eolent.Localization.Application": "[0.2.0-alpha.4, )",
-          "Eolent.Localization.Contracts": "[0.2.0-alpha.4, )"
+          "Eolent.Localization.Api": "[0.2.0-alpha.5, )",
+          "Eolent.Localization.Application": "[0.2.0-alpha.5, )",
+          "Eolent.Localization.Contracts": "[0.2.0-alpha.5, )"
         }
       },
       "eolent.localization.api": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel.AspNetCore": "[0.2.0-alpha.4, )",
-          "Eolent.Localization.Application": "[0.2.0-alpha.4, )",
-          "Eolent.Localization.Contracts": "[0.2.0-alpha.4, )"
+          "Eolent.Kernel.AspNetCore": "[0.2.0-alpha.5, )",
+          "Eolent.Localization.Application": "[0.2.0-alpha.5, )",
+          "Eolent.Localization.Contracts": "[0.2.0-alpha.5, )"
         }
       },
       "eolent.localization.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.4, )",
-          "Eolent.Localization.Contracts": "[0.2.0-alpha.4, )"
+          "Eolent.Kernel": "[0.2.0-alpha.5, )",
+          "Eolent.Localization.Contracts": "[0.2.0-alpha.5, )"
         }
       },
       "eolent.localization.contracts": {
