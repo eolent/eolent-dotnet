@@ -2,6 +2,31 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
+## 0.2.0-alpha.5 (eolent.json and formatting rules)
+
+A small release. An application made with `eolent new` now names its stack in `eolent.json`, so tools such as the Claude Code plugin can tell a .NET application from a Kotlin one (#199). The repository and the application template get complete formatting rules, which the build and CI enforce (#201, #202). The Kotlin implementation joins this version line with its own `0.2.0-alpha.5`, and `@eolent/web` is released for the first time. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.2.0-alpha.4`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` to `0.2.0-alpha.5`.
+- Restore, and commit the `packages.lock.json` files it rewrites (only the Eolent versions change).
+- There is no schema change.
+- Optional: add `eolent.json` at the application's root, as the template now writes it: `{ "stack": "dotnet", "eolentVersion": "0.2.0-alpha.5", "name": "<Name>", "database": "postgresql" }`. Without it, the plugin still recognises the application by its `<Name>.slnx`. Raise `eolentVersion` in it together with `EolentVersion` from now on.
+- Optional: take the template's `.editorconfig` to get the formatting rules (see Added). The build then fails on layout and naming warnings until `dotnet format` has run.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.5`.
+
+The hub documents of the command line tool move from `eolent/eolent` at `eea5d88` to `4c66a2f`: the MCP tools contract `spec/tooling/tools.v1.json`, ADR 0005/0014 licence text and the release checklist; the conformance suite is unchanged.
+
+### Added
+
+- **`eolent.json` in every new application** (#199): `stack` (`dotnet`), `eolentVersion`, `name` and `database`, the same shape the Kotlin `eolent new` writes. The template check verifies it. The application's `AGENTS.md` says to raise `eolentVersion` with the package version.
+- **Formatting rules** (#201, #202): the C# layout (Allman braces, spacing, indentation, `System` usings first) and naming (`_camelCase` private fields and the usual cases) in `.editorconfig`, as warnings that fail the build. CI runs `dotnet format whitespace` and `dotnet format style` with `--verify-no-changes`, for the repository and for a generated application. The `eolent-saas` template carries the same `.editorconfig`.
+- **The MCP tools contract is the hub's** (#203): CI compares the approved `tools.v1.json` of `eolent mcp` with the hub's `spec/tooling/tools.v1.json`, which the Kotlin server is checked against as well.
+
+### Fixed
+
+- **The password sign-in of a web project made with `--auth own` moves on to the application** (#200). A correct password left the person on the sign-in form; the form now starts loading the person's access. The OIDC variant is unchanged.
+- The entity generator writes `"Other" }` with a space before the closing brace in a generated test, which the new format check requires (#202).
+
 ## 0.2.0-alpha.4 (a reference identity provider per clone)
 
 A small release. The reference identity provider of `deploy/reference-idp` gives each folder its own Docker Compose project, so a reset in one clone no longer deletes another clone's data (#196). The `Microsoft.Extensions.*` dependencies of the packages move to 11.0.0 (#177, #179). None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
