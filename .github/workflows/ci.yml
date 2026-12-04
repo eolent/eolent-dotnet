@@ -390,6 +390,32 @@ jobs:
         if: always()
         run: deploy/reference-idp/up.sh reset
 
+  # Files this repository keeps as copies of the hub's must equal the hub's file at the commit of build/hub-ref.txt.
+  # The MCP tools contract lives in the hub (spec/tooling/tools.v1.json, shared with eolent-kotlin); the copy here is what McpTests compares tools/list with.
+  hub-copies:
+    name: hub copies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The commit of the hub
+        id: hubref
+        run: |
+          ref=$(tr -d '[:space:]' < build/hub-ref.txt)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "build/hub-ref.txt must hold the 40 character commit of eolent/eolent."; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: eolent/eolent
+          ref: ${{ steps.hubref.outputs.ref }}
+          path: hub
+      - name: The MCP tools contract is the hub's
+        run: |
+          cmp tests/Eolent.Cli.Tests/approved/tools.v1.json hub/spec/tooling/tools.v1.json || {
+            echo "tests/Eolent.Cli.Tests/approved/tools.v1.json differs from spec/tooling/tools.v1.json of the hub at build/hub-ref.txt. The contract changes in the hub first; then copy it here and bump build/hub-ref.txt."
+            diff -u hub/spec/tooling/tools.v1.json tests/Eolent.Cli.Tests/approved/tools.v1.json || true
+            exit 1
+          }
+
   licences:
     name: licences
     runs-on: ubuntu-latest
