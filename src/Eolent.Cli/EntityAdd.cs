@@ -125,6 +125,8 @@ public sealed partial class CliApp
         }
 
         var files = EntityGenerator.Files(prefix, module, entity).Select(f => (Path: Path.GetFullPath(Path.Combine(moduleFolder, f.Path)), f.Text)).ToList();
+        // A repeat for an entity that exists (for example to write the definition of an entity made before definitions) adds no table: no migration to ask for.
+        var existed = files.All(static f => File.Exists(f.Path));
         var differing = files.FirstOrDefault(f => Session.Differs(f.Path, f.Text));
         if (differing.Path is not null)
         {
@@ -164,7 +166,7 @@ public sealed partial class CliApp
             }
         }
 
-        if (!session.Failed)
+        if (!session.Failed && !existed)
         {
             session.Next.Add("eolent migrations add Add" + name + "   (when you add several entities one after the other, one migration can hold them all: name it after the module, as the tutorial does)");
         }

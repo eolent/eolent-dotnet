@@ -12,7 +12,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 - **The `eolent-web` template and the C# screen generator.** `Eolent.Templates` no longer installs `dotnet new eolent-web`: use `eolent web add`. A web project made before keeps working; nothing in it changes.
 
-**Upgrade:** for an entity made before definitions existed, run its `eolent entity add` again with the fields it was made with before you add an entity that refers to it with `--ui`: it writes the definition and skips the entity's files, which are already the same.
+**Upgrade:** for an entity made before definitions existed, run its `eolent entity add` again with the fields it was made with (they are the properties of its class in the module's Domain project, `src/<Prefix>.<Module>/<Prefix>.<Module>.Domain/<Entity>.cs`) before you add an entity that refers to it with `--ui`. The files that are the same are skipped and the definition is written; if a file differs (the fields given are not the entity's, or the file was edited by hand), the command stops before it writes anything and names the file. It needs no migration.
 
 ## 0.2.0-alpha.5 (eolent.json and formatting rules)
 

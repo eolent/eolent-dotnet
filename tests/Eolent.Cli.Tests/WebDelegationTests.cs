@@ -151,6 +151,18 @@ public sealed class WebDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_rerun_for_an_entity_made_before_definitions_writes_its_definition_and_asks_for_no_migration()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Contains("eolent migrations add AddCustomer", _output.ToString(), StringComparison.Ordinal);
+        File.Delete(Definition("Customer"));
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.True(File.Exists(Definition("Customer")));
+        Assert.DoesNotContain("migrations add", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task EOLENT_WEB_PACKAGE_runs_a_packed_web_tool_instead()
     {
         MakeWebProject();
