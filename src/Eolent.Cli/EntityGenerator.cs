@@ -893,7 +893,7 @@ internal static class EntityGenerator
                 {
                     var (service, _, _) = Create();
                     var created = await service.CreateAsync(Valid(), CancellationToken.None);
-                    await service.UpdateAsync(created, new Update@Entity@ { @Display@ = {{display.OtherSample}}}, CancellationToken.None);
+                    await service.UpdateAsync(created, new Update@Entity@ { @Display@ = {{display.OtherSample}} }, CancellationToken.None);
                     Assert.Equal({{display.OtherSample}}, created.@Display@);
                 }
             {{extra.ToString().TrimEnd('\n')}}

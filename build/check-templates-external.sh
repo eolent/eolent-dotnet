@@ -82,6 +82,12 @@ NUGET
 echo "3. Restore from the feed, build with warnings as errors, test."
 dotnet restore Acme.slnx >/dev/null
 dotnet build Acme.slnx --no-restore -c Release 2>&1 | grep -E "error|warn|Build succeeded" | sort -u | head -20
+# What the template and the generators write follows the application's .editorconfig, so a person's first `dotnet format` changes nothing but the order of the usings:
+# the templates put `using Eolent.*` before the application's own namespaces, which is alphabetical or not depending on the name chosen (Acme sorts before Eolent).
+# So the usings are sorted first (a style run with only the layout rule sorts them; `dotnet format whitespace` reports their order but does not fix it), then nothing may change.
+dotnet format style Acme.slnx --no-restore --diagnostics IDE0055 >/dev/null
+dotnet format whitespace Acme.slnx --verify-no-changes || { echo "The generated application is not laid out by its own .editorconfig (run dotnet format on it to see the differences)."; exit 1; }
+dotnet format style Acme.slnx --no-restore --verify-no-changes || { echo "The generated application breaks a code-style rule of its own .editorconfig (run dotnet format style on it to see where)."; exit 1; }
 tests=$(dotnet test Acme.slnx --no-build -c Release 2>&1) || { echo "$tests"; exit 1; }
 echo "$tests" | grep -E "Passed!|Failed"
 echo "$tests" | grep -qE "Passed!.* Passed: +14,.*Acme.Billing.Tests" || { echo "Expected 14 module tests (the first entity is written by the generator, which adds the test of the list search)."; exit 1; }
