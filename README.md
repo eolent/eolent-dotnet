@@ -1,6 +1,6 @@
 # eolent-dotnet
 
-The C# reference implementation of [Eolent](https://github.com/eolent/eolent), an open-source framework for multi-tenant business applications: modules, tenancy, permissions, audit and localization that work together, a .NET backend, a [React kit](https://github.com/eolent/eolent-react) and a [specification](https://github.com/eolent/eolent/tree/main/spec) that other backends can follow. By [Eolentis Labs](https://eolentislabs.com).
+The .NET backend of [Eolent](https://github.com/eolent/eolent), and its C# reference implementation. Eolent is an open-source framework for multi-tenant business applications: modules, tenancy, permissions, audit and localization that work together, on **.NET** (this repository) or on **Java** ([eolent-kotlin](https://github.com/eolent/eolent-kotlin), Kotlin and Spring Boot), with one [React kit](https://github.com/eolent/eolent-react) for both and a [specification](https://github.com/eolent/eolent/tree/main/spec) that every backend follows. By [Eolentis Labs](https://eolentislabs.com).
 
 > **Status: alpha (`0.1.0-alpha.N`).** Anything may change in any release; every breaking change is recorded in the [changelog](https://github.com/eolent/eolent-dotnet/blob/main/CHANGELOG.md). Read [Stability and upgrades](https://github.com/eolent/eolent-dotnet/blob/main/docs/stability.md) for the proposed rules and the known limitations of this alpha before you build something you want to keep. There has been no outside security review.
 
