@@ -1,5 +1,5 @@
 # The claim target of the reference identity provider (local use only). Build context: the repository root (compose.override.yml sets it).
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 COPY global.json Directory.Build.props Directory.Build.targets Directory.Packages.props .editorconfig ./
 COPY src/Eolent.Architecture src/Eolent.Architecture
