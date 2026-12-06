@@ -4,6 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Added
+
+- **The tutorial runs the conformance suite's host tests.** The hub's host tests now call `GET /api/v1/me/access`, which needs no permission, so a host operator that holds host permissions only can be tested (eolent/eolent#94). The tutorial registers a second host operator without the tenant-switching permission, made with the reference identity provider's new `add-host-user.sh`, and its conformance part now expects 46 tests to pass and 3 to be skipped (the fixed-tenant tests), not 40 and 9.
+
 ### Changed
 
 - **The web commands run `@eolent/web`** (docs/plans/web-delegation.md, #206 and this change). `eolent web add`, `eolent web sync`, `eolent new --web` and `--ui` on `entity add` and `module add` run `@eolent/web` of the application's Eolent version through npx, the web tooling the Kotlin command line uses too, so both stacks write the same web project and screens. They need Node.js 22.18 or later, and an application on 0.2.0-alpha.5 or later (`EOLENT_WEB_PACKAGE` names a packed `@eolent/web` to run instead). `entity add` writes each entity's definition, `src/<Prefix>.<Module>/entities/<Entity>.json`, which the screens are written from.

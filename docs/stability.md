@@ -75,7 +75,7 @@ Until 1.0 only the **latest** release is supported, and fixes go into it. From 1
 
 As of 2026-11-30. These are known, not hidden; the release notes of each alpha say which are gone (a step of [releasing](releasing.md), "To release").
 
-- **Conformance:** the hub's suite against a generated application: 40 pass, 0 fail, 9 skipped (the output that the conformance part of the [tutorial](tutorial-ticket-tracker.md) expects, which `build/check-tutorial.sh` checks in CI). Three skips are the fixed-tenant tests (the application has no fixed tenant, so it does not claim them); six need a host principal inside a tenant, a rule the specification has not settled.
+- **Conformance:** the hub's suite against a generated application: 46 pass, 0 fail, 3 skipped (the output that the conformance part of the [tutorial](tutorial-ticket-tracker.md) expects, which `build/check-tutorial.sh` checks in CI). The three skips are the fixed-tenant tests: the application has no fixed tenant, so it does not claim them.
 - **A tenant's existence can be observed without a token** on the operations that need none (a caller learns whether a tenant id or slug exists); the answer is the specification's, and a decision about it is open.
 - **Background work:** the outbox is delivered by an in-process dispatcher and delivered rows are pruned, but there is no job scheduler yet.
 - **Screens:** the platform has screens for identity, tenants and the audit log; there are none yet for settings, jobs and files. There is no documentation site yet: the documents are in the repositories.

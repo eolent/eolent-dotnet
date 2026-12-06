@@ -258,7 +258,20 @@ git clone https://github.com/eolent/eolent.git "$HUB"
 git -C "$HUB" checkout "$(cat "$EOLENT_DOTNET/build/hub-ref.txt")"
 ```
 
-The suite is told about your deployment by a **fixtures file**: two tenants that exist (Acme and Initech, from part 3), the people who call it (a user of each tenant who holds every permission of the collection and of the audit log: the two administrators, and a user of Acme who holds **none** of them), and one tenant-scoped collection that can be created, read and changed, here the tickets. The limited user is the reader of part 4, so first take their role away (to repeat part 4 or 5 afterwards, give it back in the same shell, with the administrator's token as in part 4: `api "$ADMIN" -X PUT "$BASE/api/v1/users/$USER_ID/roles/$ROLE"`, and wait up to 30 seconds, because the host caches a person's permissions, as said a few lines below). The host caches a person's permissions for up to 30 seconds, so wait before the suite runs:
+The suite is told about your deployment by a **fixtures file**: two tenants that exist (Acme and Initech, from part 3), the people who call it (a user of each tenant who holds every permission of the collection and of the audit log: the two administrators, a user of Acme who holds **none** of them, and two host operators: one who holds the tenant-switching permission and one who does not), and one tenant-scoped collection that can be created, read and changed, here the tickets. The limited user is the reader of part 4, so first take their role away (to repeat part 4 or 5 afterwards, give it back in the same shell, with the administrator's token as in part 4: `api "$ADMIN" -X PUT "$BASE/api/v1/users/$USER_ID/roles/$ROLE"`, and wait up to 30 seconds, because the host caches a person's permissions, as said a few lines below). The host caches a person's permissions for up to 30 seconds, so wait before the suite runs:
+
+The operator of part 3 is the host administrator, who holds the tenant-switching permission (`Tenants.Tenants.Switch`). The suite also needs a host operator **without** it, to check that such an operator cannot act within a tenant. Create a second person in the identity provider's host organisation (`add-host-user.sh` prints the id that its tokens carry as `sub`), and register them as a host operator with no role, so they hold no host permission at all:
+
+```bash run
+OPERATOR=$("$IDP/login.sh" zitadel-admin@eolent-host.localhost)   # a fresh token: the one of part 3 may have expired
+SUPPORT_SUB=$("$IDP/add-host-user.sh" support@eolent-host.localhost 2> /dev/null)
+ISSUER=$("$IDP/login.sh" support@eolent-host.localhost --claims | jq -r .access_token.iss)
+api "$OPERATOR" -X POST "$BASE/api/v1/host/operators" -d "{\"issuer\":\"$ISSUER\",\"subject\":\"$SUPPORT_SUB\",\"displayName\":\"Support\"}" | jq -c '{status, roleIds}'
+```
+
+```text output
+{"status":"active","roleIds":[]}
+```
 
 ```bash run
 : "${HUB:=$HOME/src/eolent}"                       # your clone of eolent/eolent
@@ -272,7 +285,9 @@ cat > "$WORK/fixtures.json" <<JSON
   "principals": {
     "tenantA": { "tokenEnv": "EOLENT_TOKEN_TENANT_A" },
     "tenantB": { "tokenEnv": "EOLENT_TOKEN_TENANT_B" },
-    "tenantALimited": { "tokenEnv": "EOLENT_TOKEN_TENANT_A_LIMITED" }
+    "tenantALimited": { "tokenEnv": "EOLENT_TOKEN_TENANT_A_LIMITED" },
+    "host": { "tokenEnv": "EOLENT_TOKEN_HOST" },
+    "hostSwitch": { "tokenEnv": "EOLENT_TOKEN_HOST_SWITCH" }
   },
   "resource": {
     "collectionPath": "/api/v1/tickets",
@@ -291,22 +306,20 @@ Run it. The tokens are passed in the environment variables the fixtures name; th
 ```bash run
 EOLENT_BASE_URL="$BASE" EOLENT_FIXTURES="$WORK/fixtures.json" EOLENT_AUDIT_WAIT_MS=30000 \
   EOLENT_TOKEN_TENANT_A="$ADMIN" EOLENT_TOKEN_TENANT_B="$INITECH_ADMIN" EOLENT_TOKEN_TENANT_A_LIMITED="$("$IDP/login.sh" user@acme.test)" \
+  EOLENT_TOKEN_HOST="$("$IDP/login.sh" support@eolent-host.localhost)" EOLENT_TOKEN_HOST_SWITCH="$OPERATOR" \
   node --test --test-reporter=spec "$HUB"/conformance/tests/*.test.mjs 2>&1 | grep -E '^ℹ (pass|fail|cancelled|skipped)'
 ```
 
 ```text output
-ℹ pass 40
+ℹ pass 46
 ℹ fail 0
 ℹ cancelled 0
-ℹ skipped 9
+ℹ skipped 3
 ```
 
-What ran: 40 tests passed, none failed. What did **not** run, and why (the suite skips a test whose principal or deployment it does not have, and says so):
+What ran: 46 tests passed, none failed. What did **not** run, and why (the suite skips a test whose principal or deployment it does not have, and says so): **the fixed-tenant tests** (3), because this application has no fixed tenant. The host operators' tests call `GET /api/v1/me/access`, which needs no permission, because a host operator holds host permissions only (the specification, `permissions.md`): the operator acts within Acme without being able to read its tickets, and every such request leaves a `tenantSwitch` entry in Acme's audit log.
 
-- **The fixed-tenant tests** (3): this application has no fixed tenant.
-- **The tests of a host principal** (6): the suite's `host` and `hostSwitch` principals are people of the host organisation. In Eolent a host principal that acts within a tenant holds **host permissions only** (the specification, `permissions.md`), so it cannot be given `Tracker.Tickets.Read`, which the suite's `hostSwitch` test needs to read the collection; and a host operator of the reference provider holds the switching permission, so the `host` principal (one without it) does not exist in this setup. That is an **open question for the specification and the suite**, not a defect that this page can work around: either the suite names a collection that a host principal may read, or the specification says what a host principal holds within a tenant. Until it is answered, the second half of step 8 is passed for everything except the host principal.
-
-The fixtures file and the tokens are yours; to run it against a deployed application, change `EOLENT_BASE_URL` and the three tokens.
+The fixtures file and the tokens are yours; to run it against a deployed application, change `EOLENT_BASE_URL` and the five tokens.
 
 ## 9. Putting it on a server (step 9)
 

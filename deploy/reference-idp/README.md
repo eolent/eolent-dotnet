@@ -16,6 +16,7 @@ cd deploy/reference-idp
 ./bootstrap.sh     # create the project, the web application, the claim target, the first organisation (Acme); then check a token
 ./login.sh admin@acme.test --claims    # a token's claims as JSON
 ./add-tenant.sh <tenant-id> "Beta" admin@beta.test    # an organisation for another Eolent tenant
+./add-host-user.sh support@eolent-host.localhost        # another person of the host organisation; prints the subject to register as a host operator
 ./check.sh --full  # the assertions below, plus second tenant, no metadata, conflicting metadata, unsigned call
 export $(./host-env.sh)   # the settings of a host that signs in with this provider (issuer, audience, the first tenant and its administrator's invitation, the host operator, AutoProvision off)
 ./up.sh down       # stop, keep the data
