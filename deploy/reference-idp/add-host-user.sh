@@ -25,5 +25,5 @@ if [ -z "$ID" ]; then
   printf '%s\t%s\t%s\t%s\n' "$MAIL" "$PASSWORD" "$ORG" "" >> "$SECRETS/users.tsv"
   echo "created host user $MAIL (password in .stack/secrets/users.tsv)" >&2
 fi
-grep -q "^$MAIL	" "$SECRETS/users.tsv" || die "user $MAIL exists in ZITADEL but has no password in .stack/secrets/users.tsv; ./up.sh reset starts again"
+awk -F '\t' -v mail="$MAIL" '$1 == mail { found = 1 } END { exit !found }' "$SECRETS/users.tsv" || die "user $MAIL exists in ZITADEL but has no password in .stack/secrets/users.tsv; ./up.sh reset starts again"
 echo "$ID"

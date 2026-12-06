@@ -264,7 +264,7 @@ The operator of part 3 is the host administrator, who holds the tenant-switching
 
 ```bash run
 OPERATOR=$("$IDP/login.sh" zitadel-admin@eolent-host.localhost)   # a fresh token: the one of part 3 may have expired
-SUPPORT_SUB=$("$IDP/add-host-user.sh" support@eolent-host.localhost 2> /dev/null)
+SUPPORT_SUB=$("$IDP/add-host-user.sh" support@eolent-host.localhost)
 ISSUER=$("$IDP/login.sh" support@eolent-host.localhost --claims | jq -r .access_token.iss)
 api "$OPERATOR" -X POST "$BASE/api/v1/host/operators" -d "{\"issuer\":\"$ISSUER\",\"subject\":\"$SUPPORT_SUB\",\"displayName\":\"Support\"}" | jq -c '{status, roleIds}'
 ```
