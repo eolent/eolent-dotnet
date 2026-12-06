@@ -88,7 +88,8 @@ dotnet build Acme.slnx --no-restore -c Release 2>&1 | grep -E "error|warn|Build 
 dotnet format style Acme.slnx --no-restore --diagnostics IDE0055 >/dev/null || { echo "Sorting the usings of the generated application failed (dotnet format style --diagnostics IDE0055)."; exit 1; }
 dotnet format whitespace Acme.slnx --verify-no-changes || { echo "The generated application is not laid out by its own .editorconfig (run dotnet format on it to see the differences)."; exit 1; }
 dotnet format style Acme.slnx --no-restore --verify-no-changes || { echo "The generated application breaks a code-style rule of its own .editorconfig (run dotnet format style on it to see where)."; exit 1; }
-tests=$(dotnet test Acme.slnx --no-build -c Release 2>&1) || { echo "$tests"; exit 1; }
+# One test project at a time (-m:1): in parallel, the summary lines of two projects can interleave and lose an assembly name, and the checks below read those names.
+tests=$(dotnet test Acme.slnx --no-build -c Release -m:1 2>&1) || { echo "$tests"; exit 1; }
 echo "$tests" | grep -E "Passed!|Failed"
 echo "$tests" | grep -qE "Passed!.* Passed: +14,.*Acme.Billing.Tests" || { echo "Expected 14 module tests (the first entity is written by the generator, which adds the test of the list search)."; exit 1; }
 echo "$tests" | grep -qE "Passed!.*Acme.Orders.Tests" || { echo "The module with fields did not pass its tests."; exit 1; }
