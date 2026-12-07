@@ -64,6 +64,12 @@ internal static class ManifestChecks
         CheckDuplicates(problems, "operationId", manifest.Operations.Select(static o => o.OperationId));
         CheckDuplicates(problems, "method and path", manifest.Operations.Select(static o => o.Method + " " + o.Path));
         CheckDuplicates(problems, "agent tool", manifest.AgentTools.Select(static t => t.Operation));
+        CheckPrefix(problems, "job", manifest.Jobs.Select(static j => j.Name), prefix);
+        CheckDuplicates(problems, "job", manifest.Jobs.Select(static j => j.Name));
+        foreach (var job in manifest.Jobs)
+        {
+            CheckJob(problems, job, permissions);
+        }
 
         foreach (var feature in manifest.Features)
         {
@@ -203,6 +209,45 @@ internal static class ManifestChecks
     }
 
     internal static string PascalModule(string name) => ManifestNaming.PascalModule(name);
+
+    // spec/jobs.md section 2: the run permission is the module's own and has the scope of the job's tenancy; the schedule and the durations can be read.
+    private static void CheckJob(List<string> problems, ManifestJob job, Dictionary<string, PermissionDeclaration> permissions)
+    {
+        if (job.RunPermission is not null)
+        {
+            if (!permissions.TryGetValue(job.RunPermission, out var permission))
+            {
+                problems.Add($"job \"{job.Name}\" names undeclared run permission \"{job.RunPermission}\"");
+            }
+            else if ((permission.Scope == PermissionScope.Host) != (job.Tenancy == JobTenancy.Host))
+            {
+                problems.Add($"job \"{job.Name}\" has tenancy \"{Jobs.JobDefinition.TenancyName(job.Tenancy)}\" but its run permission \"{job.RunPermission}\" has scope \"{(permission.Scope == PermissionScope.Host ? "host" : "tenant")}\"; it must be {(job.Tenancy == JobTenancy.Host ? "host" : "tenant")}");
+            }
+        }
+
+        if (!Jobs.IsoDuration.TryParse(job.Timeout, out var timeout) || timeout <= TimeSpan.Zero)
+        {
+            problems.Add($"job \"{job.Name}\" has timeout \"{job.Timeout}\", which is not a positive ISO 8601 duration");
+        }
+
+        if (!Jobs.IsoDuration.TryParse(job.Retry.Backoff, out _))
+        {
+            problems.Add($"job \"{job.Name}\" has retry backoff \"{job.Retry.Backoff}\", which is not an ISO 8601 duration");
+        }
+
+        if (job.Schedule is { } schedule)
+        {
+            if (!Jobs.JobSchedule.TryParse(schedule.Cron, schedule.TimeZone, out _, out var problem))
+            {
+                problems.Add($"job \"{job.Name}\": {problem}");
+            }
+
+            if (schedule.Calendar is { } calendar && Jobs.WorkingDayCalendars.IsReserved(calendar) && !Jobs.WorkingDayCalendars.IsBuiltIn(calendar))
+            {
+                problems.Add($"job \"{job.Name}\" names calendar \"{calendar}\": names starting with \"workingDays\" are reserved for the built-in calendars ({string.Join(", ", Jobs.WorkingDayCalendars.BuiltInNames)})");
+            }
+        }
+    }
 
     private static string CamelModule(string name)
     {

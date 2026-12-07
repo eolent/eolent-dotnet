@@ -261,6 +261,13 @@ CI generates a module in this repository from the template and builds and tests 
 - Tests: `IdempotencyContract` (store on the in-memory provider, PostgreSQL and SQL Server, with the race on the real ones), `IdempotencyPipelineTests` (replay, reuse, invalid keys, errors, waiting, a lost race) and the hub's idempotency conformance test (the sample declares the `idempotency` capability).
 - Adding the table changes the schema: drop the local sample database (`drop database eolent_sample`).
 
+### Background jobs (I2, spec/jobs.md, ADR 0019)
+
+- The plan is `docs/plans/background-jobs.md`; it is built in steps, so parts below are still to come.
+- A module declares its jobs in the manifest (`jobs`; model `ManifestJob`, `JobTenancy`, `MissedRuns`). The manifest checks refuse a name without the module prefix, a duplicate, a run permission the module does not declare or whose scope does not match the tenancy (`host` job: host permission; otherwise tenant), a cron expression outside the contract (five fields; numbers, three-letter names, `*`, lists, ranges and steps; no seconds, `L`, `W`, `#` or `?`), a time zone that is not an IANA name, a duration that is not ISO 8601 days to seconds, and a calendar that starts with `workingDays` but is not built in. The kernel's schema copy has the hub's `job` and `duration` definitions; the hub's `valueType: secret` and entity tenancy `boundTenant` are not copied yet (they come with their own steps).
+- `JobSchedule` (namespace `Eolent.Kernel.Jobs`) is the one class that uses Cronos: occurrences in the job's time zone, with the daylight-saving rule of the specification (a time in the spring gap runs at the first instant after it; a repeated autumn time runs once, at its first instance: Cronos runs interval expressions twice there, and `JobSchedule` drops the second). `LatestBetween(after, upTo, calendar)` gives the latest occurrence on a working day; a day that is not one is skipped, not moved. `JobDefinition` reads a manifest job (timeout, backoff `backoff × 2^(n−2)` capped at one hour).
+- Calendars: `IWorkingDayCalendar` and the built-ins of `WorkingDayCalendars` (`workingDays`, `workingDays:CZ`, `workingDays:US`); the country ones come from PublicHoliday, in one class. `CalendarTests` checks them against `tests/Eolent.Kernel.Tests/Jobs/holidays.json`, a copy of the hub's `conformance/data/holidays.json`; copy it again when the hub extends it.
+
 ## Rules
 
 1. Warnings are errors. Do not suppress an analyzer to make the build pass; fix the code, or discuss a change in `.editorconfig` in its own pull request.

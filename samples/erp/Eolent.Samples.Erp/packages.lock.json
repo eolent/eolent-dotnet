@@ -226,10 +226,12 @@
       "eolent.kernel": {
         "type": "Project",
         "dependencies": {
+          "Cronos": "[0.13.0, )",
           "LateApexEarlySpeed.Json.Schema": "[5.0.0, )",
           "MessageFormat": "[8.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[11.0.0, )",
-          "Microsoft.Extensions.Logging.Abstractions": "[11.0.0, )"
+          "Microsoft.Extensions.Logging.Abstractions": "[11.0.0, )",
+          "PublicHoliday": "[4.0.2, )"
         }
       },
       "eolent.kernel.aspnetcore": {
@@ -389,6 +391,12 @@
           "Eolent.Tenants.Domain": "[0.2.0-alpha.5, )"
         }
       },
+      "Cronos": {
+        "type": "CentralTransitive",
+        "requested": "[0.13.0, )",
+        "resolved": "0.13.0",
+        "contentHash": "Nkve+Yi0+ol3ntSBRHeW0ka9cJQ8vndSUvvkXqF9LVqwpoqWueyxu/HS275r98RDOmF7/mzRnZW5XXUBXob+TA=="
+      },
       "FluentValidation": {
         "type": "CentralTransitive",
         "requested": "[12.2.0, )",
@@ -464,6 +472,12 @@
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, 11.0.0)",
           "Npgsql": "10.0.4"
         }
+      },
+      "PublicHoliday": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.2, )",
+        "resolved": "4.0.2",
+        "contentHash": "tJOZ5s3nuNUhBtwNnLxETyEWWSn7rURer4HxH35k4UEUVxNHcc3xEwgpyqK0kEv8/mqefyPCJou3xzJAZMCylw=="
       }
     }
   }
