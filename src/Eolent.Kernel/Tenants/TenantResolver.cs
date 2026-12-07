@@ -10,13 +10,14 @@ namespace Eolent.Kernel.Tenants;
 /// <param name="TokenTenantId">The <c>tenant_id</c> claim of the token; null for a host principal and for no token.</param>
 /// <param name="Header">The raw <c>X-Eolent-Tenant</c> value, or null when the header is absent.</param>
 /// <param name="HostName">The request host name without a port.</param>
-public sealed record TenantSignals(bool Authenticated, Guid? TokenTenantId, string? Header, string? HostName)
+/// <param name="Mode">The deployment's tenancy mode. In <see cref="TenancyMode.SingleTenant"/> there are no host principals: every authenticated caller belongs to the built-in tenant.</param>
+public sealed record TenantSignals(bool Authenticated, Guid? TokenTenantId, string? Header, string? HostName, TenancyMode Mode = TenancyMode.MultiTenant)
 {
-    /// <summary>A caller bound to one tenant by its token.</summary>
-    public bool IsTenantPrincipal => Authenticated && TokenTenantId is not null;
+    /// <summary>A caller bound to one tenant: by its token, or in a single deployment to the built-in tenant whether or not its token names one.</summary>
+    public bool IsTenantPrincipal => Authenticated && (TokenTenantId is not null || Mode == TenancyMode.SingleTenant);
 
-    /// <summary>An authenticated caller bound to no tenant: an operator of the deployment.</summary>
-    public bool IsHostPrincipal => Authenticated && TokenTenantId is null;
+    /// <summary>An authenticated caller bound to no tenant: an operator of the deployment. Never in a single deployment.</summary>
+    public bool IsHostPrincipal => Authenticated && TokenTenantId is null && Mode == TenancyMode.MultiTenant;
 }
 
 /// <summary>A resolution that failed: the response status, the error code, and for a malformed header the parameter at fault.</summary>
@@ -62,7 +63,8 @@ public sealed record TenantResolution
 
 /// <summary>
 /// Resolves the tenant of a request exactly as spec/tenancy.md sections 2, 3 and 5 define: token claim, then header, then host
-/// name, then the fixed tenant; a mismatch between the signals present is an error; nothing is ever guessed.
+/// name, then the fixed tenant; a mismatch between the signals present is an error; nothing is ever guessed. A single deployment
+/// (section 2a) resolves nothing: every request runs in the built-in tenant.
 /// </summary>
 public static class TenantResolver
 {
@@ -88,6 +90,11 @@ public static class TenantResolver
         ArgumentNullException.ThrowIfNull(directory);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(canSwitchTenants);
+
+        if (options.Mode == TenancyMode.SingleTenant)
+        {
+            return ResolveSingle(signals, operation, options);
+        }
 
         // The format check comes before the permission check and any lookup.
         Guid? headerId = null;
@@ -127,6 +134,25 @@ public static class TenantResolver
             : label.ToLowerInvariant();
     }
 
+    // spec/tenancy.md section 2a: the header and the host name are ignored, whatever they say, and the built-in tenant is always active, so
+    // TenantRequired, TenantNotFound, TenantMismatch and TenantSuspended cannot occur. A token that names another tenant is not this deployment's.
+    private static TenantResolution ResolveSingle(TenantSignals signals, Tenancy operation, TenancyOptions options)
+    {
+        if (options.BuiltInTenantId is not { } builtIn || builtIn == Guid.Empty)
+        {
+            throw new InvalidOperationException("A single deployment needs TenancyOptions.BuiltInTenantId.");
+        }
+
+        if (signals.Authenticated && signals.TokenTenantId is { } claimed && claimed != builtIn)
+        {
+            return Fail(TenantError.Unauthenticated);
+        }
+
+        return operation == Tenancy.None
+            ? new TenantResolution()
+            : new TenantResolution { Tenant = new TenantInfo(builtIn, TenancyOptions.BuiltInTenantSlug, TenantStatus.Active, options.BuiltInTenantName) };
+    }
+
     private static async Task<TenantResolution> ResolveTenantPrincipalAsync(Guid tokenTenant, Guid? headerId, string? label, Tenancy operation, ITenantDirectory directory, CancellationToken cancellationToken)
     {
         var tenant = await directory.FindByIdAsync(tokenTenant, cancellationToken).ConfigureAwait(false);
@@ -164,7 +190,7 @@ public static class TenantResolver
         CancellationToken cancellationToken)
     {
         var canActInSuspended = false;
-        if (headerId is not null || label is not null || options.FixedTenantId is not null)
+        if (headerId is not null || label is not null || options.FixedTenant is not null)
         {
             if (signals.IsHostPrincipal)
             {
@@ -204,7 +230,7 @@ public static class TenantResolver
         }
 
         var tenant = fromHeader ?? fromHost;
-        if (tenant is null && options.FixedTenantId is { } fixedId)
+        if (tenant is null && options.FixedTenant is { } fixedId)
         {
             tenant = await directory.FindByIdAsync(fixedId, cancellationToken).ConfigureAwait(false);
             if (tenant is null)

@@ -31,6 +31,14 @@ public static class TenancyApplicationBuilderExtensions
             throw new InvalidOperationException("UseEolentTenancy needs services.AddEolentTenancy() and an ITenantDirectory registration.");
         }
 
+        // A single deployment has one built-in tenant and no tenant management: the tenants module, whose operations are all for host principals, does not belong in it (spec/tenancy.md section 2a).
+        if (app.ApplicationServices.GetService(typeof(Eolent.Kernel.Tenants.TenancyOptions)) is Eolent.Kernel.Tenants.TenancyOptions { Mode: Eolent.Kernel.Tenants.TenancyMode.SingleTenant }
+            && app.ApplicationServices.GetService(typeof(Eolent.Kernel.Modules.IModuleCatalog)) is Eolent.Kernel.Modules.IModuleCatalog modules
+            && modules.Find("tenants") is not null)
+        {
+            throw new InvalidOperationException("A single deployment (Eolent:Tenancy:Mode Single) has one built-in tenant: remove the tenants module, or set the mode to Multi.");
+        }
+
         // Its errors are answered as localized problem details, which need the messages that AddEolent registers.
         if (app.ApplicationServices.GetService(typeof(Eolent.Kernel.Localization.IMessageLocalizer)) is null)
         {

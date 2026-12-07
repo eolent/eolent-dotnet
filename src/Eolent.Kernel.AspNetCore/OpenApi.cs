@@ -96,12 +96,15 @@ public static class OpenApiDocument
     }
 
     /// <summary>Builds the description.</summary>
-    public static JsonObject Build(IEnumerable<EndpointDataSource> sources, OpenApiOptions options)
+    public static JsonObject Build(IEnumerable<EndpointDataSource> sources, OpenApiOptions options) => Build(sources, options, null);
+
+    /// <summary>Builds the description of the operations <paramref name="include"/> accepts (all when it is null): a single deployment leaves out its host-only operations (<see cref="HostOnlyOperations"/>).</summary>
+    public static JsonObject Build(IEnumerable<EndpointDataSource> sources, OpenApiOptions options, Func<DeclaredOperation, bool>? include)
     {
         ArgumentNullException.ThrowIfNull(sources);
         ArgumentNullException.ThrowIfNull(options);
         var paths = new JsonObject();
-        foreach (var operation in Operations(sources))
+        foreach (var operation in Operations(sources).Where(o => include is null || include(o)))
         {
             var item = paths[operation.Path] as JsonObject ?? (JsonObject)(paths[operation.Path] = new JsonObject());
             item[operation.Method.ToLowerInvariant()] = Describe(operation);
@@ -733,7 +736,15 @@ public static class OpenApiEndpoints
                         throw new InvalidOperationException("The API description does not conform to spec/api-conventions.md: " + string.Join("; ", problems));
                     }
 
-                    cached = (sources.GetChangeToken(), OpenApiDocument.Build([sources], options).ToJsonString());
+                    // A single deployment does not serve its host-only operations, so it does not describe them either (spec/tenancy.md section 2a).
+                    Func<DeclaredOperation, bool>? include = null;
+                    if (context.RequestServices.GetService<Eolent.Kernel.Tenants.TenancyOptions>() is { Mode: Eolent.Kernel.Tenants.TenancyMode.SingleTenant })
+                    {
+                        var permissions = context.RequestServices.GetService<Eolent.Kernel.Authorization.IPermissionCatalog>();
+                        include = operation => !HostOnlyOperations.IsHostOnly(operation.Endpoint.Metadata, permissions);
+                    }
+
+                    cached = (sources.GetChangeToken(), OpenApiDocument.Build([sources], options, include).ToJsonString());
                 }
 
                 json = cached.Value.Json;

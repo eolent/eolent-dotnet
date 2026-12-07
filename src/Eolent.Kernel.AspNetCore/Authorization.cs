@@ -77,7 +77,14 @@ public static class ClaimsCaller
     /// <c>tenant_id</c>, a host principal otherwise. Returns null for an unauthenticated principal or a token whose ids are not UUIDs. The tenant of a host principal
     /// is the one tenant resolution established, passed as <paramref name="resolvedTenant"/>.
     /// </summary>
-    public static Caller? From(ClaimsPrincipal user, Guid? resolvedTenant)
+    public static Caller? From(ClaimsPrincipal user, Guid? resolvedTenant) => From(user, resolvedTenant, null);
+
+    /// <summary>
+    /// The caller, read with the deployment's tenancy mode. In a single deployment (spec/tenancy.md section 2a) there are no host principals: a token without
+    /// <c>tenant_id</c> is a user (or an agent) of the built-in tenant, and a token whose <c>tenant_id</c> names another tenant has no caller (401). In a multi
+    /// deployment, or with no <paramref name="tenancy"/>, it is <see cref="From(ClaimsPrincipal, Guid?)"/>.
+    /// </summary>
+    public static Caller? From(ClaimsPrincipal user, Guid? resolvedTenant, TenancyOptions? tenancy)
     {
         ArgumentNullException.ThrowIfNull(user);
         if (user.Identity?.IsAuthenticated != true || !Guid.TryParse(user.FindFirst(EolentClaims.Subject)?.Value, out var id))
@@ -98,6 +105,16 @@ public static class ClaimsCaller
             tenantClaim = tenant;
         }
 
+        if (tenancy is { Mode: TenancyMode.SingleTenant, BuiltInTenantId: { } builtIn })
+        {
+            if (tenantClaim is { } named && named != builtIn)
+            {
+                return null;
+            }
+
+            tenantClaim = builtIn;
+        }
+
         if (user.FindFirst(EolentClaims.PrincipalType)?.Value == "agent")
         {
             return tenantClaim is { } agentTenant && Guid.TryParse(user.FindFirst(EolentClaims.OnBehalfOf)?.Value, out var onBehalfOf)
@@ -107,6 +124,13 @@ public static class ClaimsCaller
 
         return tenantClaim is { } userTenant ? new Caller(PrincipalKind.User, id, userTenant) : new Caller(PrincipalKind.Host, id, resolvedTenant);
     }
+}
+
+/// <summary>Reads the caller of a request with the deployment's tenancy mode.</summary>
+internal static class RequestCaller
+{
+    public static Caller? Of(HttpContext context, Guid? resolvedTenant)
+        => ClaimsCaller.From(context.User, resolvedTenant, context.RequestServices.GetService<TenancyOptions>());
 }
 
 /// <summary>The tenant switch policy backed by the permission system: a host principal may act within a tenant when it holds <c>Tenants.Tenants.Switch</c>.</summary>
@@ -166,7 +190,7 @@ public sealed class AuthenticationCheckMiddleware
         var needsCaller = metadata?.GetMetadata<AuthenticatedAttribute>() is not null
             || metadata?.GetMetadata<RequirePermissionAttribute>() is not null
             || metadata?.GetMetadata<RequireFeatureAttribute>() is not null;
-        if (needsCaller && ClaimsCaller.From(context.User, null) is null)
+        if (needsCaller && RequestCaller.Of(context, null) is null)
         {
             throw EolentException.Unauthenticated();
         }
@@ -224,7 +248,7 @@ public sealed partial class AuthorizationMiddleware
         var authenticated = metadata?.GetMetadata<AuthenticatedAttribute>() is not null;
         var services = context.RequestServices;
         var resolvedTenant = services.GetService<ITenantContext>()?.CurrentTenantId;
-        var caller = ClaimsCaller.From(context.User, resolvedTenant);
+        var caller = RequestCaller.Of(context, resolvedTenant);
         var operation = context.GetEndpoint()?.Metadata.GetMetadata<EndpointNameMetadata>()?.EndpointName;
         if (permission is null && feature is null && !authenticated)
         {
@@ -338,7 +362,7 @@ public static class EndpointRequirementExtensions
 
         // Fails closed on its own terms: it checks the token itself, so the operation is never served to an anonymous caller even when the host forgot the
         // authentication check and authorization middleware.
-        return builder.AddEndpointFilter((context, next) => ClaimsCaller.From(context.HttpContext.User, null) is null
+        return builder.AddEndpointFilter((context, next) => RequestCaller.Of(context.HttpContext, null) is null
             ? throw EolentException.Unauthenticated()
             : next(context));
     }
@@ -405,7 +429,7 @@ public static class AuthorizationExtensions
             var tenant = services.GetRequiredService<ITenantContext>().RequireTenantId();
 
             // Read from the token again instead of relying on the authorization middleware having run: the endpoint answers or fails on its own terms.
-            var caller = ClaimsCaller.From(context.User, tenant) ?? throw EolentException.Unauthenticated();
+            var caller = RequestCaller.Of(context, tenant) ?? throw EolentException.Unauthenticated();
             var permissions = await services.GetRequiredService<IPermissionChecker>().GetEffectivePermissionsAsync(caller, context.RequestAborted).ConfigureAwait(false);
             var features = await services.GetRequiredService<IFeatureChecker>().GetAllAsync(tenant, context.RequestAborted).ConfigureAwait(false);
             context.Response.Headers.CacheControl = "private, no-store";
@@ -418,6 +442,9 @@ public static class AuthorizationExtensions
             {
                 body["tenantName"] = name;
             }
+
+            // The deployment's mode, so that one web build hides tenant pickers and host screens in a single deployment (spec/permissions.md section 4).
+            body["tenancy"] = TenancyModes.Name(services.GetService<TenancyOptions>()?.Mode ?? TenancyMode.MultiTenant);
 
             body["permissions"] = permissions.Order(StringComparer.Ordinal).ToArray();
             body["features"] = features;
