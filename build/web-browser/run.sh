@@ -3,12 +3,14 @@
 # It runs the generated application (host with a PostgreSQL, signing in at the reference identity provider of deploy/reference-idp) and its web project (the Vite dev server, which proxies /api to the host),
 # gives the tenant Acme a read-only role and a user with it, and has Playwright sign in as a browser would: the administrator creates a ticket and finds it again after a reload, then creates a comment by choosing a ticket in the picker (the detail names the ticket); the read-only user sees the
 # ticket and has no create button; a person who signs in with a wrong password stays out.
-# Usage: build/web-browser/run.sh <application folder>   (EOLENT_BROWSER_RESULTS=<folder> keeps traces and logs of a failure there; EOLENT_BROWSER_SKIP_INSTALL=1 skips `playwright install` when Chromium is there already; the application of build/check-web-template.sh: web/ installed and synced, the host built in Release; the reference provider up and bootstrapped; Docker)
+# Usage: build/web-browser/run.sh <application folder>   (EOLENT_BROWSER_RESULTS=<folder> keeps traces and logs of a failure there; EOLENT_BROWSER_SKIP_INSTALL=1 skips `playwright install` when Chromium is there already;
+#        EOLENT_BROWSER_BEFORE=<command> runs that command against the running application before the proof's tests, with the same environment and ADMIN_TOKEN (the administrator's access token): eolent-react's CI takes the
+#        screenshots of the web project this way (its plan DS1i), before the proof's tests add their records; EOLENT_REFERENCE_IDP=<folder> uses the reference provider of another clone (a worktree has none of its own); the application of build/check-web-template.sh: web/ installed and synced, the host built in Release; the reference provider up and bootstrapped; Docker)
 set -euo pipefail
 
 app="$(cd "${1:?usage: build/web-browser/run.sh <application folder>}" && pwd)"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-idp="$(cd "$here/../../deploy/reference-idp" && pwd)"
+idp="$(cd "${EOLENT_REFERENCE_IDP:-$here/../../deploy/reference-idp}" && pwd)"
 work="$(mktemp -d)"
 pg="eolent-browser-pg-$$"
 hostpid=""
@@ -120,5 +122,9 @@ export WEB_URL="http://localhost:5173" API_URL="$api" PLAYWRIGHT_OUTPUT="$work/r
 export ADMIN_EMAIL=admin@acme.test ADMIN_PASSWORD="$(password_of admin@acme.test)"
 export READER_EMAIL=user@acme.test READER_PASSWORD="$(password_of user@acme.test)"
 [ -n "$ADMIN_PASSWORD" ] && [ -n "$READER_PASSWORD" ] || { echo "The passwords of the Acme users are not in users.tsv." >&2; exit 1; }
+if [ -n "${EOLENT_BROWSER_BEFORE:-}" ]; then
+  echo "The caller's browser checks (EOLENT_BROWSER_BEFORE), before the proof's own tests."
+  ADMIN_TOKEN="$admin" bash -c "$EOLENT_BROWSER_BEFORE"
+fi
 npx playwright test
 echo "The browser proof passed."
