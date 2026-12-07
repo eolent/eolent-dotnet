@@ -165,3 +165,20 @@ public sealed class EfTenantStore : ITenantStore
     public async Task<IReadOnlyList<PendingAdministrator>> GetExpiredPendingAdministratorsAsync(DateTimeOffset before, CancellationToken cancellationToken)
         => await _context.Set<PendingAdministrator>().Where(e => e.CreatedAt < before).ToListAsync(cancellationToken).ConfigureAwait(false);
 }
+
+/// <summary>The active tenants for the scheduler's <c>perTenant</c> jobs (spec/jobs.md section 4): a suspended tenant gets no scheduled run.</summary>
+public sealed class EfActiveTenantList : Eolent.Kernel.Jobs.IActiveTenantList
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the list over the application's context.</summary>
+    public EfActiveTenantList(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>> ListActiveAsync(CancellationToken cancellationToken) =>
+        await _context.Set<Tenant>().AsNoTracking().Where(static t => t.Status == TenantStatus.Active).OrderBy(static t => t.Id).Select(static t => t.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+}

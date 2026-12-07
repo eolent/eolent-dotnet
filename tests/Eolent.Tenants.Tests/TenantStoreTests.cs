@@ -51,6 +51,19 @@ public sealed class TenantStoreTests
     }
 
     [Fact]
+    public async Task The_active_tenant_list_leaves_out_suspended_tenants()
+    {
+        var database = Guid.NewGuid().ToString();
+        await AddAsync(database, "acme", "Acme", DateTimeOffset.UtcNow);
+        await AddAsync(database, "globex", "Globex", DateTimeOffset.UtcNow, TenantStatus.Suspended);
+
+        await using var context = Create(database);
+        var active = await new EfActiveTenantList(context).ListActiveAsync(CancellationToken.None);
+
+        Assert.Equal((await new EfTenantStore(context).FindBySlugAsync("acme", CancellationToken.None))!.Id, Assert.Single(active));
+    }
+
+    [Fact]
     public async Task A_list_is_newest_first_and_a_position_continues_after_the_last_item()
     {
         var database = Guid.NewGuid().ToString();
