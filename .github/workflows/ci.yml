@@ -514,6 +514,9 @@ jobs:
           pkill -f Eolent.Samples.Minimal || true
           for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:8080/ || break; sleep 1; done
           node hub/conformance/permission-service/server.mjs --port 8099 > "$RUNNER_TEMP/permission-service.log" 2>&1 &
+          ready=0
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8099/ && ready=1 && break; sleep 1; done
+          [ "$ready" = 1 ] || { echo "The permission service did not start"; cat "$RUNNER_TEMP/permission-service.log"; exit 1; }
           EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample" \
           EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/tokens-external.env" \
           EOLENT_SAMPLE_PERMISSION_SERVICE=http://127.0.0.1:8099 \
