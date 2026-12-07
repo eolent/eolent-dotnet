@@ -1,6 +1,6 @@
 # Plan: single-mode tenancy (ADR 0017)
 
-Status: proposed 2026-12-07. It implements the deployment modes of hub [ADR 0017](https://github.com/eolent/eolent/blob/main/docs/adr/0017-single-and-multi-tenant-deployments.md) and section 2a of the hub's `spec/tenancy.md` in this repository. Bound-tenant entities (ADR 0017, section 2) and imported entities (ADR 0018) are a separate plan; this one only leaves the bound tenant a place to fall back to (the built-in tenant).
+Status: accepted 2026-12-07; the maintainer decided the four questions at the end, each as recommended. It implements the deployment modes of hub [ADR 0017](https://github.com/eolent/eolent/blob/main/docs/adr/0017-single-and-multi-tenant-deployments.md) and section 2a of the hub's `spec/tenancy.md` in this repository. Bound-tenant entities (ADR 0017, section 2) and imported entities (ADR 0018) are a separate plan; this one only leaves the bound tenant a place to fall back to (the built-in tenant).
 
 ## Why
 
@@ -122,7 +122,9 @@ Follow-ups outside this repository: the web kit reads `tenancy` (eolent-react); 
 
 ## Questions
 
-1. **Template name.** Rename `eolent-saas` to `eolent-app` and keep `eolent-saas` as a second short name for one release? Recommendation: yes. A clean rename breaks the commands in existing guides and agent sessions without warning.
-2. **Kernel default.** When a host configures no mode, is it `Multi` (no change for existing hosts) or `Single` (what ADR 0017 calls the default)? Recommendation: `Multi` in the kernel, `Single` in the template. ADR 0017 makes `single` the default for a *new application*, which the template decides, and a silent change of mode in an upgraded host would turn its host operators into tenant users.
-3. **The first administrator in single.** A new setting `Identity:Bootstrap:TenantAdministrators` (invite by e-mail address at start-up), or reuse the host operator bootstrap and turn host operators into tenant administrators? Recommendation: the new setting. ADR 0017 says host operators and ordinary users never mix, and reusing the operator setting would blur that.
-4. **Own tokens.** With `--auth own` in `single`, are tokens issued without `tenant_id`? Recommendation: yes. The claim carries nothing in `single`, and leaving it out is what makes a switch to an external identity provider simple.
+Decided by the maintainer on 2026-12-07, each as recommended.
+
+1. (Decided as recommended.) **Template name.** Rename `eolent-saas` to `eolent-app` and keep `eolent-saas` as a second short name for one release? Recommendation: yes. A clean rename breaks the commands in existing guides and agent sessions without warning.
+2. (Decided as recommended.) **Kernel default.** When a host configures no mode, is it `Multi` (no change for existing hosts) or `Single` (what ADR 0017 calls the default)? Recommendation: `Multi` in the kernel, `Single` in the template. ADR 0017 makes `single` the default for a *new application*, which the template decides, and a silent change of mode in an upgraded host would turn its host operators into tenant users.
+3. (Decided as recommended.) **The first administrator in single.** A new setting `Identity:Bootstrap:TenantAdministrators` (invite by e-mail address at start-up), or reuse the host operator bootstrap and turn host operators into tenant administrators? Recommendation: the new setting. ADR 0017 says host operators and ordinary users never mix, and reusing the operator setting would blur that.
+4. (Decided as recommended.) **Own tokens.** With `--auth own` in `single`, are tokens issued without `tenant_id`? Recommendation: yes. The claim carries nothing in `single`, and leaving it out is what makes a switch to an external identity provider simple.
