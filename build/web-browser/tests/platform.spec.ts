@@ -93,7 +93,9 @@ test("the audit log has the entries of all that, with the change of each", async
   await page.getByRole("link", { name: "Audit log" }).first().click();
   await expect(page).toHaveURL(/\/audit-logs$/);
   // The operation filter is a labelled field of the list: "Operation" in the filter bar of the earlier kit, "Filter by Operation" in the header of the grid column of the later one (the audit log is a data grid since @eolent/audit 0.3).
-  const operation = page.getByLabel(/^(Filter by )?Operation$/);
+  const operationName = /^(Filter by )?Operation$/;
+  // A text field: a textbox in the filter bar, a search box in the grid (whose columns menu has a checkbox of the same name).
+  const operation = page.getByRole("searchbox", { name: operationName }).or(page.getByRole("textbox", { name: operationName }));
   // The classes of the platform screens are in the application's stylesheet (its @source lines): without them a filter field spreads over the whole width of the card.
   const box = await operation.boundingBox();
   expect(box?.width ?? Number.POSITIVE_INFINITY).toBeLessThan(400);
