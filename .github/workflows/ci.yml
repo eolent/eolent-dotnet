@@ -324,6 +324,7 @@ jobs:
         run: |
           EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_erp" \
           EOLENT_SAMPLE_CREATE_SCHEMA=1 \
+          EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/erp-tokens.env" \
           Parties__TombstoneSecret="ci-secret-of-this-run-only" \
           ASPNETCORE_URLS=http://localhost:8080 \
           nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/erp.log" 2>&1 &
@@ -336,6 +337,8 @@ jobs:
           echo "The host did not answer within 60 seconds"; cat "$RUNNER_TEMP/erp.log"; exit 1
       - name: The OpenAPI description matches the golden file
         run: EOLENT_BASE_URL=http://localhost:8080 node samples/erp/openapi-golden.mjs check
+      - name: The host operator of the fixtures reads its access within a tenant and lists the tenants
+        run: EOLENT_BASE_URL=http://localhost:8080 EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/erp-tokens.env" node samples/erp/check-host-operator.mjs
       - name: The host's log
         if: failure()
         run: cat "$RUNNER_TEMP/erp.log"
