@@ -6,8 +6,8 @@
 # which follows a change of the kernel's OpenAPI output.
 # A pull request that must change a frozen file anyway (a kernel change that breaks the copy's build) carries the label `frozen-copy-change`; the workflow then skips this check.
 #
-# Usage: scripts/check-frozen-copies.sh <base commit> <head commit>
-#        scripts/check-frozen-copies.sh --self-test
+# Usage: build/check-frozen-copies.sh <base commit> <head commit>
+#        build/check-frozen-copies.sh --self-test
 set -euo pipefail
 
 frozen=(src/Eolent.Parties/ src/Eolent.Invoicing/ tests/Eolent.Parties.Tests/ tests/Eolent.Invoicing.Tests/ tests/Shared/PartiesContract/ tests/Shared/InvoicingContract/ samples/erp/)
@@ -23,7 +23,7 @@ check() {
     case "$(basename "$file")" in CHANGELOG.md | packages.lock.json) continue ;; esac
     [[ "$file" == "samples/erp/openapi.v1.json" ]] && continue
     refused+=("$file")
-  done < <(git diff --name-only "$base" "$head")
+  done < <(git diff --no-renames --name-only "$base" "$head")
 
   if ((${#refused[@]} > 0)); then
     echo "These files are frozen copies of add-on modules that live in their own repositories (eolent-parties-dotnet, eolent-invoicing-dotnet):"
@@ -64,9 +64,15 @@ self_test() {
     expect 0 "a lock file update and the golden file pass"
     echo "class A { int y; }" > src/Eolent.Parties/Eolent.Parties/A.cs && git commit -qam feature
     expect 1 "a source change is refused"
+    echo "## 0.2.0-alpha.6" > src/Eolent.Parties/CHANGELOG.md && git add -A && git commit -qm changelog
+    expect 0 "a CHANGELOG.md under a frozen path passes"
+    git mv src/Eolent.Parties/Eolent.Parties/A.cs src/Eolent.Kernel/A.cs && git commit -qm move
+    expect 1 "a move out of a frozen path is refused"
+    git rm -q src/Eolent.Parties/Eolent.Parties/A.cs && git commit -qm delete
+    expect 1 "a deletion of a frozen file is refused"
     echo x > samples/erp/Program.cs && git add -A && git commit -qm sample
     expect 1 "a new file in the sample is refused"
-  )
+  ) || return 1
   echo "The frozen-copies check refuses what it should."
 }
 
