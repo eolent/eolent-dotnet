@@ -113,6 +113,53 @@ public sealed class JobAddTests : IDisposable
     }
 
     [Fact]
+    public async Task The_generated_class_has_its_usings_at_the_start_of_the_line()
+    {
+        Assert.Equal(0, await RunAsync("job", "add", "Rates", "Cnb.Load"));
+
+        var lines = File.ReadAllLines(Module("Acme.Rates.Application/CnbLoadJob.cs"));
+        Assert.Equal(["using System;", "using System.Threading;", "using System.Threading.Tasks;", "using Eolent.Kernel.Jobs;"], lines.TakeWhile(static l => l.Length > 0));
+    }
+
+    [Fact]
+    public async Task A_repeat_keeps_the_class_the_author_wrote()
+    {
+        Assert.Equal(0, await RunAsync("job", "add", "Rates", "Cnb.Load"));
+        var path = Module("Acme.Rates.Application/CnbLoadJob.cs");
+        File.WriteAllText(path, "// the author's work\n");
+
+        Assert.Equal(0, await RunAsync("job", "add", "Rates", "Cnb.Load"));
+
+        Assert.Equal("// the author's work\n", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public async Task Another_definition_stops_before_anything_is_written()
+    {
+        Assert.Equal(0, await RunAsync("job", "add", "Rates", "Cnb.Load", "--cron", "45 14 * * *"));
+        var path = Module("Acme.Rates.Application/CnbLoadJob.cs");
+        File.Delete(path);
+
+        Assert.Equal(1, await RunAsync("job", "add", "Rates", "Cnb.Load", "--cron", "0 15 * * *"));
+
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task The_registration_goes_into_ConfigureServices_even_when_a_method_follows_it()
+    {
+        var moduleClass = Module("Acme.Rates.Api/RatesModule.cs");
+        var code = File.ReadAllText(moduleClass);
+        var last = code.LastIndexOf("\n}", StringComparison.Ordinal);
+        File.WriteAllText(moduleClass, code.Insert(last, "\n\n    private static void Helper()\n    {\n    }"));
+
+        Assert.Equal(0, await RunAsync("job", "add", "Rates", "Cnb.Load"));
+
+        var updated = File.ReadAllText(moduleClass);
+        Assert.True(updated.IndexOf("AddEolentJob<CnbLoadJob>", StringComparison.Ordinal) < updated.IndexOf("Helper()", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Without_a_run_permission_the_manifest_declares_none()
     {
         Assert.Equal(0, await RunAsync("job", "add", "Rates", "Nightly", "--cron", "0 2 * * *", "--no-run-permission", "--dry-run"));

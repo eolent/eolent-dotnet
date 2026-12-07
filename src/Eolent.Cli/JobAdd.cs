@@ -104,7 +104,28 @@ public sealed partial class CliApp
 
         var className = string.Concat(rest.Split('.')) + "Job";
         var job = new JobRequest(name, className, tenancy, cron, zone, calendar, !args.Flag("no-run-permission"));
-        session.WriteFile(Path.Combine(application, className + ".cs"), JobCode(ns, job));
+
+        // A job of that name with another definition stops the command before anything is written.
+        try
+        {
+            _ = AddJobToManifest(File.ReadAllText(manifest), module, job);
+        }
+        catch (InvalidOperationException exception)
+        {
+            session.Fail(manifest + ": " + exception.Message);
+            return null;
+        }
+
+        // The class is the author's once it exists: a repeat keeps it as it is, whatever it holds now.
+        var classFile = Path.Combine(application, className + ".cs");
+        if (File.Exists(classFile))
+        {
+            session.Skip("create", classFile, "the job's class exists and is kept as it is");
+        }
+        else
+        {
+            session.WriteFile(classFile, JobCode(ns, job));
+        }
         session.Edit(moduleClass, "register " + className + " as the job " + name, code => AddJobRegistration(code, ns, className));
         session.Edit(manifest, "the job " + name + (job.RunPermission ? " and its run permission" : string.Empty), json => AddJobToManifest(json, module, job));
         if (session.Failed)
@@ -144,7 +165,8 @@ public sealed partial class CliApp
         return $$"""
             using System;
             using System.Threading;
-                        using Eolent.Kernel.Jobs;
+            using System.Threading.Tasks;
+            using Eolent.Kernel.Jobs;
 
             namespace {{ns}}.Application;
 
@@ -184,8 +206,10 @@ public sealed partial class CliApp
             return code;
         }
 
-        var end = code.LastIndexOf("\n    }\n", StringComparison.Ordinal);
-        if (end < 0 || !code.Contains("ConfigureServices(IServiceCollection services)", StringComparison.Ordinal))
+        // The end of ConfigureServices: the first line that closes a method ("    }") after its signature, so a method that follows it is never touched.
+        var signature = code.IndexOf("ConfigureServices(IServiceCollection services)", StringComparison.Ordinal);
+        var end = signature < 0 ? -1 : code.IndexOf("\n    }\n", signature, StringComparison.Ordinal);
+        if (end < 0)
         {
             throw new InvalidOperationException($"this does not look like the module class of the template; add {call} to ConfigureServices by hand.");
         }
