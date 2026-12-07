@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Identity.Api;
 using Eolent.Identity.Application;
+using Eolent.Identity.Domain;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
@@ -91,9 +92,31 @@ public sealed class ExternalGrantsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_principal_that_is_not_a_user_keeps_the_identity_modules_grants()
+    {
+        using var tenant = AmbientTenantContext.Use(ConformanceFixture.TenantA);
+        var agent = Guid.CreateVersion7();
+        var now = DateTimeOffset.UtcNow;
+        using (var scope = _host.Services.CreateScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IIdentityStore>();
+            var role = new Role { Id = Guid.CreateVersion7(), Name = "Agents", NormalizedName = "agents", CreatedAt = now, UpdatedAt = now };
+            store.AddPrincipal(new Principal { Id = agent, Kind = "agent", Email = "agent@alpha.example", Status = PrincipalStatus.Active, CreatedAt = now, UpdatedAt = now });
+            store.AddRole(role);
+            store.AddGrant(new RoleGrant { Id = Guid.CreateVersion7(), RoleId = role.Id, Permission = "Identity.Users.Read", CreatedAt = now });
+            store.AddAssignment(new RoleAssignment { Id = Guid.CreateVersion7(), PrincipalId = agent, RoleId = role.Id, CreatedAt = now });
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+        }
+
+        using var read = _host.Services.CreateScope();
+        var grants = await read.ServiceProvider.GetRequiredService<IGrantStore>().GetGrantsAsync(agent, ConformanceFixture.TenantA, CancellationToken.None);
+        Assert.Contains("Identity.Users.Read", grants.Permissions);
+    }
+
+    [Fact]
     public void A_mapping_that_names_an_unknown_permission_or_the_wrong_scope_is_reported_at_startup()
     {
-        var options = new ExternalGrantOptions { CheckUri = "https://perm.example/check" };
+        var options = new ExternalGrantOptions { CheckUri = "https://perm.example/check?subject={subject}&resource={resource}&verb={verb}" };
         var unknown = new ExternalGrantMapping { Resource = "users", Verb = "view" };
         unknown.Grants.Add("Nope.Nope.Read");
         var wrongScope = new ExternalGrantMapping { Resource = "ops", Verb = "edit", Scope = "host" };
@@ -103,6 +126,12 @@ public sealed class ExternalGrantsTests : IAsyncDisposable
         var problems = ExternalGrantChecks.Problems(options, _host.Services.GetRequiredService<IPermissionCatalog>());
         Assert.Equal(2, problems.Count);
         Assert.Contains(problems, static p => p.Contains("Nope.Nope.Read", StringComparison.Ordinal));
+
+        // A check URI that does not name the person, or the question when there are several, answers everyone alike.
+        options.CheckUri = "https://perm.example/check";
+        var placeholders = ExternalGrantChecks.Problems(options, _host.Services.GetRequiredService<IPermissionCatalog>());
+        Assert.Contains(placeholders, static p => p.Contains("{subject}", StringComparison.Ordinal));
+        Assert.Contains(placeholders, static p => p.Contains("{resource}", StringComparison.Ordinal));
     }
 
     private sealed class FakePermissionService : IExternalGrantSource
@@ -146,6 +175,29 @@ public sealed class HttpExternalGrantSourceTests
     [InlineData(HttpStatusCode.OK, "not json")]
     public async Task Anything_else_is_unavailable(HttpStatusCode status, string body)
         => await Assert.ThrowsAsync<ExternalGrantsUnavailableException>(() => Source(status, body).AllowedAsync(new ExternalSubject("i", "s", null), [View], CancellationToken.None));
+
+    [Fact]
+    public async Task A_broken_connection_is_unavailable_too()
+    {
+        var options = new IdentityOptions { ExternalGrants = new ExternalGrantOptions { CheckUri = "https://perm.example/check?subject={subject}" } };
+        var source = new HttpExternalGrantSource(new HttpClient(new Broken()), options);
+        await Assert.ThrowsAsync<ExternalGrantsUnavailableException>(() => source.AllowedAsync(new ExternalSubject("i", "s", null), [View], CancellationToken.None));
+    }
+
+    private sealed class Broken : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenStream()) });
+    }
+
+    private sealed class BrokenStream : System.IO.MemoryStream
+    {
+        public override int Read(byte[] buffer, int offset, int count) => throw new System.IO.IOException("broken on purpose");
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => throw new System.IO.IOException("broken on purpose");
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => throw new System.IO.IOException("broken on purpose");
+    }
 
     private sealed class Stub(HttpStatusCode status, string body, List<Uri>? asked) : HttpMessageHandler
     {

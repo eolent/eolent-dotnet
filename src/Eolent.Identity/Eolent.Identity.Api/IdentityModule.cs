@@ -42,7 +42,7 @@ public sealed class IdentityModule : EolentModule
         services.TryAddScoped<IdentityGrantStore>();
         // With grants from an external source (Identity:ExternalGrants:CheckUri), the ordinary permissions come from the company's permission service; administrators stay this module's.
         services.TryAddScoped<ExternalGrantStore>();
-        services.TryAddSingleton<IExternalGrantSource>(static provider => new HttpExternalGrantSource(new System.Net.Http.HttpClient(), provider.GetRequiredService<IdentityOptions>()));
+        services.TryAddSingleton<IExternalGrantSource>(static provider => new HttpExternalGrantSource(new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) }), provider.GetRequiredService<IdentityOptions>()));
         services.Replace(ServiceDescriptor.Scoped<IGrantStore>(static provider => provider.GetRequiredService<IdentityOptions>().ExternalGrants.Enabled
             ? provider.GetRequiredService<ExternalGrantStore>()
             : provider.GetRequiredService<IdentityGrantStore>()));

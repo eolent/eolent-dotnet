@@ -104,7 +104,7 @@ public sealed class ExternalGrantStore : IGrantStore
         using var scope = AmbientTenantContext.Use(tenant);
         var user = await _store.GetPrincipalAsync(principalId, cancellationToken).ConfigureAwait(false);
         var grants = await _identity.GetGrantsAsync(principalId, tenantId, cancellationToken).ConfigureAwait(false);
-        if (user is null)
+        if (user is null || user.Kind != PrincipalKinds.User)
         {
             // Not a user of the tenant (an agent): its grants stay the identity module's.
             return grants;

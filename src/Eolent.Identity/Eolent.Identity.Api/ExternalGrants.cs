@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
@@ -63,16 +64,10 @@ public sealed class HttpExternalGrantSource : IExternalGrantSource
     {
         ArgumentNullException.ThrowIfNull(subject);
         ArgumentNullException.ThrowIfNull(checks);
-        var passed = new HashSet<ExternalCheck>();
-        foreach (var check in checks)
-        {
-            if (await AskAsync(subject, check, cancellationToken).ConfigureAwait(false))
-            {
-                passed.Add(check);
-            }
-        }
-
-        return passed;
+        // The checks are asked at once, so a cold permission computation waits for the slowest answer, not for their sum.
+        var asked = checks.Distinct().ToList();
+        var answers = await Task.WhenAll(asked.Select(check => AskAsync(subject, check, cancellationToken))).ConfigureAwait(false);
+        return asked.Where((_, index) => answers[index]).ToHashSet();
     }
 
     private async Task<bool> AskAsync(ExternalSubject subject, ExternalCheck check, CancellationToken cancellationToken)
@@ -98,7 +93,7 @@ public sealed class HttpExternalGrantSource : IExternalGrantSource
                 ? allowed.GetBoolean()
                 : throw new ExternalGrantsUnavailableException("The answer of the permission service has no boolean at " + _options.AllowedPointer + ".");
         }
-        catch (Exception failure) when (failure is HttpRequestException or JsonException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception failure) when (failure is HttpRequestException or JsonException or IOException or UriFormatException or InvalidOperationException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
             throw new ExternalGrantsUnavailableException("The permission service could not be asked.", failure);
         }
@@ -146,6 +141,18 @@ public static class ExternalGrantChecks
         if (!Uri.TryCreate(options.CheckUri!.Replace("{", string.Empty, StringComparison.Ordinal).Replace("}", string.Empty, StringComparison.Ordinal), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
         {
             problems.Add($"{Prefix}:CheckUri is an absolute http(s) URI.");
+        }
+
+        // The answer must depend on the person, and on the question when the mapping asks more than one.
+        var template = options.CheckUri ?? string.Empty;
+        if (!template.Contains("{subject}", StringComparison.Ordinal))
+        {
+            problems.Add($"{Prefix}:CheckUri has no {{subject}}: every person would get the same answer.");
+        }
+
+        if (options.Mapping.Select(static r => (r.Resource, r.Verb)).Distinct().Count() > 1 && !(template.Contains("{resource}", StringComparison.Ordinal) && template.Contains("{verb}", StringComparison.Ordinal)))
+        {
+            problems.Add($"{Prefix}:CheckUri has no {{resource}} or {{verb}}: every check of the mapping would get the same answer.");
         }
 
         if (!options.AllowedPointer.StartsWith('/'))
