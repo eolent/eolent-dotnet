@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
@@ -132,9 +133,16 @@ internal sealed class GroupTokenEndpoint(ProviderTokens tokens, int port) : Back
         }
 
         var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(body));
-        context.Response.StatusCode = status;
-        context.Response.ContentType = "application/json";
-        await context.Response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
-        context.Response.Close();
+        try
+        {
+            context.Response.StatusCode = status;
+            context.Response.ContentType = "application/json";
+            await context.Response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
+            context.Response.Close();
+        }
+        catch (Exception failure) when (failure is IOException or HttpListenerException or ObjectDisposedException)
+        {
+            // The client went away: its request is lost, the listener and the sample go on.
+        }
     }
 }
