@@ -39,19 +39,19 @@ A `single` deployment has one built-in tenant, no tenant resolution and no host 
 - **Start-up checks.** Each is a clear error at start-up, so a misconfigured deployment never serves requests:
   - `Single` requires a non-empty `BuiltInTenantId`, and refuses `FixedTenantId`, `BaseDomain` and the tenants module;
   - `Multi` refuses `BuiltInTenantId`.
-- **Directory.** In `Single`, the kernel registers `BuiltInTenantDirectory`, an `ITenantDirectory` that knows exactly one tenant: the built-in one, always `Active`, with its configured name. There is no table and no tenants module. The tenant cannot be suspended (hub `spec/tenancy.md` section 2a).
+- **Directory.** In `Single`, the kernel registers `BuiltInTenantDirectory`, an `ITenantDirectory` that knows exactly one tenant: the built-in one, always `Active`, with its configured name and the slug `default` (`TenancyOptions.BuiltInTenantSlug`; it never selects the tenant, because a single deployment does not resolve host names). There is no table and no tenants module. The tenant cannot be suspended (hub `spec/tenancy.md` section 2a).
 
 ### 2. Resolution and callers (kernel)
 
-A `single` deployment has no host principals. The decision "no `tenant_id` means host principal" is therefore made in one place that knows the mode, not in three:
+A `single` deployment has no host principals. The decision "no `tenant_id` means host principal" is made today in three places, and each of them now reads the mode:
 
 - **`TenantSignals`** gets the mode. In `Single`:
   - an authenticated caller is a tenant principal of the built-in tenant whether or not its token has `tenant_id`;
   - a `tenant_id` naming any other tenant, or one that is not a UUID, is `401 Eolent.Unauthenticated`;
   - `IsHostPrincipal` is always false.
 - **`TenantResolver`** gets a `Single` branch: no header check, no host-name lookup, no fixed tenant. The tenant is the built-in one for every `tenantScoped` operation. `X-Eolent-Tenant` is ignored whatever its value, including a value that is not a UUID. `Eolent.TenantRequired`, `TenantNotFound`, `TenantMismatch` and `TenantSuspended` cannot occur.
-- **`ClaimsCaller.From`** takes the mode. In `Single`, a user token without `tenant_id` becomes `PrincipalKind.User` in the built-in tenant, never `PrincipalKind.Host`. Agent tokens follow the same rule.
-- **Code without a request.** Background jobs, event handlers and migrations set the built-in tenant themselves. The kernel offers `ITenancyMode.BuiltInTenant` so they need not read options. Today they set the tenant from event data, and that keeps working because events carry the built-in tenant.
+- **`ClaimsCaller.From`** takes the mode. In `Single`, a user token without `tenant_id` becomes `PrincipalKind.User` in the built-in tenant, never `PrincipalKind.Host`, and a token whose `tenant_id` names another tenant has no caller (`401`). An agent token (`principal_type` `agent`) without `tenant_id` becomes an agent of the built-in tenant. It still needs `on_behalf_of`, exactly as in `Multi`: an agent token without it has no caller (`401`).
+- **Code without a request.** Background jobs, event handlers and migrations set the built-in tenant themselves. The kernel offers `ITenancyMode` (`Mode`, `BuiltInTenantId`) so they need not read options. Today they set the tenant from event data, and that keeps working because events carry the built-in tenant.
 - **Not in a claims transformation.** ASP.NET Core resolves a single `IClaimsTransformation`, and identity already uses it (`IdentitySignInTransformation`). Adding a `tenant_id` claim there would make the claim depend on whether identity is installed. Reading the mode in the three places above works for hosts with and without identity (`--auth own`).
 
 ### 3. Identity without the tenants module
@@ -63,11 +63,11 @@ A `single` deployment has no host principals. The decision "no `tenant_id` means
 - **The built-in tenant's administrator role.** It is ensured at start-up (the same idempotent `EnsureAdministratorRoleAsync` that `TenantCreatedSubscriber` calls in `Multi`), because no `tenants.tenant.created` event will ever come.
 - **The first administrator.** A new setting, `Identity:Bootstrap:TenantAdministrators` (a list of e-mail addresses), invites the first administrators of the built-in tenant at start-up. They are exempt from the grantor rule, as hub ADR 0011 and `spec/permissions.md` exempt the first administrator of a tenant a host operator creates. This replaces the host operator's job of creating the tenant with an administrator. It is idempotent, and an address already invited is left alone.
 - **Dependencies.** `Eolent.Tenants.Contracts` stays a dependency: it holds only contracts. `HostService` and `TenantCreatedSubscriber` are registered only in `Multi`.
-- **Host-only operations disappear in `Single`, generically.** The kernel treats an operation as host-only when its `x-eolent-tenancy` is `none` and the permission it requires is a host permission (hub `spec/tenancy.md` section 3). In a `Single` deployment such an operation is not served (`404 Eolent.NotFound`, answered by the tenancy middleware before anything else of the operation runs) and is left out of the OpenAPI description. The endpoints stay mapped, so the manifest check still matches each module's `operations`, and no module, add-on modules included, needs to change. The only operations left out are those no caller of a `Single` deployment could pass anyway, because nobody holds a host permission there.
+- **Host-only operations disappear in `Single`, generically.** The kernel treats an operation as host-only when its `x-eolent-tenancy` is `none` and the permission it requires is a host permission (hub `spec/tenancy.md` section 3). In a `Single` deployment such an operation is not served (`404 Eolent.NotFound`, answered by the tenancy middleware before anything else of the operation runs). This holds for every caller that reaches the tenancy middleware: a tenant principal gets `404`, not `403`, so it learns nothing about operations that do not exist in this deployment. A request without a valid token is answered `401` first by the authentication check, which runs before the tenancy middleware, as for every other operation that needs a caller and is left out of the OpenAPI description. The endpoints stay mapped, so the manifest check still matches each module's `operations`, and no module, add-on modules included, needs to change. The only operations left out are those no caller of a `Single` deployment could pass anyway, because nobody holds a host permission there.
 
 ### 4. The application template
 
-- **Rename.** `eolent-saas` is renamed `eolent-app`, because it is no longer a SaaS-only starting point (ADR 0017, decision 1). `eolent-saas` stays for one release as a second short name that prints a notice (question 1).
+- **Rename.** `eolent-saas` is renamed `eolent-app`, because it is no longer a SaaS-only starting point (ADR 0017, decision 1). `eolent-saas` stays for one release as a second short name that prints a notice (question 1). The alias keeps today's behaviour: it creates a `multi` application unless `--tenancy single` is given, so nobody who asks for the SaaS starting point by its old name gets a single-mode application without asking. Only `eolent-app` defaults to `single`.
 - **A new parameter, `--tenancy single|multi`, default `single`.**
   - `single` installs no tenants module. It writes `Eolent:Tenancy:Mode=Single` and a `BuiltInTenantId` generated when the application is created (a fresh UUID, never the nil UUID), and replaces `Tenants:Bootstrap` and `Identity:Bootstrap:HostOperators` with `Identity:Bootstrap:TenantAdministrators`.
   - `multi` is today's template.
@@ -80,12 +80,14 @@ A `single` deployment has no host principals. The decision "no `tenant_id` means
 
 ### 6. From single to multi
 
-The procedure has four steps:
+The start-up checks of section 1 refuse the tenants module in `Single`, so there is no intermediate state in which a running `Single` host has the module. The switch is one change of configuration and one restart:
 
-1. Install the tenants module.
-2. Insert the built-in tenant as an ordinary tenant with the same id, using a command of the tenants module: `eolent tenants adopt-built-in`, or a start-up option.
-3. Set `Mode=Multi` and remove `BuiltInTenantId`.
-4. Register host operators.
+1. Before the switch, add the `tenant_id` claim mapping at the identity provider for the built-in tenant's users (see "Identity providers" below).
+2. Stop the application.
+3. In one change: install the tenants module, set `Mode=Multi`, remove `BuiltInTenantId`, and give the tenants module's first-tenant bootstrap (`Tenants:Bootstrap`) the built-in tenant's id, slug and name. S5 adds an `Id` to that bootstrap if it does not take one yet.
+4. Generate and apply the migration that creates the tenants module's tables.
+5. Start the application. The bootstrap inserts the built-in tenant as an ordinary tenant with the same id; identity's subscriber of `tenants.tenant.created` finds its administrator role already there (it is idempotent).
+6. Register host operators (`Identity:Bootstrap:HostOperators`).
 
 The tenant-scoped data needs no migration, because it already carries the built-in tenant's id.
 
@@ -114,9 +116,9 @@ Each is a separate PR that cites this plan, in this order:
 |---|---|---|
 | S1 | Kernel: options and configuration binding, start-up checks, `BuiltInTenantDirectory`, the `Single` branch of `TenantSignals`, `TenantResolver` and `ClaimsCaller`, `ITenancyMode`, `tenancy` in `/me/access`, and host-only operations neither served nor described in `Single`. `FixedTenantId` marked obsolete | unit tests for every rule of hub `spec/tenancy.md` section 2a; existing tests unchanged in `Multi` |
 | S2 | Identity in `Single`: no host bootstrap, the built-in administrator role and `Identity:Bootstrap:TenantAdministrators` with the grantor exemption, sign-in without the operator path | integration tests with a `Single` host with identity and without the tenants module |
-| S3 | Template `eolent-app` with `--tenancy` (default `single`), the `eolent-saas` alias, `--auth own` and `--auth oidc` in single, reference IdP setup without the claim mapping, CLI and MCP pass-through, documentation | generated applications build and start in every combination (`single`/`multi` × `oidc`/`own`) in `build/check-template.sh` |
+| S3 | Template `eolent-app` with `--tenancy` (default `single`), the `eolent-saas` alias (default `multi`), `--auth own` and `--auth oidc` in single, reference IdP setup without the claim mapping, CLI and MCP pass-through, documentation | generated applications build and start in every combination (`single`/`multi` × `oidc`/`own`) in `build/check-templates-external.sh`; the conformance runs are S4, in `build/check-tutorial.sh` |
 | S4 | `build/hub-ref.txt` to a hub commit with the single-mode category; the tutorial check runs the suite in `single` and in `multi` | CI green with both runs and `EOLENT_REQUIRE_ALL_PRINCIPALS=1` |
-| S5 | From single to multi: the tenants module's command for the built-in tenant, the procedure in `DEPLOYMENT.md`, the integration test | the test reads in `multi` the data written in `single` |
+| S5 | From single to multi: the tenants module's bootstrap with the built-in tenant's id, the procedure of section 6 in `DEPLOYMENT.md`, the integration test | the test reads in `multi` the data written in `single` |
 
 Follow-ups outside this repository: the web kit reads `tenancy` (eolent-react); eolent-kotlin implements the same; the hub removes the fixed tenant once both have.
 
