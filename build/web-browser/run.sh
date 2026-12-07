@@ -130,7 +130,8 @@ export READER_EMAIL=user@acme.test READER_PASSWORD="$(password_of user@acme.test
 [ -n "$ADMIN_PASSWORD" ] && [ -n "$READER_PASSWORD" ] || { echo "The passwords of the Acme users are not in users.tsv." >&2; exit 1; }
 if [ -n "${EOLENT_BROWSER_BEFORE:-}" ]; then
   echo "The caller's browser checks (EOLENT_BROWSER_BEFORE), before the proof's own tests."
-  (cd "$caller" && ADMIN_TOKEN="$admin" bash -c "$EOLENT_BROWSER_BEFORE")
+  # set -e would stop here too; the message says which part failed, so a failure of the caller's checks is not read as one of the proof.
+  (cd "$caller" && ADMIN_TOKEN="$admin" bash -c "$EOLENT_BROWSER_BEFORE") || { echo "The caller's command (EOLENT_BROWSER_BEFORE) failed; the proof's own tests did not run." >&2; exit 1; }
 fi
 npx playwright test
 echo "The browser proof passed."
