@@ -58,6 +58,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
     private readonly ILogger<JobScheduler> _logger;
     private readonly ConcurrentDictionary<Guid, Task> _attempts = new();
     private readonly CancellationTokenSource _stopping = new();
+    private int _disposed;
 
     /// <summary>Creates the scheduler.</summary>
     public JobScheduler(JobCatalog catalog, IServiceScopeFactory scopes, JobsOptions options, TimeProvider time, IIdGenerator ids, ILogger<JobScheduler> logger)
@@ -121,8 +122,14 @@ public sealed partial class JobScheduler : IAsyncDisposable
     public Task WhenIdleAsync() => Task.WhenAll(_attempts.Values);
 
     /// <summary>Cancels the running attempts (the application stops) and waits for them to record their end.</summary>
+    /// <remarks>Called by the background service when the host stops and again by the container; only the first call does anything.</remarks>
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        {
+            return;
+        }
+
         await _stopping.CancelAsync().ConfigureAwait(false);
         await WhenIdleAsync().ConfigureAwait(false);
         _stopping.Dispose();
@@ -276,7 +283,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
                 }
 
                 // The instance that ran the attempt stopped: the attempt counts as failed, and the run waits for its next attempt or ends.
-                var outcome = Failure(run, run.MaxAttempts, now, "The instance running the attempt stopped.");
+                var outcome = Failure(run, now, "The instance running the attempt stopped.", _catalog.Find(run.Job));
                 if (await store.FinishAttemptAsync(run, outcome, cancellationToken).ConfigureAwait(false))
                 {
                     LogTakenOver(run.Job, run.Id, run.Attempt, run.Owner);
@@ -400,13 +407,18 @@ public sealed partial class JobScheduler : IAsyncDisposable
         {
             outcome = new JobAttemptOutcome(JobRunStatus.Succeeded, now);
         }
+        else if (_stopping.IsCancellationRequested && !timeout.IsCancellationRequested)
+        {
+            // The application is stopping: the attempt was interrupted, not failed. It gives its attempt back and the run is started again at once by an instance that runs (this one after a
+            // restart), so a deployment does not use up the attempts of a run (spec/jobs.md section 1: an interrupted attempt is run again).
+            LogInterrupted(job.Name, run.Id, run.Attempt);
+            outcome = new JobAttemptOutcome(JobRunStatus.RetryWaiting, now, now, "The instance stopped during the attempt; it runs again.", GivesAttemptBack: true);
+        }
         else
         {
-            var reason = timeout.IsCancellationRequested ? $"The attempt exceeded its timeout of {job.Manifest.Timeout}."
-                : _stopping.IsCancellationRequested ? "The instance stopped during the attempt."
-                : Summary(failure);
+            var reason = timeout.IsCancellationRequested ? $"The attempt exceeded its timeout of {job.Manifest.Timeout}." : Summary(failure);
             LogAttemptFailed(failure, job.Name, run.Id, run.Attempt);
-            outcome = Failure(run, run.MaxAttempts, now, reason, job);
+            outcome = Failure(run, now, reason, job);
         }
 
         try
@@ -468,9 +480,11 @@ public sealed partial class JobScheduler : IAsyncDisposable
         }
     }
 
-    private static JobAttemptOutcome Failure(JobRun run, int maxAttempts, DateTimeOffset now, string error, JobDefinition? job = null)
+    // A failed attempt: the run waits for the job's backoff before the next attempt (a takeover included), or ends failed after the last one. A run of a job no installed module declares any more
+    // gets no backoff; nothing will start it again anyway.
+    private static JobAttemptOutcome Failure(JobRun run, DateTimeOffset now, string error, JobDefinition? job)
     {
-        if (run.Attempt >= maxAttempts)
+        if (run.Attempt >= run.MaxAttempts)
         {
             return new JobAttemptOutcome(JobRunStatus.Failed, now, Error: error);
         }
@@ -505,6 +519,9 @@ public sealed partial class JobScheduler : IAsyncDisposable
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Run {RunId} names the job {Job}, which no installed module declares; it is left as it is")]
     private partial void LogUnknownJob(string job, Guid runId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Job {Job}: attempt {Attempt} of run {RunId} was interrupted because the instance is stopping; the run starts again")]
+    private partial void LogInterrupted(string job, Guid runId, int attempt);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job}: attempt {Attempt} of run {RunId} failed")]
     private partial void LogAttemptFailed(Exception exception, string job, Guid runId, int attempt);

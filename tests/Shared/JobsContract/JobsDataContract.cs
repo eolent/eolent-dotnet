@@ -170,6 +170,24 @@ public abstract class JobsDataContract
     }
 
     [Fact]
+    public async Task An_attempt_interrupted_by_a_stop_gives_its_number_back_and_keeps_the_lock()
+    {
+        var database = Guid.NewGuid().ToString();
+        await using var one = Instance(database, "one", new ManualClock(Start), new Probe());
+        var run = NewRun(Every, Start) with { MaxAttempts = 1 };
+        await Store(one).ClaimAsync(run, CancellationToken.None);
+        Assert.True(await Store(one).StartAttemptAsync(run, "one", Start, null, CancellationToken.None));
+
+        var running = run with { Status = JobRunStatus.Running, Attempt = 1 };
+        Assert.True(await Store(one).FinishAttemptAsync(running, new JobAttemptOutcome(JobRunStatus.RetryWaiting, Start, Start, "stopped", GivesAttemptBack: true), CancellationToken.None));
+
+        var stored = Assert.Single(await RunsAsync(one));
+        Assert.Equal((JobRunStatus.RetryWaiting, 0), (stored.Status, stored.Attempt));
+        Assert.Equal(JobClaimResult.AlreadyRunning, await Store(one).ClaimAsync(NewRun(Every, Start.AddMinutes(1)), CancellationToken.None));
+        Assert.True(await Store(one).StartAttemptAsync(stored, "one", Start, null, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task The_schedule_state_is_created_once_and_its_cursor_only_moves_forward()
     {
         var database = Guid.NewGuid().ToString();
@@ -275,7 +293,7 @@ public abstract class JobsDataContract
               "version": "0.1.0",
               "jobs": [
                 { "name": "Probe.Jobs.Every", "tenancy": "host", "schedule": { "cron": "* * * * *" } },
-                { "name": "Probe.Jobs.Slow", "tenancy": "host", "timeout": "PT2M" }
+                { "name": "Probe.Jobs.Slow", "tenancy": "host", "timeout": "PT2M", "retry": { "backoff": "PT0S" } }
               ]
             }
             """,
