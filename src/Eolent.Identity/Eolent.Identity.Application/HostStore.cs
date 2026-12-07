@@ -93,4 +93,10 @@ public interface IHostStore
 
     /// <summary>What an active host operator may do: the administrator flag and the permissions of its other roles. Empty for an operator that is not active.</summary>
     Task<EffectiveGrants> GetEffectiveGrantsAsync(Guid operatorId, CancellationToken cancellationToken);
+
+    /// <summary>What the groups of the last token reconciled for the operator called for (tracked), or null before the first.</summary>
+    Task<HostGroupRoleRecord?> GetGroupRoleRecordAsync(Guid operatorId, CancellationToken cancellationToken);
+
+    /// <summary>Starts tracking the first record of an operator's groups.</summary>
+    void AddGroupRoleRecord(HostGroupRoleRecord record);
 }

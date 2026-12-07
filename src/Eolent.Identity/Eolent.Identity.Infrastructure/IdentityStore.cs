@@ -102,6 +102,14 @@ public sealed class IdentityModel : IModuleModel
             entity.HasIndex(static e => new { e.PrincipalId, e.RoleId }).IsUnique();
             entity.HasIndex(static e => e.RoleId);
         });
+        modelBuilder.Entity<HostGroupRoleRecord>(entity =>
+        {
+            entity.ToTable("identity_host_group_roles");
+            entity.HasKey(static e => e.OperatorId);
+            entity.Property(static e => e.OperatorId).ValueGeneratedNever();
+            entity.Property(static e => e.Roles).IsRequired();
+            entity.Property(static e => e.IssuedAt).IsConcurrencyToken();
+        });
         modelBuilder.Entity<GroupRoleRecord>(entity =>
         {
             entity.ToTable("identity_group_roles");

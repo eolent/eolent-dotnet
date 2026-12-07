@@ -296,8 +296,15 @@ public sealed class HostService
 
         // Giving a host role gives all its permissions: the caller must hold every one, also when the operator holds the role already (the host administrator role: every host permission).
         await GrantGuard.RequireHeldAsync(_checker, _callers, await PermissionsToGiveAsync(role, cancellationToken).ConfigureAwait(false), null, cancellationToken).ConfigureAwait(false);
-        if ((await _store.GetAssignmentsOfOperatorAsync(hostOperator.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == role.Id))
+        if ((await _store.GetAssignmentsOfOperatorAsync(hostOperator.Id, cancellationToken).ConfigureAwait(false)).FirstOrDefault(a => a.RoleId == role.Id) is { } held)
         {
+            // Held from groups only: now given by hand too, so the groups no longer take it.
+            if (held.GroupsOnly)
+            {
+                held.GroupsOnly = false;
+                await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             return;
         }
 

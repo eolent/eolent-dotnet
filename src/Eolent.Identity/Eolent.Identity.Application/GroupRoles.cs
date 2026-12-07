@@ -163,3 +163,131 @@ public sealed partial class GroupRoleService
     [LoggerMessage(Level = LogLevel.Warning, Message = "A removal from a group left the tenant {TenantId} without an active administrator. A host operator can invite one (identityTenantAdministratorsInvite).")]
     private static partial void NoAdministrator(ILogger logger, Guid tenantId);
 }
+
+/// <summary>
+/// Reconciles a host operator's host roles from groups with the groups of the operator's token: the same rules as <see cref="GroupRoleService"/> (newest token wins, a role given by hand stays, the record
+/// holds the resolved ids, a removal applies to the last host administrator too and is logged). The caller sets a <c>system</c> event context.
+/// </summary>
+public sealed partial class HostGroupRoleService
+{
+    private readonly IHostStore _store;
+    private readonly IUnitOfWork _unit;
+    private readonly IIdGenerator _ids;
+    private readonly TimeProvider _time;
+    private readonly ILogger<HostGroupRoleService> _log;
+
+    /// <summary>Creates the service; it lives as long as the unit of work.</summary>
+    public HostGroupRoleService(IHostStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, ILogger<HostGroupRoleService> log)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(unit);
+        ArgumentNullException.ThrowIfNull(ids);
+        ArgumentNullException.ThrowIfNull(time);
+        ArgumentNullException.ThrowIfNull(log);
+        _store = store;
+        _unit = unit;
+        _ids = ids;
+        _time = time;
+        _log = log;
+    }
+
+    /// <summary>Reconciles the operator <paramref name="operatorId"/> with the host role names <paramref name="wanted"/>; see <see cref="GroupRoleService.ReconcileAsync"/>.</summary>
+    public async Task<bool> ReconcileAsync(Guid operatorId, IReadOnlyList<string> wanted, long issuedAt, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(wanted);
+        var found = await _store.GetOperatorAsync(operatorId, cancellationToken).ConfigureAwait(false);
+        if (found is null || found.Status == PrincipalStatus.Disabled)
+        {
+            return false;
+        }
+
+        var record = await _store.GetGroupRoleRecordAsync(operatorId, cancellationToken).ConfigureAwait(false);
+        if (record is not null && record.IssuedAt >= issuedAt)
+        {
+            return false;
+        }
+
+        var missing = new List<string>();
+        var target = new SortedSet<Guid>();
+        foreach (var name in wanted)
+        {
+            var role = name == GroupRoleOptions.Administrator
+                ? await _store.GetAdministratorRoleAsync(cancellationToken).ConfigureAwait(false)
+                : await _store.FindRoleByNameAsync(name.Trim().ToLowerInvariant(), cancellationToken).ConfigureAwait(false);
+            if (role is null)
+            {
+                missing.Add(name);
+            }
+            else
+            {
+                target.Add(role.Id);
+            }
+        }
+
+        var text = JsonSerializer.Serialize(target.Select(static id => id.ToString("D", System.Globalization.CultureInfo.InvariantCulture)));
+        var last = record?.Roles;
+        if (record is null)
+        {
+            _store.AddGroupRoleRecord(new HostGroupRoleRecord { OperatorId = operatorId, Roles = text, IssuedAt = issuedAt });
+        }
+        else
+        {
+            record.Roles = text;
+            record.IssuedAt = issuedAt;
+        }
+
+        var taken = last == text ? [] : await ApplyAsync(operatorId, target, missing, cancellationToken).ConfigureAwait(false);
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        if (taken.Count > 0 && await _store.GetAdministratorRoleAsync(cancellationToken).ConfigureAwait(false) is { } admin && taken.Contains(admin.Id)
+            && await _store.CountActiveHoldersOfRoleAsync(admin.Id, cancellationToken).ConfigureAwait(false) == 0)
+        {
+            NoHostAdministrator(_log);
+        }
+
+        return true;
+    }
+
+    private async Task<List<Guid>> ApplyAsync(Guid operatorId, SortedSet<Guid> target, List<string> missing, CancellationToken cancellationToken)
+    {
+        foreach (var name in missing)
+        {
+            HostRoleMissing(_log, name);
+        }
+
+        var assignments = await _store.GetAssignmentsOfOperatorAsync(operatorId, cancellationToken).ConfigureAwait(false);
+        var now = _time.GetUtcNow();
+        foreach (var roleId in target)
+        {
+            if (assignments.FirstOrDefault(a => a.RoleId == roleId) is { } held)
+            {
+                held.FromGroups = true;
+            }
+            else
+            {
+                _store.AddAssignment(new HostRoleAssignment { Id = _ids.NewId(), OperatorId = operatorId, RoleId = roleId, CreatedAt = now, FromGroups = true, GroupsOnly = true });
+            }
+        }
+
+        var taken = new List<Guid>();
+        foreach (var assignment in assignments.Where(a => a.FromGroups && !target.Contains(a.RoleId)))
+        {
+            if (assignment.GroupsOnly)
+            {
+                _store.RemoveAssignment(assignment);
+                taken.Add(assignment.RoleId);
+            }
+            else
+            {
+                assignment.FromGroups = false;
+            }
+        }
+
+        return taken;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A group maps to the host role \"{Role}\", which does not exist; skipped.")]
+    private static partial void HostRoleMissing(ILogger logger, string role);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A removal from a group left the deployment without an active host administrator.")]
+    private static partial void NoHostAdministrator(ILogger logger);
+}

@@ -176,6 +176,17 @@ public sealed class EfHostStore : IHostStore
     }
 
     /// <inheritdoc />
+    public Task<HostGroupRoleRecord?> GetGroupRoleRecordAsync(Guid operatorId, CancellationToken cancellationToken)
+        => _context.Set<HostGroupRoleRecord>().SingleOrDefaultAsync(e => e.OperatorId == operatorId, cancellationToken);
+
+    /// <inheritdoc />
+    public void AddGroupRoleRecord(HostGroupRoleRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        _context.Set<HostGroupRoleRecord>().Add(record);
+    }
+
+    /// <inheritdoc />
     public async Task<EffectiveGrants> GetEffectiveGrantsAsync(Guid operatorId, CancellationToken cancellationToken)
     {
         var active = await _context.Set<HostOperator>().AsNoTracking().AnyAsync(e => e.Id == operatorId && e.Status == PrincipalStatus.Active, cancellationToken).ConfigureAwait(false);
