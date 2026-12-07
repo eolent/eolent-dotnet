@@ -104,11 +104,13 @@ public static class IdentityEndpoints
         endpoints.MapPut("/api/v1/users/{userId}/roles/{roleId}", (Func<string, string, HttpContext, IdentityService, Task<IResult>>)AssignRoleAsync)
             .RequirePermission("Identity.Users.AssignRoles")
             .EolentOperation(Module, "identityUsersRolesAssign", Tenancy.TenantScoped, "Principal", "Give a role to a user. A user that holds the role already is left as it is.")
+            .ExternallyManaged()
             .EmitsETag()
             .Produces<UserResponse>(StatusCodes.Status200OK);
         endpoints.MapDelete("/api/v1/users/{userId}/roles/{roleId}", (Func<string, string, HttpContext, IdentityService, Task<IResult>>)UnassignRoleAsync)
             .RequirePermission("Identity.Users.AssignRoles")
             .EolentOperation(Module, "identityUsersRolesUnassign", Tenancy.TenantScoped, "Principal", "Take a role from a user. The last administrator keeps the administrator role.")
+            .ExternallyManaged()
             .Produces(StatusCodes.Status204NoContent);
 
         endpoints.MapGet("/api/v1/roles", (Func<HttpContext, IdentityService, ListCursorCodec, Task<IResult>>)ListRolesAsync)
@@ -119,6 +121,7 @@ public static class IdentityEndpoints
         endpoints.MapPost("/api/v1/roles", (Func<HttpContext, IdentityService, Task<IResult>>)CreateRoleAsync)
             .RequirePermission("Identity.Roles.Create")
             .EolentOperation(Module, "identityRolesCreate", Tenancy.TenantScoped, "Role", "Create a role with no permissions.")
+            .ExternallyManaged()
             .Idempotent()
             .Accepts<CreateRole>("application/json")
             .EmitsETag()
@@ -131,6 +134,7 @@ public static class IdentityEndpoints
         endpoints.MapPatch("/api/v1/roles/{roleId}", (Func<string, HttpContext, IdentityService, Task<IResult>>)UpdateRoleAsync)
             .RequirePermission("Identity.Roles.Update")
             .EolentOperation(Module, "identityRolesUpdate", Tenancy.TenantScoped, "Role", "Rename a role or change its description (JSON Merge Patch). The administrator role cannot be changed.")
+            .ExternallyManaged()
             .Accepts<UpdateRole>("application/merge-patch+json", "application/json")
             .RequiresIfMatch()
             .EmitsETag()
@@ -138,16 +142,19 @@ public static class IdentityEndpoints
         endpoints.MapDelete("/api/v1/roles/{roleId}", (Func<string, HttpContext, IdentityService, Task<IResult>>)DeleteRoleAsync)
             .RequirePermission("Identity.Roles.Delete")
             .EolentOperation(Module, "identityRolesDelete", Tenancy.TenantScoped, "Role", "Delete a role nobody holds. The administrator role cannot be deleted.")
+            .ExternallyManaged()
             .Produces(StatusCodes.Status204NoContent);
         endpoints.MapPost("/api/v1/roles/{roleId}/grants", (Func<string, HttpContext, IdentityService, IPermissionCatalog, Task<IResult>>)GrantAsync)
             .RequirePermission("Identity.Roles.Grant")
             .EolentOperation(Module, "identityRolesGrantsAdd", Tenancy.TenantScoped, "Role", "Grant permissions to a role: single permissions, all or nothing; a client that grants a group expands it first. One that is granted already is left as it is.")
+            .ExternallyManaged()
             .Accepts<GrantPermissions>("application/json")
             .EmitsETag()
             .Produces<RoleResponse>(StatusCodes.Status200OK);
         endpoints.MapDelete("/api/v1/roles/{roleId}/grants/{permission}", (Func<string, string, HttpContext, IdentityService, Task<IResult>>)RevokeAsync)
             .RequirePermission("Identity.Roles.Grant")
             .EolentOperation(Module, "identityRolesGrantsRemove", Tenancy.TenantScoped, "Role", "Take a permission from a role. Taking one the role does not have changes nothing.")
+            .ExternallyManaged()
             .Produces(StatusCodes.Status204NoContent);
         endpoints.MapGet("/api/v1/permissions", (Func<IPermissionCatalog, IResult>)ListPermissions)
             .RequirePermission("Identity.Roles.Read")

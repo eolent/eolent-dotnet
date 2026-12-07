@@ -20,6 +20,7 @@
   "Eolent.BadRequest.Title": "Chybný požadavek",
   "Eolent.Internal.Title": "Něco se pokazilo",
   "Eolent.Unavailable.Title": "Služba je dočasně nedostupná",
+  "Eolent.ExternallyManaged.Title": "Role a oprávnění se spravují mimo tuto aplikaci",
   "Eolent.Validation.Required.Detail": "Hodnota je povinná.",
   "Eolent.Validation.Invalid.Detail": "Hodnota není platná.",
   "Eolent.Validation.OutOfRange.Detail": "Hodnota je mimo povolený rozsah.",

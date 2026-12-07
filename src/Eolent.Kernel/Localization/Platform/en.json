@@ -20,6 +20,7 @@
   "Eolent.BadRequest.Title": "Bad request",
   "Eolent.Internal.Title": "Something went wrong",
   "Eolent.Unavailable.Title": "The service is temporarily unavailable",
+  "Eolent.ExternallyManaged.Title": "Roles and grants are managed outside this application",
   "Eolent.Validation.Required.Detail": "A value is required.",
   "Eolent.Validation.Invalid.Detail": "The value is not valid.",
   "Eolent.Validation.OutOfRange.Detail": "The value is out of range.",

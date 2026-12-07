@@ -185,6 +185,9 @@ public sealed class IdentityOptions
     /// <summary>Assignments from groups; see <see cref="GroupRoleOptions"/>.</summary>
     public GroupRoleOptions GroupRoles { get; set; } = new();
 
+    /// <summary>Grants from an external source; see <see cref="ExternalGrantOptions"/>.</summary>
+    public ExternalGrantOptions ExternalGrants { get; set; } = new();
+
     /// <summary>The problems with these settings in the environment <paramref name="isProduction"/>; empty when they are valid.</summary>
     public IReadOnlyList<string> Problems(bool isProduction)
     {
@@ -341,6 +344,51 @@ public sealed class GroupRoleOptions
 
     private static List<string> RolesFor(IDictionary<string, string> mapping, IEnumerable<string> groups)
         => [.. groups.Select(g => mapping.TryGetValue(g, out var role) ? role : null).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+}
+
+/// <summary>
+/// Grants from an external source (hub <c>spec/permissions.md</c> section 2, ADR 0016): the ordinary permissions of users and host operators come from the company's permission service, asked one check at
+/// a time (<see cref="CheckUri"/>) for the checks of <see cref="Mapping"/>. Who is an administrator stays the identity module's, and so do the explicit grants of agents. Off while <see cref="CheckUri"/>
+/// is empty; when on, the operations that change roles, their grants or role assignments answer <c>409 Eolent.ExternallyManaged</c>.
+/// </summary>
+public sealed class ExternalGrantOptions
+{
+    /// <summary>
+    /// The URI of one check, asked with GET; <c>{issuer}</c>, <c>{subject}</c>, <c>{tenant}</c> (empty for a host operator), <c>{resource}</c> and <c>{verb}</c> are replaced, escaped. Only a 2xx answer
+    /// whose <see cref="AllowedPointer"/> is a JSON boolean counts; anything else makes the check fail with <c>503</c>.
+    /// </summary>
+    public string? CheckUri { get; set; }
+
+    /// <summary>Where the answer says whether the check passed, as a JSON Pointer (default <c>/allowed</c>).</summary>
+    public string AllowedPointer { get; set; } = "/allowed";
+
+    /// <summary>How long one check may take (default 5 seconds).</summary>
+    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>What holding each check means in Eolent permissions.</summary>
+    public IList<ExternalGrantMapping> Mapping { get; } = [];
+
+    /// <summary>Whether grants come from the external source.</summary>
+    public bool Enabled => !string.IsNullOrWhiteSpace(CheckUri);
+}
+
+/// <summary>One row of <see cref="ExternalGrantOptions.Mapping"/>: passing the check (<see cref="Resource"/>, <see cref="Verb"/>) grants <see cref="Grants"/>, for tenant users or host operators.</summary>
+public sealed class ExternalGrantMapping
+{
+    /// <summary>The resource the permission service is asked about.</summary>
+    public string Resource { get; set; } = string.Empty;
+
+    /// <summary>The verb the permission service is asked about.</summary>
+    public string Verb { get; set; } = string.Empty;
+
+    /// <summary>The Eolent permissions a passed check grants; each declared by an installed module with the scope of the row.</summary>
+    public IList<string> Grants { get; } = [];
+
+    /// <summary><c>tenant</c> (the default) or <c>host</c>.</summary>
+    public string Scope { get; set; } = "tenant";
+
+    /// <summary>Whether the row is about host operators.</summary>
+    public bool IsHost => string.Equals(Scope, "host", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>An issuer whose token subject is the Eolent principal id.</summary>

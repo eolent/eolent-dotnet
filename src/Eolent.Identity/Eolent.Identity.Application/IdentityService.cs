@@ -44,9 +44,13 @@ public sealed class IdentityService : IPrincipalLookup
     private readonly IPermissionChecker _checker;
     private readonly ICallerAccessor _callers;
 
+    // Grants come from an external source: an invitation that names roles would edit data that decides nothing (409 Eolent.ExternallyManaged).
+    private readonly bool _rolesManagedExternally;
+
     /// <summary>Creates the service.</summary>
-    public IdentityService(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache, IPermissionChecker checker, ICallerAccessor callers)
+    public IdentityService(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache, IPermissionChecker checker, ICallerAccessor callers, IdentityOptions? options = null)
     {
+        _rolesManagedExternally = options?.ExternalGrants.Enabled == true;
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(unit);
         ArgumentNullException.ThrowIfNull(ids);
@@ -87,6 +91,11 @@ public sealed class IdentityService : IPrincipalLookup
     {
         ArgumentNullException.ThrowIfNull(request);
         new InviteUserValidator().Validate(request).ThrowIfInvalid();
+        if (_rolesManagedExternally && request.RoleIds is { Count: > 0 })
+        {
+            throw EolentException.ExternallyManaged();
+        }
+
         var email = request.Email.Trim().ToLowerInvariant();
         if (await _store.FindPrincipalByEmailAsync(email, cancellationToken).ConfigureAwait(false) is not null)
         {
