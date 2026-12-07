@@ -144,16 +144,21 @@ public static class ExternalGrantChecks
             problems.Add($"{Prefix}:CheckUri is an absolute http(s) URI.");
         }
 
-        // The answer must depend on the person, and on the question when the mapping asks more than one.
+        // The answer must depend on the person, and on the resource and the verb where the mapping has several of them.
         var template = options.CheckUri ?? string.Empty;
         if (!template.Contains("{subject}", StringComparison.Ordinal))
         {
             problems.Add($"{Prefix}:CheckUri has no {{subject}}: every person would get the same answer.");
         }
 
-        if (options.Mapping.Select(static r => (r.Resource, r.Verb)).Distinct().Count() > 1 && !(template.Contains("{resource}", StringComparison.Ordinal) && template.Contains("{verb}", StringComparison.Ordinal)))
+        if (options.Mapping.Select(static r => r.Resource).Distinct(StringComparer.Ordinal).Count() > 1 && !template.Contains("{resource}", StringComparison.Ordinal))
         {
-            problems.Add($"{Prefix}:CheckUri has no {{resource}} or {{verb}}: every check of the mapping would get the same answer.");
+            problems.Add($"{Prefix}:CheckUri has no {{resource}} for the mapping's several resources: they would get the same answer.");
+        }
+
+        if (options.Mapping.Select(static r => r.Verb).Distinct(StringComparer.Ordinal).Count() > 1 && !template.Contains("{verb}", StringComparison.Ordinal))
+        {
+            problems.Add($"{Prefix}:CheckUri has no {{verb}} for the mapping's several verbs: they would get the same answer.");
         }
 
         if (!options.AllowedPointer.StartsWith('/'))
