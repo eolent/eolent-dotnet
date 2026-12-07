@@ -174,6 +174,12 @@ public sealed class EfJobRunStore : IJobRunStore
 
             var final = outcome.Status != JobRunStatus.RetryWaiting;
             row.Status = outcome.Status;
+            if (outcome.GivesAttemptBack)
+            {
+                // An attempt interrupted by a stop is given back: the next one has the same number (the concurrency token still names the attempt that was read).
+                row.Attempt = run.Attempt - 1;
+            }
+
             row.NextAttemptAt = outcome.NextAttemptAt;
             row.FinishedAt = final ? outcome.At : null;
             row.Error = outcome.Error is { Length: > JobsModel.ErrorLength } error ? error[..JobsModel.ErrorLength] : outcome.Error;

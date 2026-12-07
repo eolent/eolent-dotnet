@@ -246,8 +246,22 @@ public static class JobsEndpoints
 
     private static async Task<IResult> CreateHolidayAsync(HttpContext context, HolidayService service)
     {
-        var request = await context.Request.ReadFromJsonAsync<CreateHoliday>(context.RequestAborted).ConfigureAwait(false)
-            ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+        CreateHoliday? request;
+        try
+        {
+            request = await context.Request.ReadFromJsonAsync<CreateHoliday>(context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // An empty or broken body is the client's mistake: 400 Malformed, not a 500.
+            request = null;
+        }
+
+        if (request is null)
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+        }
+
         var holiday = await service.CreateAsync(request, context.RequestAborted).ConfigureAwait(false);
         return Results.Created($"/api/v1/holidays/{holiday.Id}", Show(holiday));
     }
