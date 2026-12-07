@@ -92,7 +92,8 @@ test("the audit log has the entries of all that, with the change of each", async
   await signIn(page, env("ADMIN_EMAIL"), env("ADMIN_PASSWORD"));
   await page.getByRole("link", { name: "Audit log" }).first().click();
   await expect(page).toHaveURL(/\/audit-logs$/);
-  const operation = page.getByLabel("Operation", { exact: true });
+  // The operation filter is a labelled field of the list: "Operation" in the filter bar of the earlier kit, "Filter by Operation" in the header of the grid column of the later one (the audit log is a data grid since @eolent/audit 0.3).
+  const operation = page.getByLabel(/^(Filter by )?Operation$/);
   // The classes of the platform screens are in the application's stylesheet (its @source lines): without them a filter field spreads over the whole width of the card.
   const box = await operation.boundingBox();
   expect(box?.width ?? Number.POSITIVE_INFINITY).toBeLessThan(400);
@@ -103,10 +104,13 @@ test("the audit log has the entries of all that, with the change of each", async
   }
   // The invitation's entry, opened: who, the outcome and the property that was set.
   await operation.fill("identityUsersInvite");
+  // A text filter of the grid reaches the address a moment after the last key: the list is filtered when it does.
+  await expect(page).toHaveURL(/identityUsersInvite/);
+  await expect(page.getByRole("cell", { name: "identityUsersInvite" }).first()).toBeVisible();
   await page.getByRole("table").getByRole("link").first().click();
   await expect(page.getByRole("heading", { name: /Audit entry/ })).toBeVisible();
   // The filters stay in the address beside the entry: the page can be linked as it is.
-  await expect(page).toHaveURL(/\/audit-logs\/[0-9a-f-]{36}\?operation=identityUsersInvite$/);
+  await expect(page).toHaveURL(/\/audit-logs\/[0-9a-f-]{36}\?(operation|filter(\[|%5B)operation(\]|%5D))=identityUsersInvite$/);
   // The property that was set, with its value or, for a value the backend does not record, the note that it changed.
   await expect(page.getByRole("cell", { name: "/email" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "newcomer@acme.test" }).or(page.getByText("changed (value not recorded)"))).toBeVisible();
