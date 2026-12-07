@@ -182,6 +182,9 @@ public sealed class IdentityOptions
     /// <summary>The names of the claims the module reads from a token of the identity provider.</summary>
     public ClaimNames Claims { get; set; } = new();
 
+    /// <summary>Assignments from groups; see <see cref="GroupRoleOptions"/>.</summary>
+    public GroupRoleOptions GroupRoles { get; set; } = new();
+
     /// <summary>The problems with these settings in the environment <paramref name="isProduction"/>; empty when they are valid.</summary>
     public IReadOnlyList<string> Problems(bool isProduction)
     {
@@ -204,6 +207,16 @@ public sealed class IdentityOptions
         if (PrincipalCacheDuration < TimeSpan.Zero || PrincipalCacheDuration > TimeSpan.FromSeconds(60))
         {
             problems.Add("Identity:PrincipalCacheDuration must be between 0 and 60 seconds: a disabled user must be locked out within 60 seconds.");
+        }
+
+        if (GroupRoles.Enabled && (GroupRoles.MaxTokenLifetime < TimeSpan.FromSeconds(1) || GroupRoles.MaxTokenLifetime > TimeSpan.FromSeconds(60)))
+        {
+            problems.Add("Identity:GroupRoles:MaxTokenLifetime must be between 1 and 60 seconds (hub spec/tokens.md): a group removal must take effect within 60 seconds.");
+        }
+
+        if (GroupRoles.TenantRoles.Any(static pair => string.IsNullOrWhiteSpace(pair.Key) || string.IsNullOrWhiteSpace(pair.Value)))
+        {
+            problems.Add("Identity:GroupRoles:TenantRoles: a group and a role name are not empty.");
         }
 
         foreach (var issuer in Issuers)
@@ -288,6 +301,32 @@ public sealed class ClaimNames
 
     /// <summary>The display name.</summary>
     public string Name { get; set; } = "name";
+
+    /// <summary>The groups the company puts the person in (hub <c>spec/tokens.md</c>): an array of strings, read only while <see cref="IdentityOptions.GroupRoles"/> is on.</summary>
+    public string Groups { get; set; } = "groups";
+}
+
+/// <summary>
+/// Assignments from groups (hub <c>spec/permissions.md</c> section 2, ADR 0016): which tenant role each group of a token's groups claim calls for, by role name, or
+/// <see cref="Administrator"/> for the tenant's built-in administrator role. One list for the deployment; the tenant is the token's. Off while the list is empty.
+/// </summary>
+public sealed class GroupRoleOptions
+{
+    /// <summary>The mapping value that names the built-in administrator role.</summary>
+    public const string Administrator = "@administrator";
+
+    /// <summary>Group name to tenant role name.</summary>
+    public IDictionary<string, string> TenantRoles { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>While group roles are on, a token with a groups claim needs an <c>iat</c> and may live at most this long (1 to 60 seconds, default 60), or it is refused.</summary>
+    public TimeSpan MaxTokenLifetime { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>Whether assignments from groups are on.</summary>
+    public bool Enabled => TenantRoles.Count > 0;
+
+    /// <summary>The tenant role names <paramref name="groups"/> call for, sorted and without duplicates.</summary>
+    public IReadOnlyList<string> TenantRolesFor(IEnumerable<string> groups)
+        => [.. groups.Select(g => TenantRoles.TryGetValue(g, out var role) ? role : null).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 }
 
 /// <summary>An issuer whose token subject is the Eolent principal id.</summary>

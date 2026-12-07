@@ -115,4 +115,10 @@ public interface IIdentityStore
 
     /// <summary>What an active principal may do in the current tenant: the administrator flag and the permissions of its roles. Empty for a principal that is not active.</summary>
     Task<EffectiveGrants> GetEffectiveGrantsAsync(Guid principalId, CancellationToken cancellationToken);
+
+    /// <summary>What the groups of the last token reconciled for the principal called for (tracked), or null before the first.</summary>
+    Task<GroupRoleRecord?> GetGroupRoleRecordAsync(Guid principalId, CancellationToken cancellationToken);
+
+    /// <summary>Starts tracking the first record of a principal's groups.</summary>
+    void AddGroupRoleRecord(GroupRoleRecord record);
 }

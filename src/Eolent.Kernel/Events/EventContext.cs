@@ -10,6 +10,12 @@ namespace Eolent.Kernel.Events;
 /// <param name="OnBehalfOf">The person an agent acts for; required for an agent and absent otherwise.</param>
 public sealed record EventContext(Guid? TenantId, ActorType ActorType, Guid? ActorId, Guid? OnBehalfOf = null)
 {
+    /// <summary>
+    /// Extension members the audit entries made in this context add to their <c>actor</c> (hub <c>spec/audit.md</c>: names start with <c>x-</c>), for example the component that made a
+    /// <see cref="ActorType.System"/> change and why. Events do not carry them. Null or empty adds nothing.
+    /// </summary>
+    public System.Collections.Generic.IReadOnlyDictionary<string, string>? ActorExtensions { get; init; }
+
     /// <summary>The context when nothing else is established: the system, with no tenant.</summary>
     public static EventContext System { get; } = new(null, ActorType.System, null);
 }

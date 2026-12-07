@@ -156,6 +156,34 @@ public sealed class RoleAssignment : ITenantScoped
 
     /// <summary>When it was assigned.</summary>
     public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>Whether the groups of the principal's token call for it (assignments from groups, hub <c>spec/permissions.md</c> section 2). Audited, so the entry shows which assignments the groups made.</summary>
+    public bool FromGroups { get; set; }
+
+    /// <summary>
+    /// Whether it exists only because the groups call for it: nobody in the application gave it. Such an assignment goes when the groups no longer call for it; one given by hand stays. Both flags are false
+    /// for an assignment made by hand, so a column added to existing rows with its default keeps them as given by hand.
+    /// </summary>
+    public bool GroupsOnly { get; set; }
+}
+
+/// <summary>
+/// What the groups of the last token reconciled for a principal called for (hub <c>spec/permissions.md</c> section 2, assignments from groups), kept with the principal: the ids of the roles they resolved
+/// to and the <c>iat</c> of that token. Only a token issued later changes anything (newest token wins). Not an entity of the manifest: it is bookkeeping, never shown or audited.
+/// </summary>
+public sealed class GroupRoleRecord : ITenantScoped
+{
+    /// <summary>The principal (a user of the tenant).</summary>
+    public Guid PrincipalId { get; set; }
+
+    /// <summary>The tenant the row belongs to.</summary>
+    public Guid TenantId { get; set; }
+
+    /// <summary>The ids of the roles the groups resolved to, sorted, as a JSON array.</summary>
+    public string Roles { get; set; } = "[]";
+
+    /// <summary>The <c>iat</c> of the token, in seconds since the epoch; the concurrency token, so two reconciles of one principal take turns.</summary>
+    public long IssuedAt { get; set; }
 }
 
 /// <summary>A person who operates the deployment as a whole, bound to no tenant (a host principal). Host-level (manifest tenancy <c>none</c>): it signs in with a token that has no tenant claim.</summary>

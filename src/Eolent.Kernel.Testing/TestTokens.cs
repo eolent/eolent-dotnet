@@ -108,7 +108,7 @@ public sealed class TestTokenIssuer : IDisposable
 
     /// <summary>
     /// A token that carries exactly <paramref name="claims"/>, for a test of how a host maps the token of an external identity provider (a subject that is not a UUID, an e-mail address, a name). The issuer and
-    /// audience are those of every token of this issuer.
+    /// audience are those of every token of this issuer; an <c>iat</c> among the claims (seconds since the epoch) is the token's issue time.
     /// </summary>
     public string IssueClaims(IReadOnlyDictionary<string, object> claims, TimeSpan? lifetime = null)
     {
@@ -118,14 +118,23 @@ public sealed class TestTokenIssuer : IDisposable
 
         // A token that is already expired (a negative lifetime, for tests) still starts before it ends, so it is refused for having expired and for nothing else.
         var start = expires < now ? expires.AddMinutes(-1) : now;
+
+        // An "iat" among the claims (seconds) is the token's issue time, for tests of what the issue time decides; the handler would otherwise replace it with its own.
+        var payload = new Dictionary<string, object>(claims);
+        var issuedAt = start;
+        if (payload.Remove("iat", out var iat))
+        {
+            issuedAt = DateTimeOffset.FromUnixTimeSeconds(Convert.ToInt64(iat, System.Globalization.CultureInfo.InvariantCulture)).UtcDateTime;
+        }
+
         return _handler.CreateToken(new SecurityTokenDescriptor
         {
             Issuer = Issuer,
             Audience = Audience,
-            IssuedAt = start,
+            IssuedAt = issuedAt,
             NotBefore = start,
             Expires = expires,
-            Claims = new Dictionary<string, object>(claims),
+            Claims = payload,
             SigningCredentials = new SigningCredentials(new RsaSecurityKey(_key) { KeyId = "eolent-test-key" }, SecurityAlgorithms.RsaSha256),
         });
     }

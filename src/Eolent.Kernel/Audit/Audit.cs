@@ -386,6 +386,16 @@ public sealed class AuditEntryFactory
             actor["level"] = "host";
         }
 
+        foreach (var (name, value) in context.ActorExtensions ?? new System.Collections.Generic.Dictionary<string, string>())
+        {
+            if (!name.StartsWith("x-", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"The actor extension \"{name}\" must start with x-.");
+            }
+
+            actor[name] = value;
+        }
+
         return actor;
     }
 
