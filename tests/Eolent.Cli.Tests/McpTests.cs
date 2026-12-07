@@ -109,7 +109,7 @@ public sealed class McpTests : IDisposable
 
             Assert.Equal(File.ReadAllText(approved), text);
             Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
-            Assert.Equal(12, tools.Count);
+            Assert.Equal(13, tools.Count);
             Assert.All(tools.Where(static t => t.Name is "list_modules" or "get_manifest" or "list_operations" or "get_module_guide" or "search_docs" or "read_doc"), static t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint));
         }
         finally
@@ -193,6 +193,36 @@ public sealed class McpTests : IDisposable
 
             var again = Json(await client.CallToolAsync("add_entity", arguments))!;
             Assert.All(again["steps"]!.AsArray().Where(static s => s!["action"]!.GetValue<string>() != "run"), static s => Assert.Equal("skipped", s!["status"]!.GetValue<string>()));
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public async Task Add_job_passes_its_arguments_to_the_command_line_and_writes_the_job()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Application"));
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var result = await client.CallToolAsync("add_job", new Dictionary<string, object?>
+            {
+                ["module"] = "Billing",
+                ["name"] = "Reminders.Send",
+                ["cron"] = "0 8 * * MON-FRI",
+                ["timeZone"] = "Europe/Prague",
+                ["calendar"] = "workingDays:CZ",
+            });
+
+            Assert.False(result.IsError);
+            Assert.True(Json(result)!["ok"]!.GetValue<bool>());
+            Assert.Contains("public const string Name = \"Billing.Reminders.Send\";", File.ReadAllText(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Application", "RemindersSendJob.cs")), StringComparison.Ordinal);
+            var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", "module.json")))!;
+            var job = Assert.Single(manifest["jobs"]!.AsArray())!;
+            Assert.Equal("0 8 * * MON-FRI", job["schedule"]!["cron"]!.GetValue<string>());
+            Assert.Equal("Billing.Jobs.Run", job["runPermission"]!.GetValue<string>());
         }
         finally
         {

@@ -145,6 +145,80 @@
     }
   },
   {
+    "name": "add_job",
+    "description": "Adds a background job to a module (spec/jobs.md): its class in the Application layer, its registration and its manifest entry, with a run permission that lets a person start it. The job\u0027s work is then written in the class: through the module\u0027s services, safe to run again for the same occurrence.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "description": "The module to add the job to.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The job\u0027s name: PascalCase segments separated by dots, for example Cnb.Load; the module prefix is added when it is not given.",
+          "type": "string"
+        },
+        "tenancy": {
+          "description": "perTenant (one run per active tenant, each in its context), host (one run for the deployment, no tenant) or boundTenant (one run in the module\u0027s bound tenant).",
+          "type": "string",
+          "default": "perTenant"
+        },
+        "cron": {
+          "description": "The schedule: five cron fields (minute hour day-of-month month day-of-week). Omit for a job that runs only when started.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "timeZone": {
+          "description": "The IANA time zone the cron fields are read in, for example Europe/Prague; UTC when omitted.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "calendar": {
+          "description": "A working-day calendar: workingDays, workingDays:CZ, workingDays:US or one the application registers. An occurrence on another day is skipped.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "runPermission": {
+          "description": "Declare the run permission (\u003CModule\u003E.Jobs.Run, or \u003CModule\u003E.HostJobs.Run for a host job) so a person holding it can start the job; false for a job nobody starts by hand.",
+          "type": "boolean",
+          "default": true
+        },
+        "prefix": {
+          "description": "The prefix of the module\u0027s projects, when two modules share a name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "dryRun": {
+          "description": "List the steps without doing them.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "module",
+        "name"
+      ]
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
     "name": "add_migration",
     "description": "Creates an EF Core migration in the host project (needs dotnet-ef).",
     "inputSchema": {
