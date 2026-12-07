@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Audit.Api;
 using Eolent.Identity.Api;
+using Eolent.Identity.Application;
 using Eolent.Invoicing.Api;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Authorization;
@@ -40,6 +41,10 @@ builder.Services.AddEolent(modules =>
 });
 builder.Services.AddEolentTenancy();
 builder.Services.AddEolentAuthorization();
+// A host principal that holds Tenants.Tenants.Switch may act within a tenant (X-Eolent-Tenant); the switches are audited (AddEolentAudit below).
+builder.Services.AddEolentPermissionTenantSwitch();
+// The grants of the tenants' principals are the roles of the identity module; the host operator of the fixtures is not registered there, so its grants come from memory.
+builder.Services.AddScoped<IGrantStore>(provider => new Development.FixtureGrants(provider.GetRequiredService<IdentityGrantStore>(), Development.HostGrants()));
 builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
 builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
 builder.Services.AddEolentSettings();
