@@ -10,6 +10,7 @@ using Eolent.Kernel.Events;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Identity.Api;
 
@@ -18,7 +19,7 @@ namespace Eolent.Identity.Api;
 /// component and the groups in its audit entries, repeated in a new scope when a parallel reconcile of the same user won. Remembers for a short time what it reconciled last per user, so a token no newer
 /// than that, whose groups call for the same roles, is answered without the database; a newer token always reaches it, so an older one arriving later cannot change anything.
 /// </summary>
-public sealed class GroupRoleReconciler
+public sealed partial class GroupRoleReconciler
 {
     private const int MaxAttempts = 3;
     private const int MaxEntries = 10_000;
@@ -27,17 +28,20 @@ public sealed class GroupRoleReconciler
     private readonly IServiceScopeFactory _scopes;
     private readonly IdentityOptions _options;
     private readonly TimeProvider _time;
+    private readonly ILogger<GroupRoleReconciler> _log;
     private readonly ConcurrentDictionary<(Guid Tenant, Guid User), (string Roles, long IssuedAt, DateTimeOffset Until)> _reconciled = new();
 
     /// <summary>Creates the reconciler.</summary>
-    public GroupRoleReconciler(IServiceScopeFactory scopes, IdentityOptions options, TimeProvider time)
+    public GroupRoleReconciler(IServiceScopeFactory scopes, IdentityOptions options, TimeProvider time, ILogger<GroupRoleReconciler> log)
     {
+        ArgumentNullException.ThrowIfNull(log);
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(time);
         _scopes = scopes;
         _options = options;
         _time = time;
+        _log = log;
     }
 
     /// <summary>Whether assignments from groups are on.</summary>
@@ -62,7 +66,7 @@ public sealed class GroupRoleReconciler
         }
 
         using var tenant = AmbientTenantContext.Use(tenantId);
-        if (await RunAsync(tenantId, groups, _options.GroupRoles.TenantRoles, services => services.GetRequiredService<GroupRoleService>().ReconcileAsync(userId, wanted, issuedAt, CancellationToken.None)).ConfigureAwait(false))
+        if (await RunAsync(tenantId, userId, groups, _options.GroupRoles.TenantRoles, services => services.GetRequiredService<GroupRoleService>().ReconcileAsync(userId, wanted, issuedAt, CancellationToken.None)).ConfigureAwait(false))
         {
             Remember(key, names, issuedAt, now);
         }
@@ -79,6 +83,8 @@ public sealed class GroupRoleReconciler
 
         var wanted = _options.GroupRoles.HostRolesFor(groups);
         var names = string.Join('\n', wanted);
+
+        // Host operators share the memory with users under the empty tenant: no tenant has the empty id.
         var key = (Guid.Empty, operatorId);
         var now = _time.GetUtcNow();
         if (_reconciled.TryGetValue(key, out var remembered) && remembered.Until > now && remembered.Roles == names && issuedAt <= remembered.IssuedAt)
@@ -86,14 +92,14 @@ public sealed class GroupRoleReconciler
             return;
         }
 
-        if (await RunAsync(null, groups, _options.GroupRoles.HostRoles, services => services.GetRequiredService<HostGroupRoleService>().ReconcileAsync(operatorId, wanted, issuedAt, CancellationToken.None)).ConfigureAwait(false))
+        if (await RunAsync(null, operatorId, groups, _options.GroupRoles.HostRoles, services => services.GetRequiredService<HostGroupRoleService>().ReconcileAsync(operatorId, wanted, issuedAt, CancellationToken.None)).ConfigureAwait(false))
         {
             Remember(key, names, issuedAt, now);
         }
     }
 
     // Runs one reconcile with a system actor that names the component and the mapped groups, in a new scope per attempt; true when the token was recorded.
-    private async Task<bool> RunAsync(Guid? tenantId, IReadOnlyCollection<string> groups, IDictionary<string, string> mapping, Func<IServiceProvider, Task<bool>> work)
+    private async Task<bool> RunAsync(Guid? tenantId, Guid principalId, IReadOnlyCollection<string> groups, IDictionary<string, string> mapping, Func<IServiceProvider, Task<bool>> work)
     {
         var mapped = string.Join(',', groups.Where(mapping.ContainsKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
         var context = new EventContext(tenantId, ActorType.System, null)
@@ -108,9 +114,14 @@ public sealed class GroupRoleReconciler
             {
                 return await work(scope.ServiceProvider).ConfigureAwait(false);
             }
-            catch (Exception failure) when (failure is ConcurrencyConflictException or UniqueViolationException && attempt < MaxAttempts)
+            catch (Exception failure) when (failure is ConcurrencyConflictException or UniqueViolationException)
             {
-                // A parallel reconcile of the same principal won: the next attempt reads what it recorded.
+                // A parallel reconcile of the same principal won: the next attempt reads what it recorded. After the last one the sign-in goes on; the next newer token reconciles.
+                if (attempt >= MaxAttempts)
+                {
+                    LogSkipped(_log, principalId, failure);
+                    return false;
+                }
             }
         }
     }
@@ -130,4 +141,7 @@ public sealed class GroupRoleReconciler
 
         _reconciled[key] = (names, issuedAt, now + memory);
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The groups of principal {PrincipalId} were not reconciled: parallel sign-ins kept winning. The next newer token reconciles them.")]
+    private static partial void LogSkipped(ILogger logger, Guid principalId, Exception failure);
 }

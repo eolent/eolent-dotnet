@@ -71,10 +71,18 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         var issuer = principal.FindFirst(names.Issuer)?.Value;
         if (issuer is not null && _options.Issuers.Any(i => i.SubjectIsPrincipalId && string.Equals(i.Issuer, issuer, StringComparison.Ordinal)))
         {
-            // Tokens whose subject is the principal id (tests, samples): a user of a tenant is reconciled as well.
-            if (Guid.TryParse(principal.FindFirst(names.Tenant)?.Value, out var ownTenant) && Guid.TryParse(principal.FindFirst(names.Subject)?.Value, out var ownUser))
+            // Tokens whose subject is the principal id (tests, samples) are reconciled like the others: a user of a tenant, or a host operator when there is no tenant claim.
+            var ownTenantText = principal.FindFirst(names.Tenant)?.Value;
+            if (Guid.TryParse(principal.FindFirst(names.Subject)?.Value, out var ownId))
             {
-                await ReconcileAsync(ownTenant, ownUser, groups).ConfigureAwait(false);
+                if (ownTenantText is null)
+                {
+                    await ReconcileOperatorAsync(ownId, groups).ConfigureAwait(false);
+                }
+                else if (Guid.TryParse(ownTenantText, out var ownTenant))
+                {
+                    await ReconcileAsync(ownTenant, ownId, groups).ConfigureAwait(false);
+                }
             }
 
             return principal;
@@ -91,10 +99,9 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         if (tenantText is null)
         {
             var operatorId = await ResolveOperatorAsync(issuer, subject).ConfigureAwait(false);
-            if (operatorId is { } found && _groupRoles is not null && groups.Names is { } groupNames && groups.IssuedAt is { } issuedAt)
+            if (operatorId is { } found)
             {
-                // Host roles from groups come only from a host operator's token.
-                await _groupRoles.ReconcileOperatorAsync(found, groupNames, issuedAt).ConfigureAwait(false);
+                await ReconcileOperatorAsync(found, groups).ConfigureAwait(false);
             }
 
             return With(principal, operatorId, subject);
@@ -135,6 +142,10 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
     // Assignments from groups: only a token that has the groups claim is reconciled; one without it changes nothing.
     private Task ReconcileAsync(Guid tenant, Guid user, TokenGroups groups)
         => _groupRoles is not null && groups.Names is { } names && groups.IssuedAt is { } issuedAt ? _groupRoles.ReconcileAsync(tenant, user, names, issuedAt) : Task.CompletedTask;
+
+    // Host roles from groups come only from a host operator's token (no tenant claim).
+    private Task ReconcileOperatorAsync(Guid operatorId, TokenGroups groups)
+        => _groupRoles is not null && groups.Names is { } names && groups.IssuedAt is { } issuedAt ? _groupRoles.ReconcileOperatorAsync(operatorId, names, issuedAt) : Task.CompletedTask;
 
     // A host operator is bound to no tenant: the lookup needs none.
     private async Task<Guid?> ResolveOperatorAsync(string issuer, string subject)

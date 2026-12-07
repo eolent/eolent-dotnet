@@ -209,7 +209,7 @@ public sealed class IdentityOptions
             problems.Add("Identity:PrincipalCacheDuration must be between 0 and 60 seconds: a disabled user must be locked out within 60 seconds.");
         }
 
-        if (GroupRoles.MaxTokenLifetime < TimeSpan.FromSeconds(1) || GroupRoles.MaxTokenLifetime > TimeSpan.FromSeconds(60))
+        if (GroupRoles.Enabled && (GroupRoles.MaxTokenLifetime < TimeSpan.FromSeconds(1) || GroupRoles.MaxTokenLifetime > TimeSpan.FromSeconds(60)))
         {
             problems.Add("Identity:GroupRoles:MaxTokenLifetime must be between 1 and 60 seconds (hub spec/tokens.md): a group removal must take effect within 60 seconds.");
         }
