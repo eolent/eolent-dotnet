@@ -10,6 +10,7 @@ using Eolent.Kernel.Events;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Identity.Api;
 
@@ -18,7 +19,7 @@ namespace Eolent.Identity.Api;
 /// component and the groups in its audit entries, repeated in a new scope when a parallel reconcile of the same user won. Remembers for a short time what it reconciled last per user, so a token no newer
 /// than that, whose groups call for the same roles, is answered without the database; a newer token always reaches it, so an older one arriving later cannot change anything.
 /// </summary>
-public sealed class GroupRoleReconciler
+public sealed partial class GroupRoleReconciler
 {
     private const int MaxAttempts = 3;
     private const int MaxEntries = 10_000;
@@ -27,17 +28,20 @@ public sealed class GroupRoleReconciler
     private readonly IServiceScopeFactory _scopes;
     private readonly IdentityOptions _options;
     private readonly TimeProvider _time;
+    private readonly ILogger<GroupRoleReconciler> _log;
     private readonly ConcurrentDictionary<(Guid Tenant, Guid User), (string Roles, long IssuedAt, DateTimeOffset Until)> _reconciled = new();
 
     /// <summary>Creates the reconciler.</summary>
-    public GroupRoleReconciler(IServiceScopeFactory scopes, IdentityOptions options, TimeProvider time)
+    public GroupRoleReconciler(IServiceScopeFactory scopes, IdentityOptions options, TimeProvider time, ILogger<GroupRoleReconciler> log)
     {
+        ArgumentNullException.ThrowIfNull(log);
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(time);
         _scopes = scopes;
         _options = options;
         _time = time;
+        _log = log;
     }
 
     /// <summary>Whether assignments from groups are on.</summary>
@@ -80,9 +84,14 @@ public sealed class GroupRoleReconciler
 
                 break;
             }
-            catch (Exception failure) when (failure is ConcurrencyConflictException or UniqueViolationException && attempt < MaxAttempts)
+            catch (Exception failure) when (failure is ConcurrencyConflictException or UniqueViolationException)
             {
-                // A parallel reconcile of the same user won: the next attempt reads what it recorded.
+                // A parallel reconcile of the same user won: the next attempt reads what it recorded. After the last one the sign-in goes on; the next newer token reconciles.
+                if (attempt >= MaxAttempts)
+                {
+                    LogSkipped(_log, userId, failure);
+                    return;
+                }
             }
         }
 
@@ -99,4 +108,7 @@ public sealed class GroupRoleReconciler
 
         _reconciled[key] = (names, issuedAt, now + memory);
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The groups of user {UserId} were not reconciled: parallel sign-ins kept winning. The next newer token reconciles them.")]
+    private static partial void LogSkipped(ILogger logger, Guid userId, Exception failure);
 }

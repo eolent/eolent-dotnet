@@ -157,15 +157,13 @@ public sealed class RoleAssignment : ITenantScoped
     /// <summary>When it was assigned.</summary>
     public DateTimeOffset CreatedAt { get; set; }
 
-    /// <summary>Whether the groups of the principal's token call for it (assignments from groups, hub <c>spec/permissions.md</c> section 2).</summary>
-    [AuditIgnore]
+    /// <summary>Whether the groups of the principal's token call for it (assignments from groups, hub <c>spec/permissions.md</c> section 2). Audited, so the entry shows which assignments the groups made.</summary>
     public bool FromGroups { get; set; }
 
     /// <summary>
     /// Whether it exists only because the groups call for it: nobody in the application gave it. Such an assignment goes when the groups no longer call for it; one given by hand stays. Both flags are false
     /// for an assignment made by hand, so a column added to existing rows with its default keeps them as given by hand.
     /// </summary>
-    [AuditIgnore]
     public bool GroupsOnly { get; set; }
 }
 

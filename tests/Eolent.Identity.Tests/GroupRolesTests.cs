@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Eolent.Identity.Api;
 using Eolent.Kernel.Testing;
 
 namespace Eolent.Identity.Tests;
@@ -208,5 +210,17 @@ public sealed class GroupRolesOffTests : IAsyncDisposable
     {
         var claims = new Dictionary<string, object> { ["sub"] = IdentityHost.Nobody.ToString(), ["tenant_id"] = ConformanceFixture.TenantA.ToString(), ["groups"] = "staff" };
         Assert.Equal(HttpStatusCode.OK, (await _host.ClientWith(claims).GetAsync("/api/v1/me/access")).StatusCode);
+    }
+}
+
+/// <summary>The groups claim of a token whose payload cannot be read.</summary>
+public sealed class TokenGroupsTests
+{
+    [Fact]
+    public void Groups_in_a_token_whose_payload_cannot_be_read_are_refused_because_their_shape_is_unknown()
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("groups", "clerks")], "test"));
+        Assert.True(TokenGroups.Read(principal, null, "groups", TimeSpan.FromSeconds(60)).Refused);
+        Assert.Same(TokenGroups.Absent, TokenGroups.Read(new ClaimsPrincipal(new ClaimsIdentity()), null, "groups", TimeSpan.FromSeconds(60)));
     }
 }

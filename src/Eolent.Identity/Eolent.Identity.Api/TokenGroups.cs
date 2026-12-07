@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Security.Claims;
 using System.Text;
@@ -10,7 +9,8 @@ namespace Eolent.Identity.Api;
 
 /// <summary>
 /// The groups claim of a validated token and its <c>iat</c> (hub <c>spec/tokens.md</c>), as assignments from groups need them. The claim must be an array of strings: the claims of a
-/// <see cref="ClaimsPrincipal"/> cannot tell a lone string from an array of one, so the payload of the bearer token (already validated) is read when it is at hand, and the claims otherwise.
+/// <see cref="ClaimsPrincipal"/> cannot tell a lone string from an array of one, so the payload of the bearer token (already validated) is read. A token whose payload cannot be read (an encrypted one)
+/// and that carries the claim is refused: the shape of its groups is unknown.
 /// </summary>
 /// <param name="Names">The groups, or null when the token has no groups claim (which changes nothing).</param>
 /// <param name="IssuedAt">The <c>iat</c> of a token with groups, in seconds.</param>
@@ -46,18 +46,8 @@ public sealed record TokenGroups(IReadOnlyList<string>? Names, long? IssuedAt, b
             }
         }
 
-        var claims = principal.FindAll(claim).ToList();
-        if (claims.Count == 0)
-        {
-            return Absent;
-        }
-
-        if (claims.Any(static c => c.ValueType != ClaimValueTypes.String))
-        {
-            return Refuse;
-        }
-
-        return Timed([.. claims.Select(static c => c.Value)], Seconds(principal.FindFirst("iat")?.Value), Seconds(principal.FindFirst("exp")?.Value), maxLifetime);
+        // The claims alone cannot show whether the groups are an array of strings.
+        return principal.HasClaim(c => c.Type == claim) ? Refuse : Absent;
     }
 
     // A token that carries groups needs its iat and a short life: a removal from a group must reach the application within the token's lifetime.
@@ -66,8 +56,6 @@ public sealed record TokenGroups(IReadOnlyList<string>? Names, long? IssuedAt, b
 
     private static long? Seconds(JsonElement root, string name)
         => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var seconds) ? seconds : null;
-
-    private static long? Seconds(string? text) => long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) ? seconds : null;
 
     // The payload of a signed JWT (three parts); null for anything else, such as an encrypted token, whose claims are used instead.
     private static JsonDocument? Payload(string? authorization)
