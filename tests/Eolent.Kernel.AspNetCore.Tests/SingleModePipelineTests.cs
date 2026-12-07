@@ -239,4 +239,16 @@ public sealed class SingleModePipelineTests
         Assert.Equal(PrincipalKind.Host, ClaimsCaller.From(user, null)?.Kind);
         Assert.Null(ClaimsCaller.From(foreign, null, single));
     }
+
+    [Fact]
+    public void An_agent_without_tenant_id_acts_in_the_built_in_tenant_and_still_needs_on_behalf_of()
+    {
+        var single = new TenancyOptions { Mode = TenancyMode.SingleTenant, BuiltInTenantId = BuiltIn };
+        var bot = Guid.Parse("22222222-0000-4000-8000-000000000001");
+        var agent = new ClaimsPrincipal(new ClaimsIdentity([new Claim(EolentClaims.Subject, bot.ToString()), new Claim(EolentClaims.PrincipalType, "agent"), new Claim(EolentClaims.OnBehalfOf, Jana.ToString())], "test"));
+        var alone = new ClaimsPrincipal(new ClaimsIdentity([new Claim(EolentClaims.Subject, bot.ToString()), new Claim(EolentClaims.PrincipalType, "agent")], "test"));
+
+        Assert.Equal(new Caller(PrincipalKind.Agent, bot, BuiltIn, Jana), ClaimsCaller.From(agent, null, single));
+        Assert.Null(ClaimsCaller.From(alone, null, single));
+    }
 }
