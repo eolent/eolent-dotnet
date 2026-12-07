@@ -4,10 +4,12 @@ using System.Threading.Tasks;
 using Eolent.Audit.Api;
 using Eolent.Identity.Api;
 using Eolent.Identity.Application;
+using Eolent.Jobs.Api;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.PostgreSql;
+using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
 using Eolent.Kernel.Testing;
@@ -18,7 +20,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
-// The smallest complete Eolent host: tenancy, permissions, a tenant-scoped entity with create, read, list and update, audit with its read API, localization, and the OpenAPI description.
+// The smallest complete Eolent host: tenancy, permissions, a tenant-scoped entity with create, read, list and update, audit with its read API, localization, background jobs, and the OpenAPI description.
 // Authentication is the test token issuer of the conformance fixtures: THIS SAMPLE IS NOT FOR PRODUCTION. A real host validates the tokens of its identity provider.
 // Development: the identity module's seed and its pass-through issuer are refused in Production.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, EnvironmentName = SampleEnvironment.Name });
@@ -32,6 +34,7 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new IdentityModule());
     modules.AddModule(new AuditModule());
     modules.AddModule(new LocalizationModule());
+    modules.AddModule(new JobsModule());
     modules.AddModule(new WidgetsModule());
 });
 builder.Services.AddEolentTenancy();
@@ -48,6 +51,8 @@ builder.Services.AddEolentListQueries();
 builder.Services.AddEolentData<SampleContext>((_, options) => options.UseEolentPostgreSql(connection));
 builder.Services.AddEolentAudit();
 builder.Services.AddEolentOutbox();
+// The scheduler polls every second so that the conformance suite's retries (backoff PT1S) end quickly; the default is 15 seconds.
+builder.Services.AddEolentJobs(options => options.PollInterval = TimeSpan.FromSeconds(1));
 builder.Services.AddEolentTestAuthentication(issuer);
 
 var app = builder.Build();
@@ -62,6 +67,7 @@ app.MapEolentTenants();
 app.MapEolentIdentity();
 app.MapEolentLocalization();
 app.MapEolentAudit();
+app.MapEolentJobs();
 app.MapEolentWidgets();
 app.MapEolentOpenApi(options => options.Title = "Eolent minimal sample");
 

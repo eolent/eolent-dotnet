@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Reflection;
+using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,12 +19,18 @@ internal static class SampleManifests
     }
 }
 
-/// <summary>The sample's one module: a tenant-scoped entity, its permissions, its messages in two languages.</summary>
+/// <summary>The sample's one module: a tenant-scoped entity, its permissions, its messages in two languages, and its jobs.</summary>
 internal sealed class WidgetsModule : EolentModule
 {
     public override ModuleManifest LoadManifest(ManifestOptions options) => SampleManifests.Load("modules/widgets.module.json", options);
 
     public override void ConfigureServices(IServiceCollection services)
     {
+        services.AddEolentJob<TouchJob>("Widgets.Jobs.Touch");
+        services.AddEolentJob<SlowJob>("Widgets.Jobs.Slow");
+        services.AddEolentJob<FailJob>("Widgets.Jobs.Fail");
+        services.AddEolentJob<NothingJob>("Widgets.Jobs.Restricted");
+        services.AddEolentJob<NothingJob>("Widgets.Jobs.HostTouch");
+        services.AddEolentJob<DailyJob>("Widgets.Jobs.Daily");
     }
 }

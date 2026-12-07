@@ -38,6 +38,7 @@ internal static class Development
     {
         var store = new InMemoryGrantStore();
         store.Set(ConformanceFixture.HostSwitch.Subject, null, false, "Tenants.Tenants", "Tenants.Tenants.Switch", "Widgets.Widgets", "Widgets.Widgets.Read", "Audit.AuditLogs", "Audit.AuditLogs.Read");
+        store.Set(ConformanceFixture.Host.Subject, null, false, "Jobs.HostRuns.Read", "Widgets.HostJobs.Run");
         return store;
     }
 
@@ -51,7 +52,7 @@ internal static class Development
     /// <summary>The settings of the identity module for this host: the test token issuer passes as it is (its <c>sub</c> is the principal id) and the fixture principals of the tenants are seeded.</summary>
     public static IReadOnlyDictionary<string, string?> IdentitySettings()
     {
-        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Audit.AuditLogs", "Audit.AuditLogs.Read"];
+        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run"];
         return IdentitySeedSettings.Build(
             (ConformanceFixture.UserA, "user@alpha.example", false, everything),
             (ConformanceFixture.UserB, "user@beta.example", false, everything),
