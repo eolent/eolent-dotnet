@@ -102,6 +102,14 @@ public sealed class IdentityModel : IModuleModel
             entity.HasIndex(static e => new { e.PrincipalId, e.RoleId }).IsUnique();
             entity.HasIndex(static e => e.RoleId);
         });
+        modelBuilder.Entity<GroupRoleRecord>(entity =>
+        {
+            entity.ToTable("identity_group_roles");
+            entity.HasKey(static e => e.PrincipalId);
+            entity.Property(static e => e.PrincipalId).ValueGeneratedNever();
+            entity.Property(static e => e.Roles).IsRequired();
+            entity.Property(static e => e.IssuedAt).IsConcurrencyToken();
+        });
     }
 }
 
@@ -289,6 +297,17 @@ public sealed class EfIdentityStore : IIdentityStore
     {
         ArgumentNullException.ThrowIfNull(assignment);
         _context.Set<RoleAssignment>().Remove(assignment);
+    }
+
+    /// <inheritdoc />
+    public Task<GroupRoleRecord?> GetGroupRoleRecordAsync(Guid principalId, CancellationToken cancellationToken)
+        => _context.Set<GroupRoleRecord>().SingleOrDefaultAsync(e => e.PrincipalId == principalId, cancellationToken);
+
+    /// <inheritdoc />
+    public void AddGroupRoleRecord(GroupRoleRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        _context.Set<GroupRoleRecord>().Add(record);
     }
 
     /// <inheritdoc />

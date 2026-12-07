@@ -8,6 +8,7 @@ using Eolent.Identity.Application;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Identity.Api;
@@ -29,9 +30,11 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
     private readonly IServiceScopeFactory _scopes;
     private readonly IdentityOptions _options;
     private readonly PrincipalCache _cache;
+    private readonly GroupRoleReconciler? _groupRoles;
+    private readonly IHttpContextAccessor? _http;
 
     /// <summary>Creates the transformation.</summary>
-    public IdentitySignInTransformation(IServiceScopeFactory scopes, IdentityOptions options, PrincipalCache cache)
+    public IdentitySignInTransformation(IServiceScopeFactory scopes, IdentityOptions options, PrincipalCache cache, GroupRoleReconciler? groupRoles = null, IHttpContextAccessor? http = null)
     {
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(options);
@@ -39,6 +42,8 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         _scopes = scopes;
         _options = options;
         _cache = cache;
+        _groupRoles = groupRoles;
+        _http = http;
     }
 
     /// <inheritdoc />
@@ -51,9 +56,27 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         }
 
         var names = _options.Claims;
+
+        // The groups of the token (hub spec/tokens.md): read only while assignments from groups are on. Present but not an array of strings, without an iat, or in a token that lives too long: refused.
+        var groups = TokenGroups.Absent;
+        if (_groupRoles?.Enabled == true)
+        {
+            groups = TokenGroups.Read(principal, _http?.HttpContext?.Request.Headers.Authorization.ToString(), names.Groups, _options.GroupRoles.MaxTokenLifetime);
+            if (groups.Refused)
+            {
+                return With(principal, null, principal.FindFirst(names.Subject)?.Value);
+            }
+        }
+
         var issuer = principal.FindFirst(names.Issuer)?.Value;
         if (issuer is not null && _options.Issuers.Any(i => i.SubjectIsPrincipalId && string.Equals(i.Issuer, issuer, StringComparison.Ordinal)))
         {
+            // Tokens whose subject is the principal id (tests, samples): a user of a tenant is reconciled as well.
+            if (Guid.TryParse(principal.FindFirst(names.Tenant)?.Value, out var ownTenant) && Guid.TryParse(principal.FindFirst(names.Subject)?.Value, out var ownUser))
+            {
+                await ReconcileAsync(ownTenant, ownUser, groups).ConfigureAwait(false);
+            }
+
             return principal;
         }
 
@@ -76,21 +99,35 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         }
 
         var key = PrincipalCache.Key(tenant, issuer, subject);
+        Guid? principalId;
         if (_cache.TryGet(key) is { } cached)
         {
-            return With(principal, cached.MaySignIn ? cached.PrincipalId : null, subject);
+            principalId = cached.MaySignIn ? cached.PrincipalId : null;
         }
-
-        var version = _cache.Version;
-        var signIn = new SignIn(issuer, subject, principal.FindFirst(names.Email)?.Value, string.Equals(principal.FindFirst(names.EmailVerified)?.Value, "true", StringComparison.OrdinalIgnoreCase), principal.FindFirst(names.Name)?.Value);
-        var result = await ResolveAsync(tenant, signIn).ConfigureAwait(false);
-        if (result.KnownPrincipalId is { } known)
+        else
         {
-            _cache.Set(key, known, result.PrincipalId is not null, version);
+            var version = _cache.Version;
+            var signIn = new SignIn(issuer, subject, principal.FindFirst(names.Email)?.Value, string.Equals(principal.FindFirst(names.EmailVerified)?.Value, "true", StringComparison.OrdinalIgnoreCase), principal.FindFirst(names.Name)?.Value);
+            var result = await ResolveAsync(tenant, signIn).ConfigureAwait(false);
+            if (result.KnownPrincipalId is { } known)
+            {
+                _cache.Set(key, known, result.PrincipalId is not null, version);
+            }
+
+            principalId = result.PrincipalId;
         }
 
-        return With(principal, result.PrincipalId, subject);
+        if (principalId is { } user)
+        {
+            await ReconcileAsync(tenant, user, groups).ConfigureAwait(false);
+        }
+
+        return With(principal, principalId, subject);
     }
+
+    // Assignments from groups: only a token that has the groups claim is reconciled; one without it changes nothing.
+    private Task ReconcileAsync(Guid tenant, Guid user, TokenGroups groups)
+        => _groupRoles is not null && groups.Names is { } names && groups.IssuedAt is { } issuedAt ? _groupRoles.ReconcileAsync(tenant, user, names, issuedAt) : Task.CompletedTask;
 
     // A host operator is bound to no tenant: the lookup needs none.
     private async Task<Guid?> ResolveOperatorAsync(string issuer, string subject)

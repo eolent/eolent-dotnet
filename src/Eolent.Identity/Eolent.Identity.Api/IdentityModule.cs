@@ -48,6 +48,11 @@ public sealed class IdentityModule : EolentModule
         services.Replace(ServiceDescriptor.Singleton<IPrincipalCache>(static provider => provider.GetRequiredService<PrincipalCache>()));
         services.TryAddSingleton<AutoProvisionLimiter>();
         services.TryAddScoped<SignInResolver>();
+
+        // Assignments from groups: the groups of a token decide some roles (off until Identity:GroupRoles maps a group).
+        services.TryAddScoped<GroupRoleService>();
+        services.TryAddSingleton<GroupRoleReconciler>();
+        services.AddHttpContextAccessor();
         services.Replace(ServiceDescriptor.Transient<IClaimsTransformation, IdentitySignInTransformation>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, IdentityStartup>());
     }

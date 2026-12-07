@@ -397,8 +397,15 @@ public sealed class IdentityService : IPrincipalLookup
 
         // Giving a role gives all its permissions: the caller must hold every one (the administrator role: every tenant permission, so in practice only an administrator).
         await RequireHeldAsync(await PermissionsToGiveAsync([role], cancellationToken).ConfigureAwait(false), null, cancellationToken).ConfigureAwait(false);
-        if ((await _store.GetAssignmentsOfPrincipalAsync(user.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == role.Id))
+        if ((await _store.GetAssignmentsOfPrincipalAsync(user.Id, cancellationToken).ConfigureAwait(false)).FirstOrDefault(a => a.RoleId == role.Id) is { } held)
         {
+            // Held from groups only: now given by hand too, so the groups no longer take it.
+            if (held.GroupsOnly)
+            {
+                held.GroupsOnly = false;
+                await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             return;
         }
 

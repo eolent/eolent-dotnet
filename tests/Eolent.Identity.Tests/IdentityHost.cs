@@ -139,10 +139,10 @@ public sealed class IdentityHost : IAsyncDisposable
     }
 
     /// <summary>A client with a token that carries exactly these claims (what the token of an external identity provider looks like).</summary>
-    public HttpClient ClientWith(IReadOnlyDictionary<string, object> claims)
+    public HttpClient ClientWith(IReadOnlyDictionary<string, object> claims, TimeSpan? lifetime = null)
     {
         var client = _app.GetTestClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _issuer.IssueClaims(claims));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _issuer.IssueClaims(claims, lifetime));
         return client;
     }
 
