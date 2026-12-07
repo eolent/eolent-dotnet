@@ -47,7 +47,7 @@ public sealed class GroupRoleReconciler
     public async Task ReconcileAsync(Guid tenantId, Guid userId, IReadOnlyCollection<string> groups, long issuedAt)
     {
         ArgumentNullException.ThrowIfNull(groups);
-        if (!Enabled)
+        if (_options.GroupRoles.TenantRoles.Count == 0)
         {
             return;
         }
@@ -61,31 +61,62 @@ public sealed class GroupRoleReconciler
             return;
         }
 
-        var mapped = string.Join(',', groups.Where(_options.GroupRoles.TenantRoles.ContainsKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+        using var tenant = AmbientTenantContext.Use(tenantId);
+        if (await RunAsync(tenantId, groups, _options.GroupRoles.TenantRoles, services => services.GetRequiredService<GroupRoleService>().ReconcileAsync(userId, wanted, issuedAt, CancellationToken.None)).ConfigureAwait(false))
+        {
+            Remember(key, names, issuedAt, now);
+        }
+    }
+
+    /// <summary>Reconciles the host roles of the operator <paramref name="operatorId"/> with <paramref name="groups"/>, from a token issued at <paramref name="issuedAt"/> (seconds); only a host operator's token.</summary>
+    public async Task ReconcileOperatorAsync(Guid operatorId, IReadOnlyCollection<string> groups, long issuedAt)
+    {
+        ArgumentNullException.ThrowIfNull(groups);
+        if (_options.GroupRoles.HostRoles.Count == 0)
+        {
+            return;
+        }
+
+        var wanted = _options.GroupRoles.HostRolesFor(groups);
+        var names = string.Join('\n', wanted);
+        var key = (Guid.Empty, operatorId);
+        var now = _time.GetUtcNow();
+        if (_reconciled.TryGetValue(key, out var remembered) && remembered.Until > now && remembered.Roles == names && issuedAt <= remembered.IssuedAt)
+        {
+            return;
+        }
+
+        if (await RunAsync(null, groups, _options.GroupRoles.HostRoles, services => services.GetRequiredService<HostGroupRoleService>().ReconcileAsync(operatorId, wanted, issuedAt, CancellationToken.None)).ConfigureAwait(false))
+        {
+            Remember(key, names, issuedAt, now);
+        }
+    }
+
+    // Runs one reconcile with a system actor that names the component and the mapped groups, in a new scope per attempt; true when the token was recorded.
+    private async Task<bool> RunAsync(Guid? tenantId, IReadOnlyCollection<string> groups, IDictionary<string, string> mapping, Func<IServiceProvider, Task<bool>> work)
+    {
+        var mapped = string.Join(',', groups.Where(mapping.ContainsKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
         var context = new EventContext(tenantId, ActorType.System, null)
         {
             ActorExtensions = new Dictionary<string, string> { ["x-component"] = "identity.group-roles", ["x-group"] = mapped.Length > MaxGroupText ? mapped[..MaxGroupText] : mapped },
         };
-        using var tenant = AmbientTenantContext.Use(tenantId);
         using var events = AmbientEventContext.Use(context);
         for (var attempt = 1; ; attempt++)
         {
             await using var scope = _scopes.CreateAsyncScope();
             try
             {
-                if (!await scope.ServiceProvider.GetRequiredService<GroupRoleService>().ReconcileAsync(userId, wanted, issuedAt, CancellationToken.None).ConfigureAwait(false))
-                {
-                    return;
-                }
-
-                break;
+                return await work(scope.ServiceProvider).ConfigureAwait(false);
             }
             catch (Exception failure) when (failure is ConcurrencyConflictException or UniqueViolationException && attempt < MaxAttempts)
             {
-                // A parallel reconcile of the same user won: the next attempt reads what it recorded.
+                // A parallel reconcile of the same principal won: the next attempt reads what it recorded.
             }
         }
+    }
 
+    private void Remember((Guid Tenant, Guid User) key, string names, long issuedAt, DateTimeOffset now)
+    {
         var memory = _options.PrincipalCacheDuration;
         if (memory <= TimeSpan.Zero)
         {

@@ -219,6 +219,11 @@ public sealed class IdentityOptions
             problems.Add("Identity:GroupRoles:TenantRoles: a group and a role name are not empty.");
         }
 
+        if (GroupRoles.HostRoles.Any(static pair => string.IsNullOrWhiteSpace(pair.Key) || string.IsNullOrWhiteSpace(pair.Value)))
+        {
+            problems.Add("Identity:GroupRoles:HostRoles: a group and a role name are not empty.");
+        }
+
         foreach (var issuer in Issuers)
         {
             if (string.IsNullOrWhiteSpace(issuer.Issuer))
@@ -318,15 +323,24 @@ public sealed class GroupRoleOptions
     /// <summary>Group name to tenant role name.</summary>
     public IDictionary<string, string> TenantRoles { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
+    /// <summary>Group name to host role name (or <see cref="Administrator"/> for the host administrator role), for the tokens of host operators only: a tenant user's token never gives a host role.</summary>
+    public IDictionary<string, string> HostRoles { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
     /// <summary>While group roles are on, a token with a groups claim needs an <c>iat</c> and may live at most this long (1 to 60 seconds, default 60), or it is refused.</summary>
     public TimeSpan MaxTokenLifetime { get; set; } = TimeSpan.FromSeconds(60);
 
-    /// <summary>Whether assignments from groups are on.</summary>
-    public bool Enabled => TenantRoles.Count > 0;
+    /// <summary>Whether assignments from groups are on, for tenant roles or host roles.</summary>
+    public bool Enabled => TenantRoles.Count > 0 || HostRoles.Count > 0;
 
     /// <summary>The tenant role names <paramref name="groups"/> call for, sorted and without duplicates.</summary>
     public IReadOnlyList<string> TenantRolesFor(IEnumerable<string> groups)
-        => [.. groups.Select(g => TenantRoles.TryGetValue(g, out var role) ? role : null).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        => RolesFor(TenantRoles, groups);
+
+    /// <summary>The host role names <paramref name="groups"/> call for, sorted and without duplicates.</summary>
+    public IReadOnlyList<string> HostRolesFor(IEnumerable<string> groups) => RolesFor(HostRoles, groups);
+
+    private static List<string> RolesFor(IDictionary<string, string> mapping, IEnumerable<string> groups)
+        => [.. groups.Select(g => mapping.TryGetValue(g, out var role) ? role : null).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 }
 
 /// <summary>An issuer whose token subject is the Eolent principal id.</summary>

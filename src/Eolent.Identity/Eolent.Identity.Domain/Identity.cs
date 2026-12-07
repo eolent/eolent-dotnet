@@ -282,4 +282,25 @@ public sealed class HostRoleAssignment
 
     /// <summary>When it was assigned.</summary>
     public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>Whether the groups of the operator's token call for it (host roles from groups).</summary>
+    [AuditIgnore]
+    public bool FromGroups { get; set; }
+
+    /// <summary>Whether it exists only because the groups call for it; both flags are false for an assignment made by hand (see <see cref="RoleAssignment.GroupsOnly"/>).</summary>
+    [AuditIgnore]
+    public bool GroupsOnly { get; set; }
+}
+
+/// <summary>What the groups of the last token reconciled for a host operator called for: the ids of the host roles they resolved to and the <c>iat</c> (see <see cref="GroupRoleRecord"/>). Host-level.</summary>
+public sealed class HostGroupRoleRecord
+{
+    /// <summary>The host operator.</summary>
+    public Guid OperatorId { get; set; }
+
+    /// <summary>The ids of the host roles the groups resolved to, sorted, as a JSON array.</summary>
+    public string Roles { get; set; } = "[]";
+
+    /// <summary>The <c>iat</c> of the token, in seconds since the epoch; the concurrency token.</summary>
+    public long IssuedAt { get; set; }
 }

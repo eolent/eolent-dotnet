@@ -51,6 +51,7 @@ public sealed class IdentityModule : EolentModule
 
         // Assignments from groups: the groups of a token decide some roles (off until Identity:GroupRoles maps a group).
         services.TryAddScoped<GroupRoleService>();
+        services.TryAddScoped<HostGroupRoleService>();
         services.TryAddSingleton<GroupRoleReconciler>();
         services.AddHttpContextAccessor();
         services.Replace(ServiceDescriptor.Transient<IClaimsTransformation, IdentitySignInTransformation>());

@@ -90,7 +90,14 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         // A token with no tenant claim is a host operator's; one with a tenant claim that is not a UUID is broken and fails closed (it must never be read as a host operator's).
         if (tenantText is null)
         {
-            return With(principal, await ResolveOperatorAsync(issuer, subject).ConfigureAwait(false), subject);
+            var operatorId = await ResolveOperatorAsync(issuer, subject).ConfigureAwait(false);
+            if (operatorId is { } found && _groupRoles is not null && groups.Names is { } groupNames && groups.IssuedAt is { } issuedAt)
+            {
+                // Host roles from groups come only from a host operator's token.
+                await _groupRoles.ReconcileOperatorAsync(found, groupNames, issuedAt).ConfigureAwait(false);
+            }
+
+            return With(principal, operatorId, subject);
         }
 
         if (!Guid.TryParse(tenantText, out var tenant))
