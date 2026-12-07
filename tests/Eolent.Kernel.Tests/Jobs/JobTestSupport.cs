@@ -195,6 +195,7 @@ internal sealed class InMemoryJobRunStore : IJobRunStore
                 FinishedAt = final ? outcome.At : null,
                 Error = outcome.Error,
                 Owner = null,
+                Attempt = outcome.GivesAttemptBack ? run.Attempt - 1 : run.Attempt,
             };
             _runs[run.Id] = updated;
             if (final)
