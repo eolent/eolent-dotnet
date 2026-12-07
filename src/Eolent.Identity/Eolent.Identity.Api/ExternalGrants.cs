@@ -126,14 +126,15 @@ public sealed class HttpExternalGrantSource : IExternalGrantSource
 /// <summary>The startup check of <see cref="ExternalGrantOptions"/>, against the permissions the installed modules declare.</summary>
 public static class ExternalGrantChecks
 {
-    /// <summary>The problems with the settings; empty when they are valid or the source is off.</summary>
+    /// <summary>The problems with the settings; empty when they are valid, or when the source is off and no mapping is set.</summary>
     public static IReadOnlyList<string> Problems(ExternalGrantOptions options, IPermissionCatalog catalog)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(catalog);
         if (!options.Enabled)
         {
-            return [];
+            // A mapping without a check URI (a typo in its key, say) would be ignored silently.
+            return options.Mapping.Count > 0 ? ["Identity:ExternalGrants:Mapping is set but Identity:ExternalGrants:CheckUri is empty: the mapping has no effect."] : [];
         }
 
         const string Prefix = "Identity:ExternalGrants";

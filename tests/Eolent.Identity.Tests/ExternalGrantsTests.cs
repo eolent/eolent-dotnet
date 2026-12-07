@@ -132,6 +132,10 @@ public sealed class ExternalGrantsTests : IAsyncDisposable
         var placeholders = ExternalGrantChecks.Problems(options, _host.Services.GetRequiredService<IPermissionCatalog>());
         Assert.Contains(placeholders, static p => p.Contains("{subject}", StringComparison.Ordinal));
         Assert.Contains(placeholders, static p => p.Contains("{resource}", StringComparison.Ordinal));
+
+        // A mapping without a check URI does nothing: reported, not ignored.
+        options.CheckUri = null;
+        Assert.Contains("CheckUri is empty", Assert.Single(ExternalGrantChecks.Problems(options, _host.Services.GetRequiredService<IPermissionCatalog>())), StringComparison.Ordinal);
     }
 
     private sealed class FakePermissionService : IExternalGrantSource
