@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# The Parties and Invoicing modules and the sales-invoicing sample are frozen here: they live in their own repositories (eolent-parties-dotnet, eolent-invoicing-dotnet),
+# and the copies in this repository only wait to be deleted. A change to them would be lost, so this check refuses it.
+#
+# Allowed under the frozen paths: CHANGELOG.md and packages.lock.json files (dependency updates), and the sample's OpenAPI golden file samples/erp/openapi.v1.json,
+# which follows a change of the kernel's OpenAPI output.
+# A pull request that must change a frozen file anyway (a kernel change that breaks the copy's build) carries the label `frozen-copy-change`; the workflow then skips this check.
+#
+# Usage: scripts/check-frozen-copies.sh <base commit> <head commit>
+#        scripts/check-frozen-copies.sh --self-test
+set -euo pipefail
+
+frozen=(src/Eolent.Parties/ src/Eolent.Invoicing/ tests/Eolent.Parties.Tests/ tests/Eolent.Invoicing.Tests/ tests/Shared/PartiesContract/ tests/Shared/InvoicingContract/ samples/erp/)
+
+check() {
+  local base=$1 head=$2 refused=()
+  while IFS= read -r file; do
+    local is_frozen=0
+    for prefix in "${frozen[@]}"; do
+      [[ "$file" == "$prefix"* ]] && is_frozen=1
+    done
+    [[ $is_frozen == 1 ]] || continue
+    case "$(basename "$file")" in CHANGELOG.md | packages.lock.json) continue ;; esac
+    [[ "$file" == "samples/erp/openapi.v1.json" ]] && continue
+    refused+=("$file")
+  done < <(git diff --name-only "$base" "$head")
+
+  if ((${#refused[@]} > 0)); then
+    echo "These files are frozen copies of add-on modules that live in their own repositories (eolent-parties-dotnet, eolent-invoicing-dotnet):"
+    printf '  %s\n' "${refused[@]}"
+    echo "Make the change there. If this pull request must change them anyway (the kernel broke their build), add the label frozen-copy-change."
+    return 1
+  fi
+  echo "No change to the frozen add-on copies."
+}
+
+self_test() {
+  local dir
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' RETURN
+  (
+    cd "$dir"
+    git init -q
+    git config user.email test@example.com
+    git config user.name test
+    mkdir -p src/Eolent.Parties/Eolent.Parties src/Eolent.Kernel samples/erp
+    echo '{}' > src/Eolent.Parties/Eolent.Parties/packages.lock.json
+    echo "class A {}" > src/Eolent.Parties/Eolent.Parties/A.cs
+    echo "class K {}" > src/Eolent.Kernel/K.cs
+    echo '{}' > samples/erp/openapi.v1.json
+    git add -A && git commit -q -m base
+    base=$(git rev-parse HEAD)
+
+    expect() { # <0 pass | 1 refuse> <description>
+      local got=0
+      "$script" "$base" HEAD > /dev/null || got=1
+      [[ $got == "$1" ]] || { echo "self-test failed: $2"; exit 1; }
+      git reset -q --hard "$base"
+    }
+
+    echo "class K { int x; }" > src/Eolent.Kernel/K.cs && git commit -qam kernel
+    expect 0 "a kernel change passes"
+    echo '{"v":2}' > src/Eolent.Parties/Eolent.Parties/packages.lock.json && echo '{"v":2}' > samples/erp/openapi.v1.json && git commit -qam deps
+    expect 0 "a lock file update and the golden file pass"
+    echo "class A { int y; }" > src/Eolent.Parties/Eolent.Parties/A.cs && git commit -qam feature
+    expect 1 "a source change is refused"
+    echo x > samples/erp/Program.cs && git add -A && git commit -qm sample
+    expect 1 "a new file in the sample is refused"
+  )
+  echo "The frozen-copies check refuses what it should."
+}
+
+script=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+if [[ "${1:-}" == "--self-test" ]]; then
+  self_test
+else
+  [[ $# == 2 ]] || { echo "usage: $0 <base> <head> | --self-test"; exit 2; }
+  check "$1" "$2"
+fi
