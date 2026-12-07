@@ -32,7 +32,7 @@ A `single` deployment has one built-in tenant, no tenant resolution and no host 
 
 - `TenancyOptions` gains three properties:
   - `Mode`, `Single` or `Multi`;
-  - `BuiltInTenantId`, a `Guid`;
+  - `BuiltInTenantId`, a `Guid?`: `null` in `Multi`; in `Single` it must be set and must not be the nil UUID (a configuration value that is empty or not a UUID is an error that names the key, never a silent nil tenant);
   - `BuiltInTenantName`, an optional display name, returned as `tenantName`.
 - `AddEolentTenancy(IConfiguration)` binds the section `Eolent:Tenancy`. The existing overload stays.
 - The kernel's default is `Multi`, so an existing host that does not configure a mode keeps working unchanged (question 2). The template sets `Single` for new applications (section 4).
@@ -86,7 +86,7 @@ The start-up checks of section 1 refuse the tenants module in `Single`, so there
 2. Stop the application.
 3. In one change: install the tenants module, set `Mode=Multi`, remove `BuiltInTenantId`, and give the tenants module's first-tenant bootstrap (`Tenants:Bootstrap`) the built-in tenant's id, slug and name. S5 adds an `Id` to that bootstrap if it does not take one yet.
 4. Generate and apply the migration that creates the tenants module's tables.
-5. Start the application. The bootstrap inserts the built-in tenant as an ordinary tenant with the same id; identity's subscriber of `tenants.tenant.created` finds its administrator role already there (it is idempotent).
+5. Start the application. The bootstrap inserts the built-in tenant as an ordinary tenant with the same id, and is given no first administrator. Identity's subscriber of `tenants.tenant.created` therefore only ensures the administrator role, which is already there (idempotent), and invites nobody. The people `Identity:Bootstrap:TenantAdministrators` invited in `Single` keep their principals and roles, and pending invitations stay as they are. The switch sends no second invitation. Remove `Identity:Bootstrap:TenantAdministrators` with the switch: it belongs to a `Single` deployment, and S2 refuses it in `Multi`.
 6. Register host operators (`Identity:Bootstrap:HostOperators`).
 
 The tenant-scoped data needs no migration, because it already carries the built-in tenant's id.
