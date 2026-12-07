@@ -34,7 +34,10 @@ public sealed class TenantResolverTests
 
     private static TenancyOptions Options(Guid? fixedTenant = null)
     {
+        // These tests cover the deprecated fixed tenant itself, which stays until every implementation supports the single mode (hub ADR 0017).
+#pragma warning disable CS0618
         var options = new TenancyOptions { BaseDomain = "example.com", FixedTenantId = fixedTenant };
+#pragma warning restore CS0618
         options.ReservedLabels.Add("api");
         options.ReservedLabels.Add("www");
         return options;

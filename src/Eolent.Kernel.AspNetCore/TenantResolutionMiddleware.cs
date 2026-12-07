@@ -49,6 +49,15 @@ public sealed partial class TenantResolutionMiddleware
         }
 
         var services = context.RequestServices;
+        var tenancy = services.GetRequiredService<TenancyOptions>();
+
+        // A single deployment has no host principals, so a host-only operation does not exist there (spec/tenancy.md section 2a): not served, whoever calls.
+        if (tenancy.Mode == TenancyMode.SingleTenant && HostOnlyOperations.IsHostOnly(endpoint.Metadata, services.GetService<Eolent.Kernel.Authorization.IPermissionCatalog>()))
+        {
+            await ProblemResponder.WriteAsync(context, new ProblemSpec("Eolent.NotFound", StatusCodes.Status404NotFound)).ConfigureAwait(false);
+            return;
+        }
+
         var operation = endpoint.Metadata.GetMetadata<EolentTenancyAttribute>()?.Tenancy ?? Tenancy.TenantScoped;
         var user = context.User;
         var authenticated = user.Identity?.IsAuthenticated == true;
@@ -69,14 +78,14 @@ public sealed partial class TenantResolutionMiddleware
 
         // Several values join with a comma, which is not a tenant id, so the contract's validation error applies.
         var header = context.Request.Headers.TryGetValue(TenantResolver.HeaderName, out var values) ? values.ToString() : null;
-        var signals = new TenantSignals(authenticated, tokenTenant, header, context.Request.Host.Host);
+        var signals = new TenantSignals(authenticated, tokenTenant, header, context.Request.Host.Host, tenancy.Mode);
         // No ITenantSwitchPolicy registered means nobody may switch tenants: this is the one place that decides the default.
         var policy = services.GetService<ITenantSwitchPolicy>();
         var resolution = await TenantResolver.ResolveAsync(
             signals,
             operation,
             services.GetRequiredService<ITenantDirectory>(),
-            services.GetRequiredService<TenancyOptions>(),
+            tenancy,
             token => policy is null ? Task.FromResult(false) : policy.CanSwitchTenantsAsync(user, token),
             context.RequestAborted).ConfigureAwait(false);
 
