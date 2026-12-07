@@ -19,6 +19,7 @@
     <ProjectReference Include="..\..\src\Eolent.Invoicing\Eolent.Invoicing\Eolent.Invoicing.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Tenants\Eolent.Tenants\Eolent.Tenants.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Identity\Eolent.Identity\Eolent.Identity.csproj" />
+    <ProjectReference Include="..\..\src\Eolent.Jobs\Eolent.Jobs\Eolent.Jobs.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -28,6 +29,8 @@
     <Compile Include="..\Shared\InvoicingContract\*.cs" LinkBase="InvoicingContract" />
     <Compile Include="..\Shared\TenantsContract\*.cs" LinkBase="TenantsContract" />
     <Compile Include="..\Shared\IdentityContract\*.cs" LinkBase="IdentityContract" />
+    <Compile Include="..\Shared\JobsContract\*.cs" LinkBase="JobsContract" />
+    <Compile Include="..\Shared\Clock\*.cs" LinkBase="Clock" />
   </ItemGroup>
 
   <ItemGroup>

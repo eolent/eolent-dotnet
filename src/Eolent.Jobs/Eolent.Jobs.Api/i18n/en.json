@@ -1,0 +1,4 @@
+{
+  "Jobs.Runs.AlreadyRunning.Title": "The job is already running",
+  "Jobs.Runs.AlreadyRunning.Detail": "The job {job} has a run in progress. Start it again when that run has ended."
+}

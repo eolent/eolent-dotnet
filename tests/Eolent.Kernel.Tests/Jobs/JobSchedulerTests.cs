@@ -12,6 +12,7 @@ using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
+using Eolent.Shared.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -492,10 +493,10 @@ internal sealed class Harness : IAsyncDisposable
     {
         _manifest = Manifest(job);
         _configure = configure;
-        Time = new ManualTime(start ?? new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
+        Time = new ManualClock(start ?? new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
     }
 
-    public ManualTime Time { get; }
+    public ManualClock Time { get; }
 
     public InMemoryJobRunStore Store { get; } = new();
 
