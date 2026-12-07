@@ -56,14 +56,14 @@ A `single` deployment has no host principals. The decision "no `tenant_id` means
 
 ### 3. Identity without the tenants module
 
-- **No host operators.** In `Single`, identity maps none of `HostEndpoints`.
+- **No host operators.** In `Single`, none of identity's `HostEndpoints` is served (the generic rule below).
   - `Identity:Bootstrap:HostOperators` is refused at start-up.
   - The sign-in transformation never takes the host-operator path, because a token without `tenant_id` belongs to the built-in tenant's users.
   - The `PermissionTenantSwitchPolicy` and `Tenants.Tenants.Switch` are not registered.
 - **The built-in tenant's administrator role.** It is ensured at start-up (the same idempotent `EnsureAdministratorRoleAsync` that `TenantCreatedSubscriber` calls in `Multi`), because no `tenants.tenant.created` event will ever come.
 - **The first administrator.** A new setting, `Identity:Bootstrap:TenantAdministrators` (a list of e-mail addresses), invites the first administrators of the built-in tenant at start-up. They are exempt from the grantor rule, as hub ADR 0011 and `spec/permissions.md` exempt the first administrator of a tenant a host operator creates. This replaces the host operator's job of creating the tenant with an administrator. It is idempotent, and an address already invited is left alone.
 - **Dependencies.** `Eolent.Tenants.Contracts` stays a dependency: it holds only contracts. `HostService` and `TenantCreatedSubscriber` are registered only in `Multi`.
-- **A generic check.** At start-up, a `Single` host refuses any mapped operation that has `x-eolent-tenancy: none`, is not public, and is therefore for host principals (hub `spec/tenancy.md` section 3). This catches an add-on module that maps host operations, which would otherwise answer every caller with `403`. A host-only operation in a `Single` deployment must not exist: not served, and absent from the OpenAPI description. The kernel offers `MapEolentHostOperations(group => ...)`, a no-op in `Single`, so modules write that once.
+- **Host-only operations disappear in `Single`, generically.** The kernel treats an operation as host-only when its `x-eolent-tenancy` is `none` and the permission it requires is a host permission (hub `spec/tenancy.md` section 3). In a `Single` deployment such an operation is not served (`404 Eolent.NotFound`, answered by the tenancy middleware before anything else of the operation runs) and is left out of the OpenAPI description. The endpoints stay mapped, so the manifest check still matches each module's `operations`, and no module, add-on modules included, needs to change. The only operations left out are those no caller of a `Single` deployment could pass anyway, because nobody holds a host permission there.
 
 ### 4. The application template
 
@@ -112,8 +112,8 @@ Each is a separate PR that cites this plan, in this order:
 
 | # | Content | Done when |
 |---|---|---|
-| S1 | Kernel: options and configuration binding, start-up checks, `BuiltInTenantDirectory`, the `Single` branch of `TenantSignals`, `TenantResolver` and `ClaimsCaller`, `ITenancyMode`, `tenancy` in `/me/access`, `MapEolentHostOperations` and the check for host-only operations. `FixedTenantId` marked obsolete | unit tests for every rule of hub `spec/tenancy.md` section 2a; existing tests unchanged in `Multi` |
-| S2 | Identity in `Single`: host endpoints through `MapEolentHostOperations`, no host bootstrap, the built-in administrator role and `Identity:Bootstrap:TenantAdministrators` with the grantor exemption, sign-in without the operator path. The tenants module's endpoints through `MapEolentHostOperations` as well | integration tests with a `Single` host with identity and without the tenants module |
+| S1 | Kernel: options and configuration binding, start-up checks, `BuiltInTenantDirectory`, the `Single` branch of `TenantSignals`, `TenantResolver` and `ClaimsCaller`, `ITenancyMode`, `tenancy` in `/me/access`, and host-only operations neither served nor described in `Single`. `FixedTenantId` marked obsolete | unit tests for every rule of hub `spec/tenancy.md` section 2a; existing tests unchanged in `Multi` |
+| S2 | Identity in `Single`: no host bootstrap, the built-in administrator role and `Identity:Bootstrap:TenantAdministrators` with the grantor exemption, sign-in without the operator path | integration tests with a `Single` host with identity and without the tenants module |
 | S3 | Template `eolent-app` with `--tenancy` (default `single`), the `eolent-saas` alias, `--auth own` and `--auth oidc` in single, reference IdP setup without the claim mapping, CLI and MCP pass-through, documentation | generated applications build and start in every combination (`single`/`multi` × `oidc`/`own`) in `build/check-template.sh` |
 | S4 | `build/hub-ref.txt` to a hub commit with the single-mode category; the tutorial check runs the suite in `single` and in `multi` | CI green with both runs and `EOLENT_REQUIRE_ALL_PRINCIPALS=1` |
 | S5 | From single to multi: the tenants module's command for the built-in tenant, the procedure in `DEPLOYMENT.md`, the integration test | the test reads in `multi` the data written in `single` |
