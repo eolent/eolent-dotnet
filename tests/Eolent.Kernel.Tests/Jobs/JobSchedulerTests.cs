@@ -252,7 +252,15 @@ public sealed class JobSchedulerTests
         await Harness.TickAsync(scheduler);
         Assert.Equal(JobRunStatus.Running, harness.Store.Run(id).Status);
 
+        // The stalled attempt counts as failed and the run waits for the job's backoff (PT1M by default), like any retry.
         harness.Time.Advance(TimeSpan.FromSeconds(1));
+        await Harness.TickAsync(scheduler);
+        var waiting = harness.Store.Run(id);
+        Assert.Equal((JobRunStatus.RetryWaiting, 1), (waiting.Status, waiting.Attempt));
+        Assert.Equal(harness.Time.GetUtcNow() + TimeSpan.FromMinutes(1), waiting.NextAttemptAt);
+        Assert.Equal("The instance running the attempt stopped.", waiting.Error);
+
+        harness.Time.Advance(TimeSpan.FromMinutes(1));
         await Harness.TickAsync(scheduler);
         var run = harness.Store.Run(id);
         Assert.Equal(JobRunStatus.Succeeded, run.Status);
@@ -261,9 +269,31 @@ public sealed class JobSchedulerTests
     }
 
     [Fact]
+    public async Task An_attempt_interrupted_by_a_stop_gives_its_attempt_back_and_runs_again()
+    {
+        await using var harness = new Harness("""{ "name": "Sched.Host.Hang", "tenancy": "host", "timeout": "PT10M", "retry": { "maxAttempts": 1 } }""");
+        var scheduler = harness.Scheduler("one");
+        var id = harness.Queue("Sched.Host.Hang");
+        await scheduler.TickAsync(CancellationToken.None);
+        await harness.Journal.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // The application stops (a deployment) while the attempt runs.
+        await scheduler.DisposeAsync();
+
+        var stopped = harness.Store.Run(id);
+        Assert.Equal((JobRunStatus.RetryWaiting, 0), (stopped.Status, stopped.Attempt));
+        Assert.Equal(harness.Time.GetUtcNow(), stopped.NextAttemptAt);
+
+        // Another instance (or this one after its restart) runs it again as attempt 1 of 1.
+        var other = harness.Scheduler("two");
+        await other.TickAsync(CancellationToken.None);
+        Assert.Equal((JobRunStatus.Running, 1), (harness.Store.Run(id).Status, harness.Store.Run(id).Attempt));
+    }
+
+    [Fact]
     public async Task The_owner_of_an_attempt_that_was_taken_over_does_not_record_its_end()
     {
-        await using var harness = new Harness("""{ "name": "Sched.Host.Slow", "tenancy": "host", "timeout": "PT3M" }""");
+        await using var harness = new Harness("""{ "name": "Sched.Host.Slow", "tenancy": "host", "timeout": "PT3M", "retry": { "backoff": "PT0S" } }""");
         var one = harness.Scheduler("one");
         var two = harness.Scheduler("two");
         var id = harness.Queue("Sched.Host.Slow");
