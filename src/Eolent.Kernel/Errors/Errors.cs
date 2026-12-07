@@ -109,6 +109,9 @@ public class EolentException : Exception
     /// <summary><c>422 Eolent.IdempotencyKeyReuse</c>: the <c>Idempotency-Key</c> was used with a different request.</summary>
     public static EolentException IdempotencyKeyReuse() => new("Eolent.IdempotencyKeyReuse", 422);
 
+    /// <summary><c>409 Eolent.ExternallyManaged</c>: the deployment takes grants from an external source, so roles, their grants and role assignments are not changed here (hub ADR 0016).</summary>
+    public static EolentException ExternallyManaged() => new("Eolent.ExternallyManaged", 409);
+
     /// <summary>A module error with its named message arguments.</summary>
     public static EolentException Of(string code, int status, params (string Name, object? Value)[] arguments)
         => new(code, status, ToDictionary(arguments));

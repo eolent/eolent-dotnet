@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Identity.Application;
+using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,10 +20,12 @@ public sealed class IdentityStartup : IHostedService
     private readonly IServiceScopeFactory _scopes;
     private readonly IdentityOptions _options;
     private readonly IHostEnvironment _environment;
+    private readonly IPermissionCatalog? _catalog;
 
     /// <summary>Creates the startup step.</summary>
-    public IdentityStartup(IServiceScopeFactory scopes, IdentityOptions options, IHostEnvironment environment)
+    public IdentityStartup(IServiceScopeFactory scopes, IdentityOptions options, IHostEnvironment environment, IPermissionCatalog? catalog = null)
     {
+        _catalog = catalog;
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(environment);
@@ -34,7 +37,7 @@ public sealed class IdentityStartup : IHostedService
     /// <inheritdoc />
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        var problems = _options.Problems(_environment.IsProduction());
+        var problems = _options.Problems(_environment.IsProduction()).Concat(_catalog is null ? [] : ExternalGrantChecks.Problems(_options.ExternalGrants, _catalog)).ToList();
         if (problems.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", problems));

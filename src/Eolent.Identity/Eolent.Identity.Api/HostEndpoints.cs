@@ -67,11 +67,13 @@ public static class HostEndpoints
         endpoints.MapPut("/api/v1/host/operators/{operatorId}/roles/{roleId}", (Func<string, string, HttpContext, HostService, Task<IResult>>)AssignAsync)
             .RequirePermission("Identity.HostRoles.Manage")
             .EolentOperation(Module, "identityHostOperatorsRolesAssign", Tenancy.None, "HostOperator", "Give a host role to a host operator.")
+            .ExternallyManaged()
             .EmitsETag()
             .Produces<HostOperatorResponse>(StatusCodes.Status200OK);
         endpoints.MapDelete("/api/v1/host/operators/{operatorId}/roles/{roleId}", (Func<string, string, HttpContext, HostService, Task<IResult>>)UnassignAsync)
             .RequirePermission("Identity.HostRoles.Manage")
             .EolentOperation(Module, "identityHostOperatorsRolesUnassign", Tenancy.None, "HostOperator", "Take a host role from a host operator. The last active host administrator keeps the administrator role.")
+            .ExternallyManaged()
             .Produces(StatusCodes.Status204NoContent);
 
         endpoints.MapGet("/api/v1/host/roles", (Func<HttpContext, HostService, ListCursorCodec, Task<IResult>>)ListRolesAsync)
@@ -82,22 +84,26 @@ public static class HostEndpoints
         endpoints.MapPost("/api/v1/host/roles", (Func<HttpContext, HostService, Task<IResult>>)CreateRoleAsync)
             .RequirePermission("Identity.HostRoles.Manage")
             .EolentOperation(Module, "identityHostRolesCreate", Tenancy.None, "HostRole", "Create a host role with no permissions.")
+            .ExternallyManaged()
             .Accepts<CreateRole>("application/json")
             .EmitsETag()
             .Produces<HostRoleResponse>(StatusCodes.Status201Created);
         endpoints.MapDelete("/api/v1/host/roles/{roleId}", (Func<string, HttpContext, HostService, Task<IResult>>)DeleteRoleAsync)
             .RequirePermission("Identity.HostRoles.Manage")
             .EolentOperation(Module, "identityHostRolesDelete", Tenancy.None, "HostRole", "Delete a host role nobody holds. The host administrator role cannot be deleted.")
+            .ExternallyManaged()
             .Produces(StatusCodes.Status204NoContent);
         endpoints.MapPost("/api/v1/host/roles/{roleId}/grants", (Func<string, HttpContext, HostService, Task<IResult>>)GrantAsync)
             .RequirePermission("Identity.HostRoles.Manage")
             .EolentOperation(Module, "identityHostRolesGrantsAdd", Tenancy.None, "HostRole", "Grant host permissions to a host role: single permissions of host scope, all or nothing.")
+            .ExternallyManaged()
             .Accepts<GrantPermissions>("application/json")
             .EmitsETag()
             .Produces<HostRoleResponse>(StatusCodes.Status200OK);
         endpoints.MapDelete("/api/v1/host/roles/{roleId}/grants/{permission}", (Func<string, string, HttpContext, HostService, Task<IResult>>)RevokeAsync)
             .RequirePermission("Identity.HostRoles.Manage")
             .EolentOperation(Module, "identityHostRolesGrantsRemove", Tenancy.None, "HostRole", "Take a permission from a host role.")
+            .ExternallyManaged()
             .Produces(StatusCodes.Status204NoContent);
 
         endpoints.MapPost("/api/v1/tenants/{tenantId}/administrators", (Func<string, HttpContext, HostService, Task<IResult>>)InviteAdministratorAsync)

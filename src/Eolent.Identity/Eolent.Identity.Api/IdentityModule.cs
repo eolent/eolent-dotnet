@@ -40,7 +40,12 @@ public sealed class IdentityModule : EolentModule
 
         // The grants of the permission checker come from the roles of this module. A registration made after AddEolent wins over this one: a host with this module registers none.
         services.TryAddScoped<IdentityGrantStore>();
-        services.Replace(ServiceDescriptor.Scoped<IGrantStore>(static provider => provider.GetRequiredService<IdentityGrantStore>()));
+        // With grants from an external source (Identity:ExternalGrants:CheckUri), the ordinary permissions come from the company's permission service; administrators stay this module's.
+        services.TryAddScoped<ExternalGrantStore>();
+        services.TryAddSingleton<IExternalGrantSource>(static provider => new HttpExternalGrantSource(new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) }), provider.GetRequiredService<IdentityOptions>()));
+        services.Replace(ServiceDescriptor.Scoped<IGrantStore>(static provider => provider.GetRequiredService<IdentityOptions>().ExternalGrants.Enabled
+            ? provider.GetRequiredService<ExternalGrantStore>()
+            : provider.GetRequiredService<IdentityGrantStore>()));
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IEventSubscriber, TenantCreatedSubscriber>());
 
         // Sign-in: the token of the identity provider becomes a caller of the kernel (the claims transformation), remembered per instance for a short time.
