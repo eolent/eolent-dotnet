@@ -58,6 +58,8 @@ public static class WebhooksEndpoints
     /// <summary>The module's manifest name.</summary>
     public const string Module = "webhooks";
 
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     private static readonly ListQuerySpec DeliverySpec = new()
     {
         Filterable = [new("subscriptionId", ListFilterType.Uuid), new("status")],
@@ -100,9 +102,8 @@ public static class WebhooksEndpoints
 
         endpoints.MapPost(subscriptions, async (HttpContext context, WebhookAdministration admin) =>
             {
-                var body = await context.Request.ReadFromJsonAsync<CreateWebhookSubscription>(context.RequestAborted).ConfigureAwait(false)
-                    ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
-                var created = await admin.CreateAsync(host, body.Url, body.EventTypes, context.RequestAborted).ConfigureAwait(false);
+                var body = await ReadAsync<CreateWebhookSubscription>(context).ConfigureAwait(false);
+                var created = await admin.CreateAsync(host, body?.Url, body?.EventTypes, context.RequestAborted).ConfigureAwait(false);
                 NoStore(context);
                 context.Response.SetETag(created.Subscription);
                 return Results.Json(ShowWithSecret(created), statusCode: StatusCodes.Status201Created);
@@ -131,7 +132,7 @@ public static class WebhooksEndpoints
                 {
                     var subscription = await admin.GetAsync(host, Id(context, idName), context.RequestAborted).ConfigureAwait(false);
                     context.Request.CheckIfMatch(subscription);
-                    var patch = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+                    var patch = await ReadAsync<JsonElement>(context).ConfigureAwait(false);
                     if (patch.ValueKind != JsonValueKind.Object)
                     {
                         throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
@@ -225,6 +226,24 @@ public static class WebhooksEndpoints
             : null;
         NoStore(context);
         return Results.Json(new WebhookDeliveryListResponse([.. page.Items.Select(Show)], next));
+    }
+
+    // An empty body has no fields (the operation's own validation answers 400); a body that is not JSON is malformed (400). Neither ends in a 500.
+    private static async Task<T?> ReadAsync<T>(HttpContext context)
+    {
+        if (context.Request.ContentLength is 0)
+        {
+            return default;
+        }
+
+        try
+        {
+            return await JsonSerializer.DeserializeAsync<T>(context.Request.Body, JsonOptions, context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (JsonException)
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+        }
     }
 
     private static Guid Id(HttpContext context, string name)
