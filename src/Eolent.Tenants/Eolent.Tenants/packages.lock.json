@@ -180,14 +180,14 @@
       "eolent.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.5, )",
+          "Eolent.Kernel": "[0.2.0-alpha.6, )",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.15, )"
         }
       },
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.5, )",
+          "Eolent.Kernel": "[0.2.0-alpha.6, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
         }
@@ -195,27 +195,27 @@
       "eolent.kernel.validation": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.5, )",
+          "Eolent.Kernel": "[0.2.0-alpha.6, )",
           "FluentValidation": "[12.2.0, )"
         }
       },
       "eolent.tenants.api": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.5, )",
-          "Eolent.Kernel.AspNetCore": "[0.2.0-alpha.5, )",
-          "Eolent.Tenants.Application": "[0.2.0-alpha.5, )",
-          "Eolent.Tenants.Contracts": "[0.2.0-alpha.5, )",
-          "Eolent.Tenants.Infrastructure": "[0.2.0-alpha.5, )"
+          "Eolent.Kernel": "[0.2.0-alpha.6, )",
+          "Eolent.Kernel.AspNetCore": "[0.2.0-alpha.6, )",
+          "Eolent.Tenants.Application": "[0.2.0-alpha.6, )",
+          "Eolent.Tenants.Contracts": "[0.2.0-alpha.6, )",
+          "Eolent.Tenants.Infrastructure": "[0.2.0-alpha.6, )"
         }
       },
       "eolent.tenants.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.5, )",
-          "Eolent.Kernel.Validation": "[0.2.0-alpha.5, )",
-          "Eolent.Tenants.Contracts": "[0.2.0-alpha.5, )",
-          "Eolent.Tenants.Domain": "[0.2.0-alpha.5, )"
+          "Eolent.Kernel": "[0.2.0-alpha.6, )",
+          "Eolent.Kernel.Validation": "[0.2.0-alpha.6, )",
+          "Eolent.Tenants.Contracts": "[0.2.0-alpha.6, )",
+          "Eolent.Tenants.Domain": "[0.2.0-alpha.6, )"
         }
       },
       "eolent.tenants.contracts": {
@@ -224,16 +224,16 @@
       "eolent.tenants.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.5, )"
+          "Eolent.Kernel": "[0.2.0-alpha.6, )"
         }
       },
       "eolent.tenants.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel.Data": "[0.2.0-alpha.5, )",
-          "Eolent.Tenants.Application": "[0.2.0-alpha.5, )",
-          "Eolent.Tenants.Contracts": "[0.2.0-alpha.5, )",
-          "Eolent.Tenants.Domain": "[0.2.0-alpha.5, )"
+          "Eolent.Kernel.Data": "[0.2.0-alpha.6, )",
+          "Eolent.Tenants.Application": "[0.2.0-alpha.6, )",
+          "Eolent.Tenants.Contracts": "[0.2.0-alpha.6, )",
+          "Eolent.Tenants.Domain": "[0.2.0-alpha.6, )"
         }
       },
       "Cronos": {
