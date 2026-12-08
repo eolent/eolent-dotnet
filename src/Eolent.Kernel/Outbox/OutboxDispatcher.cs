@@ -103,7 +103,7 @@ public sealed partial class OutboxDispatcher
             var scope = _scopes.CreateAsyncScope();
             await using (scope.ConfigureAwait(false))
             {
-                var subscribers = scope.ServiceProvider.GetServices<IEventSubscriber>().Where(s => s.EventTypes.Contains(envelope.Type)).ToList();
+                var subscribers = scope.ServiceProvider.GetServices<IEventSubscriber>().Where(s => s.EventTypes.Contains(envelope.Type) || s.EventTypes.Contains(OutboxSubscriptions.AllTypes)).ToList();
                 var deliveryScopes = scope.ServiceProvider.GetServices<IEventDeliveryScope>().ToList();
                 foreach (var subscriber in subscribers)
                 {
