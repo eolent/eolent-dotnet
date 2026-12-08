@@ -72,7 +72,7 @@ if [ -n "$tarballs" ]; then
   (cd web
     # Every @eolent package the generated project depends on, from the tarballs; one without a tarball stops the check.
     for package in $(jq -r '.dependencies | keys[] | select(startswith("@eolent/")) | sub("^@eolent/"; "")' package.json); do
-      file="$(ls kit/eolent-"$package"-*.tgz 2>/dev/null | head -n 1)"
+      file="$(ls kit/eolent-"$package"-*.tgz 2>/dev/null | head -n 1 || true)"
       [[ -n "$file" ]] || { echo "The web project depends on @eolent/$package, and there is no tarball of it."; exit 1; }
       npm pkg set "dependencies.@eolent/$package=file:./$file" >/dev/null
     done

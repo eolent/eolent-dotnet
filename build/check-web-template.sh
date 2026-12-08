@@ -81,7 +81,7 @@ echo "3. Install the web project's dependencies, the kit from the tarballs."
 cd web
 # Every @eolent package the generated project depends on comes from the tarballs (a new screen package of the kit is covered without a change here); one without a tarball stops the check.
 for package in $(jq -r '.dependencies | keys[] | select(startswith("@eolent/")) | sub("^@eolent/"; "")' package.json); do
-  file="$(ls "$tarballs"/eolent-"$package"-*.tgz 2>/dev/null | head -n 1)"
+  file="$(ls "$tarballs"/eolent-"$package"-*.tgz 2>/dev/null | head -n 1 || true)"
   [[ -n "$file" ]] || { echo "The web project depends on @eolent/$package, and there is no tarball of it in $tarballs."; exit 1; }
   npm pkg set "dependencies.@eolent/$package=file:$file" >/dev/null
 done
