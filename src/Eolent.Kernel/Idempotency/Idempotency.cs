@@ -36,10 +36,10 @@ public interface IIdempotencyStore
 
     /// <summary>
     /// As <see cref="CompleteAsync(string, string, IdempotencyResponse, CancellationToken)"/>, keeping the response for <paramref name="keep"/> instead of the default 24 hours: incoming webhooks keep a
-    /// sender's event id at least 7 days (spec/events.md section 10). A store that keeps no other lifetime keeps this default.
+    /// sender's event id at least 7 days (spec/events.md section 10). A store that cannot keep a response for a given time throws, so the 7 days are never cut short silently.
     /// </summary>
     Task<bool> CompleteAsync(string subject, string key, IdempotencyResponse response, TimeSpan keep, CancellationToken cancellationToken)
-        => CompleteAsync(subject, key, response, cancellationToken);
+        => throw new NotSupportedException("This idempotency store cannot keep a response for a given time, which incoming webhooks need (7 days).");
 
     /// <summary>
     /// Releases a key whose claim was committed but whose request did not end in a success, so that a repeated request runs again (errors are not stored). The work that was committed is not undone. Does nothing for a key this request did not commit.

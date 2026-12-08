@@ -91,10 +91,10 @@ public sealed class IncomingWebhookOptions
     /// <summary>A sender's own HMAC scheme; null (default) verifies Standard Webhooks (<c>webhook-id</c>, <c>webhook-timestamp</c>, <c>webhook-signature</c>, a <c>whsec_</c> secret).</summary>
     public IncomingHmacScheme? Hmac { get; set; }
 
-    /// <summary>The header with the sender's event id. Default <c>webhook-id</c>; with <see cref="Hmac"/> set this or <see cref="EventIdJsonPath"/>.</summary>
+    /// <summary>The header with the sender's event id. Default <c>webhook-id</c>; not read when <see cref="EventIdJsonPath"/> is set.</summary>
     public string? EventIdHeader { get; set; } = "webhook-id";
 
-    /// <summary>A dot path into the JSON body with the sender's event id (for example <c>id</c> or <c>event.id</c>), read only after verification; used when <see cref="EventIdHeader"/> is null.</summary>
+    /// <summary>A dot path into the JSON body with the sender's event id (for example <c>id</c> or <c>event.id</c>), read only after verification; when set it is used instead of <see cref="EventIdHeader"/>.</summary>
     public string? EventIdJsonPath { get; set; }
 
     /// <summary>The largest body read. Default 256 KiB; a larger one is <c>413</c>.</summary>
@@ -178,11 +178,6 @@ public static partial class EolentIncomingWebhooks
             throw new ArgumentException($"The incoming webhook \"{name}\" needs a SecretSetting and a ProcessingErrorCode.");
         }
 
-        if (options.EventIdHeader is null && options.EventIdJsonPath is null)
-        {
-            throw new ArgumentException($"The incoming webhook \"{name}\" needs EventIdHeader or EventIdJsonPath.");
-        }
-
         if (options.MaxBodyBytes <= 0 || options.Tolerance <= TimeSpan.Zero || options.KeepEventIds < TimeSpan.FromDays(7))
         {
             throw new ArgumentException($"The incoming webhook \"{name}\" needs a positive body limit and tolerance, and keeps event ids at least 7 days.");
@@ -227,7 +222,7 @@ public static partial class EolentIncomingWebhooks
         if (string.IsNullOrEmpty(eventId))
         {
             LogRefused(logger, name, "no event id");
-            throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", options.EventIdHeader is null ? "/" + options.EventIdJsonPath!.Replace('.', '/') : null, options.EventIdHeader)]);
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", options.EventIdJsonPath is null ? null : "/" + options.EventIdJsonPath.Replace('.', '/'), options.EventIdJsonPath is null ? options.EventIdHeader ?? "webhook-id" : null)]);
         }
 
         var store = services.GetRequiredService<IIdempotencyStore>();
@@ -247,10 +242,16 @@ public static partial class EolentIncomingWebhooks
         try
         {
             var result = await handler(new IncomingWebhook(name, tenantId, eventId, body, context.Request.Headers), services, cancellation).ConfigureAwait(false);
+            response = await BufferAsync(context, result).ConfigureAwait(false);
 
-            // The claim travels with the handler's work; a handler that saved nothing still needs its claim saved, so the event id is protected.
-            await unitOfWork.CommitAsync(cancellation).ConfigureAwait(false);
-            response = await ExecuteAsync(context, result).ConfigureAwait(false);
+            // Only a 2xx answer commits what the scope holds, the claim with it (a handler that saved nothing still gets its event id protected); a failed answer commits nothing more,
+            // so the sender's retry runs again. A handler that commits its own work must therefore answer 2xx once it has saved.
+            if (response.Status is >= 200 and < 300)
+            {
+                await unitOfWork.CommitAsync(cancellation).ConfigureAwait(false);
+            }
+
+            await context.Response.Body.WriteAsync(response.Body, context.RequestAborted).ConfigureAwait(false);
         }
         catch (IdempotencyConflictException)
         {
@@ -428,11 +429,12 @@ public static partial class EolentIncomingWebhooks
     private static string? Single(IHeaderDictionary headers, string name)
         => headers.TryGetValue(name, out StringValues values) && values.Count == 1 && !string.IsNullOrEmpty(values[0]) ? values[0] : null;
 
+    // A JSON path wins when it is set (a sender's own scheme); otherwise the header, webhook-id by default.
     private static string? EventId(IncomingWebhookOptions options, IHeaderDictionary headers, byte[] body)
     {
-        if (options.EventIdHeader is { } header)
+        if (options.EventIdJsonPath is null)
         {
-            return Single(headers, header);
+            return Single(headers, options.EventIdHeader ?? "webhook-id");
         }
 
         try
@@ -482,8 +484,8 @@ public static partial class EolentIncomingWebhooks
         await context.Response.Body.WriteAsync(stored.Body, context.RequestAborted).ConfigureAwait(false);
     }
 
-    // Runs the handler's result into a buffer, so the response can be kept for repeats and then sent.
-    private static async Task<IdempotencyResponse> ExecuteAsync(HttpContext context, IResult result)
+    // Runs the handler's result into a buffer, so the status can decide the commit and the response can be kept for repeats; the caller sends the body.
+    private static async Task<IdempotencyResponse> BufferAsync(HttpContext context, IResult result)
     {
         var original = context.Response.Body;
         using var buffer = new MemoryStream();
@@ -497,9 +499,7 @@ public static partial class EolentIncomingWebhooks
             context.Response.Body = original;
         }
 
-        var bytes = buffer.ToArray();
-        await original.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
-        return new IdempotencyResponse(context.Response.StatusCode, context.Response.ContentType, null, null, bytes);
+        return new IdempotencyResponse(context.Response.StatusCode, context.Response.ContentType, null, null, buffer.ToArray());
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "An incoming webhook for {Endpoint} was refused: {Reason}")]

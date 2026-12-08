@@ -118,7 +118,6 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
                         o.SecretSetting = Secret;
                         o.ProcessingErrorCode = "Shop.Gateway.Processing";
                         o.Hmac = new IncomingHmacScheme { Header = "X-Signature", Prefix = "sha256=", TimestampHeader = "X-Timestamp" };
-                        o.EventIdHeader = null;
                         o.EventIdJsonPath = "event.id";
                     }, HandleAsync);
                 });
@@ -161,6 +160,12 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
         }
 
         services.GetRequiredService<TestContext>().Pings.Add(new Ping { Marker = marker });
+        if (marker.StartsWith("reject", StringComparison.Ordinal))
+        {
+            // Saved nothing itself and answers a failure: the helper commits nothing, so the row is not written.
+            return Results.StatusCode(StatusCodes.Status422UnprocessableEntity);
+        }
+
         await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
         return Results.Json(new { received = hook.EventId, tenant = hook.TenantId });
     }
@@ -191,6 +196,12 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
     {
         await using var scope = _host.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<TestContext>().Pings.IgnoreQueryFilters().Where(p => p.Marker == marker).ToListAsync();
+    }
+
+    private static (string? Code, string? Title) Problem(string text)
+    {
+        using var json = System.Text.Json.JsonDocument.Parse(text);
+        return (json.RootElement.GetProperty("code").GetString(), json.RootElement.GetProperty("title").GetString());
     }
 
     private static string NewMarker() => "m-" + Guid.NewGuid().ToString("N");
@@ -245,9 +256,25 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
         };
 
         Assert.All(answers, static a => Assert.Equal(HttpStatusCode.Unauthorized, a.Status));
-        Assert.Equal(answers[0].Text.Length > 0, answers[4].Text.Length > 0);
+        // An unknown registration answers exactly as a bad signature does (the code and the title; the trace id differs per request).
+        Assert.Equal(Problem(answers[0].Text), Problem(answers[4].Text));
         Assert.Empty(await PingsAsync(marker));
         Assert.Empty(await PingsAsync(marker + "x"));
+    }
+
+    [Fact]
+    public async Task A_failed_answer_commits_nothing_and_the_senders_retry_runs_again()
+    {
+        var marker = "reject-" + Guid.NewGuid().ToString("N");
+        var body = Body(marker);
+        var id = Guid.NewGuid().ToString();
+
+        var first = await Send("/hooks/gateway/alpha", body, Standard(_standardSecret, id, body));
+        var retry = await Send("/hooks/gateway/alpha", body, Standard(_standardSecret, id, body));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, first.Status);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, retry.Status);
+        Assert.Empty(await PingsAsync(marker));
     }
 
     [Fact]
