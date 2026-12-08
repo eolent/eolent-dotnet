@@ -101,14 +101,14 @@ test -s web/openapi/v1.json && test -s web/src/generated/schema.d.ts && test -s 
 # operations are required (at least 10 paths with an identity module, 4 without), so a host that lost them still fails.
 kit="$(ls "$tarballs"/eolent-api-client-*.tgz | head -n 1)"
 tar -xzOf "$kit" package/openapi/platform.v1.json > "$work/kit-description.json" || { echo "The api-client package has no openapi/platform.v1.json."; exit 1; }
-segment='(.key | capture("^/api/v1/(?<s>[^/]+)").s)'
+segment='(.key | (capture("^/api/v1/(?<s>[^/]+)")? // {s: null}).s)'
 jq -c "[.paths | to_entries[] | $segment] | unique" "$work/kit-description.json" > "$work/kit-segments.json"
 jq -S --slurpfile segments "$work/kit-segments.json" "{paths: (.paths | with_entries(select($segment as \$s | \$segments[0] | index(\$s)))), problem: .components.schemas.Problem}" web/openapi/v1.json > "$work/host-platform.json"
 core='^/api/v1/(users|roles|permissions|tenants|audit-logs)(/|$)'
 # The kit's identity, tenants and audit operations are always compared (a host that lost one fails the diff), except for a host with its own tokens, which has no identity module: there they are cut to the exact paths
 # the host has, as before (the identity module's /tenants/{tenantId}/administrators sits under the tenants segment). The other modules are compared where the host has their first segment.
 keep_core=true; [[ "$auth" == own ]] && keep_core=false
-jq -S --slurpfile host "$work/host-platform.json" --arg core "$core" --argjson keepCore "$keep_core" '($host[0].paths | keys) as $hostPaths | ([$hostPaths[] | capture("^/api/v1/(?<s>[^/]+)").s]) as $hostSegments | {paths: (.paths | with_entries(select(.key as $k | if ($k | test($core)) then ($keepCore or ($hostPaths | index($k)) != null) else ((.key | capture("^/api/v1/(?<s>[^/]+)").s) as $s | $hostSegments | index($s)) != null end))), problem: .components.schemas.Problem}' "$work/kit-description.json" > "$work/kit-platform.json"
+jq -S --slurpfile host "$work/host-platform.json" --arg core "$core" --argjson keepCore "$keep_core" '($host[0].paths | keys) as $hostPaths | ([$hostPaths[] | (capture("^/api/v1/(?<s>[^/]+)")? // {s: null}).s]) as $hostSegments | {paths: (.paths | with_entries(select(.key as $k | if ($k | test($core)) then ($keepCore or ($hostPaths | index($k)) != null) else ((.key | (capture("^/api/v1/(?<s>[^/]+)")? // {s: null}).s) as $s | $hostSegments | index($s)) != null end))), problem: .components.schemas.Problem}' "$work/kit-description.json" > "$work/kit-platform.json"
 if [[ "$auth" == own ]]; then
   # No identity module: its operations must not be described.
   test "$(jq --arg core "$core" '[.paths | keys[] | select(test($core))] | length' "$work/host-platform.json")" -ge 4 || { echo "The host's description holds fewer platform operations than expected."; exit 1; }

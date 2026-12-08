@@ -76,7 +76,7 @@ if [ -n "$tarballs" ]; then
       [[ -n "$file" ]] || { echo "The web project depends on @eolent/$package, and there is no tarball of it."; exit 1; }
       npm pkg set "dependencies.@eolent/$package=file:./$file" >/dev/null
     done
-    npm install --no-audit --no-fund >/dev/null 2>&1)
+    npm install --no-audit --no-fund >/dev/null 2>&1) || { echo "The web project's dependencies did not install from the kit's tarballs (see the line above)."; exit 1; }
   dotnet build src/Tickets.Host --no-restore -c Release >/dev/null 2>&1 || { echo "The host does not build."; exit 1; }
   "$work/tools/eolent" web sync > "$work/sync.log" 2>&1 || { cat "$work/sync.log"; echo "eolent web sync failed."; exit 1; }
 fi
