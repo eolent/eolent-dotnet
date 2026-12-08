@@ -24,6 +24,7 @@ internal static class EntityGenerator
             ($"{ns}.Application/{entity.Name}Rules.cs", Fill(RulesFile(entity))),
             ($"{ns}.Application/{entity.Name}Store.cs", Fill(StoreInterfaceFile(entity))),
             ($"{ns}.Application/{entity.Name}Service.cs", Fill(ServiceFile(entity))),
+            .. (entity.Lookup ? [($"{ns}.Application/{entity.Name}Seed.cs", Fill(SeedFile(entity)))] : Array.Empty<(string, string)>()),
             ($"{ns}.Contracts/{entity.Name}Lookup.cs", Fill(LookupFile)),
             ($"{ns}.Infrastructure/{entity.Name}Store.cs", Fill(InfrastructureFile(entity))),
             ($"{ns}.Api/{entity.Name}Endpoints.cs", Fill(EndpointsFile(entity))),
@@ -55,10 +56,10 @@ internal static class EntityGenerator
     };
 
     // A block between @CreateBegin@ and @CreateEnd@ (or the same for Update) stays unless the entity is made without that operation (--no-create, --no-update): then the markers and what is between them go.
-    private static readonly System.Text.RegularExpressions.Regex OperationBlock = new(@"^[ \t]*@(Create|Update)Begin@\r?\n(?<body>[\s\S]*?)^[ \t]*@\1End@\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly System.Text.RegularExpressions.Regex OperationBlock = new(@"^[ \t]*@(Create|Update|Lookup)Begin@\r?\n(?<body>[\s\S]*?)^[ \t]*@\1End@\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private static string Replace(string template, string prefix, string module, EntityDefinition entity)
-        => Marker.Replace(OperationBlock.Replace(template, block => (block.Groups[1].Value == "Create" ? entity.Create : entity.Update) ? block.Groups["body"].Value : string.Empty), match => entity.Delete ? DeleteSnippets[match.Groups[1].Value] + "\n" : string.Empty)
+        => Marker.Replace(OperationBlock.Replace(template, block => (block.Groups[1].Value switch { "Create" => entity.Create, "Update" => entity.Update, _ => entity.Lookup }) ? block.Groups["body"].Value : string.Empty), match => entity.Delete ? DeleteSnippets[match.Groups[1].Value] + "\n" : string.Empty)
             .Replace("@Ns@", prefix + "." + module, StringComparison.Ordinal)
             .Replace("@DeletePermission@", entity.DeletePermission, StringComparison.Ordinal)
             .Replace("@Module@", module, StringComparison.Ordinal)
@@ -229,6 +230,78 @@ internal static class EntityGenerator
 
             """));
 
+    private static string Literal(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+
+    private static string SeedFile(EntityDefinition entity)
+    {
+        var rows = string.Join(", ", (entity.Rows ?? []).Select(static r => $"new({Literal(r.Code)}, {Literal(r.Name)})"));
+        return $$"""
+            using System;
+            using System.Collections.Generic;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Eolent.Kernel.Identifiers;
+            using Eolent.Kernel.Persistence;
+            using Eolent.Kernel.Tenants;
+            using @Ns@.Domain;
+
+            namespace @Ns@.Application;
+
+            /// <summary>A starting row of the @Plural@: its code and its name.</summary>
+            /// <param name="Code">The code.</param>
+            /// <param name="Name">The name people see.</param>
+            public sealed record @Entity@StartingRow(string Code, string Name);
+
+            /// <summary>
+            /// The starting @Plural@ of every tenant (a lookup the tenant manages): the kernel runs it when the host starts, for every tenant there is, and the tenants module for a new tenant. It adds the rows
+            /// only while the tenant has no @Plural@ at all, so a tenant that renamed, reordered or removed some keeps its own (one that removed every one gets them back at the next start).
+            /// </summary>
+            public sealed class @Entity@Seed : ITenantSeed
+            {
+                /// <summary>The starting rows, in their order (sortOrder 10, 20, 30, ...).</summary>
+                public static readonly IReadOnlyList<@Entity@StartingRow> Rows = [{{rows}}];
+
+                private readonly I@Entity@Store _store;
+                private readonly IUnitOfWork _unit;
+                private readonly IIdGenerator _ids;
+                private readonly TimeProvider _time;
+
+                /// <summary>Creates the seed.</summary>
+                public @Entity@Seed(I@Entity@Store store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time)
+                {
+                    ArgumentNullException.ThrowIfNull(store);
+                    ArgumentNullException.ThrowIfNull(unit);
+                    ArgumentNullException.ThrowIfNull(ids);
+                    ArgumentNullException.ThrowIfNull(time);
+                    _store = store;
+                    _unit = unit;
+                    _ids = ids;
+                    _time = time;
+                }
+
+                /// <inheritdoc />
+                public async Task SeedAsync(CancellationToken cancellationToken)
+                {
+                    if (Rows.Count == 0 || await _store.CountAsync(new @Entity@Filter(), cancellationToken).ConfigureAwait(false) > 0)
+                    {
+                        return;
+                    }
+
+                    var now = _time.GetUtcNow();
+                    var order = 0;
+                    foreach (var row in Rows)
+                    {
+                        order += 10;
+                        _store.Add(new @Entity@ { Id = _ids.NewId(), Code = row.Code, Name = row.Name, SortOrder = order, CreatedAt = now, UpdatedAt = now });
+                    }
+
+                    await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            """;
+    }
+
     private static string DecimalMax(EntityField f) => "1" + new string('0', f.Precision - f.Scale) + "m";
 
     private static string RulesFile(EntityDefinition entity)
@@ -347,6 +420,13 @@ internal static class EntityGenerator
         /// <summary>The filters of a list: for each reference field, the ids one of which the row must hold, or null for no filter (<c>filter[ticketId]</c>).</summary>
         {{FilterDocs(entity)}}public sealed record @Entity@Filter({{FilterParams(entity)}});
 
+        @LookupBegin@
+        /// <summary>The position after which the next page in the lookup's order starts: the last item of the previous page.</summary>
+        /// <param name="SortOrder">Its place in the order.</param>
+        /// <param name="Id">Its identifier, which breaks ties between items of the same place.</param>
+        public sealed record @Entity@OrderPosition(int SortOrder, Guid Id);
+
+        @LookupEnd@
         /// <summary>A page of a list, newest first.</summary>
         /// <param name="Items">The items of the page, at most the limit.</param>
         /// <param name="HasMore">Whether more items follow the last one.</param>
@@ -366,6 +446,11 @@ internal static class EntityGenerator
 
             /// <summary>A page of the current tenant's rows that pass the filter, newest first, after <paramref name="after"/> when given.</summary>
             Task<@Entity@Page> ListAsync(int limit, @Entity@Position? after, @Entity@Filter filter, CancellationToken cancellationToken);
+        @LookupBegin@
+
+            /// <summary>A page of the current tenant's rows in the lookup's order (sortOrder, then id), after <paramref name="after"/> when given.</summary>
+            Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, CancellationToken cancellationToken);
+        @LookupEnd@
 
             /// <summary>How many rows of the current tenant pass the filter: the total of a list that was asked for it.</summary>
             Task<int> CountAsync(@Entity@Filter filter, CancellationToken cancellationToken);
@@ -484,6 +569,12 @@ internal static class EntityGenerator
                 /// <summary>A page of the list.</summary>
                 public Task<@Entity@Page> ListAsync(int limit, @Entity@Position? after, @Entity@Filter filter, CancellationToken cancellationToken)
                     => _store.ListAsync(limit, after, filter, cancellationToken);
+            @LookupBegin@
+
+                /// <summary>A page of the list in the lookup's order: what a select of all its rows shows.</summary>
+                public Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, CancellationToken cancellationToken)
+                    => _store.ListInOrderAsync(limit, after, cancellationToken);
+            @LookupEnd@
 
                 /// <inheritdoc />
                 public async Task<@Entity@Info?> GetAsync(Guid id, CancellationToken cancellationToken)
@@ -605,6 +696,9 @@ internal static class EntityGenerator
                         entity.HasIndex(static e => new { e.TenantId, e.@Display@ });
                         entity.HasIndex(static e => new { e.TenantId, e.CreatedAt });
             {{ReferenceIndexes(entity)}}
+                        @LookupBegin@
+                        entity.HasIndex(static e => new { e.TenantId, e.Code }).IsUnique();
+                        @LookupEnd@
                     });
                 }
             }
@@ -666,6 +760,25 @@ internal static class EntityGenerator
                     return new @Entity@Page(rows.Take(limit).ToList(), rows.Count > limit);
                 }
 
+            @LookupBegin@
+                /// <inheritdoc />
+                public async Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, CancellationToken cancellationToken)
+                {
+                    // Keyset paging in the lookup's order; the id breaks ties between rows of the same place.
+                    IQueryable<@Entity@> items = _context.Set<@Entity@>().AsNoTracking();
+                    if (after is not null)
+                    {
+                        var (order, id) = (after.SortOrder, after.Id);
+                        items = items.Where(e => e.SortOrder > order || (e.SortOrder == order && e.Id.CompareTo(id) > 0));
+                    }
+
+                    var rows = await items.OrderBy(static e => e.SortOrder).ThenBy(static e => e.Id)
+                        .Take(limit + 1)
+                        .ToListAsync(cancellationToken).ConfigureAwait(false);
+                    return new @Entity@Page(rows.Take(limit).ToList(), rows.Count > limit);
+                }
+
+            @LookupEnd@
                 /// <inheritdoc />
                 public Task<int> CountAsync(@Entity@Filter filter, CancellationToken cancellationToken) => Filtered(_context.Set<@Entity@>(), filter).CountAsync(cancellationToken);
 
@@ -731,7 +844,7 @@ internal static class EntityGenerator
 
                 private static readonly ListQuerySpec Spec = new()
                 {
-                    Sortable = ["createdAt"],
+                    Sortable = [{{(entity.Lookup ? "\"createdAt\", \"sortOrder\"" : "\"createdAt\"")}}],
             {{FilterableLine(entity)}}
                     DefaultSort = new ListSort("createdAt", Descending: true),
                     Searchable = true,
@@ -869,6 +982,13 @@ internal static class EntityGenerator
                 {
                     var request = ListQueryParser.Parse(context.Request, Spec);
                     var sort = request.Sort[0];
+            @LookupBegin@
+                    if (request.Sort.Count == 1 && sort.Property == "sortOrder" && !sort.Descending && request.Search is null)
+                    {
+                        return await ListInOrderAsync(context, service, codec, request).ConfigureAwait(false);
+                    }
+
+            @LookupEnd@
                     if (request.Sort.Count > 1 || sort.Property != "createdAt" || !sort.Descending)
                     {
                         // Newest first only; add the sorts the entity needs here and in Spec.
@@ -931,6 +1051,35 @@ internal static class EntityGenerator
                 }
 
             {{IdsHelper(entity)}}
+            @LookupBegin@
+                // The lookup's order (sort=sortOrder): what a select of all its rows asks for, page by page.
+                private static async Task<IResult> ListInOrderAsync(HttpContext context, @Entity@Service service, ListCursorCodec codec, ListRequest request)
+                {
+                    @Entity@OrderPosition? after = null;
+                    if (request.Cursor is not null)
+                    {
+                        var position = codec.Decode(CursorPurpose, request, request.Cursor);
+                        if (position is null || position.Count != 2 || !int.TryParse(position[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var order) || !Guid.TryParse(position[1], out var id))
+                        {
+                            throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
+                        }
+
+                        after = new @Entity@OrderPosition(order, id);
+                    }
+
+                    int? total = request.IncludeTotal ? await service.CountAsync(new @Entity@Filter(), context.RequestAborted).ConfigureAwait(false) : null;
+                    var page = await service.ListInOrderAsync(request.Limit, after, context.RequestAborted).ConfigureAwait(false);
+                    string? next = null;
+                    if (page.HasMore)
+                    {
+                        var last = page.Items[^1];
+                        next = codec.Encode(CursorPurpose, request, [last.SortOrder.ToString(System.Globalization.CultureInfo.InvariantCulture), last.Id.ToString()]);
+                    }
+
+                    return Results.Json(new @Entity@ListResponse([.. page.Items.Select(Show)], next, total));
+                }
+
+            @LookupEnd@
                 // An id that is not a UUID names nothing, like an id of another tenant: the same 404.
                 private static Guid ParseId(string text) => Guid.TryParse(text, out var id) ? id : throw EolentException.NotFound();
             }
@@ -1066,6 +1215,11 @@ internal static class EntityGenerator
                         => Task.FromResult(new @Entity@Page([.. Rows.OrderByDescending(static r => r.CreatedAt).Take(limit)], Rows.Count > limit));
 
                     public Task<int> CountAsync(@Entity@Filter filter, CancellationToken cancellationToken) => Task.FromResult(Rows.Count);
+            @LookupBegin@
+
+                    public Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, CancellationToken cancellationToken)
+                        => Task.FromResult(new @Entity@Page([.. Rows.OrderBy(static r => r.SortOrder).Take(limit)], Rows.Count > limit));
+            @LookupEnd@
 
                     public void Add(@Entity@ entity) => Rows.Add(entity);
             @DeleteFake@
@@ -1168,6 +1322,21 @@ internal static class EntityGenerator
                     Assert.Equal(2, await service.CountAsync(new @Entity@Filter(), CancellationToken.None));
                 }
             @DeleteTest@
+            @LookupBegin@
+
+                [Fact]
+                public async Task The_starting_rows_are_added_once_in_their_order()
+                {
+                    var (_, store, unit) = Create();
+                    var seed = new @Entity@Seed(store, unit, new Ids(), TimeProvider.System);
+                    await seed.SeedAsync(CancellationToken.None);
+                    await seed.SeedAsync(CancellationToken.None);
+                    var rows = store.Rows.OrderBy(static r => r.SortOrder).ToList();
+                    Assert.Equal(@Entity@Seed.Rows.Select(static r => r.Code), rows.Select(static r => r.Code));
+                    Assert.Equal(Enumerable.Range(1, @Entity@Seed.Rows.Count).Select(static i => i * 10), rows.Select(static r => r.SortOrder));
+                    Assert.Equal(@Entity@Seed.Rows.Count == 0 ? 0 : 1, unit.Commits);
+                }
+            @LookupEnd@
 
                 [Fact]
                 public async Task The_lookup_refuses_an_unbounded_request()

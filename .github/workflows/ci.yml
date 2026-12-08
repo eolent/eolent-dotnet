@@ -151,6 +151,19 @@ jobs:
           dotnet build -c Release
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
+      # A lookup (plan SQ2): name, code and sortOrder, a list sorted by sortOrder, starting rows for every tenant (the kernel's ITenantSeed), and a required reference to it.
+      - name: Add a lookup and an entity that refers to it, and test the module
+        run: |
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Priority --module Probe --prefix Eolent --plural Priorities --json \
+            --lookup --row Low --row Normal --row 'Urgent=Very urgent' | tee entity-lookup.json
+          grep -q '"ok": true' entity-lookup.json
+          grep -q 'services.AddEolentTenantSeed<PrioritySeed>();' src/Eolent.Probe/Eolent.Probe.Api/ProbeModule.cs
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Errand --module Probe --prefix Eolent --plural Errands --json \
+            --field title:string:required --field priorityId:guid:required:ref=Priority | tee entity-ref-lookup.json
+          grep -q '"ok": true' entity-ref-lookup.json
+          dotnet build -c Release
+          dotnet test tests/Eolent.Probe.Tests --no-build -c Release
+          dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
 
   # The Eolent.Architecture package seen from outside (plan item P0): installed into a made-up application with its own prefix, a banned namespace fails the build and the rules library finds a bad reference.
   architecture-package:

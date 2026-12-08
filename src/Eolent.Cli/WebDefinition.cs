@@ -116,11 +116,20 @@ internal static class WebDefinition
                 if (version >= 2)
                 {
                     json.WriteString("plural", target.Plural);
+                    if (target.Lookup)
+                    {
+                        json.WriteBoolean("lookup", true);
+                    }
                 }
                 json.WriteEndObject();
             }
 
             json.WriteEndObject();
+            if (entity.Lookup && version >= 2)
+            {
+                json.WriteBoolean("lookup", true);
+            }
+
             json.WriteEndObject();
         }
 
@@ -153,7 +162,8 @@ internal static class WebDefinition
             var display = texts.FirstOrDefault(static f => f.Required).Name ?? texts.FirstOrDefault().Name;
             return display is null
                 ? null
-                : new ReferenceTarget(target, root.GetProperty("plural").GetString()!, root.GetProperty("apiPath").GetString()!, root.GetProperty("idParam").GetString()!, display);
+                : new ReferenceTarget(target, root.GetProperty("plural").GetString()!, root.GetProperty("apiPath").GetString()!, root.GetProperty("idParam").GetString()!, display,
+                    root.TryGetProperty("lookup", out var lookup) && lookup.ValueKind == JsonValueKind.True);
         }
         catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
         {

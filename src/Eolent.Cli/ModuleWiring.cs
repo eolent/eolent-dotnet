@@ -12,7 +12,7 @@ internal static class ModuleWiring
     private static readonly JsonSerializerOptions ManifestJson = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>Adds the registrations of the entity at the end of <c>ConfigureServices</c> of the module class.</summary>
-    public static string AddRegistration(string code, string entity)
+    public static string AddRegistration(string code, string entity, bool lookup = false)
     {
         ArgumentNullException.ThrowIfNull(code);
         var marker = $"IModuleModel, {entity}Model>";
@@ -36,6 +36,21 @@ internal static class ModuleWiring
                     services.TryAddScoped<{entity}Service>();
                     services.TryAddScoped<I{entity}Lookup>(static provider => provider.GetRequiredService<{entity}Service>());
             """.Replace("\r\n", "\n", StringComparison.Ordinal);
+        if (lookup)
+        {
+            // The starting rows of every tenant (ITenantSeed of the kernel).
+            block = block.TrimEnd('\n') + $"\n        services.AddEolentTenantSeed<{entity}Seed>();\n";
+            if (!code.Contains("using Eolent.Kernel.Tenants;", StringComparison.Ordinal))
+            {
+                var at = code.IndexOf("using Eolent.Kernel.Modules;", StringComparison.Ordinal);
+                if (at >= 0)
+                {
+                    code = code.Insert(code.IndexOf('\n', at) + 1, "using Eolent.Kernel.Tenants;\n");
+                    end = code.LastIndexOf("\n    }\n", StringComparison.Ordinal);
+                }
+            }
+        }
+
         return code.Insert(end, block.TrimEnd('\n').Replace("\n\n\n", "\n\n", StringComparison.Ordinal));
     }
 

@@ -213,7 +213,7 @@ internal static class ApiTestGenerator
 
             """
             : string.Empty;
-        var usings = (entity.Update ? "using System.Net.Http;\n" : string.Empty) + "using System.Threading.Tasks;\n" + (targets.Count > 0 || !entity.Create ? "using @Ns@.Domain;\n" : string.Empty);
+        var usings = (entity.Update ? "using System.Net.Http;\n" : string.Empty) + "using System.Threading.Tasks;\n" + (targets.Count > 0 || !entity.Create || entity.Lookup ? "using @Ns@.Domain;\n" : string.Empty);
         return $$"""
             using System;
             {{(entity.Create || entity.Update ? "using System.Collections.Generic;\n" : string.Empty)}}using System.Net;
@@ -278,6 +278,28 @@ internal static class ApiTestGenerator
             @CreateEnd@
                 }
             {{foreignTest.TrimEnd('\n')}}
+            @LookupBegin@
+
+                [Fact]
+                public async Task The_list_sorts_by_sortOrder_and_pages_in_that_order()
+                {
+                    await using var host = new @Module@ApiHost();
+                    var now = DateTimeOffset.UtcNow;
+                    await host.InTenantAsync(@Module@ApiHost.TenantA, context =>
+                    {
+                        context.Set<@Entity@>().Add(new @Entity@ { Id = Guid.CreateVersion7(), Name = "Second", Code = "Second", SortOrder = 20, CreatedAt = now, UpdatedAt = now });
+                        context.Set<@Entity@>().Add(new @Entity@ { Id = Guid.CreateVersion7(), Name = "First", Code = "First", SortOrder = 10, CreatedAt = now, UpdatedAt = now });
+                    });
+                    using var client = host.Client(@Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
+                    using var first = await client.GetAsync(new Uri("/api/v1/@plural@?sort=sortOrder&limit=1", UriKind.Relative));
+                    Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+                    var page = await @Module@ApiHost.ReadAsync(first);
+                    Assert.Equal("First", page.GetProperty("items")[0].GetProperty("name").GetString());
+                    var cursor = Uri.EscapeDataString(page.GetProperty("nextCursor").GetString()!);
+                    using var second = await client.GetAsync(new Uri($"/api/v1/@plural@?sort=sortOrder&limit=1&cursor={cursor}", UriKind.Relative));
+                    Assert.Equal("Second", (await @Module@ApiHost.ReadAsync(second)).GetProperty("items")[0].GetProperty("name").GetString());
+                }
+            @LookupEnd@
             }
 
             """;

@@ -296,6 +296,19 @@ public sealed class WebDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_lookup_and_a_reference_to_it_say_so_in_their_definitions()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Priority", "--module", "Billing", "--plural", "Priorities", "--lookup", "--row", "Low"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "priorityId:guid:required:ref=Priority", "--ui"));
+        using var priority = JsonDocument.Parse(File.ReadAllText(Definition("Priority")));
+        Assert.True(priority.RootElement.GetProperty("lookup").GetBoolean());
+        using var order = JsonDocument.Parse(File.ReadAllText(Definition("Order")));
+        Assert.False(order.RootElement.TryGetProperty("lookup", out _));
+        Assert.True(order.RootElement.GetProperty("references").GetProperty("priorityId").GetProperty("lookup").GetBoolean());
+    }
+
+    [Fact]
     public async Task A_target_s_display_is_its_first_free_text_field_not_a_field_of_fixed_values()
     {
         MakeWebProject();
