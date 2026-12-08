@@ -217,6 +217,12 @@ public sealed class CliTests : IDisposable
         _output.GetStringBuilder().Clear();
         Assert.Equal(2, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--lookup", "--field", "name:string"));
         Assert.Contains("leave out --field", _output.ToString(), StringComparison.Ordinal);
+
+        // Rows without --lookup are refused before anything runs or is written.
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--row", "Low"));
+        Assert.Contains("--row gives a lookup its starting rows: give --lookup too", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
     }
 
     [Fact]
