@@ -15,6 +15,12 @@ namespace Eolent.Cli;
 /// </summary>
 internal static class WebDefinition
 {
+    /// <summary>
+    /// The version of the definition this command line writes: 2 (fixed values and a default on a string field, the plural of a reference's target, a required reference). <c>@eolent/web</c> reads
+    /// 1 and 2 from the release that reads 2; an older one refuses a version 2 definition with a message that names the version.
+    /// </summary>
+    public const int Version = 2;
+
     /// <summary>The definition's file of an entity in a module's folder (<c>src/Acme.Tracker</c>).</summary>
     public static string PathOf(string moduleFolder, string entity) => Path.Combine(moduleFolder, "entities", entity + ".json");
 
@@ -33,7 +39,7 @@ internal static class WebDefinition
         using (var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, IndentSize = 2 }))
         {
             json.WriteStartObject();
-            json.WriteNumber("definitionVersion", 1);
+            json.WriteNumber("definitionVersion", Version);
             json.WriteString("module", module);
             json.WriteString("entity", entity.Name);
             json.WriteString("plural", entity.Plural);
@@ -57,6 +63,22 @@ internal static class WebDefinition
                     json.WriteString("reference", field.Reference);
                 }
 
+                if (field.Values is not null)
+                {
+                    json.WriteStartArray("values");
+                    foreach (var value in field.Values)
+                    {
+                        json.WriteStringValue(value);
+                    }
+
+                    json.WriteEndArray();
+                }
+
+                if (field.Default is not null)
+                {
+                    json.WriteString("default", field.Default);
+                }
+
                 json.WriteEndObject();
             }
 
@@ -75,9 +97,10 @@ internal static class WebDefinition
 
                 json.WriteStartObject(field.Wire);
                 json.WriteString("entity", target.Entity);
-                json.WriteString("apiPath", target.Plural);
+                json.WriteString("apiPath", target.ApiPath);
                 json.WriteString("idParam", target.IdParam);
                 json.WriteString("display", target.Display);
+                json.WriteString("plural", target.Plural);
                 json.WriteEndObject();
             }
 
@@ -89,9 +112,10 @@ internal static class WebDefinition
     }
 
     /// <summary>
-    /// The reference target <paramref name="target"/> as its own definition describes it (its API path, id parameter and
-    /// the field that names a row: the first required text field, else the first text field), or null when the module has
-    /// no definition of it (an entity made before definitions were written) or the file is not one.
+    /// The reference target <paramref name="target"/> as its own definition describes it (its plural, API path, id parameter
+    /// and the field that names a row: the first required text field, else the first text field, a field of fixed values only
+    /// when there is no other), or null when the module has no definition of it (an entity made before definitions were
+    /// written) or the file is not one.
     /// </summary>
     public static ReferenceTarget? Target(string moduleFolder, string target)
     {
@@ -105,14 +129,15 @@ internal static class WebDefinition
         {
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             var root = document.RootElement;
-            var texts = root.GetProperty("fields").EnumerateArray()
+            var strings = root.GetProperty("fields").EnumerateArray()
                 .Where(static f => f.GetProperty("type").GetString() == "string")
-                .Select(static f => (Name: f.GetProperty("name").GetString()!, Required: f.GetProperty("required").GetBoolean()))
+                .Select(static f => (Name: f.GetProperty("name").GetString()!, Required: f.GetProperty("required").GetBoolean(), Free: !f.TryGetProperty("values", out _)))
                 .ToList();
+            var texts = strings.Any(static f => f.Free) ? [.. strings.Where(static f => f.Free)] : strings;
             var display = texts.FirstOrDefault(static f => f.Required).Name ?? texts.FirstOrDefault().Name;
             return display is null
                 ? null
-                : new ReferenceTarget(target, root.GetProperty("apiPath").GetString()!, root.GetProperty("idParam").GetString()!, display);
+                : new ReferenceTarget(target, root.GetProperty("plural").GetString()!, root.GetProperty("apiPath").GetString()!, root.GetProperty("idParam").GetString()!, display);
         }
         catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
         {

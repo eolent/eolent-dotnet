@@ -88,6 +88,36 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public void Values_and_a_default_are_read_from_the_field_text()
+    {
+        var (fields, problem) = EntityDefinition.ParseFields(["title:string:required", "status:string:values=Open|InProgress|Closed:default=Open"]);
+        Assert.Null(problem);
+        Assert.Equal(["Open", "InProgress", "Closed"], fields[1].Values);
+        Assert.Equal("Open", fields[1].Default);
+        Assert.Equal("\"Open\"", fields[1].Sample);
+        Assert.Equal("\"Closed\"", fields[1].OtherSample);
+
+        // The display skips a field of fixed values while there is a free text field, as @eolent/web does.
+        var (first, _) = EntityDefinition.ParseFields(["status:string:required:values=Open|Closed", "title:string"]);
+        Assert.Equal("Title", EntityDefinition.DisplayOf(first).Name);
+    }
+
+    [Theory]
+    [InlineData("status:int:values=Open|Closed", "values=A|B|C is for a string field")]
+    [InlineData("status:string:values=open|Closed", "values=A|B|C is for a string field")]
+    [InlineData("status:string:values=Open||Closed", "values=A|B|C is for a string field")]
+    [InlineData("status:string:values=Open|Open", "is given twice")]
+    [InlineData("status:string:default=Open", "is not one of its values")]
+    [InlineData("status:string:values=Open|Closed:default=Pending", "is not one of its values")]
+    [InlineData("status:string:5:values=Open|InProgress", "is longer than the field")]
+    [InlineData("status:string:values=Open:values=Closed", "is not required, a length")]
+    public void Values_that_cannot_work_are_refused_with_the_reason(string text, string reason)
+    {
+        var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
+        Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_number_on_a_field_that_is_not_text_is_still_told_it_is_not_a_length_there()
     {
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "qty:int:20"));

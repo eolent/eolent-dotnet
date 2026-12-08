@@ -73,6 +73,26 @@
                   "string",
                   "null"
                 ]
+              },
+              "values": {
+                "description": "For a string field whose value is one of a fixed list the code relies on (a workflow status): the codes, each one word starting with a capital letter (for example [\u0022Open\u0022, \u0022InProgress\u0022, \u0022Closed\u0022]). The server refuses any other value, the form shows a select and each value gets a label in the message catalogs. A list a tenant manages (a category, a priority) is an entity of its own with a reference instead.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "default": {
+                "description": "For a field with values: the value a new row takes when the create does not name one; one of values.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -339,6 +359,26 @@
               },
               "reference": {
                 "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field\u0027s screen offers a picker of it. Not for the first entity of add_module.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "values": {
+                "description": "For a string field whose value is one of a fixed list the code relies on (a workflow status): the codes, each one word starting with a capital letter (for example [\u0022Open\u0022, \u0022InProgress\u0022, \u0022Closed\u0022]). The server refuses any other value, the form shows a select and each value gets a label in the message catalogs. A list a tenant manages (a category, a priority) is an entity of its own with a reference instead.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "default": {
+                "description": "For a field with values: the value a new row takes when the create does not name one; one of values.",
                 "type": [
                   "string",
                   "null"
