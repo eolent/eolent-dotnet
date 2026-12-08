@@ -101,6 +101,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             McpServerTool.Create(NewApplication, Options("new_application", idempotent: true)),
             McpServerTool.Create(AddModule, Options("add_module", idempotent: true)),
             McpServerTool.Create(AddEntity, Options("add_entity", idempotent: true)),
+            McpServerTool.Create(AddJob, Options("add_job", idempotent: true)),
             McpServerTool.Create(AddWebProject, Options("add_web_project", idempotent: true)),
             McpServerTool.Create(SyncWebClient, Options("sync_web_client", idempotent: true)),
             McpServerTool.Create(AddMigration, Options("add_migration", idempotent: true)),
@@ -294,6 +295,32 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         {
             words.Add("--delete-permission");
             words.Add(deletePermission);
+        }
+
+        return RunCliAsync(words, dryRun, cancellationToken);
+    }
+
+    [Description("Adds a background job to a module (spec/jobs.md): its class in the Application layer, its registration and its manifest entry, with a run permission that lets a person start it. The job's work is then written in the class: through the module's services, safe to run again for the same occurrence.")]
+    private Task<CallToolResult> AddJob(
+        [Description("The module to add the job to.")] string module,
+        [Description("The job's name: PascalCase segments separated by dots, for example Cnb.Load; the module prefix is added when it is not given.")] string name,
+        [Description("perTenant (one run per active tenant, each in its context), host (one run for the deployment, no tenant) or boundTenant (one run in the module's bound tenant).")] string tenancy = "perTenant",
+        [Description("The schedule: five cron fields (minute hour day-of-month month day-of-week). Omit for a job that runs only when started.")] string? cron = null,
+        [Description("The IANA time zone the cron fields are read in, for example Europe/Prague; UTC when omitted.")] string? timeZone = null,
+        [Description("A working-day calendar: workingDays, workingDays:CZ, workingDays:US or one the application registers. An occurrence on another day is skipped.")] string? calendar = null,
+        [Description("Declare the run permission (<Module>.Jobs.Run, or <Module>.HostJobs.Run for a host job) so a person holding it can start the job; false for a job nobody starts by hand.")] bool runPermission = true,
+        [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
+        [Description("List the steps without doing them.")] bool dryRun = false,
+        CancellationToken cancellationToken = default)
+    {
+        var words = new List<string> { "job", "add", module, name, "--tenancy", tenancy };
+        words.AddRange(Opt("cron", cron));
+        words.AddRange(Opt("time-zone", timeZone));
+        words.AddRange(Opt("calendar", calendar));
+        words.AddRange(Opt("prefix", prefix));
+        if (!runPermission)
+        {
+            words.Add("--no-run-permission");
         }
 
         return RunCliAsync(words, dryRun, cancellationToken);
