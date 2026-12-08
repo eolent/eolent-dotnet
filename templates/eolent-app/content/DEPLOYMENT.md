@@ -221,6 +221,34 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 - [ ] A backup ran, **the drill said PASS**, and a copy is somewhere else.
 - [ ] You know who gets the log line when a backup or the drill fails.
 
+<!--#if (Single)-->
+## From one organisation to many tenants (single to multi)
+
+This application is a single deployment: all of its data belongs to the built-in tenant (`Eolent:Tenancy:BuiltInTenantId` in `appsettings.json`). It can become a multi deployment later, keeping that data, because every tenant-scoped row already carries the built-in tenant's id. The move is one change of configuration and one restart. **The other direction, from multi to single, is not supported.**
+
+1. **Before anything else, the sign-in.** In a multi deployment a token without a `tenant_id` claim belongs to a host principal, not to a user. So the users of the built-in tenant need the claim in their tokens before the switch, with the built-in tenant's id as its value.
+<!--#if (AuthOwn)-->
+   Your login must issue `IOwnTokenIssuer.Issue(accountId, <the built-in tenant's id>)` instead of `null`.
+<!--#else-->
+   Your identity provider needs a claim action or token enrichment for it.
+<!--#endif-->
+2. **Stop the application.**
+3. **Make one change to the code and the configuration:**
+   - add the tenants module: the package `Eolent.Tenants`, `modules.AddModule(new TenantsModule())`, `app.MapEolentTenants()` and `builder.Services.AddEolentPermissionTenantSwitch()`;
+   - in `Eolent:Tenancy`, set `Mode` to `Multi` and remove `BuiltInTenantId` and `BuiltInTenantName`;
+<!--#if (!AuthOwn)-->
+   - remove `Identity:Bootstrap:TenantAdministrators` (`ADMINISTRATOR_EMAIL`): a multi host refuses it;
+<!--#endif-->
+   - set the first-tenant bootstrap to the built-in tenant: `Tenants:Bootstrap:Enabled` `true`, `Id` = the former `BuiltInTenantId`, a `Slug` and a `Name`, and `RequireAdministrator` `false`. The administrators the tenant has stay administrators.
+4. **Migrate.** Add and apply the migration that creates the tenants module's tables: `eolent migrations add AddTenants`, then the `migrate` service as in an upgrade.
+5. **Start the application.** The bootstrap creates the built-in tenant as an ordinary tenant with the same id. Nobody is invited again, and the existing users, roles and invitations stay as they are.
+<!--#if (!AuthOwn)-->
+6. **Register a host operator** (`Identity:Bootstrap:HostOperators`) to create further tenants through the API.
+<!--#endif-->
+
+The integration test `SingleToMultiTests` of eolent-dotnet does steps 3 to 5 on one database. It writes in single and reads the same data in multi.
+
+<!--#endif-->
 ## When something is wrong
 
 | What you see | Likely cause |
