@@ -372,6 +372,9 @@ jobs:
           [ "$code" -eq 3 ] && [ -z "$out" ] || { echo "password.sh without a clipboard: exit $code, stdout '$out'"; exit 1; }
           if err="$(./add-user.sh ci.other@acme.test NoSuchOrganisation 2>&1)"; then echo "add-user.sh accepted an organisation that does not exist"; exit 1; fi
           grep -q "there is no organisation 'NoSuchOrganisation'" <<<"$err" || { echo "add-user.sh failed for another reason: $err"; exit 1; }
+          # check.sh --full made the organisation Beta: the same login there is refused, so a login stays in one organisation
+          if err="$(./add-user.sh ci.person@acme.test Beta 2>&1)"; then echo "add-user.sh put one login into two organisations"; exit 1; fi
+          grep -q "already a user of another organisation" <<<"$err" || { echo "add-user.sh failed for another reason: $err"; exit 1; }
       # A host generated from the eolent-saas template signs people in with these tokens (plan GL4a step 3): AutoProvision off, the first administrator by invitation, a second tenant, two tenants kept apart.
       - uses: actions/setup-dotnet@v4
         with:

@@ -16,6 +16,11 @@ refuse_unless_local
 ADMIN="$(admin_token)"
 ORG="$(find_org "$ADMIN" "$NAME")"
 [ -n "$ORG" ] || die "there is no organisation '$NAME'; ./add-tenant.sh <tenant-id> \"$NAME\" $MAIL creates one for a tenant of your application"
+# A login is kept in one organisation, so that password.sh and login.sh, which take only the login, find one row.
+if [ -f "$SECRETS/users.tsv" ]; then
+  OTHER="$(awk -F'\t' -v mail="$MAIL" -v org="$ORG" '$1 == mail && $3 != org { print $3; exit }' "$SECRETS/users.tsv")"
+  [ -z "$OTHER" ] || die "$MAIL is already a user of another organisation ($OTHER); a login can be in one organisation only"
+fi
 # Not org_tenant, so that a failed call stops with its error instead of looking like an organisation without a tenant.
 METADATA="$(org_metadata "$ADMIN" "$ORG")" || die "cannot read the metadata of the organisation '$NAME' ($ORG)"
 TENANT="$(tenant_of_metadata <<<"$METADATA")"
