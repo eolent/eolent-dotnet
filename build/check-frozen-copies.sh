@@ -31,9 +31,10 @@ check() {
   # assignment, not a process substitution, so that a failing git diff stops the script too (set -e).
   git rev-parse --quiet --verify "${base:-missing}^{commit}" > /dev/null || { echo "Unknown base commit: '$base'"; return 2; }
   git rev-parse --quiet --verify "${head:-missing}^{commit}" > /dev/null || { echo "Unknown head commit: '$head'"; return 2; }
-  files=$(git diff --no-renames --name-only "$base" "$head")
-  while IFS= read -r file; do
-    [[ -n "$file" ]] || continue
+  # NUL-separated and unquoted (-z), so a name with any character is compared as it is; into a file, so that a failing git diff stops the script (set -e).
+  files=$(mktemp)
+  git diff -z --no-renames --name-only "$base" "$head" > "$files" || { rm -f "$files"; return 2; }
+  while IFS= read -r -d '' file; do
     local is_frozen=0
     for prefix in "${frozen[@]}"; do
       [[ "$file" == "$prefix"* ]] && is_frozen=1
@@ -45,7 +46,8 @@ check() {
       version_only "$base" "$head" "$file" && continue
     fi
     refused+=("$file")
-  done <<< "$files"
+  done < "$files"
+  rm -f "$files"
 
   if ((${#refused[@]} > 0)); then
     echo "These files are frozen copies of add-on modules that live in their own repositories (eolent-parties-dotnet, eolent-invoicing-dotnet):"
@@ -101,6 +103,8 @@ self_test() {
     expect 1 "a move out of a frozen path is refused"
     git rm -q src/Eolent.Parties/Eolent.Parties/A.cs && git commit -qm delete
     expect 1 "a deletion of a frozen file is refused"
+    printf 'x' > "src/Eolent.Parties/Eolent.Parties/Přehled.cs" && git add -A && git commit -qm unicode
+    expect 1 "a frozen file with a non-ASCII name is refused"
     echo x > samples/erp/Program.cs && git add -A && git commit -qm sample
     expect 1 "a new file in the sample is refused"
   ) || return 1
