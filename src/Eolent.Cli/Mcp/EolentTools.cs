@@ -289,6 +289,11 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             return Task.FromResult(Failed(fieldProblem));
         }
 
+        if (lookup && fields is { Length: > 0 })
+        {
+            return Task.FromResult(Failed("a lookup has the fields name, code and sortOrder: leave out fields (a list with fields of its own is an ordinary entity)"));
+        }
+
         if (rows is { Length: > 0 } && !lookup)
         {
             return Task.FromResult(Failed("rows gives a lookup its starting rows: set lookup to true too, or leave out rows"));

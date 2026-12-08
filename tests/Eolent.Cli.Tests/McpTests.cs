@@ -297,6 +297,15 @@ public sealed class McpTests : IDisposable
             Assert.False(lookup.IsError, Text(lookup));
             Assert.Contains("PrioritySeed.cs", Text(lookup), StringComparison.Ordinal);
 
+            // A lookup with fields is refused, naming the fields; a default that is not one of the values is refused by the command line, naming the default.
+            var lookupWithFields = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["lookup"] = true, ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "name", ["type"] = "string" } } });
+            Assert.True(lookupWithFields.IsError);
+            Assert.Contains("leave out fields", Text(lookupWithFields), StringComparison.Ordinal);
+            var badDefault = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "status", ["type"] = "string", ["values"] = new List<string> { "Open", "Closed" }, ["default"] = "Pending" } }, ["dryRun"] = true });
+            Assert.True(badDefault.IsError);
+            Assert.Contains("default=Pending of", Text(badDefault), StringComparison.Ordinal);
+            Assert.Contains("is not one of its values", Text(badDefault), StringComparison.Ordinal);
+
             // Rows without lookup are refused, naming the rows, and nothing is written.
             var rowsOnly = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["plural"] = "Priorities", ["rows"] = new List<string> { "Low" } });
             Assert.True(rowsOnly.IsError);
