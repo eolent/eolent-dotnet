@@ -298,17 +298,17 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
-    public async Task New_application_passes_the_deployment_mode_and_makes_a_single_application_without_one()
+    public async Task New_application_passes_the_tenancy_only_when_it_is_given()
     {
-        // The contract's new_application takes tenancy (hub, 2026-12-08): without it the command line's default applies, a single deployment.
         var (client, stop) = await ConnectAsync();
         try
         {
-            var single = await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Shop" });
-            Assert.False(single.IsError, Text(single));
-            var multi = await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Mall", ["tenancy"] = "multi" });
-            Assert.False(multi.IsError, Text(multi));
-            Assert.Equal(["dotnet new eolent-app -n Shop", "dotnet new eolent-app -n Mall --tenancy multi"], _runner.Commands);
+            Assert.False((await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Shop", ["tenancy"] = "multi" })).IsError);
+            Assert.False((await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Desk" })).IsError);
+            Assert.Equal(["dotnet new eolent-app -n Shop --tenancy multi", "dotnet new eolent-app -n Desk"], _runner.Commands);
+            var refused = await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Other", ["tenancy"] = "shared", ["dryRun"] = true });
+            Assert.True(refused.IsError);
+            Assert.Contains("--tenancy is single", Text(refused), StringComparison.Ordinal);
         }
         finally
         {

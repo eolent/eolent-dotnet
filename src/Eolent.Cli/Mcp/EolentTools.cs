@@ -200,8 +200,6 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
     private CallToolResult ReadDoc([Description("The path as search_docs gave it.")] string path, [Description("The heading of one section (as search_docs gave it), or omit for the whole document.")] string? heading = null)
         => docs.Read(path, heading) is { } text ? Ok(new JsonObject { ["path"] = path, ["heading"] = heading, ["text"] = text }) : Failed($"no document \"{path}\"; search_docs names them");
 
-    // The contract (hub spec/tooling/tools.v1.json at build/hub-ref.txt) has no tenancy at the pinned hub commit, and the copy must match it byte for byte. Until step S4 moves the pin (and adds the input), the
-    // tool makes what its description says, the multi application that eolent-saas made (docs/plans/single-mode-tenancy.md, S3).
     [Description("Creates an application from the eolent-app template in a new folder under the server's root, or with here in the server's root itself. Needs: dotnet new install Eolent.Templates.")]
     private Task<CallToolResult> NewApplication(
         [Description("The application name: letters and digits, starting with a capital letter.")] string name,

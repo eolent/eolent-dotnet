@@ -28,13 +28,14 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         eolent new <Name> [--eolentVersion <version>] [--tenancy single|multi] [--here] [--web]
             Creates an application from the eolent-app template (needs: dotnet new install Eolent.Templates) in a new folder <Name>; --here makes it in the current folder instead (which must be empty apart from hidden files such as .git; a hidden file that the template also writes, such as .gitignore, stops the command, because the template never overwrites; the name still names the projects);
             --web (give it last) also creates its web project, with @eolent/web (see web add).
-            [--auth oidc|own] chooses how people sign in: --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
+            [--auth oidc|own|proxy] chooses how people sign in: --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
             and a deployment kit that asks for TOKENS_SIGNINGKEY instead of the identity provider's settings. The default, oidc, signs people in at an external identity provider. With --web the web project signs in with a password form
-            over the application's own login (a login endpoint is yours to write).
+            over the application's own login (a login endpoint is yours to write). --auth proxy makes the host of oidc, whose Authentication:Authority is the issuer of your proxy in front of the application (it signs people in and adds
+            the token), and with --web a web project that signs in at that proxy and holds no token (hub guide "Using your company's sign-in and permission services").
             [--tenancy single|multi] chooses the deployment mode (hub ADR 0017): single (the template's default) is one organisation's application, with one built-in tenant, no tenants module and no host operators; multi is a platform
             for many tenants, with the tenants module, tenant resolution and host operators.
-        eolent web add [--eolentVersion <version>]
-            Creates the web project (web/) of an existing application. The web commands and --ui run @eolent/web of the application's Eolent version (0.2.0-alpha.5 or later) through npx: they need Node.js 22.18 or newer;
+        eolent web add [--eolentVersion <version>] [--auth oidc|proxy]
+            Creates the web project (web/) of an existing application: with the password form when the host issues its own tokens, else signing in at the identity provider (oidc, the default) or at your proxy (--auth proxy). The web commands and --ui run @eolent/web of the application's Eolent version (0.2.0-alpha.5 or later) through npx: they need Node.js 22.18 or newer;
             EOLENT_WEB_PACKAGE names a packed @eolent/web to run instead.
         eolent web sync [--host <Host.csproj>]
             Has the host write its OpenAPI description (the host runs with --openapi and exits), then @eolent/web copies it to web/openapi/v1.json and generates the typed client from it. Needs npm install in web/.
@@ -177,9 +178,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         }
 
         var auth = args.Get("auth") ?? "oidc";
-        if (auth is not ("oidc" or "own"))
+        if (auth is not ("oidc" or "own" or "proxy"))
         {
-            return "--auth is oidc (sign people in at an identity provider, the default) or own (the host issues its own tokens)";
+            return "--auth is oidc (sign people in at an identity provider, the default), own (the host issues its own tokens) or proxy (your proxy in front of the application signs people in and adds the token)";
         }
 
         var tenancy = args.Get("tenancy");
@@ -197,6 +198,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         // --here makes the application in the working directory, which must hold nothing but hidden files (.git, .gitignore of a new repository); the name still names the projects.
         var here = args.Flag("here");
         var folder = here ? session.WorkingDirectory : Path.Combine(session.WorkingDirectory, name);
+        // Behind a proxy the web project needs an @eolent/web that has the variant: checked before the application is created, so the command does not stop at the web step.
+        if (auth == "proxy" && args.Flag("web") && !session.DryRun && WebTool.ProxyProblem(args.Get("eolentVersion") ?? WebTool.CliVersion) is { } proxyProblem)
+        {
+            session.Fail(proxyProblem);
+            return null;
+        }
+
         // --web runs @eolent/web through npx: an old or missing Node stops the command before the application is created.
         if (args.Flag("web") && !session.DryRun && await WebTool.ProblemAsync(session, session.WorkingDirectory, args.Get("eolentVersion") ?? WebTool.CliVersion).ConfigureAwait(false) is { } nodeProblem)
         {
@@ -258,16 +266,33 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             session.Fail(webVersionProblem + "; then run `eolent web add` in the application");
         }
 
-        if (!session.Failed && args.Flag("web") && await AddWebProjectAsync(session, folder, name, webVersion, auth == "own").ConfigureAwait(false))
+        // The template wrote the application's version, which may not be the one checked above: behind a proxy it must have the variant too.
+        if (!session.Failed && auth == "proxy" && args.Flag("web") && !session.DryRun && WebTool.ProxyProblem(webVersion) is { } writtenProxyProblem)
+        {
+            session.Fail(writtenProxyProblem + "; then run `eolent web add --auth proxy` in the application");
+        }
+
+        if (!session.Failed && args.Flag("web") && await AddWebProjectAsync(session, folder, name, webVersion, auth).ConfigureAwait(false))
         {
             // The next steps are said only once the web project exists.
             var webFolder = here ? "web" : name + "/web";
-            session.Next.Add(auth == "own" ? "cd " + webFolder + " && npm install" : "cd " + webFolder + " && npm install && cp .env.example .env.local   (the settings of your identity provider; for the reference provider the web-env.sh of its folder writes the file: see deploy/reference-idp/README.md of the eolent-dotnet clone)");
+            session.Next.Add(auth switch
+            {
+                "own" => "cd " + webFolder + " && npm install",
+                "proxy" => "cd " + webFolder + " && npm install   (the proxy's login and logout pages are /login and /logout; .env.example says how to change them)",
+                _ => "cd " + webFolder + " && npm install && cp .env.example .env.local   (the settings of your identity provider; for the reference provider the web-env.sh of its folder writes the file: see deploy/reference-idp/README.md of the eolent-dotnet clone)",
+            });
             session.Next.Add("eolent web sync");
             if (auth == "own")
             {
                 session.Next.Add("write the login (POST /api/v1/login) and the access endpoint (app.MapEolentAccess) of your host; COMPOSE_PROFILES=web in deploy/.env serves the web project");
             }
+        }
+
+        // Behind a proxy the host verifies the proxy's tokens, with or without a web project.
+        if (!session.Failed && auth == "proxy")
+        {
+            session.Next.Add("set Authentication:Authority and Authentication:Audience of the host to your proxy's issuer and audience, and put the proxy in front of the host (and the web project) (the hub's guide \"Using your company's sign-in and permission services\")");
         }
 
         if (session.Failed)
