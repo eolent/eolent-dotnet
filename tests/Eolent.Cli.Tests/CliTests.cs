@@ -205,6 +205,31 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Module_add_with_a_lookup_plans_its_seed_and_its_registration()
+    {
+        MakeApplication();
+        Assert.Equal(0, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--plural", "Priorities", "--lookup", "--row", "Low", "--row", "Urgent=Very urgent", "--dry-run", "--json"));
+        using var report = JsonDocument.Parse(_output.ToString());
+        var targets = report.RootElement.GetProperty("steps").EnumerateArray().Select(static s => s.GetProperty("target").GetString()!).ToList();
+        Assert.Contains(targets, static t => t.EndsWith("PrioritySeed.cs", StringComparison.Ordinal));
+        Assert.Contains(report.RootElement.GetProperty("steps").EnumerateArray(), static s => s.GetProperty("target").GetString()!.EndsWith("TrackerModule.cs", StringComparison.Ordinal) && s.GetProperty("action").GetString() == "edit");
+
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--lookup", "--field", "name:string"));
+        Assert.Contains("leave out --field", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_seed_of_a_lookup_is_registered_once_with_the_using_it_needs()
+    {
+        const string code = "using System;\nusing Eolent.Kernel.Modules;\n\npublic sealed class TrackerModule : EolentModule\n{\n    public override void ConfigureServices(IServiceCollection services)\n    {\n        services.TryAddScoped<PriorityService>();\n    }\n}\n";
+        var once = ModuleWiring.AddTenantSeed(code, "Priority");
+        Assert.Contains("using Eolent.Kernel.Tenants;\n", once, StringComparison.Ordinal);
+        Assert.Contains("        services.AddEolentTenantSeed<PrioritySeed>();\n    }\n}", once, StringComparison.Ordinal);
+        Assert.Equal(once, ModuleWiring.AddTenantSeed(once, "Priority"));
+    }
+
+    [Fact]
     public async Task Module_add_with_fields_in_a_dry_run_plans_the_replacement_and_writes_nothing()
     {
         MakeApplication();
