@@ -65,6 +65,8 @@ builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStor
 builder.Services.AddEolentSettings();
 // The key ring of the secret settings (Widgets.Register.ApiKey): Eolent:DataProtection:KeysPath keeps it; the sample runs with the default (keys in the user profile).
 builder.Services.AddEolentDataProtection(builder.Configuration);
+// The incoming webhook of the conformance suite (IncomingHooks): the sender's registration "alpha" is tenant A's.
+builder.Services.AddSingleton<IIncomingWebhookRegistrations, IncomingHooks.Registrations>();
 builder.Services.AddEolentListQueries();
 builder.Services.AddEolentData<SampleContext>((_, options) => options.UseEolentPostgreSql(connection));
 builder.Services.AddEolentAudit();
@@ -94,6 +96,7 @@ app.MapEolentAudit();
 app.MapEolentJobs();
 app.MapEolentSettings();
 app.MapEolentWidgets();
+IncomingHooks.Map(app);
 app.MapEolentOpenApi(options => options.Title = "Eolent minimal sample");
 
 // `dotnet run -- --manifests=check` fails when a module's manifest does not list exactly the operations its endpoints declare; `--manifests=update` rewrites the manifests from the code (decision MF1).
@@ -122,6 +125,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 }
 
 await Development.EnsureTenantsAsync(app.Services);
+await IncomingHooks.SeedSecretAsync(app.Services, app.Configuration);
 Development.WriteTokens(issuer, providerTokens);
 
 await app.RunAsync();

@@ -464,7 +464,7 @@ jobs:
     name: conformance (sample)
     runs-on: ubuntu-latest
     env:
-      HUB_REF: 68d9e86b67144fd1b58879a1861525484edabc40
+      HUB_REF: 799d78f9b3e75ab7d49499337c626439143330c6
       SAMPLE: samples/minimal/Eolent.Samples.Minimal
     services:
       postgres:
@@ -496,6 +496,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # The secret of the incoming webhook (category incomingWebhooks): new for each run, given to the sample (which writes it into tenant A's secret setting) and to the suite (which signs with it).
+      - name: A signing secret for the incoming webhook
+        run: echo "EOLENT_INCOMING_WEBHOOK_SECRET=whsec_$(openssl rand -base64 24)" >> "$GITHUB_ENV"
       - name: Start the sample host
         run: |
           EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample" \

@@ -68,6 +68,11 @@
   "secretSettings": {
     "name": "Widgets.Register.ApiKey"
   },
+  "incomingWebhooks": {
+    "path": "/hooks/conformance/alpha",
+    "secretEnv": "EOLENT_INCOMING_WEBHOOK_SECRET",
+    "effectPath": "/api/v1/widgets?filter[name]={marker}"
+  },
   "deployment": {
     "fixedTenant": false,
     "capabilities": [
@@ -77,7 +82,8 @@
       "idempotency",
       "groups",
       "jobs",
-      "secretSettings"
+      "secretSettings",
+      "incomingWebhooks"
     ],
     "culture": "cs"
   }
