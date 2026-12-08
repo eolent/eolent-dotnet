@@ -1,5 +1,66 @@
 [
   {
+    "name": "add_client",
+    "description": "Adds a typed client of an outside service to a module (docs/integrations.md): its interface in the Application layer, its implementation in the Infrastructure layer, its registration with timeouts, safe retries and a circuit breaker, the setting of its base address (and with auth key a secret setting for its API key) and a test against recorded answers. The calls are then written in the client.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "description": "The module to add the client to.",
+          "type": "string"
+        },
+        "service": {
+          "description": "The outside service: one PascalCase word, for example Cnb.",
+          "type": "string"
+        },
+        "baseAddress": {
+          "description": "The default base address of the service, an absolute https address; the setting \u003CModule\u003E.\u003CService\u003E.BaseAddress changes it per deployment or tenant.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "auth": {
+          "description": "none, or key: an API key in the secret setting \u003CModule\u003E.\u003CService\u003E.ApiKey, sent in a header.",
+          "type": "string",
+          "default": "none"
+        },
+        "header": {
+          "description": "The header the API key is sent in (with auth key); X-Api-Key when omitted.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "prefix": {
+          "description": "The prefix of the module\u0027s projects, when two modules share a name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "dryRun": {
+          "description": "List the steps without doing them.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "module",
+        "service"
+      ]
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
     "name": "add_entity",
     "description": "Adds an entity to an existing module: files in every layer, registration, endpoints, permissions and manifest; then runs the module\u0027s tests so the manifest gets its operations. Does not create a migration.",
     "inputSchema": {
@@ -502,7 +563,7 @@
   },
   {
     "name": "new_application",
-    "description": "Creates an application from the eolent-saas template in a new folder under the server\u0027s root, or with here in the server\u0027s root itself. Needs: dotnet new install Eolent.Templates.",
+    "description": "Creates an application from the eolent-app template in a new folder under the server\u0027s root, or with here in the server\u0027s root itself. Needs: dotnet new install Eolent.Templates.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -525,6 +586,14 @@
         },
         "auth": {
           "description": "How people sign in: oidc (an external identity provider, the default) or own (the host issues and checks its own tokens for the application\u0027s accounts: no identity provider, no identity module, a deployment kit with TOKENS_SIGNINGKEY).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "tenancy": {
+          "description": "The deployment mode: single (one organization runs the application, the default: one built-in tenant, no tenants module, no host operators) or multi (a platform for many tenants: the tenants module and host operators).",
           "type": [
             "string",
             "null"

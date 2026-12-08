@@ -109,7 +109,7 @@ public sealed class McpTests : IDisposable
 
             Assert.Equal(File.ReadAllText(approved), text);
             Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
-            Assert.Equal(13, tools.Count);
+            Assert.Equal(14, tools.Count);
             Assert.All(tools.Where(static t => t.Name is "list_modules" or "get_manifest" or "list_operations" or "get_module_guide" or "search_docs" or "read_doc"), static t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint));
         }
         finally
@@ -298,15 +298,17 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
-    public async Task New_application_makes_the_multi_application_its_description_names_until_the_contract_has_tenancy()
+    public async Task New_application_passes_the_deployment_mode_and_makes_a_single_application_without_one()
     {
-        // The pinned contract has no tenancy for new_application yet and describes the eolent-saas template (multi): the tool keeps that promise until S4 moves the pin (docs/plans/single-mode-tenancy.md).
+        // The contract's new_application takes tenancy (hub, 2026-12-08): without it the command line's default applies, a single deployment.
         var (client, stop) = await ConnectAsync();
         try
         {
-            var result = await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Shop" });
-            Assert.False(result.IsError, Text(result));
-            Assert.Equal("dotnet new eolent-app -n Shop --tenancy multi", Assert.Single(_runner.Commands));
+            var single = await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Shop" });
+            Assert.False(single.IsError, Text(single));
+            var multi = await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Mall", ["tenancy"] = "multi" });
+            Assert.False(multi.IsError, Text(multi));
+            Assert.Equal(["dotnet new eolent-app -n Shop", "dotnet new eolent-app -n Mall --tenancy multi"], _runner.Commands);
         }
         finally
         {
