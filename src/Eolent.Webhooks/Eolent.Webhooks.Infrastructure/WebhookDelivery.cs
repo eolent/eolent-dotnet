@@ -141,10 +141,23 @@ public sealed partial class WebhookDispatcher(IServiceScopeFactory scopes, Webho
             var now = time.GetUtcNow();
             var busy = await context.Set<WebhookDeliveryRow>().AsNoTracking()
                 .Where(d => d.Status == WebhookDeliveryStatus.Delivering && d.HeldUntil > now).Select(static d => d.SubscriptionId).Distinct().ToListAsync(cancellationToken).ConfigureAwait(false);
-            var candidates = await context.Set<WebhookDeliveryRow>().AsNoTracking()
-                .Where(d => (d.Status == WebhookDeliveryStatus.Pending && d.NextAttemptAt <= now) || (d.Status == WebhookDeliveryStatus.Delivering && d.HeldUntil <= now))
-                .OrderBy(static d => d.NextAttemptAt).ThenBy(static d => d.Id).Take(options.MaxConcurrentDeliveries * 8).ToListAsync(cancellationToken).ConfigureAwait(false);
-            due = [.. candidates.Where(d => !busy.Contains(d.SubscriptionId)).GroupBy(static d => d.SubscriptionId).Select(static g => g.First()).Take(options.MaxConcurrentDeliveries)];
+            // First the subscriptions that have something due and nothing in flight, then the oldest due delivery of each: a subscription with many due deliveries never crowds out the others.
+            var subscriptions = await context.Set<WebhookDeliveryRow>().AsNoTracking()
+                .Where(d => ((d.Status == WebhookDeliveryStatus.Pending && d.NextAttemptAt <= now) || (d.Status == WebhookDeliveryStatus.Delivering && d.HeldUntil <= now)) && !busy.Contains(d.SubscriptionId))
+                .GroupBy(static d => d.SubscriptionId)
+                .Select(static g => new { SubscriptionId = g.Key, Oldest = g.Min(static d => d.NextAttemptAt) })
+                .OrderBy(static g => g.Oldest).Take(options.MaxConcurrentDeliveries).Select(static g => g.SubscriptionId)
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            due = [];
+            foreach (var subscription in subscriptions)
+            {
+                if (await context.Set<WebhookDeliveryRow>().AsNoTracking()
+                    .Where(d => d.SubscriptionId == subscription && ((d.Status == WebhookDeliveryStatus.Pending && d.NextAttemptAt <= now) || (d.Status == WebhookDeliveryStatus.Delivering && d.HeldUntil <= now)))
+                    .OrderBy(static d => d.NextAttemptAt).ThenBy(static d => d.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false) is { } oldest)
+                {
+                    due.Add(oldest);
+                }
+            }
 
             var claimed = new List<WebhookDeliveryRow>();
             foreach (var delivery in due)
@@ -215,7 +228,9 @@ public sealed partial class WebhookDispatcher(IServiceScopeFactory scopes, Webho
             var first = delivery.FirstAttemptAt ?? now;
             var attempts = delivery.Attempts + 1;
             var wait = TimeSpan.FromTicks(Math.Min(options.MaxRetryDelay.Ticks, options.RetryDelay.Ticks * (long)Math.Pow(2, Math.Min(attempts - 1, 20))));
-            var final = ended + wait - first > options.DeliveryRetryPeriod;
+            // The last attempt is the first one made after the retry period has passed: by then all attempts of the subscription have failed for at least as long (the pause period is not
+            // longer), so a receiver that stays down is always paused before its deliveries stop.
+            var final = ended - first >= options.DeliveryRetryPeriod;
             var error = outcome.Error ?? $"The receiver answered {outcome.Status}.";
             await FinishAsync(context, delivery, final ? WebhookDeliveryStatus.Failed : WebhookDeliveryStatus.Pending, ended, outcome.Status, error, ended + wait, cancellationToken).ConfigureAwait(false);
             var failingSince = await RecordHealthAsync(context, delivery, succeeded: false, ended, cancellationToken).ConfigureAwait(false);
@@ -226,8 +241,21 @@ public sealed partial class WebhookDispatcher(IServiceScopeFactory scopes, Webho
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            // The hold expires and the delivery is taken over by a later round.
+            // The attempt counts, so a delivery that fails this way every time still reaches the end of its retry period; when even that cannot be recorded, the hold expires and a later
+            // round takes the delivery over.
             LogAttemptFailed(exception, delivery.Id);
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                var now = time.GetUtcNow();
+                var first = delivery.FirstAttemptAt ?? now;
+                var wait = TimeSpan.FromTicks(Math.Min(options.MaxRetryDelay.Ticks, options.RetryDelay.Ticks * (long)Math.Pow(2, Math.Min(delivery.Attempts, 20))));
+                await FinishAsync(scope.ServiceProvider.GetRequiredService<EolentDbContext>(), delivery, now - first >= options.DeliveryRetryPeriod ? WebhookDeliveryStatus.Failed : WebhookDeliveryStatus.Pending, now, null, exception.GetType().Name, now + wait, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Nothing more to do: the hold expires.
+            }
         }
     }
 
