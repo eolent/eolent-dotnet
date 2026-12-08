@@ -2,6 +2,12 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
+## Unreleased
+
+### Added
+
+- `eolent new <Name> --auth proxy` (with `--web`) and `eolent web add --auth proxy`: an application behind your own proxy, which signs people in and adds the token (hub ADR 0016 and its guide "Using your company's sign-in and permission services"). The host is the one of `oidc`, with `Authentication:Authority` and `Authentication:Audience` set to the proxy's issuer and audience; the web project is `@eolent/web`'s proxy variant (`createProxySession`, no OIDC client), which needs `@eolent/web` 0.2.0-alpha.7 or later: with an older Eolent version (and no `EOLENT_WEB_PACKAGE`), `--auth proxy` with a web project is refused before anything is written. The MCP tool `new_application` passes `auth` through already; its description names `proxy` once this repository moves to the hub commit that has it.
+
 ## 0.2.0-alpha.6 (single-tenant kernel, external groups and grants, the web commands run @eolent/web)
 
 The kernel and the identity module can run a deployment with one built-in tenant and no host principals (hub ADR 0017, steps S1 to S3; conformance follows), and the application template, now `eolent-app`, makes one by default, and a module dependency can be optional (hub ADR 0023). Identity takes roles from the `groups` claim of a token and can ask a company's permission service for grants (hub ADR 0016, #210 to #212). The web commands of the command line run `@eolent/web` of the application's Eolent version, and the `eolent-web` template and the C# screen generator are gone (#206, #207): released together with `@eolent/*` `0.2.0-alpha.6`, which brings the `DataGrid` and the `@eolent/ui` contract. In this repository the Parties and Invoicing copies are frozen; those modules are released from `eolent-parties-dotnet` and `eolent-invoicing-dotnet`. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
