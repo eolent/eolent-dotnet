@@ -28,7 +28,7 @@ Single
 Helpdesk
 ```
 
-`Eolent:Tenancy:BuiltInTenantId` in the same file is the built-in tenant's id. It was generated for this application, and the rows of every tenant-scoped table carry it, so keep it. The nuget.config is only for this run: the packages come from the feed of Getting started, not from nuget.org.
+`Eolent:Tenancy:BuiltInTenantId` in the same file is the built-in tenant's id. It was generated for this application, and the rows of every tenant-scoped table carry it, so keep it. This page's run replaces it for the reference provider, through the environment (`Eolent__Tenancy__BuiltInTenantId` from `host-env.sh --single` in step 2), with the id the provider puts into Acme's tokens. With your own provider, which needs no tenant claim, the generated id stays. The nuget.config is only for this run: the packages come from the feed of Getting started, not from nuget.org.
 
 A module is written as in any Eolent application, tenant-scoped, so the same code also runs in a multi deployment:
 
@@ -64,14 +64,14 @@ The people of the run need to be set up first:
 - the built-in tenant set to Acme's id, so the `tenant_id` that the reference provider puts into Acme's tokens names it;
 - `admin@acme.test` as the first administrator (`Identity:Bootstrap:TenantAdministrators`).
 
-The host below also invites the second address. It uses port 5191, so it can run beside the tutorial's host:
+The host below also invites the second address. It uses port 5191, so it can run beside the tutorial's host. It runs in a subshell, so the settings of a multi host exported earlier in the same terminal (the tutorial's `host-env.sh` without `--single`) cannot reach it: a single host refuses host-operator settings at start.
 
 ```bash background
-export $("$IDP/host-env.sh" --single)
-export Identity__Bootstrap__TenantAdministrators__1=desk@eolent-host.localhost
-export APP_CONNECTION="Host=127.0.0.1;Port=5434;Username=postgres;Password=postgres;Database=helpdesk"
-export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5191
-dotnet run --project src/Helpdesk.Host
+( export $("$IDP/host-env.sh" --single)
+  export Identity__Bootstrap__TenantAdministrators__1=desk@eolent-host.localhost
+  export APP_CONNECTION="Host=127.0.0.1;Port=5434;Username=postgres;Password=postgres;Database=helpdesk"
+  export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5191
+  dotnet run --project src/Helpdesk.Host )
 ```
 
 <!-- check: wait-for http://127.0.0.1:5191/health/ready -->
