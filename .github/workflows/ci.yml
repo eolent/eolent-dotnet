@@ -357,6 +357,24 @@ jobs:
       - run: deploy/reference-idp/up.sh
       - run: deploy/reference-idp/bootstrap.sh
       - run: deploy/reference-idp/check.sh --full
+      # add-user.sh adds a person to an existing organisation (again: nothing changes), login.sh signs in as them with the Acme tenant, password.sh --show prints the password of users.tsv,
+      # and without a clipboard tool password.sh copies nothing, prints nothing on stdout and exits 3. That assertion assumes the runner image has none of pbcopy, wl-copy, xclip, xsel, clip.exe
+      # and clip with DISPLAY and WAYLAND_DISPLAY unset (true of ubuntu-latest today); if an image adds one, the step fails here and needs a PATH without it.
+      - name: add-user.sh and password.sh
+        working-directory: deploy/reference-idp
+        run: |
+          ./add-user.sh ci.person@acme.test
+          ./add-user.sh ci.person@acme.test
+          [ "$(awk -F'\t' '$1=="ci.person@acme.test"' .stack/secrets/users.tsv | wc -l)" -eq 1 ]
+          ./login.sh ci.person@acme.test --claims | jq -e --arg t "$(cat .stack/secrets/first-tenant-id)" '.access_token.tenant_id == $t' >/dev/null
+          [ "$(./password.sh ci.person@acme.test --show)" = "$(awk -F'\t' '$1=="ci.person@acme.test"{print $2}' .stack/secrets/users.tsv)" ]
+          set +e; out="$(./password.sh ci.person@acme.test)"; code=$?; set -e
+          [ "$code" -eq 3 ] && [ -z "$out" ] || { echo "password.sh without a clipboard: exit $code, stdout '$out'"; exit 1; }
+          if err="$(./add-user.sh ci.other@acme.test NoSuchOrganisation 2>&1)"; then echo "add-user.sh accepted an organisation that does not exist"; exit 1; fi
+          grep -q "there is no organisation 'NoSuchOrganisation'" <<<"$err" || { echo "add-user.sh failed for another reason: $err"; exit 1; }
+          # check.sh --full made the organisation Beta: the same login there is refused, so a login stays in one organisation
+          if err="$(./add-user.sh ci.person@acme.test Beta 2>&1)"; then echo "add-user.sh put one login into two organisations"; exit 1; fi
+          grep -q "already a user of another organisation" <<<"$err" || { echo "add-user.sh failed for another reason: $err"; exit 1; }
       # A host generated from the eolent-saas template signs people in with these tokens (plan GL4a step 3): AutoProvision off, the first administrator by invitation, a second tenant, two tenants kept apart.
       - uses: actions/setup-dotnet@v4
         with:

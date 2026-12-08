@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared by up.sh, bootstrap.sh, add-tenant.sh and login.sh. LOCAL USE ONLY (see README.md).
+# Shared by up.sh, bootstrap.sh, add-tenant.sh, add-user.sh, password.sh and login.sh. LOCAL USE ONLY (see README.md).
 # Source it; it sets strict mode, the paths and the helpers below.
 set -euo pipefail
 
@@ -118,10 +118,14 @@ find_org() {
   api "$1" POST /admin/v1/orgs/_search "{\"queries\":[{\"nameQuery\":{\"name\":\"$2\",\"method\":\"TEXT_QUERY_METHOD_EQUALS\"}}]}" | jq -r '.result[0].id // empty'
 }
 
-# org_tenant TOKEN ORG_ID: the tenant_id metadata of the organisation (decoded), or nothing
-org_tenant() {
-  api "$1" POST "/v2/organizations/$2/metadata/search" '{}' | jq -r '.metadata[]? | select(.key=="tenant_id") | .value' | head -n 1 | tr '_-' '/+' | base64 -d 2>/dev/null || true
-}
+# org_metadata TOKEN ORG_ID: the organisation's metadata as ZITADEL answers it; fails when the call fails
+org_metadata() { api "$1" POST "/v2/organizations/$2/metadata/search" '{}'; }
+
+# tenant_of_metadata: the tenant_id (decoded) in the metadata read from stdin, or nothing
+tenant_of_metadata() { jq -r '.metadata[]? | select(.key=="tenant_id") | .value' | head -n 1 | tr '_-' '/+' | base64 -d 2>/dev/null || true; }
+
+# org_tenant TOKEN ORG_ID: the tenant_id metadata of the organisation (decoded), or nothing (also when the call fails)
+org_tenant() { org_metadata "$1" "$2" | tenant_of_metadata || true; }
 
 # find_user TOKEN ORG_ID USERNAME: the id of the user in the organisation, or nothing
 find_user() {
