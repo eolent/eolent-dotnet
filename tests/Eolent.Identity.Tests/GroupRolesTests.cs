@@ -179,7 +179,7 @@ public sealed class GroupRolesTests : IAsyncDisposable
     {
         await RoleAsync("Clerk");
         var user = (await UserAsync()).ToString();
-        await SignInAsync(await UserAsync(), Clerks);
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync(await UserAsync(), Clerks));
 
         // The development seed assigns roles at startup with a plain system actor, and audit entries arrive through the outbox: wait for the entry that assigns a role to this user, not the newest one.
         for (var attempt = 0; attempt < 50; attempt++)
