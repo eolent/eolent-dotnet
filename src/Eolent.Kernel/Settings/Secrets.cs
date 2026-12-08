@@ -19,6 +19,13 @@ public interface ISecretProtector
     bool TryUnprotect(string purpose, string protectedValue, out string value, out bool needsReencryption);
 }
 
+/// <summary>
+/// Registered by a module that stores secrets of its own besides secret settings (the webhooks module keeps the signing secrets of its subscriptions): a Production host with such a module
+/// refuses to start without a kept key ring, as one with a secret setting does. <paramref name="Module"/> names it in the message.
+/// </summary>
+/// <param name="Module">The module that stores secrets.</param>
+public sealed record SecretStorage(string Module);
+
 /// <summary>The purposes secrets are protected for: a value protected for one purpose cannot be read for another.</summary>
 public static class SecretPurposes
 {
