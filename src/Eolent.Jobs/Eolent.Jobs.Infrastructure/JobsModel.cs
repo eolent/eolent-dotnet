@@ -96,6 +96,7 @@ public sealed class JobsModel : IModuleModel
             // Every change of an attempt is conditional on the status and attempt that were read (spec/jobs.md section 4): two instances never take the same attempt.
             entity.Property(static e => e.Status).HasConversion<string>().HasMaxLength(16).IsRequired().IsConcurrencyToken();
             entity.Property(static e => e.Attempt).IsConcurrencyToken();
+            entity.Property(static e => e.HeartbeatAt).IsConcurrencyToken();
             entity.Property(static e => e.Owner).HasMaxLength(200);
             entity.Property(static e => e.Error).HasMaxLength(ErrorLength);
             entity.Property(static e => e.Traceparent).HasMaxLength(64);
