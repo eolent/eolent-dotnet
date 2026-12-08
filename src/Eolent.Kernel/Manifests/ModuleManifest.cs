@@ -86,6 +86,8 @@ public sealed record ModuleManifest
 
     public IReadOnlyList<ManifestEvent> Events { get; init; } = [];
 
+    public IReadOnlyList<ManifestJob> Jobs { get; init; } = [];
+
     public IReadOnlyList<ManifestOperation> Operations { get; init; } = [];
 
     public IReadOnlyList<ManifestAgentTool> AgentTools { get; init; } = [];
@@ -170,6 +172,67 @@ public sealed record ManifestEvent
     public string? Description { get; init; }
 
     public string? DataSchema { get; init; }
+}
+
+/// <summary>How a job relates to tenants (spec/jobs.md section 2).</summary>
+public enum JobTenancy
+{
+    /// <summary>One run for the deployment, with no tenant context.</summary>
+    Host,
+
+    /// <summary>One run per active tenant, each in that tenant's context.</summary>
+    PerTenant,
+
+    /// <summary>One run, in the bound tenant of the module.</summary>
+    BoundTenant,
+}
+
+/// <summary>What happens to occurrences that fell while no instance of the application ran (spec/jobs.md section 3).</summary>
+public enum MissedRuns
+{
+    /// <summary>The latest missed occurrence runs once.</summary>
+    RunOnce,
+
+    /// <summary>No missed occurrence runs.</summary>
+    Skip,
+}
+
+/// <summary>A background job (spec/jobs.md section 2). Durations are ISO 8601 text as in the manifest; <see cref="Eolent.Kernel.Jobs.JobDefinition"/> reads them.</summary>
+public sealed record ManifestJob
+{
+    public required string Name { get; init; }
+
+    public string? DisplayName { get; init; }
+
+    public string? Description { get; init; }
+
+    public ManifestJobSchedule? Schedule { get; init; }
+
+    public required JobTenancy Tenancy { get; init; }
+
+    public string Timeout { get; init; } = "PT10M";
+
+    public ManifestJobRetry Retry { get; init; } = new();
+
+    public MissedRuns MissedRuns { get; init; } = MissedRuns.RunOnce;
+
+    public string? RunPermission { get; init; }
+}
+
+public sealed record ManifestJobSchedule
+{
+    public required string Cron { get; init; }
+
+    public string TimeZone { get; init; } = "UTC";
+
+    public string? Calendar { get; init; }
+}
+
+public sealed record ManifestJobRetry
+{
+    public int MaxAttempts { get; init; } = 3;
+
+    public string Backoff { get; init; } = "PT1M";
 }
 
 public sealed record ManifestOperation

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Jobs</RootNamespace>
+    <Description>The Eolent Jobs module: install this package and add JobsModule.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Jobs.Api\Eolent.Jobs.Api.csproj" />
+    <ProjectReference Include="..\Eolent.Jobs.Application\Eolent.Jobs.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Jobs.Domain\Eolent.Jobs.Domain.csproj" />
+    <ProjectReference Include="..\Eolent.Jobs.Infrastructure\Eolent.Jobs.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

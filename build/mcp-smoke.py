@@ -41,7 +41,7 @@ assert "--allow-database" in init["instructions"] and "apply_migrations" in init
 send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
 names = sorted(t["name"] for t in call("tools/list")["tools"])
-expected = sorted(["list_modules", "get_manifest", "list_operations", "get_module_guide", "search_docs", "read_doc", "new_application", "add_module", "add_entity", "add_migration", "add_web_project", "sync_web_client"])
+expected = sorted(["list_modules", "get_manifest", "list_operations", "get_module_guide", "search_docs", "read_doc", "new_application", "add_module", "add_entity", "add_job", "add_migration", "add_web_project", "sync_web_client"])
 assert names == expected, f"tools: {names}"
 
 _, modules = tool_call("list_modules", {})
@@ -50,6 +50,10 @@ _, operations = tool_call("list_operations", {"module": "Billing"})
 assert len(operations["operations"]) == 4, operations
 result, dry = tool_call("add_entity", {"entity": "Customer", "module": "Billing", "dryRun": True, "fields": [{"name": "name", "type": "string", "required": True}]})
 assert not result.get("isError") and dry["dryRun"] is True and dry["ok"] is True, dry
+# A background job (spec/jobs.md): the dry run lists the class, the registration and the manifest entry.
+result, job_dry = tool_call("add_job", {"module": "Billing", "name": "Reminders.Send", "cron": "0 8 * * MON-FRI", "timeZone": "Europe/Prague", "calendar": "workingDays:CZ", "dryRun": True})
+assert not result.get("isError") and job_dry["dryRun"] is True and job_dry["ok"] is True, job_dry
+assert any(step["target"].endswith("RemindersSendJob.cs") for step in job_dry["steps"]), job_dry
 # The first entity of a module can have fields, and the report says what follows with the tools named.
 result, module_dry = tool_call("add_module", {"name": "Shipping", "entity": "Parcel", "dryRun": True, "fields": [{"name": "label", "type": "string", "required": True}, {"name": "weight", "type": "decimal"}]})
 assert not result.get("isError") and module_dry["ok"] is True, module_dry

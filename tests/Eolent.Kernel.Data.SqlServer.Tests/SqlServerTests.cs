@@ -189,3 +189,11 @@ public sealed class SqlServerAfterNumberingTests(SqlServerFixture fixture) : Aft
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
+
+/// <summary>The scheduler's claim on a real SqlServer: one run per occurrence across instances, the lock, conditional attempts, and the takeover of a stopped instance's attempt.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerJobsTests(SqlServerFixture fixture) : Eolent.Jobs.DataContract.JobsDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}

@@ -109,7 +109,7 @@ public sealed class McpTests : IDisposable
 
             Assert.Equal(File.ReadAllText(approved), text);
             Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
-            Assert.Equal(12, tools.Count);
+            Assert.Equal(13, tools.Count);
             Assert.All(tools.Where(static t => t.Name is "list_modules" or "get_manifest" or "list_operations" or "get_module_guide" or "search_docs" or "read_doc"), static t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint));
         }
         finally
@@ -201,6 +201,36 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
+    public async Task Add_job_passes_its_arguments_to_the_command_line_and_writes_the_job()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Application"));
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var result = await client.CallToolAsync("add_job", new Dictionary<string, object?>
+            {
+                ["module"] = "Billing",
+                ["name"] = "Reminders.Send",
+                ["cron"] = "0 8 * * MON-FRI",
+                ["timeZone"] = "Europe/Prague",
+                ["calendar"] = "workingDays:CZ",
+            });
+
+            Assert.False(result.IsError);
+            Assert.True(Json(result)!["ok"]!.GetValue<bool>());
+            Assert.Contains("public const string Name = \"Billing.Reminders.Send\";", File.ReadAllText(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Application", "RemindersSendJob.cs")), StringComparison.Ordinal);
+            var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", "module.json")))!;
+            var job = Assert.Single(manifest["jobs"]!.AsArray())!;
+            Assert.Equal("0 8 * * MON-FRI", job["schedule"]!["cron"]!.GetValue<string>());
+            Assert.Equal("Billing.Jobs.Run", job["runPermission"]!.GetValue<string>());
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
     public void A_reference_field_is_written_as_the_ref_option_of_the_command_line()
     {
         Assert.Equal("ticketId:guid:required:ref=Ticket", new FieldInput { Name = "ticketId", Type = "guid", Required = true, Reference = "Ticket" }.ToCommandLineText());
@@ -270,7 +300,7 @@ public sealed class McpTests : IDisposable
     [Fact]
     public async Task New_application_makes_the_multi_application_its_description_names_until_the_contract_has_tenancy()
     {
-        // The pinned contract has no tenancy for new_application yet and describes the eolent-saas template (multi): the tool keeps that promise (docs/plans/single-mode-tenancy.md, S3).
+        // The pinned contract has no tenancy for new_application yet and describes the eolent-saas template (multi): the tool keeps that promise until S4 moves the pin (docs/plans/single-mode-tenancy.md).
         var (client, stop) = await ConnectAsync();
         try
         {

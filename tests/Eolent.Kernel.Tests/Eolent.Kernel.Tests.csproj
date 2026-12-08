@@ -19,7 +19,12 @@
   <ItemGroup>
     <EmbeddedResource Include="Examples\*.module.json" LogicalName="Example-%(Filename)" />
     <EmbeddedResource Include="module.json" />
+    <EmbeddedResource Include="Jobs\holidays.json" LogicalName="Conformance-holidays.json" />
     <EmbeddedResource Include="Examples\i18n\**\*.json" LogicalName="Resource-i18n/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\Clock\*.cs" LinkBase="Clock" />
   </ItemGroup>
 
   <ItemGroup>

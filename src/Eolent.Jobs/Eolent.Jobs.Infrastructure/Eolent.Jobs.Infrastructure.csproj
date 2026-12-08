@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Jobs.Infrastructure</RootNamespace>
+    <Description>The Jobs module's store over EF Core: its tables.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <ProjectReference Include="..\Eolent.Jobs.Application\Eolent.Jobs.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Jobs.Domain\Eolent.Jobs.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

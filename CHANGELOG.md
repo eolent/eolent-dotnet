@@ -20,7 +20,7 @@ The hub documents of the command line tool move from `eolent/eolent` at `fcfef5c
 
 - **Single-tenant deployments, the template** (`docs/plans/single-mode-tenancy.md`, S3).
   - `eolent-app --tenancy single|multi` (single by default): a single application has no tenants module, a built-in tenant whose id is generated into `appsettings.json` (`Eolent:Tenancy`), `Identity:Bootstrap:TenantAdministrators` (`ADMINISTRATOR_EMAIL` in the deployment kit) for its first administrators, and no host operators; with `--auth own` its tokens carry no tenant. Its deployment kit, restore drill, `DEPLOYMENT.md` and `AGENTS.md` follow the mode.
-  - `eolent new --tenancy single|multi`. The MCP tool `new_application` keeps making a multi application, as its description says, until this repository moves its hub pin past `add_job` and takes the hub's `tenancy` input (eolent/eolent#115).
+  - `eolent new --tenancy single|multi`. The MCP tool `new_application` keeps making a multi application, as its description says, until step S4 moves this repository's hub pin to a commit with the hub's `tenancy` input (eolent/eolent#115).
   - `OpenApiDocument.ServedOperations(services)`: the operations a host serves, so a description written to a file (`--openapi=`, which `eolent web sync` types the client from) leaves out a single deployment's host-only operations as `/openapi/v1.json` does.
   - `deploy/reference-idp/host-env.sh --single`: the settings of a single host against the reference provider.
 - **Single-tenant deployments, identity part** (hub ADR 0017; `docs/plans/single-mode-tenancy.md`, S2).
