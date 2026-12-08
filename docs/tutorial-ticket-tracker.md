@@ -311,13 +311,13 @@ EOLENT_BASE_URL="$BASE" EOLENT_FIXTURES="$WORK/fixtures.json" EOLENT_AUDIT_WAIT_
 ```
 
 ```text output
-ℹ pass 46
+ℹ pass 47
 ℹ fail 0
 ℹ cancelled 0
-ℹ skipped 3
+ℹ skipped 17
 ```
 
-What ran: 46 tests passed, none failed. What did **not** run, and why (the suite skips a test whose principal or deployment it does not have, and says so): **the fixed-tenant tests** (3), because this application has no fixed tenant. The host operators' tests call `GET /api/v1/me/access`, which needs no permission, because a host operator holds host permissions only (the specification, `permissions.md`): the operator acts within Acme without being able to read its tickets, and every such request leaves a `tenantSwitch` entry in Acme's audit log.
+What ran: 47 tests passed, none failed. What did **not** run, and why (the suite skips a test whose principal, capability or deployment it does not have, and says so): **the fixed-tenant tests** (3), because this application has no fixed tenant; **groups and external grants** (13), because the fixtures claim neither capability (this application assigns roles by hand); the **bound-tenant** and **imported-entity** categories, because it has no imported module; and the check of **host-only operations** in a multi deployment, because the fixtures name none; the **single-mode** category does not apply, because this deployment is multi. The host operators' tests call `GET /api/v1/me/access`, which needs no permission, because a host operator holds host permissions only (the specification, `permissions.md`): the operator acts within Acme without being able to read its tickets, and every such request leaves a `tenantSwitch` entry in Acme's audit log.
 
 The fixtures file and the tokens are yours; to run it against a deployed application, change `EOLENT_BASE_URL` and the five tokens.
 
