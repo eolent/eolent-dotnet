@@ -44,6 +44,9 @@ public enum ManifestValueType
 
     [JsonStringEnumMemberName("string")]
     Text,
+
+    /// <summary>A string that is stored encrypted and never returned by the API (spec/settings.md section 2, ADR 0020). Settings only.</summary>
+    Secret,
 }
 
 /// <summary>Whether a module publishes or subscribes to an event.</summary>

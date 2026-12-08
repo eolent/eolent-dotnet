@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Settings</RootNamespace>
+    <Description>The Eolent Settings module: install this package and add SettingsModule.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Settings.Api\Eolent.Settings.Api.csproj" />
+    <ProjectReference Include="..\Eolent.Settings.Application\Eolent.Settings.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Settings.Domain\Eolent.Settings.Domain.csproj" />
+    <ProjectReference Include="..\Eolent.Settings.Infrastructure\Eolent.Settings.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

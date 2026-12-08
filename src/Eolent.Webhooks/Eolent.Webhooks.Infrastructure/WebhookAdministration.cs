@@ -1,0 +1,250 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Data;
+using Eolent.Kernel.Errors;
+using Eolent.Kernel.Http;
+using Eolent.Kernel.Identifiers;
+using Eolent.Kernel.Persistence;
+using Eolent.Kernel.Settings;
+using Eolent.Kernel.Tenants;
+using Eolent.Webhooks.Application;
+using Eolent.Webhooks.Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eolent.Webhooks.Infrastructure;
+
+/// <summary>A delivery as the API shows it.</summary>
+public sealed record WebhookDeliveryView(
+    Guid Id,
+    Guid SubscriptionId,
+    Guid EventId,
+    string EventType,
+    WebhookDeliveryStatus Status,
+    int Attempts,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? LastAttemptAt,
+    DateTimeOffset? NextAttemptAt,
+    int? LastStatus,
+    string? LastError);
+
+/// <summary>A page of deliveries, newest first.</summary>
+public sealed record WebhookDeliveryPage(IReadOnlyList<WebhookDeliveryView> Items, bool HasMore);
+
+/// <summary>A position in the list of deliveries (keyset paging on the time of creation and the id).</summary>
+public sealed record WebhookDeliveryPosition(DateTimeOffset CreatedAt, Guid Id);
+
+/// <summary>A subscription with the secret that was just generated: returned once, by create and rotate.</summary>
+public sealed record SubscriptionWithSecret(IWebhookSubscription Subscription, string Secret);
+
+/// <summary>
+/// The use cases of the webhooks module (spec/events.md section 9): subscriptions of the current tenant (<c>host</c> false) or of the host, the rotation of their secrets, and the deliveries.
+/// A secret is generated here, returned once and stored protected; an address is checked when it is stored.
+/// </summary>
+public sealed class WebhookAdministration
+{
+    private readonly EolentDbContext _context;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly IIdGenerator _ids;
+    private readonly TimeProvider _time;
+    private readonly ISecretProtector _protector;
+    private readonly OutgoingAddressGuard _guard;
+    private readonly WebhookOptions _options;
+    private readonly ITenantContext _tenant;
+
+    /// <summary>Creates the use cases.</summary>
+    public WebhookAdministration(EolentDbContext context, IUnitOfWork unitOfWork, IIdGenerator ids, TimeProvider time, ISecretProtector protector, OutgoingAddressGuard guard, WebhookOptions options, ITenantContext tenant)
+    {
+        _context = context;
+        _unitOfWork = unitOfWork;
+        _ids = ids;
+        _time = time;
+        _protector = protector;
+        _guard = guard;
+        _options = options;
+        _tenant = tenant;
+    }
+
+    /// <summary>The subscriptions, oldest first (a tenant has few; one page).</summary>
+    public async Task<IReadOnlyList<IWebhookSubscription>> ListAsync(bool host, CancellationToken cancellationToken)
+        => host
+            ? [.. await _context.Set<HostWebhookSubscription>().AsNoTracking().OrderBy(static s => s.CreatedAt).ThenBy(static s => s.Id).ToListAsync(cancellationToken).ConfigureAwait(false)]
+            : [.. await _context.Set<WebhookSubscription>().AsNoTracking().OrderBy(static s => s.CreatedAt).ThenBy(static s => s.Id).ToListAsync(cancellationToken).ConfigureAwait(false)];
+
+    /// <summary>One subscription, tracked, or <c>404</c>.</summary>
+    public async Task<IWebhookSubscription> GetAsync(bool host, Guid id, CancellationToken cancellationToken)
+        => (host
+            ? await _context.Set<HostWebhookSubscription>().FirstOrDefaultAsync(s => s.Id == id, cancellationToken).ConfigureAwait(false) as IWebhookSubscription
+            : await _context.Set<WebhookSubscription>().FirstOrDefaultAsync(s => s.Id == id, cancellationToken).ConfigureAwait(false))
+            ?? throw EolentException.NotFound();
+
+    /// <summary>Creates a subscription with a new secret.</summary>
+    public async Task<SubscriptionWithSecret> CreateAsync(bool host, string? url, IReadOnlyList<string>? eventTypes, CancellationToken cancellationToken)
+    {
+        var checkedUrl = await CheckUrlAsync(url, cancellationToken).ConfigureAwait(false);
+        var types = CheckTypes(eventTypes);
+        var secret = NewSecret();
+        var now = _time.GetUtcNow();
+        IWebhookSubscription subscription = host
+            ? new HostWebhookSubscription { Id = _ids.NewId(), CreatedAt = now }
+            : new WebhookSubscription { Id = _ids.NewId(), CreatedAt = now };
+        subscription.Url = checkedUrl;
+        subscription.EventTypes = WebhookEventTypes.Write(types);
+        subscription.Secret = _protector.Protect(SecretPurposes.WebhookSubscription, secret);
+        subscription.SecretSetAt = now;
+        _context.Add(subscription);
+        await _unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return new SubscriptionWithSecret(subscription, secret);
+    }
+
+    /// <summary>Changes the address, the event types or the state; a reactivated subscription starts its failure period again.</summary>
+    public async Task<IWebhookSubscription> UpdateAsync(IWebhookSubscription subscription, string? url, IReadOnlyList<string>? eventTypes, bool? active, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(subscription);
+        if (url is not null)
+        {
+            subscription.Url = await CheckUrlAsync(url, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (eventTypes is not null)
+        {
+            subscription.EventTypes = WebhookEventTypes.Write(CheckTypes(eventTypes));
+        }
+
+        if (active is { } state && state != subscription.Active)
+        {
+            subscription.Active = state;
+            if (state)
+            {
+                _context.RemoveRange(await _context.Set<WebhookHealthRow>().Where(h => h.SubscriptionId == subscription.Id).ToListAsync(cancellationToken).ConfigureAwait(false));
+            }
+        }
+
+        await _unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return subscription;
+    }
+
+    /// <summary>Removes a subscription and its deliveries.</summary>
+    public async Task DeleteAsync(bool host, Guid id, CancellationToken cancellationToken)
+    {
+        var subscription = await GetAsync(host, id, cancellationToken).ConfigureAwait(false);
+        _context.Remove(subscription);
+        _context.RemoveRange(await _context.Set<WebhookDeliveryRow>().Where(d => d.SubscriptionId == id).ToListAsync(cancellationToken).ConfigureAwait(false));
+        _context.RemoveRange(await _context.Set<WebhookHealthRow>().Where(h => h.SubscriptionId == id).ToListAsync(cancellationToken).ConfigureAwait(false));
+        await _unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Generates a new secret; the previous one stays valid for the rotation overlap, and requests carry both signatures meanwhile.</summary>
+    public async Task<SubscriptionWithSecret> RotateAsync(bool host, Guid id, CancellationToken cancellationToken)
+    {
+        var subscription = await GetAsync(host, id, cancellationToken).ConfigureAwait(false);
+        var secret = NewSecret();
+        var now = _time.GetUtcNow();
+        subscription.PreviousSecret = subscription.Secret;
+        subscription.PreviousSecretUntil = now + _options.RotationOverlap;
+        subscription.Secret = _protector.Protect(SecretPurposes.WebhookSubscription, secret);
+        subscription.SecretSetAt = now;
+        await _unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return new SubscriptionWithSecret(subscription, secret);
+    }
+
+    /// <summary>The deliveries of the current tenant or of the host, newest first.</summary>
+    public async Task<WebhookDeliveryPage> ListDeliveriesAsync(bool host, IReadOnlyList<Guid> subscriptions, IReadOnlyList<WebhookDeliveryStatus> statuses, int limit, WebhookDeliveryPosition? after, CancellationToken cancellationToken)
+    {
+        var key = Key(host);
+        var query = _context.Set<WebhookDeliveryRow>().AsNoTracking().Where(d => d.TenantKey == key);
+        if (subscriptions.Count > 0)
+        {
+            query = query.Where(d => subscriptions.Contains(d.SubscriptionId));
+        }
+
+        if (statuses.Count > 0)
+        {
+            query = query.Where(d => statuses.Contains(d.Status));
+        }
+
+        if (after is { } position)
+        {
+            query = query.Where(d => d.CreatedAt < position.CreatedAt || (d.CreatedAt == position.CreatedAt && d.Id.CompareTo(position.Id) < 0));
+        }
+
+        var rows = await query.OrderByDescending(static d => d.CreatedAt).ThenByDescending(static d => d.Id).Take(limit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return new WebhookDeliveryPage([.. rows.Take(limit).Select(View)], rows.Count > limit);
+    }
+
+    /// <summary>Queues a delivery again, with the same <c>webhook-id</c>; its retry period starts again.</summary>
+    public async Task<WebhookDeliveryView> ResendAsync(bool host, Guid id, CancellationToken cancellationToken)
+    {
+        var key = Key(host);
+        var row = await _context.Set<WebhookDeliveryRow>().FirstOrDefaultAsync(d => d.Id == id && d.TenantKey == key, cancellationToken).ConfigureAwait(false)
+            ?? throw EolentException.NotFound();
+        if (row.Status != WebhookDeliveryStatus.Delivering)
+        {
+            var now = _time.GetUtcNow();
+            row.Status = WebhookDeliveryStatus.Pending;
+            row.NextAttemptAt = now;
+            row.FirstAttemptAt = null;
+            row.HeldUntil = null;
+            await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return View(row);
+    }
+
+    private Guid Key(bool host) => host ? Guid.Empty : _tenant.RequireTenantId();
+
+    private static WebhookDeliveryView View(WebhookDeliveryRow row)
+        => new(row.Id, row.SubscriptionId, row.EventId, row.EventType, row.Status, row.Attempts, row.CreatedAt, row.LastAttemptAt,
+            row.Status == WebhookDeliveryStatus.Pending ? row.NextAttemptAt : null, row.LastStatus, row.LastError);
+
+    private static string NewSecret() => "whsec_" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
+    private async Task<string> CheckUrlAsync(string? url, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", "/url")]);
+        }
+
+        if (url.Length > 2048 || !Uri.TryCreate(url, UriKind.Absolute, out var target))
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.Invalid", "/url")]);
+        }
+
+        // A private, loopback or link-local target is refused when it is stored (and again before each request).
+        var check = await _guard.CheckAsync(target, cancellationToken).ConfigureAwait(false);
+        return check.Allowed ? target.ToString() : throw new EolentValidationException([new ValidationItem("Eolent.Validation.Invalid", "/url")]);
+    }
+
+    private static List<string> CheckTypes(IReadOnlyList<string>? eventTypes)
+    {
+        if (eventTypes is null || eventTypes.Count == 0)
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", "/eventTypes")]);
+        }
+
+        if (eventTypes.Count > WebhookEventTypes.MaxPatterns)
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.TooLong", "/eventTypes")]);
+        }
+
+        var items = eventTypes.Select((t, i) => (t, i)).Where(static x => !WebhookEventTypes.IsValid(x.t)).Select(static x => new ValidationItem("Eolent.Validation.Invalid", "/eventTypes/" + x.i)).ToList();
+        return items.Count > 0 ? throw new EolentValidationException(items) : [.. eventTypes];
+    }
+}
+
+/// <summary>Removes finished deliveries for <see cref="PruneDeliveriesJob"/>.</summary>
+public sealed class EfWebhookDeliveryPruner(EolentDbContext context) : IWebhookDeliveryPruner
+{
+    /// <inheritdoc />
+    public async Task<int> PruneAsync(DateTimeOffset before, int batchSize, CancellationToken cancellationToken)
+    {
+        var ids = await context.Set<WebhookDeliveryRow>().AsNoTracking()
+            .Where(d => (d.Status == WebhookDeliveryStatus.Succeeded || d.Status == WebhookDeliveryStatus.Failed) && d.LastAttemptAt < before)
+            .OrderBy(static d => d.LastAttemptAt).Select(static d => d.Id).Take(batchSize).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return ids.Count == 0 ? 0 : await context.Set<WebhookDeliveryRow>().Where(d => ids.Contains(d.Id)).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+    }
+}

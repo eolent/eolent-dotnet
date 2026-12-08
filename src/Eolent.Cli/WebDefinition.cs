@@ -29,7 +29,7 @@ internal static class WebDefinition
     /// else <see cref="Version"/>. <c>EOLENT_WEB_PACKAGE</c> names a package of its own, which is taken to read the newest.
     /// </summary>
     public static int VersionFor(string applicationVersion)
-        => WebTool.Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && WebTool.IsOlderThan(applicationVersion, FirstVersion2Release) ? 1 : Version;
+        => WebTool.Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && WebTool.IsOlder(applicationVersion, FirstVersion2Release) ? 1 : Version;
 
     /// <summary>The definition's file of an entity in a module's folder (<c>src/Acme.Tracker</c>).</summary>
     public static string PathOf(string moduleFolder, string entity) => Path.Combine(moduleFolder, "entities", entity + ".json");

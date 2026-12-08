@@ -4,5 +4,11 @@
     "Version": "8.0.0",
     "License": "MIT",
     "LicenseUrl": "https://github.com/jeffijoe/messageformat.net/blob/dae6f0b05094893f4f5e51ec46a0f0d68ba9ed54/LICENSE"
+  },
+  {
+    "Id": "StandardWebhooks",
+    "Version": "1.1.2",
+    "License": "MIT",
+    "LicenseUrl": "https://github.com/codefactors/StandardWebhooks/blob/c3cfd5087f326e2b492b7300ab4df00b1e9dbff0/LICENSE.md"
   }
 ]
