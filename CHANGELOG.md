@@ -2,7 +2,19 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
-## Unreleased
+## 0.2.0-alpha.6 (single-tenant kernel, external groups and grants, the web commands run @eolent/web)
+
+The kernel can run a deployment with one built-in tenant and no host principals (hub ADR 0017, step S1; identity, the template and conformance follow). Identity takes roles from the `groups` claim of a token and can ask a company's permission service for grants (hub ADR 0016, #210 to #212). The web commands of the command line run `@eolent/web` of the application's Eolent version, and the `eolent-web` template and the C# screen generator are gone (#206, #207): released together with `@eolent/*` `0.2.0-alpha.6`, which brings the `DataGrid` and the `@eolent/ui` contract. In this repository the Parties and Invoicing copies are frozen; those modules are released from `eolent-parties-dotnet` and `eolent-invoicing-dotnet`. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.2.0-alpha.5`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.6`.
+- Restore, and commit the `packages.lock.json` files it rewrites (only the Eolent versions change).
+- There is no schema change.
+- A web project: raise the `@eolent/*` versions in `web/package.json` to `0.2.0-alpha.6` and run `npm install`; then `npm run api:generate` writes the new `src/generated/sortable.ts`. A web project made with `dotnet new eolent-web` keeps working; new ones come from `eolent web add`.
+- `TenancyOptions.FixedTenantId` still works but is obsolete (see Changed).
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.6`.
+
+The hub documents of the command line tool move from `eolent/eolent` at `fcfef5c` to `104121f`.
 
 ### Added
 
