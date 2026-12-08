@@ -243,6 +243,43 @@ public abstract class JobsDataContract
     }
 
     [Fact]
+    public async Task Paging_through_runs_that_share_a_scheduled_time_returns_each_once_in_both_directions()
+    {
+        var database = Guid.NewGuid().ToString();
+        await using var one = Instance(database, "one", new ManualClock(Start), new Probe());
+        var ids = new List<Guid>();
+        for (var i = 0; i < 7; i++)
+        {
+            // Different jobs, so the unique key and the lock allow them all at the same instant; random ids, so the database's Guid order is what is tested.
+            var run = NewRun("Probe.Paging.J" + i, Start) with { Id = Guid.NewGuid() };
+            Assert.Equal(JobClaimResult.Claimed, await Store(one).ClaimAsync(run, CancellationToken.None));
+            ids.Add(run.Id);
+        }
+
+        foreach (var ascending in new[] { true, false })
+        {
+            var seen = new List<Guid>();
+            Eolent.Jobs.Application.JobRunPosition? after = null;
+            while (true)
+            {
+                await using var scope = one.CreateAsyncScope();
+                var page = await scope.ServiceProvider.GetRequiredService<Eolent.Jobs.Application.IJobRunReader>()
+                    .ListAsync(JobTenantKey.Host, new Eolent.Jobs.Application.JobRunFilter(), 2, ascending, after, false, CancellationToken.None);
+                seen.AddRange(page.Items.Select(static r => r.Id));
+                if (!page.HasMore)
+                {
+                    break;
+                }
+
+                after = new Eolent.Jobs.Application.JobRunPosition(page.Items[^1].ScheduledAt, page.Items[^1].Id);
+            }
+
+            Assert.Equal(ids.Order(), seen.Order());
+            Assert.Equal(seen.Count, seen.Distinct().Count());
+        }
+    }
+
+    [Fact]
     public async Task The_schedule_state_is_created_once_and_its_cursor_only_moves_forward()
     {
         var database = Guid.NewGuid().ToString();
