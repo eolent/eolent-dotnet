@@ -53,8 +53,8 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     /// <summary>The type of the property of the entity and of the response: required text and value types are not nullable.</summary>
     public string PropertyType => Required ? Clr : Clr + "?";
 
-    /// <summary>The type of the parameter of the create record: a value that is required is still nullable, so that a missing one is told apart from zero.</summary>
-    public string CreateType => Type == FieldType.String ? PropertyType : Clr + "?";
+    /// <summary>The type of the parameter of the create record: a value that is required is still nullable, so that a missing one is told apart from zero; a text with a default is nullable, so that a missing one takes the default.</summary>
+    public string CreateType => Type == FieldType.String && Default is null ? PropertyType : Clr + "?";
 
     /// <summary>The type of the property of the change: every one is nullable (an absent property leaves the field alone).</summary>
     public string ChangeType => Clr + "?";

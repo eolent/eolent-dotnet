@@ -118,6 +118,22 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_field_of_fixed_values_gets_its_codes_its_check_and_its_default_on_create()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "state:string:required:20:values=Active|Closed:default=Active", "--field", "kind:string:values=Person|Company"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var rules = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerRules.cs"));
+        Assert.Contains("public static readonly IReadOnlyList<string> StateValues = [\"Active\", \"Closed\"];", rules, StringComparison.Ordinal);
+        Assert.Contains("public const string StateDefault = \"Active\";", rules, StringComparison.Ordinal);
+        Assert.Contains("string? State", rules, StringComparison.Ordinal);
+        Assert.Contains("Must(static v => v is null || KindValues.Contains(v))", rules, StringComparison.Ordinal);
+        Assert.Contains("State = request.State ?? CreateCustomerValidator.StateDefault", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
+        var tests = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "CustomerServiceTests.cs"));
+        Assert.Contains("A_state_that_is_not_one_of_its_values_is_refused_at_its_pointer", tests, StringComparison.Ordinal);
+        Assert.Contains("A_new_customer_without_a_state_takes_the_default", tests, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_number_on_a_field_that_is_not_text_is_still_told_it_is_not_a_length_there()
     {
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "qty:int:20"));

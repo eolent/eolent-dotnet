@@ -132,7 +132,8 @@ jobs:
         run: |
           dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Order --module Probe --prefix Eolent --plural Orders --json \
             --field title:string:required --field note:string:300 --field qty:int:required --field big:long --field amount:decimal:precision=18,2 \
-            --field paid:bool --field day:date --field at:datetime --field ref:guid | tee entity-add.json
+            --field paid:bool --field day:date --field at:datetime --field ref:guid \
+            --field 'status:string:required:20:values=Open|InProgress|Closed:default=Open' --field 'size:string:values=Small|Large' | tee entity-add.json
           grep -q '"ok": true' entity-add.json
           grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 8
           dotnet build -c Release

@@ -102,6 +102,19 @@ internal static class EntityGenerator
             """;
     }
 
+    // The codes of a field of fixed values and its default, next to its length in the create validator.
+    private static string ValueConsts(EntityField f)
+    {
+        if (f.Values is null)
+        {
+            return string.Empty;
+        }
+
+        var codes = string.Join(", ", f.Values.Select(static v => "\"" + v + "\""));
+        var text = $"\n    /// <summary>The codes a {f.Wire} takes: a fixed list the code relies on. Renaming or removing one is a change of the code and of the rows (a migration that updates them).</summary>\n    public static readonly IReadOnlyList<string> {f.Name}Values = [{codes}];\n";
+        return f.Default is null ? text : text + $"\n    /// <summary>The {f.Wire} of a new row whose create names none.</summary>\n    public const string {f.Name}Default = \"{f.Default}\";\n";
+    }
+
     private static string DecimalMax(EntityField f) => "1" + new string('0', f.Precision - f.Scale) + "m";
 
     private static string RulesFile(EntityDefinition entity)
@@ -109,7 +122,7 @@ internal static class EntityGenerator
         var createParams = string.Join(", ", entity.Fields.Select(static f => $"{f.CreateType} {f.Name}"));
         var paramDocs = Lines(entity.Fields, static f => $"/// <param name=\"{f.Name}\">The {f.Wire}.</param>", string.Empty);
         var changeProps = Lines(entity.Fields, static f => $"/// <summary>The new {f.Wire}, or null to leave it alone (to clear it, send null: it is then in <see cref=\"Cleared\"/>).</summary>\n    public {f.ChangeType} {f.Name} {{ get; init; }}\n", "    ");
-        var consts = Lines(entity.Fields.Where(static f => f.Type == FieldType.String), static f => $"/// <summary>The longest {f.Wire}.</summary>\n    public const int {f.Name}Length = {f.Length.ToString(CultureInfo.InvariantCulture)};\n", "    ")
+        var consts = Lines(entity.Fields.Where(static f => f.Type == FieldType.String), static f => $"/// <summary>The longest {f.Wire}.</summary>\n    public const int {f.Name}Length = {f.Length.ToString(CultureInfo.InvariantCulture)};\n{ValueConsts(f)}", "    ")
             + (entity.Fields.Any(static f => f.Type == FieldType.Decimal) ? "\n" : string.Empty) + Lines(entity.Fields.Where(static f => f.Type == FieldType.Decimal), static f => $"/// <summary>The decimal {f.Wire} is below this (the column has {f.Precision.ToString(CultureInfo.InvariantCulture)} digits, {f.Scale.ToString(CultureInfo.InvariantCulture)} after the point).</summary>\n    public const decimal {f.Name}Max = {DecimalMax(f)};\n", "    ");
         var create = new StringBuilder();
         var update = new StringBuilder();
@@ -117,6 +130,17 @@ internal static class EntityGenerator
         {
             switch (f.Type)
             {
+                case FieldType.String when f.Values is not null:
+                    // A fixed list the code relies on: any other code is Eolent.Validation.Invalid at the field's pointer. A missing value takes the default on create (the service), or is required.
+                    if (f.Required && f.Default is null)
+                    {
+                        create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).NotEmpty();\n");
+                    }
+
+                    // An empty text is a missing value only where NotEmpty already says so; elsewhere it is not one of the codes.
+                    create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).Must(static v => {(f.Required && f.Default is null ? "string.IsNullOrEmpty(v)" : "v is null")} || {f.Name}Values.Contains(v));\n");
+                    update.Append(CultureInfo.InvariantCulture, $"        When(static e => e.{f.Name} is not null, () => RuleFor(static e => e.{f.Name}!).Must(static v => Create@Entity@Validator.{f.Name}Values.Contains(v)));\n");
+                    break;
                 case FieldType.String:
                     create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}){(f.Required ? ".NotEmpty()" : string.Empty)}.MaximumLength({f.Name}Length);\n");
                     update.Append(f.Required
@@ -143,6 +167,11 @@ internal static class EntityGenerator
 
         // System is needed for Math (decimal), Guid, DateOnly and DateTimeOffset; with only text, whole numbers and booleans the directive would be unused, which the analyzers refuse.
         var system = entity.Fields.Any(static f => f.Type is FieldType.Decimal or FieldType.Guid or FieldType.Date or FieldType.DateTime) ? "using System;\n" : string.Empty;
+        if (entity.Fields.Any(static f => f.Values is not null))
+        {
+            system += "using System.Collections.Generic;\nusing System.Linq;\n";
+        }
+
         return $$"""
             {{system}}using FluentValidation;
 
@@ -233,7 +262,9 @@ internal static class EntityGenerator
 
     private static string ServiceFile(EntityDefinition entity)
     {
-        var assign = string.Join(", ", entity.Fields.Select(static f => $"{f.Name} = request.{f.Name}{(f.Required && f.IsValue ? "!.Value" : string.Empty)}"));
+        var assign = string.Join(", ", entity.Fields.Select(static f => f.Default is not null
+            ? $"{f.Name} = request.{f.Name} ?? Create@Entity@Validator.{f.Name}Default"
+            : $"{f.Name} = request.{f.Name}{(f.Required && f.IsValue ? "!.Value" : string.Empty)}"));
         var requiredClears = Lines(entity.Fields.Where(static f => f.Required), static f => $"if (change.Cleared.Contains(\"{f.Wire}\"))\n        {{\n            throw new EolentValidationException([ValidationItem.Required(\"/{f.Wire}\")]);\n        }}\n", "        ");
         var changes = new StringBuilder();
         foreach (var f in entity.Fields)
@@ -802,6 +833,43 @@ internal static class EntityGenerator
         var invalid = display.Required
             ? "    [Theory]\n    [InlineData(\"\")]\n    [InlineData(\"   \")]\n    public async Task A_@Display@_that_is_empty_is_refused_and_nothing_is_stored(string text)\n    {\n        var (service, store, unit) = Create();\n        await Assert.ThrowsAsync<EolentValidationException>(() => service.CreateAsync(Valid() with { @Display@ = text }, CancellationToken.None));\n        Assert.Empty(store.Rows);\n        Assert.Equal(0, unit.Commits);\n    }\n"
             : string.Empty;
+        if (entity.Fields.FirstOrDefault(static f => f.Values is not null) is { } coded)
+        {
+            // A field of fixed values: another code is refused at its pointer on create and on change, and a create that names none takes the default.
+            var pointer = "/" + coded.Wire;
+            invalid += $$"""
+
+                [Fact]
+                public async Task A_{{coded.Wire}}_that_is_not_one_of_its_values_is_refused_at_its_pointer()
+                {
+                    var (service, store, unit) = Create();
+                    var refused = await Assert.ThrowsAsync<EolentValidationException>(() => service.CreateAsync(Valid() with { {{coded.Name}} = "NoSuchValue" }, CancellationToken.None));
+                    Assert.Contains(refused.Items, static i => i.Code == "Eolent.Validation.Invalid" && i.BodyPath == "{{pointer}}");
+                    Assert.Empty(store.Rows);
+                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
+                    refused = await Assert.ThrowsAsync<EolentValidationException>(() => service.UpdateAsync(created, new Update@Entity@ { {{coded.Name}} = "NoSuchValue" }, CancellationToken.None));
+                    Assert.Contains(refused.Items, static i => i.BodyPath == "{{pointer}}");
+                    Assert.Equal({{coded.Sample}}, created.{{coded.Name}});
+                    Assert.Equal(1, unit.Commits);
+                }
+
+            """;
+            if (coded.Default is not null)
+            {
+                invalid += $$"""
+
+                    [Fact]
+                    public async Task A_new_@entity@_without_a_{{coded.Wire}}_takes_the_default()
+                    {
+                        var (service, _, _) = Create();
+                        var created = await service.CreateAsync(Valid() with { {{coded.Name}} = null }, CancellationToken.None);
+                        Assert.Equal("{{coded.Default}}", created.{{coded.Name}});
+                    }
+
+                """;
+            }
+        }
+
         var search = display.Required ? "r.@Display@.Contains(text, StringComparison.OrdinalIgnoreCase)" : "r.@Display@ is not null && r.@Display@.Contains(text, StringComparison.OrdinalIgnoreCase)";
         return $$"""
             using System;
