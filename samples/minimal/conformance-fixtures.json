@@ -55,6 +55,16 @@
       "subject": "0192f000-0000-7000-8000-0000000000a2"
     }
   },
+  "jobs": {
+    "succeeds": "Widgets.Jobs.Touch",
+    "slow": "Widgets.Jobs.Slow",
+    "fails": {
+      "name": "Widgets.Jobs.Fail",
+      "maxAttempts": 3
+    },
+    "restricted": "Widgets.Jobs.Restricted",
+    "host": "Widgets.Jobs.HostTouch"
+  },
   "deployment": {
     "fixedTenant": false,
     "capabilities": [
@@ -62,7 +72,8 @@
       "audit",
       "concurrency",
       "idempotency",
-      "groups"
+      "groups",
+      "jobs"
     ],
     "culture": "cs"
   }
