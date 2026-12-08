@@ -48,15 +48,15 @@ public static class TenancyModes
     /// <summary>The name of a mode as the contract writes it: <c>single</c> or <c>multi</c>.</summary>
     public static string Name(TenancyMode mode) => mode == TenancyMode.SingleTenant ? "single" : "multi";
 
-    /// <summary>Reads a mode from its contract name (<c>single</c>, <c>multi</c>, in any case) or from the member name; false for anything else.</summary>
+    /// <summary>Reads a mode from its contract name, <c>single</c> or <c>multi</c> in any case; false for anything else, the member names included, so configuration uses only the contract's words.</summary>
     public static bool TryParse(string? value, out TenancyMode mode)
     {
         switch (value?.Trim().ToUpperInvariant())
         {
-            case "SINGLE" or "SINGLETENANT":
+            case "SINGLE":
                 mode = TenancyMode.SingleTenant;
                 return true;
-            case "MULTI" or "MULTITENANT":
+            case "MULTI":
                 mode = TenancyMode.MultiTenant;
                 return true;
             default:
