@@ -10,6 +10,11 @@ cd "$DEPLOY_DIR"
 DB=app
 DB_USER=app
 BACKUP_DIR_DEFAULT="$DEPLOY_DIR/backups"
+# The copies of the Data Protection key ring go to a folder of their own, never next to the dumps: the secrets in a dump and the keys that decrypt them must not be in one place.
+KEYS_DIR_DEFAULT="$DEPLOY_DIR/key-backups"
+
+# The copy of the key ring that belongs to a dump: the same time stamp, in the key folder.
+keys_of() { printf '%s/%s.keys.tar\n' "$2" "$(basename "$1" .dump)"; }
 
 dc() { docker compose --env-file .env "$@"; }
 # psql in the database container, as the application's database user; extra arguments are psql's.

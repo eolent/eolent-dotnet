@@ -94,6 +94,9 @@ builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStor
 builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
 builder.Services.AddEolentSettings();
 builder.Services.AddEolentListQueries();
+// The Data Protection key ring that encrypts secrets and list cursors: Eolent:DataProtection:KeysPath keeps it on a volume (deploy/compose.yaml), and backup.sh copies it next to each dump.
+// A Production host that stores secrets refuses to start without it.
+builder.Services.AddEolentDataProtection(builder.Configuration);
 builder.Services.AddEolentData<HostContext>((_, options) => options.UseEolentPostgreSql(connection));
 builder.Services.AddEolentAudit();
 // The outbox keeps what it delivered for Outbox:RetainDelivered (7 days by default; zero keeps it for ever) and then deletes it, so the table does not grow without limit; Outbox:PruneInterval and Outbox:PruneBatchSize tune it.

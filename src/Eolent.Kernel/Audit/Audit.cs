@@ -82,6 +82,9 @@ public sealed class AuditChange
     /// <summary>A property whose value changed.</summary>
     public static AuditChange Changed(string path, JsonNode? oldValue, JsonNode? newValue) => new(path, true, oldValue, true, newValue, false);
 
+    /// <summary>A property whose value was removed.</summary>
+    public static AuditChange Removed(string path, JsonNode? oldValue) => new(path, true, oldValue, false, null, false);
+
     /// <summary>A sensitive property that was set or changed: only the fact is recorded.</summary>
     public static AuditChange Secret(string path) => new(path, false, null, false, null, true);
 
@@ -158,6 +161,14 @@ public sealed class AuditOptions
     /// <summary>How many denied attempts of one actor are recorded per minute, across all tenants (spec/audit.md section 1); more are counted and summarised.</summary>
     public int DeniedPerMinute { get; set; } = 30;
 
+}
+
+/// <summary>
+/// An entity whose changes its module records itself with <see cref="IAuditTrail.RecordUpdate"/>, so the automatic recorder of the data layer skips its rows. For a resource whose audit entry
+/// does not follow its rows: a stored setting value is audited as an <c>update</c> of the setting, named by the setting's name, whether a row is added, changed or emptied (spec/settings.md section 3).
+/// </summary>
+public interface IAuditedByModule
+{
 }
 
 /// <summary>

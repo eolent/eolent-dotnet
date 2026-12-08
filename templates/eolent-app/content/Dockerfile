@@ -24,6 +24,8 @@ COPY --from=build /out .
 ENV ASPNETCORE_ENVIRONMENT=Production \
     ASPNETCORE_URLS=http://+:8080 \
     DOTNET_gcServer=0
+# The Data Protection key ring (Eolent:DataProtection:KeysPath): a named volume mounted here takes the folder's owner when it is first created, so the unprivileged user can write its keys.
+RUN mkdir /keys && chown "$APP_UID" /keys
 USER $APP_UID
 EXPOSE 8080
 # Liveness only: a database outage must not make the container restart in a loop (readiness is /health/ready, for the proxy and the operator).
