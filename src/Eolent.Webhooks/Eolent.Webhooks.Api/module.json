@@ -1,0 +1,222 @@
+{
+  "manifestVersion": "0.2",
+  "name": "webhooks",
+  "version": "0.2.0-alpha.6",
+  "displayName": "Webhooks",
+  "description": "Delivers events to HTTP receivers outside the application (spec/events.md, section 9).",
+  "permissions": [
+    {
+      "name": "Webhooks.Subscriptions",
+      "displayName": "Webhook subscriptions"
+    },
+    {
+      "name": "Webhooks.Subscriptions.Manage",
+      "displayName": "Manage webhook subscriptions and their deliveries",
+      "parent": "Webhooks.Subscriptions"
+    },
+    {
+      "name": "Webhooks.HostSubscriptions",
+      "displayName": "Host webhook subscriptions",
+      "scope": "host"
+    },
+    {
+      "name": "Webhooks.HostSubscriptions.Manage",
+      "displayName": "Manage host webhook subscriptions and their deliveries",
+      "parent": "Webhooks.HostSubscriptions",
+      "scope": "host"
+    },
+    {
+      "name": "Webhooks.HostDeliveries",
+      "displayName": "Webhook deliveries of the deployment",
+      "scope": "host"
+    },
+    {
+      "name": "Webhooks.HostDeliveries.Prune",
+      "displayName": "Start the pruning of webhook deliveries",
+      "parent": "Webhooks.HostDeliveries",
+      "scope": "host"
+    }
+  ],
+  "entities": [
+    {
+      "name": "WebhookSubscription",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "WebhookDelivery",
+      "tenancy": "tenantScoped",
+      "auditing": false
+    },
+    {
+      "name": "HostWebhookSubscription",
+      "tenancy": "none",
+      "auditing": true
+    },
+    {
+      "name": "HostWebhookDelivery",
+      "tenancy": "none",
+      "auditing": false
+    }
+  ],
+  "events": [
+    {
+      "name": "webhooks.subscription.paused",
+      "direction": "publishes",
+      "entity": "WebhookSubscription",
+      "description": "A tenant subscription was set inactive after its deliveries failed for the configured period."
+    },
+    {
+      "name": "webhooks.host-subscription.paused",
+      "direction": "publishes",
+      "entity": "HostWebhookSubscription",
+      "description": "A host subscription was set inactive after its deliveries failed for the configured period."
+    }
+  ],
+  "jobs": [
+    {
+      "name": "Webhooks.Deliveries.Prune",
+      "displayName": "Remove old webhook deliveries",
+      "schedule": {
+        "cron": "45 3 * * *",
+        "timeZone": "UTC"
+      },
+      "tenancy": "host",
+      "timeout": "PT30M",
+      "retry": {
+        "maxAttempts": 3,
+        "backoff": "PT5M"
+      },
+      "missedRuns": "runOnce",
+      "runPermission": "Webhooks.HostDeliveries.Prune"
+    }
+  ],
+  "operations": [
+    {
+      "operationId": "webhooksHostDeliveriesList",
+      "method": "GET",
+      "path": "/api/v1/host-webhook-deliveries",
+      "description": "The deliveries of the webhook subscriptions of the host (events without a tenant), newest first.",
+      "permission": "Webhooks.HostSubscriptions.Manage",
+      "tenancy": "none",
+      "entity": "HostWebhookDelivery"
+    },
+    {
+      "operationId": "webhooksHostDeliveriesResend",
+      "method": "POST",
+      "path": "/api/v1/host-webhook-deliveries/{hostWebhookDeliveryId}/actions/resend",
+      "description": "Send a delivery again, with the same webhook-id; its retry period starts again.",
+      "permission": "Webhooks.HostSubscriptions.Manage",
+      "tenancy": "none",
+      "entity": "HostWebhookDelivery"
+    },
+    {
+      "operationId": "webhooksHostSubscriptionsList",
+      "method": "GET",
+      "path": "/api/v1/host-webhook-subscriptions",
+      "description": "The webhook subscriptions of the host (events without a tenant); a secret is never shown, only when it was set.",
+      "permission": "Webhooks.HostSubscriptions.Manage",
+      "tenancy": "none",
+      "entity": "HostWebhookSubscription"
+    },
+    {
+      "operationId": "webhooksHostSubscriptionsCreate",
+      "method": "POST",
+      "path": "/api/v1/host-webhook-subscriptions",
+      "description": "Subscribe an https address to events of the host (events without a tenant). The answer holds the signing secret, the only time it is shown; a private, loopback or link-local address is refused.",
+      "permission": "Webhooks.HostSubscriptions.Manage",
+      "tenancy": "none",
+      "entity": "HostWebhookSubscription"
+    },
+    {
+      "operationId": "webhooksHostSubscriptionsDelete",
+      "method": "DELETE",
+      "path": "/api/v1/host-webhook-subscriptions/{hostWebhookSubscriptionId}",
+      "description": "Remove a webhook subscription of the host (events without a tenant) with its deliveries.",
+      "permission": "Webhooks.HostSubscriptions.Manage",
+      "tenancy": "none",
+      "entity": "HostWebhookSubscription"
+    },
+    {
+      "operationId": "webhooksHostSubscriptionsRotateSecret",
+      "method": "POST",
+      "path": "/api/v1/host-webhook-subscriptions/{hostWebhookSubscriptionId}/actions/rotate-secret",
+      "description": "Generate a new signing secret, shown once in the answer; the previous one stays valid for the rotation overlap, and requests carry both signatures meanwhile.",
+      "permission": "Webhooks.HostSubscriptions.Manage",
+      "tenancy": "none",
+      "entity": "HostWebhookSubscription"
+    },
+    {
+      "operationId": "webhooksDeliveriesList",
+      "method": "GET",
+      "path": "/api/v1/webhook-deliveries",
+      "description": "The deliveries of the webhook subscriptions of the current tenant, newest first.",
+      "permission": "Webhooks.Subscriptions.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "WebhookDelivery"
+    },
+    {
+      "operationId": "webhooksDeliveriesResend",
+      "method": "POST",
+      "path": "/api/v1/webhook-deliveries/{webhookDeliveryId}/actions/resend",
+      "description": "Send a delivery again, with the same webhook-id; its retry period starts again.",
+      "permission": "Webhooks.Subscriptions.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "WebhookDelivery"
+    },
+    {
+      "operationId": "webhooksSubscriptionsList",
+      "method": "GET",
+      "path": "/api/v1/webhook-subscriptions",
+      "description": "The webhook subscriptions of the current tenant; a secret is never shown, only when it was set.",
+      "permission": "Webhooks.Subscriptions.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "WebhookSubscription"
+    },
+    {
+      "operationId": "webhooksSubscriptionsCreate",
+      "method": "POST",
+      "path": "/api/v1/webhook-subscriptions",
+      "description": "Subscribe an https address to events of the current tenant. The answer holds the signing secret, the only time it is shown; a private, loopback or link-local address is refused.",
+      "permission": "Webhooks.Subscriptions.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "WebhookSubscription"
+    },
+    {
+      "operationId": "webhooksSubscriptionsDelete",
+      "method": "DELETE",
+      "path": "/api/v1/webhook-subscriptions/{webhookSubscriptionId}",
+      "description": "Remove a webhook subscription of the current tenant with its deliveries.",
+      "permission": "Webhooks.Subscriptions.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "WebhookSubscription"
+    },
+    {
+      "operationId": "webhooksSubscriptionsGet",
+      "method": "GET",
+      "path": "/api/v1/webhook-subscriptions/{webhookSubscriptionId}",
+      "description": "One webhook subscription of the current tenant; its secret is never shown.",
+      "permission": "Webhooks.Subscriptions.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "WebhookSubscription"
+    },
+    {
+      "operationId": "webhooksSubscriptionsUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/webhook-subscriptions/{webhookSubscriptionId}",
+      "description": "Change the address, the event types or the state of a webhook subscription (JSON Merge Patch); setting active to true starts its failure period again.",
+      "permission": "Webhooks.Subscriptions.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "WebhookSubscription"
+    },
+    {
+      "operationId": "webhooksSubscriptionsRotateSecret",
+      "method": "POST",
+      "path": "/api/v1/webhook-subscriptions/{webhookSubscriptionId}/actions/rotate-secret",
+      "description": "Generate a new signing secret, shown once in the answer; the previous one stays valid for the rotation overlap, and requests carry both signatures meanwhile.",
+      "permission": "Webhooks.Subscriptions.Manage",
+      "tenancy": "tenantScoped",
+      "entity": "WebhookSubscription"
+    }
+  ]
+}

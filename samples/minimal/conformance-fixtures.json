@@ -73,6 +73,10 @@
     "secretEnv": "EOLENT_INCOMING_WEBHOOK_SECRET",
     "effectPath": "/api/v1/widgets?filter[name]={marker}"
   },
+  "webhooks": {
+    "eventType": "widgets.widget.created",
+    "privateUrl": "http://169.254.169.254/latest/meta-data"
+  },
   "deployment": {
     "fixedTenant": false,
     "capabilities": [
@@ -83,7 +87,8 @@
       "groups",
       "jobs",
       "secretSettings",
-      "incomingWebhooks"
+      "incomingWebhooks",
+      "webhooks"
     ],
     "culture": "cs"
   }

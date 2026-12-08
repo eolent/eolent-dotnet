@@ -385,3 +385,11 @@ public sealed class PostgreSqlSettingsTests(PostgreSqlFixture fixture) : Eolent.
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
+
+/// <summary>Webhook deliveries on a real PostgreSql: a verified signature, one send per claim, retries, the pause, a resend, a slow receiver.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlWebhooksTests(PostgreSqlFixture fixture) : Eolent.Webhooks.DataContract.WebhooksDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}

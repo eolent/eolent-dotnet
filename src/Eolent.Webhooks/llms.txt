@@ -1,0 +1,14 @@
+# Eolent.Webhooks
+
+> The webhooks module of Eolent: subscriptions of tenants and of the host, deliveries of the events that match them as signed CloudEvents (Standard Webhooks), retries, the pause after repeated failures, resend, and the check of target addresses (spec/events.md section 9).
+
+## Contract
+
+- [Manifest](Eolent.Webhooks.Api/module.json): permissions, entities, the paused events, the pruning job and the operations
+- [Specification](https://github.com/eolent/eolent/blob/main/spec/events.md) and [ADR 0021](https://github.com/eolent/eolent/blob/main/docs/adr/0021-webhooks-in-and-out.md)
+
+## Docs
+
+- [Module guide](AGENTS.md): what the module owns, its rules, wiring and tests
+- [Integrations](../../docs/integrations.md): outside calls, secrets and webhooks
+- [Plan](../../docs/plans/integrations-i3.md): the design and the order of the work

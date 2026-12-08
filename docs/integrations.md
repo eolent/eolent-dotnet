@@ -50,5 +50,5 @@ Keep the recorded answers next to the tests (an answer of the real service, with
 
 ## 5. Webhooks
 
-- **Out:** the webhooks module delivers events to subscribers' URLs, signed with Standard Webhooks; see its own guide (`src/Eolent.Webhooks/AGENTS.md`) once it is installed.
+- **Out:** the webhooks module (`Eolent.Webhooks`) delivers events to subscribers' URLs as CloudEvents, signed with Standard Webhooks; a receiver verifies with any Standard Webhooks library using the secret shown when the subscription was created. During a rotation both signatures are sent, the new secret's first: some libraries (the .NET StandardWebhooks package among them) check only the first signature, so update a receiver's secret when you rotate. See `src/Eolent.Webhooks/AGENTS.md`.
 - **In:** a call from an outside service is received by the module that owns its effect, on an endpoint mapped with the incoming-webhook helper of `Eolent.Kernel.AspNetCore`, which limits the body, sets the tenant from the endpoint, verifies the signature on the raw bytes with a secret setting, claims the sender's event id and runs the handler as the `system` actor. The handler answers quickly and leaves long work to a job.

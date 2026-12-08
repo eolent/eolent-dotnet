@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Webhooks.Infrastructure</RootNamespace>
+    <Description>The Webhooks module's store over EF Core: its tables.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel.Http\Eolent.Kernel.Http.csproj" />
+    <ProjectReference Include="..\Eolent.Webhooks.Application\Eolent.Webhooks.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Webhooks.Domain\Eolent.Webhooks.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -73,6 +73,14 @@
       "auditing": true
     }
   ],
+  "events": [
+    {
+      "name": "widgets.widget.created",
+      "direction": "publishes",
+      "entity": "Widget",
+      "description": "A widget was created; the conformance suite's webhooks category delivers it."
+    }
+  ],
   "jobs": [
     {
       "name": "Widgets.Jobs.Touch",
