@@ -244,7 +244,7 @@ internal static class ManifestChecks
 
             if (schedule.Calendar is { } calendar && Jobs.WorkingDayCalendars.IsReserved(calendar) && !Jobs.WorkingDayCalendars.IsBuiltIn(calendar))
             {
-                problems.Add($"job \"{job.Name}\" names calendar \"{calendar}\": names starting with \"workingDays\" are reserved for the built-in calendars ({string.Join(", ", Jobs.WorkingDayCalendars.BuiltInNames)})");
+                problems.Add($"job \"{job.Name}\" names calendar \"{calendar}\": names starting with \"workingDays\" are reserved for the built-in calendars, written exactly so, with the country code in upper case ({string.Join(", ", Jobs.WorkingDayCalendars.BuiltInNames)})");
             }
         }
     }
