@@ -58,6 +58,7 @@ public sealed class JobManifestTests
     [InlineData("""{ "name": "Jobs.Things.Do", "tenancy": "host", "schedule": { "cron": "0 3 * * *", "timeZone": "Mars/Olympus" } }""", "job \"Jobs.Things.Do\": time zone \"Mars/Olympus\" is not a known IANA time zone name")]
     [InlineData("""{ "name": "Jobs.Things.Do", "tenancy": "host", "schedule": { "cron": "0 3 * * *", "calendar": "workingDays:DE" } }""", "job \"Jobs.Things.Do\" names calendar \"workingDays:DE\": names starting with \"workingDays\" are reserved for the built-in calendars")]
     [InlineData("""{ "name": "Jobs.Things.Do", "tenancy": "host", "schedule": { "cron": "0 3 * * *", "calendar": "workingDaysPlus" } }""", "job \"Jobs.Things.Do\" names calendar \"workingDaysPlus\": names starting with \"workingDays\" are reserved")]
+    [InlineData("""{ "name": "Jobs.Things.Do", "tenancy": "host", "schedule": { "cron": "0 3 * * *", "calendar": "workingDays:cz" } }""", "job \"Jobs.Things.Do\" names calendar \"workingDays:cz\": names starting with \"workingDays\" are reserved for the built-in calendars, written exactly so, with the country code in upper case")]
     [InlineData("""{ "name": "Jobs.Things.Do", "tenancy": "host", "timeout": "PT0S" }""", "job \"Jobs.Things.Do\" has timeout \"PT0S\", which is not a positive ISO 8601 duration")]
     public void A_job_that_breaks_a_rule_stops_the_manifest(string job, string problem)
     {
