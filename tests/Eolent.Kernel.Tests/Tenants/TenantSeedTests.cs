@@ -43,6 +43,11 @@ public sealed class TenantSeedTests
         }
     }
 
+    private sealed class Unreadable : IActiveTenantList
+    {
+        public Task<IReadOnlyList<Guid>> ListActiveAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("relation \"tenants_tenants\" does not exist");
+    }
+
     private sealed class Active(params Guid[] tenants) : IActiveTenantList
     {
         public Task<IReadOnlyList<Guid>> ListActiveAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>(tenants);
@@ -106,5 +111,14 @@ public sealed class TenantSeedTests
             await none.GetServices<IHostedService>().OfType<TenantSeedStartup>().Single().StartAsync(CancellationToken.None);
             Assert.Empty(nothing.Seen);
         }
+    }
+
+    [Fact]
+    public async Task A_tenant_list_that_cannot_be_read_at_the_start_does_not_stop_the_host()
+    {
+        var (services, calls) = Build(static s => s.AddEolentTenantSeed<FirstSeed>().AddScoped<IActiveTenantList, Unreadable>());
+        await using var _ = services;
+        await services.GetServices<IHostedService>().OfType<TenantSeedStartup>().Single().StartAsync(CancellationToken.None);
+        Assert.Empty(calls.Seen);
     }
 }

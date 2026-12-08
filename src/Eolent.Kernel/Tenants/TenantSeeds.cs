@@ -72,7 +72,7 @@ public sealed class TenantSeeder
 
 /// <summary>
 /// Runs the seeds for every tenant when the host starts, after the migrations: the built-in tenant of a single deployment, or every active tenant of a multi one (<see cref="IActiveTenantList"/>, which
-/// the tenants module registers). It covers a module added to an application that already has tenants. A tenant whose seed fails is logged and skipped, so one tenant's bad row never stops the host;
+/// the tenants module registers). It covers a module added to an application that already has tenants. A tenant whose seed fails is logged and skipped, and a tenant list that cannot be read is logged too, so neither stops the host;
 /// the next start tries it again.
 /// </summary>
 public sealed partial class TenantSeedStartup : IHostedService
@@ -109,7 +109,16 @@ public sealed partial class TenantSeedStartup : IHostedService
                 return;
             }
 
-            tenants = await list.ListActiveAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                tenants = await list.ListActiveAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                // The list could not be read (a database that is not migrated yet, say): the host starts, and the next start tries again. A new tenant is still seeded from its event.
+                LogTenantListFailed(exception);
+                return;
+            }
         }
 
         foreach (var tenant in tenants)
@@ -118,7 +127,7 @@ public sealed partial class TenantSeedStartup : IHostedService
             {
                 await _seeder.SeedAsync(tenant, cancellationToken).ConfigureAwait(false);
             }
-            catch (InvalidOperationException exception)
+            catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 LogSeedFailed(exception, tenant);
             }
@@ -130,6 +139,9 @@ public sealed partial class TenantSeedStartup : IHostedService
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The starting data of tenant {TenantId} could not be added at startup; the next start tries again")]
     private partial void LogSeedFailed(Exception exception, Guid tenantId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The active tenants could not be read at startup, so no tenant got its starting data; the next start tries again")]
+    private partial void LogTenantListFailed(Exception exception);
 }
 
 /// <summary>Registration of tenant seeds.</summary>
