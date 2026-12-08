@@ -95,16 +95,6 @@ public sealed class JobService : IJobStarter
         return views;
     }
 
-    /// <summary>One job the operations show; <c>404</c> otherwise.</summary>
-    public async Task<JobView> GetAsync(string name, bool host, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(name);
-        var job = Find(name, host);
-        var state = (await _reader.GetSchedulesAsync(KeyOf(host), cancellationToken).ConfigureAwait(false)).FirstOrDefault(s => s.Job == job.Name);
-        var paused = state?.Paused ?? false;
-        return new JobView(job, paused ? null : NextOccurrence(job, _time.GetUtcNow()), paused);
-    }
-
     /// <summary>
     /// Starts a run by hand (spec/jobs.md section 5): the caller must hold the job's own <c>runPermission</c> (a job without one cannot be started); the run and the job's lock are saved by the
     /// unit of work with the request's idempotency claim, and a run in progress is <c>409 Jobs.Runs.AlreadyRunning</c>. The run is audited as an action of the caller.
