@@ -317,6 +317,34 @@ public sealed class JobSchedulerTests
     }
 
     [Fact]
+    public async Task Due_runs_of_a_job_no_module_declares_do_not_take_the_places_of_other_runs()
+    {
+        await using var harness = new Harness("""{ "name": "Sched.Host.Every", "tenancy": "host" }""");
+        var scheduler = harness.Scheduler("one");
+        for (var i = 0; i < 10; i++)
+        {
+            harness.Store.Put(
+                new JobRun
+                {
+                    Id = Guid.CreateVersion7(),
+                    Job = "Removed.Module.Job",
+                    TenantKey = Guid.CreateVersion7(),
+                    ScheduledAt = harness.Time.GetUtcNow().AddMinutes(-10),
+                    Trigger = JobTrigger.Manual,
+                    Status = JobRunStatus.Queued,
+                    MaxAttempts = 1,
+                    NextAttemptAt = harness.Time.GetUtcNow().AddMinutes(-10),
+                },
+                locked: false);
+        }
+
+        var id = harness.Queue("Sched.Host.Every");
+        await Harness.TickAsync(scheduler);
+
+        Assert.Equal(JobRunStatus.Succeeded, harness.Store.Run(id).Status);
+    }
+
+    [Fact]
     public async Task An_attempt_that_exceeds_its_timeout_is_cancelled_and_counts_as_failed()
     {
         await using var harness = new Harness("""{ "name": "Sched.Host.Hang", "tenancy": "host", "timeout": "PT1M", "retry": { "maxAttempts": 1 } }""");

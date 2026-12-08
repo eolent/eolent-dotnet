@@ -121,12 +121,12 @@ internal sealed class InMemoryJobRunStore : IJobRunStore
         }
     }
 
-    public Task<IReadOnlyList<JobRun>> GetDueAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<JobRun>> GetDueAsync(DateTimeOffset now, int limit, IReadOnlyCollection<string> jobs, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
             return Task.FromResult<IReadOnlyList<JobRun>>([.. _runs.Values
-                .Where(r => r.Status is JobRunStatus.Queued or JobRunStatus.RetryWaiting && r.NextAttemptAt <= now)
+                .Where(r => r.Status is JobRunStatus.Queued or JobRunStatus.RetryWaiting && r.NextAttemptAt <= now && jobs.Contains(r.Job))
                 .OrderBy(static r => r.NextAttemptAt)
                 .Take(limit)]);
         }

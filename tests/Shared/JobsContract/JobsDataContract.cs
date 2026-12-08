@@ -188,6 +188,43 @@ public abstract class JobsDataContract
     }
 
     [Fact]
+    public async Task The_reads_of_the_api_never_return_a_run_of_another_tenant_or_of_the_host()
+    {
+        var database = Guid.NewGuid().ToString();
+        await using var one = Instance(database, "one", new ManualClock(Start), new Probe());
+        var tenantA = Guid.CreateVersion7();
+        var tenantB = Guid.CreateVersion7();
+        var runA = NewRun(Every, Start) with { TenantKey = tenantA };
+        var runB = NewRun(Every, Start) with { TenantKey = tenantB };
+        var runHost = NewRun(Every, Start);
+        foreach (var run in new[] { runA, runB, runHost })
+        {
+            Assert.Equal(JobClaimResult.Claimed, await Store(one).ClaimAsync(run, CancellationToken.None));
+        }
+
+        var starter = Guid.CreateVersion7();
+        var manual = NewRun(Slow, Start.AddSeconds(1)) with { Trigger = JobTrigger.Manual, StartedBy = new JobStartedBy(Eolent.Kernel.Events.ActorType.User, starter) };
+        await using (var scope = one.CreateAsyncScope())
+        {
+            scope.ServiceProvider.GetRequiredService<Eolent.Jobs.Application.IJobRunWriter>().AddRun(manual, "key-1");
+            await scope.ServiceProvider.GetRequiredService<EolentDbContext>().SaveChangesAsync();
+        }
+
+        await using var read = one.CreateAsyncScope();
+        var reader = read.ServiceProvider.GetRequiredService<Eolent.Jobs.Application.IJobRunReader>();
+        Assert.NotNull(await reader.GetAsync(tenantA, runA.Id, CancellationToken.None));
+        Assert.Null(await reader.GetAsync(tenantA, runB.Id, CancellationToken.None));
+        Assert.Null(await reader.GetAsync(tenantA, runHost.Id, CancellationToken.None));
+        Assert.Null(await reader.GetAsync(JobTenantKey.Host, runA.Id, CancellationToken.None));
+        Assert.Equal([runA.Id], (await RunsAsync(one, tenantA)).Select(static r => r.Id));
+        Assert.Equal([runB.Id], (await RunsAsync(one, tenantB)).Select(static r => r.Id));
+        Assert.Equal([runHost.Id, manual.Id], (await RunsAsync(one)).Select(static r => r.Id));
+        Assert.Equal(manual.Id, (await reader.FindStartedAsync(JobTenantKey.Host, Slow, starter, "key-1", Start, CancellationToken.None))?.Id);
+        Assert.Null(await reader.FindStartedAsync(tenantA, Slow, starter, "key-1", Start, CancellationToken.None));
+        Assert.Null(await reader.FindStartedAsync(JobTenantKey.Host, Slow, Guid.CreateVersion7(), "key-1", Start, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task The_schedule_state_is_created_once_and_its_cursor_only_moves_forward()
     {
         var database = Guid.NewGuid().ToString();

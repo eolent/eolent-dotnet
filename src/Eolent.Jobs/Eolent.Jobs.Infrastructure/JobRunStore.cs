@@ -109,10 +109,12 @@ public sealed class EfJobRunStore : IJobRunStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<JobRun>> GetDueAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<JobRun>> GetDueAsync(DateTimeOffset now, int limit, IReadOnlyCollection<string> jobs, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(jobs);
+        var names = jobs.ToList();
         var rows = await Runs.AsNoTracking()
-            .Where(r => (r.Status == JobRunStatus.Queued || r.Status == JobRunStatus.RetryWaiting) && r.NextAttemptAt <= now)
+            .Where(r => (r.Status == JobRunStatus.Queued || r.Status == JobRunStatus.RetryWaiting) && r.NextAttemptAt <= now && names.Contains(r.Job))
             .OrderBy(static r => r.NextAttemptAt).ThenBy(static r => r.Id)
             .Take(limit)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
