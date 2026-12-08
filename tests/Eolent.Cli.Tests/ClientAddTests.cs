@@ -113,6 +113,29 @@ public sealed class ClientAddTests : IDisposable
     }
 
     [Fact]
+    public async Task Without_a_test_project_the_test_is_reported_as_skipped_and_named_as_a_next_step()
+    {
+        Directory.Delete(Path.Combine(_root, "tests"), true);
+
+        Assert.Equal(0, await RunAsync("client", "add", "Rates", "Cnb", "--json"));
+
+        var report = _output.ToString();
+        Assert.Contains("no test project", report, StringComparison.Ordinal);
+        Assert.Contains("write a test of CnbClient", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_application_without_central_package_management_is_refused_before_anything_is_written()
+    {
+        File.Delete(Path.Combine(_root, "Directory.Packages.props"));
+
+        Assert.Equal(1, await RunAsync("client", "add", "Rates", "Cnb"));
+
+        Assert.False(File.Exists(Module("Acme.Rates.Infrastructure/CnbClient.cs")));
+        Assert.DoesNotContain("Eolent.Kernel.Http", File.ReadAllText(Module("Acme.Rates.Infrastructure/Acme.Rates.Infrastructure.csproj")), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_dry_run_writes_nothing()
     {
         Assert.Equal(0, await RunAsync("client", "add", "Rates", "Cnb", "--dry-run"));

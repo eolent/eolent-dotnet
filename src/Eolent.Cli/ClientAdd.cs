@@ -88,11 +88,26 @@ public sealed partial class CliApp
 
         var external = prefix != "Eolent";
         var tests = Path.Combine(root, "tests", ns + ".Tests");
+        var props = Path.Combine(root, "Directory.Packages.props");
+
+        // An application of its own references Eolent.Kernel.Http without a version: central package management must name it, or the restore fails later. Checked before anything is written.
+        if (external && !File.Exists(props))
+        {
+            session.Fail($"{props} does not exist: the application does not use central package management, so Eolent.Kernel.Http would have no version. Add the reference with its version by hand.");
+            return null;
+        }
+
         WriteOnce(session, Path.Combine(application, $"I{service}Client.cs"), ClientInterfaceCode(ns, request));
         WriteOnce(session, Path.Combine(infrastructure, $"{service}Client.cs"), ClientCode(ns, request));
+        var testFile = Path.Combine(tests, $"{service}ClientTests.cs");
         if (Directory.Exists(tests))
         {
-            WriteOnce(session, Path.Combine(tests, $"{service}ClientTests.cs"), ClientTestCode(ns, request));
+            WriteOnce(session, testFile, ClientTestCode(ns, request));
+        }
+        else
+        {
+            session.Skip("create", testFile, $"the module has no test project ({tests}): no test was written");
+            session.Next.Add($"write a test of {service}Client against recorded answers (docs/integrations.md): the module has no test project at {tests}");
         }
 
         foreach (var layer in new[] { "Infrastructure", "Api" })
@@ -101,7 +116,7 @@ public sealed partial class CliApp
             session.Edit(project, "reference Eolent.Kernel.Http", xml => AddKernelHttpReference(xml, external));
         }
 
-        if (external && Path.Combine(root, "Directory.Packages.props") is var props && File.Exists(props))
+        if (external)
         {
             session.Edit(props, "the version of Eolent.Kernel.Http", AddKernelHttpVersion);
         }
