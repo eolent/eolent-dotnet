@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Settings.Api</RootNamespace>
+    <Description>The Settings module: its manifest, its registration and its operations.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="module.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Settings.Application\Eolent.Settings.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Settings.Infrastructure\Eolent.Settings.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

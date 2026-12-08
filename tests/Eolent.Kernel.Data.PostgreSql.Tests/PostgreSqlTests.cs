@@ -377,3 +377,11 @@ public sealed class PostgreSqlJobsTests(PostgreSqlFixture fixture) : Eolent.Jobs
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
+
+/// <summary>The settings store on a real PostgreSql: levels, tenants, protected secrets and their re-encryption.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlSettingsTests(PostgreSqlFixture fixture) : Eolent.Settings.DataContract.SettingsDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}

@@ -197,3 +197,11 @@ public sealed class SqlServerJobsTests(SqlServerFixture fixture) : Eolent.Jobs.D
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
+
+/// <summary>The settings store on a real SQL Server: levels, tenants, protected secrets and their re-encryption.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerSettingsTests(SqlServerFixture fixture) : Eolent.Settings.DataContract.SettingsDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}

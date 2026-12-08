@@ -65,6 +65,9 @@
     "restricted": "Widgets.Jobs.Restricted",
     "host": "Widgets.Jobs.HostTouch"
   },
+  "secretSettings": {
+    "name": "Widgets.Register.ApiKey"
+  },
   "deployment": {
     "fixedTenant": false,
     "capabilities": [
@@ -73,7 +76,8 @@
       "concurrency",
       "idempotency",
       "groups",
-      "jobs"
+      "jobs",
+      "secretSettings"
     ],
     "culture": "cs"
   }
