@@ -117,6 +117,12 @@ public sealed partial class CliApp
             }
         }
 
+        // A field of fixed values needs screens that read definitions of version 2: an application of an older release would get a text box for it.
+        if (web is not null && fields.FirstOrDefault(static f => f.Values is not null) is { } coded && WebDefinition.VersionFor(WebTool.ApplicationVersion(root)) < 2)
+        {
+            return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
+        }
+
         // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
         if (web is not null && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
         {
@@ -198,7 +204,9 @@ public sealed partial class CliApp
     internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets)
     {
         var path = WebDefinition.PathOf(moduleFolder, entity.Name);
-        var text = WebDefinition.Text(module, entity, targets);
+        // The module's folder is src/<Prefix>.<Module> under the application's root.
+        var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(moduleFolder))) ?? moduleFolder;
+        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)));
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");

@@ -348,6 +348,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             }
         }
 
+        // A field of fixed values needs screens that read definitions of version 2: an application of an older release would get a text box for it.
+        if (web is not null && fields.FirstOrDefault(static f => f.Values is not null) is { } coded && WebDefinition.VersionFor(WebTool.ApplicationVersion(root)) < 2)
+        {
+            return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
+        }
+
         // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
         if (web is not null && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
         {

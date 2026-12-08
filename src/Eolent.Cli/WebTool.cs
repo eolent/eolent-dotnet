@@ -97,7 +97,10 @@ internal static partial class WebTool
     }
 
     /// <summary>Whether <paramref name="version"/> (SemVer, a prerelease <c>-alpha.N</c> or none) comes before <see cref="FirstWebVersion"/>; a version that cannot be read is not judged.</summary>
-    internal static bool IsOlderThanFirstWebVersion(string version)
+    internal static bool IsOlderThanFirstWebVersion(string version) => IsOlderThan(version, FirstWebVersion);
+
+    /// <summary>Whether <paramref name="version"/> (SemVer, a prerelease <c>-alpha.N</c> or none) comes before <paramref name="other"/>; a version that cannot be read is not judged.</summary>
+    internal static bool IsOlderThan(string version, string other)
     {
         static (int[] Core, int Pre)? Parse(string text)
         {
@@ -122,7 +125,7 @@ internal static partial class WebTool
                 : null;
         }
 
-        if (Parse(version) is not { } given || Parse(FirstWebVersion) is not { } first)
+        if (Parse(version) is not { } given || Parse(other) is not { } first)
         {
             return false;
         }

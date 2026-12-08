@@ -21,6 +21,16 @@ internal static class WebDefinition
     /// </summary>
     public const int Version = 2;
 
+    /// <summary>The first Eolent release whose <c>@eolent/web</c> reads definitions of version 2.</summary>
+    public const string FirstVersion2Release = "0.2.0-alpha.7";
+
+    /// <summary>
+    /// The version of the definition the application's <c>@eolent/web</c> reads: 1 for an application of a release before <see cref="FirstVersion2Release"/> (its <c>@eolent/web</c> refuses 2),
+    /// else <see cref="Version"/>. <c>EOLENT_WEB_PACKAGE</c> names a package of its own, which is taken to read the newest.
+    /// </summary>
+    public static int VersionFor(string applicationVersion)
+        => WebTool.Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && WebTool.IsOlderThan(applicationVersion, FirstVersion2Release) ? 1 : Version;
+
     /// <summary>The definition's file of an entity in a module's folder (<c>src/Acme.Tracker</c>).</summary>
     public static string PathOf(string moduleFolder, string entity) => Path.Combine(moduleFolder, "entities", entity + ".json");
 
@@ -30,8 +40,11 @@ internal static class WebDefinition
     /// <summary>The id parameter of an entity's record path (<c>workitemId</c>).</summary>
     public static string IdParam(string entity) => entity.ToLowerInvariant() + "Id";
 
-    /// <summary>The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline).</summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets)
+    /// <summary>
+    /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
+    /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
+    /// </summary>
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -39,7 +52,7 @@ internal static class WebDefinition
         using (var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, IndentSize = 2 }))
         {
             json.WriteStartObject();
-            json.WriteNumber("definitionVersion", Version);
+            json.WriteNumber("definitionVersion", version);
             json.WriteString("module", module);
             json.WriteString("entity", entity.Name);
             json.WriteString("plural", entity.Plural);
@@ -63,7 +76,7 @@ internal static class WebDefinition
                     json.WriteString("reference", field.Reference);
                 }
 
-                if (field.Values is not null)
+                if (field.Values is not null && version >= 2)
                 {
                     json.WriteStartArray("values");
                     foreach (var value in field.Values)
@@ -74,7 +87,7 @@ internal static class WebDefinition
                     json.WriteEndArray();
                 }
 
-                if (field.Default is not null)
+                if (field.Default is not null && version >= 2)
                 {
                     json.WriteString("default", field.Default);
                 }
@@ -100,7 +113,10 @@ internal static class WebDefinition
                 json.WriteString("apiPath", target.ApiPath);
                 json.WriteString("idParam", target.IdParam);
                 json.WriteString("display", target.Display);
-                json.WriteString("plural", target.Plural);
+                if (version >= 2)
+                {
+                    json.WriteString("plural", target.Plural);
+                }
                 json.WriteEndObject();
             }
 
