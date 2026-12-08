@@ -253,7 +253,7 @@ internal sealed class InMemoryJobRunStore : IJobRunStore
     {
         lock (_gate)
         {
-            if (!Matches(run) || run.Status != JobRunStatus.Running)
+            if (!Matches(run) || run.Status != JobRunStatus.Running || (outcome.TakesOver && _runs[run.Id].HeartbeatAt != run.HeartbeatAt))
             {
                 return Task.FromResult(false);
             }
