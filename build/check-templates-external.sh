@@ -92,7 +92,7 @@ dotnet format style Acme.slnx --no-restore --verify-no-changes || { echo "The ge
 # One test project at a time (-m:1): in parallel, the summary lines of two projects can interleave and lose an assembly name, and the checks below read those names.
 tests=$(dotnet test Acme.slnx --no-build -c Release -m:1 2>&1) || { echo "$tests"; exit 1; }
 echo "$tests" | grep -E "Passed!|Failed"
-echo "$tests" | grep -qE "Passed!.* Passed: +14,.*Acme.Billing.Tests" || { echo "Expected 14 module tests (the first entity is written by the generator, which adds the test of the list search)."; exit 1; }
+echo "$tests" | grep -qE "Passed!.* Passed: +16,.*Acme.Billing.Tests" || { echo "Expected 16 module tests (the first entity is written by the generator, which adds the test of the list search and the two API tests: another tenant cannot read or change a row, a person without the permission is refused)."; exit 1; }
 echo "$tests" | grep -qE "Passed!.*Acme.Orders.Tests" || { echo "The module with fields did not pass its tests."; exit 1; }
 echo "$tests" | grep -qE "Passed!.* Passed: +6,.*Acme.Architecture.Tests" || { echo "Expected 6 architecture tests."; exit 1; }
 
