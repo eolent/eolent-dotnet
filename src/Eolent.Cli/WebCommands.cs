@@ -21,11 +21,11 @@ public sealed partial class CliApp
     internal const string DevelopmentApiUrl = "http://localhost:5000";
 
     /// <summary>
-    /// Writes the web project into <c>web/</c> of the application in <paramref name="folder"/> with <c>@eolent/web add</c> (docs/plans/web-delegation.md); <paramref name="own"/> is a host that issues its own tokens: the
-    /// project signs in with a password form.
+    /// Writes the web project into <c>web/</c> of the application in <paramref name="folder"/> with <c>@eolent/web add</c> (docs/plans/web-delegation.md); <paramref name="auth"/> is its sign-in: <c>own</c> for a host that
+    /// issues its own tokens (a password form), <c>proxy</c> behind a proxy that signs people in and adds the token, <c>oidc</c> at an identity provider.
     /// </summary>
-    private static Task<bool> AddWebProjectAsync(Session session, string folder, string name, string version, bool own)
-        => WebTool.RunAsync(session, folder, version, "add", "--name", name, "--eolent-version", version, "--api-url", DevelopmentApiUrl, "--auth", own ? "own" : "oidc");
+    private static Task<bool> AddWebProjectAsync(Session session, string folder, string name, string version, string auth)
+        => WebTool.RunAsync(session, folder, version, "add", "--name", name, "--eolent-version", version, "--api-url", DevelopmentApiUrl, "--auth", auth);
 
     // A host made with --auth own (or changed as the guide says) wires AddEolentOwnTokens: its web project signs in with a password form, not at an identity provider, which that host does not have.
     private static bool HostIssuesOwnTokens(string root)
@@ -37,10 +37,17 @@ public sealed partial class CliApp
 
     private static async Task<string?> WebAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["eolentVersion"], 2);
+        var problem = Check(args, ["eolentVersion", "auth"], 2);
         if (problem is not null)
         {
             return problem;
+        }
+
+        // A host with its own tokens is found in its code; one behind a proxy looks like any host of an identity provider, so the person says so.
+        var asked = args.Get("auth");
+        if (asked is not (null or "oidc" or "proxy"))
+        {
+            return "--auth is oidc (sign in at the identity provider, the default) or proxy (your proxy in front of the application signs people in); a host that issues its own tokens is found by itself";
         }
 
         var root = HostWiring.FindRoot(session.WorkingDirectory);
@@ -64,6 +71,13 @@ public sealed partial class CliApp
         }
 
         var own = HostIssuesOwnTokens(root);
+        if (own && asked == "proxy")
+        {
+            session.Fail("this host issues its own tokens (AddEolentOwnTokens): its web project signs in with a password form, not at a proxy. A host behind a proxy verifies the proxy's tokens like those of an identity provider.");
+            return null;
+        }
+
+        var auth = own ? "own" : asked ?? "oidc";
         var version = args.Get("eolentVersion") ?? WebTool.ApplicationVersion(root);
         if (!session.DryRun && await WebTool.ProblemAsync(session, root, version).ConfigureAwait(false) is { } webProblem)
         {
@@ -71,16 +85,25 @@ public sealed partial class CliApp
             return null;
         }
 
-        if (!await AddWebProjectAsync(session, root, name, version, own).ConfigureAwait(false))
+        if (!await AddWebProjectAsync(session, root, name, version, auth).ConfigureAwait(false))
         {
             return null;
         }
 
-        session.Next.Add(own ? "cd web && npm install" : "cd web && npm install && cp .env.example .env.local   (the settings of your identity provider; for the reference provider the web-env.sh of its folder writes the file: see deploy/reference-idp/README.md of the eolent-dotnet clone)");
+        session.Next.Add(auth switch
+        {
+            "own" => "cd web && npm install",
+            "proxy" => "cd web && npm install   (the proxy's login and logout pages are /login and /logout; .env.example says how to change them)",
+            _ => "cd web && npm install && cp .env.example .env.local   (the settings of your identity provider; for the reference provider the web-env.sh of its folder writes the file: see deploy/reference-idp/README.md of the eolent-dotnet clone)",
+        });
         session.Next.Add("eolent web sync");
         if (own)
         {
             session.Next.Add("write the login (POST /api/v1/login) and the access endpoint (app.MapEolentAccess) of your host; COMPOSE_PROFILES=web in deploy/.env serves the web project");
+        }
+        else if (auth == "proxy")
+        {
+            session.Next.Add("set Authentication:Authority and Authentication:Audience of the host to your proxy's issuer and audience, and put the proxy in front of the web project and the host (the hub's guide \"Using your company's sign-in and permission services\")");
         }
 
         return null;

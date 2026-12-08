@@ -517,6 +517,38 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task New_with_auth_proxy_and_web_makes_the_host_of_oidc_and_a_web_project_behind_the_proxy()
+    {
+        Assert.Equal(0, await RunAsync("new", "Acme", "--auth", "proxy", "--web"));
+        Assert.Equal([Node, "dotnet new eolent-app -n Acme", WebAdd("proxy")], _runner.Commands);
+        var said = _output.ToString();
+        Assert.Contains("Authentication:Authority", said, StringComparison.Ordinal);
+        Assert.Contains("/login", said, StringComparison.Ordinal);
+        Assert.DoesNotContain(".env.local", said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Web_add_with_auth_proxy_writes_the_web_project_behind_the_proxy_and_refuses_another_value()
+    {
+        MakeApplication();
+        Assert.Equal(2, await RunAsync("web", "add", "--auth", "own"));
+        Assert.Empty(_runner.Commands);
+        Assert.Equal(0, await RunAsync("web", "add", "--auth", "proxy"));
+        Assert.Equal([Node, WebAdd("proxy")], _runner.Commands);
+    }
+
+    [Fact]
+    public async Task Web_add_with_auth_proxy_in_a_host_that_issues_its_own_tokens_is_refused()
+    {
+        MakeApplication();
+        var host = Path.Combine(_root, "src", "Acme.Host");
+        Directory.CreateDirectory(host);
+        File.WriteAllText(Path.Combine(host, "Program.cs"), "builder.AddEolentOwnTokens(options => options.Issuer = \"Acme\");\n");
+        Assert.Equal(1, await RunAsync("web", "add", "--auth", "proxy"));
+        Assert.DoesNotContain(_runner.Commands, static c => c.Contains("eolent-web add", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Web_add_in_a_host_that_issues_its_own_tokens_asks_for_the_own_variant()
     {
         MakeApplication();
