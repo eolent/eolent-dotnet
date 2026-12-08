@@ -235,6 +235,7 @@ public sealed class McpTests : IDisposable
     {
         Assert.Equal("ticketId:guid:required:ref=Ticket", new FieldInput { Name = "ticketId", Type = "guid", Required = true, Reference = "Ticket" }.ToCommandLineText());
         Assert.Equal("name:string:required:len=50", new FieldInput { Name = "name", Type = "string", Required = true, Length = 50 }.ToCommandLineText());
+        Assert.Equal("status:string:len=20:values=Open|InProgress|Closed:default=Open", new FieldInput { Name = "status", Type = "string", Length = 20, Values = ["Open", "InProgress", "Closed"], Default = "Open" }.ToCommandLineText());
     }
 
     [Fact]
@@ -277,6 +278,24 @@ public sealed class McpTests : IDisposable
                 Assert.True(refused.IsError);
                 Assert.Contains("has a ':' in its name, type or reference", Text(refused), StringComparison.Ordinal);
             }
+
+            // A value or a default with a separator, or an empty list of values, is refused the same way.
+            foreach (var (key, value) in new (string, object)[] { ("values", new[] { "Open|Closed" }), ("values", new[] { "Open:len=5" }), ("values", Array.Empty<string>()), ("default", "Open:required") })
+            {
+                var field = new Dictionary<string, object?> { ["name"] = "status", ["type"] = "string", [key] = value };
+                var refused = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { field }, ["dryRun"] = true });
+                Assert.True(refused.IsError);
+                Assert.Contains("are not codes", Text(refused), StringComparison.Ordinal);
+            }
+
+            // Values arrive as values= on the command line: the dry run plans the entity.
+            var withValues = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "status", ["type"] = "string", ["required"] = true, ["values"] = new List<string> { "Open", "Closed" }, ["default"] = "Open" } }, ["dryRun"] = true });
+            Assert.False(withValues.IsError, Text(withValues));
+
+            // A lookup with its starting rows arrives as --lookup --row: the dry run plans it.
+            var lookup = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["plural"] = "Priorities", ["lookup"] = true, ["rows"] = new List<string> { "Low", "Urgent=Very urgent" }, ["dryRun"] = true });
+            Assert.False(lookup.IsError, Text(lookup));
+            Assert.Contains("PrioritySeed.cs", Text(lookup), StringComparison.Ordinal);
 
             // A field without a name or a type is refused the same way, not with an exception.
             var nameless = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = null, ["type"] = "guid" } }, ["dryRun"] = true });
