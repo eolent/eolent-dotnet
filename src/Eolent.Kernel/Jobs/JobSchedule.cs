@@ -196,8 +196,8 @@ public sealed partial class JobSchedule
             return false;
         }
 
-        // A Windows zone id is not an IANA name, even on Windows where it would be found.
-        return zone.HasIanaId || TimeZoneInfo.TryConvertIanaIdToWindowsId(name, out _);
+        // A Windows zone id is not an IANA name, even where it would be found (.NET converts between the two on every platform).
+        return zone.HasIanaId;
     }
 
     [GeneratedRegex(@"^(\*|\d+|[A-Za-z]{3})(-(\d+|[A-Za-z]{3}))?(/\d+)?(,(\*|\d+|[A-Za-z]{3})(-(\d+|[A-Za-z]{3}))?(/\d+)?)*$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
