@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Eolent.Kernel.AspNetCore;
+using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Settings.Application;
 using Microsoft.AspNetCore.Builder;
@@ -39,6 +40,8 @@ public static class SettingsEndpoints
 {
     /// <summary>The module's manifest name.</summary>
     public const string Module = "settings";
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>Maps the operations of the module.</summary>
     public static IEndpointRouteBuilder MapEolentSettings(this IEndpointRouteBuilder endpoints)
@@ -86,7 +89,20 @@ public static class SettingsEndpoints
 
     private static async Task<IResult> SetAsync(string settingName, HttpContext context, SettingsAdministration settings, bool host)
     {
-        var body = await context.Request.ReadFromJsonAsync<SetSettingRequest>(context.RequestAborted).ConfigureAwait(false);
+        // An empty body, or one without a JSON content type, has no value (400 for /value); a body that is not JSON is malformed (400). Neither reaches the store.
+        SetSettingRequest? body = null;
+        if (context.Request.ContentLength is not 0)
+        {
+            try
+            {
+                body = await JsonSerializer.DeserializeAsync<SetSettingRequest>(context.Request.Body, JsonOptions, context.RequestAborted).ConfigureAwait(false);
+            }
+            catch (JsonException)
+            {
+                throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+            }
+        }
+
         var view = await settings.SetAsync(settingName, host, body?.Value, context.RequestAborted).ConfigureAwait(false);
         return Show(view, context);
     }

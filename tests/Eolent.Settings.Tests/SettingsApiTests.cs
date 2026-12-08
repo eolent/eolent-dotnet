@@ -293,6 +293,24 @@ public sealed class SettingsApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, put.Status);
     }
 
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("", "application/json")]
+    [InlineData("{", "application/json")]
+    [InlineData("null", "application/json")]
+    public async Task An_empty_or_unreadable_body_is_a_400_not_a_500(string body, string? contentType)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, Item(Theme)) { Content = new StringContent(body) };
+        request.Content.Headers.ContentType = contentType is null ? null : new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+        request.Headers.Add("X-Test-Sub", Admin.ToString());
+        request.Headers.Add("X-Test-Tenant", TenantA.ToString());
+
+        var response = await _host.GetTestClient().SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("Eolent.Validation", Parse(await response.Content.ReadAsStringAsync()).GetProperty("code").GetString());
+    }
+
     [Fact]
     public async Task A_value_of_another_type_or_no_value_is_refused()
     {
