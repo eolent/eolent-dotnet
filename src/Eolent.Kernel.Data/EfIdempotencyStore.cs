@@ -10,7 +10,7 @@ namespace Eolent.Kernel.Data;
 
 /// <summary>
 /// The idempotency store over an <see cref="EolentDbContext"/>. A claim is held in memory until the unit of work commits, which saves it in the same transaction as the work of the request
-/// (so a request that did not commit leaves no claim); <see cref="CompleteAsync"/> then stores the response in a transaction of its own. Scoped: one per request, with the context of the request.
+/// (so a request that did not commit leaves no claim); <see cref="CompleteAsync(string, string, IdempotencyResponse, CancellationToken)"/> then stores the response in a transaction of its own. Scoped: one per request, with the context of the request.
 /// </summary>
 /// <typeparam name="TContext">The application's context.</typeparam>
 public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
@@ -64,7 +64,11 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
     }
 
     /// <inheritdoc />
-    public async Task<bool> CompleteAsync(string subject, string key, IdempotencyResponse response, CancellationToken cancellationToken)
+    public Task<bool> CompleteAsync(string subject, string key, IdempotencyResponse response, CancellationToken cancellationToken)
+        => CompleteAsync(subject, key, response, IdempotencyLimits.ResponseLifetime, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<bool> CompleteAsync(string subject, string key, IdempotencyResponse response, TimeSpan keep, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(response);
         if (!_committed.Contains((subject, key)))
@@ -91,7 +95,7 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
             row.Location = response.Location;
             row.ETag = response.ETag;
             row.Body = response.Body;
-            row.ExpiresAt = _time.GetUtcNow() + IdempotencyLimits.ResponseLifetime;
+            row.ExpiresAt = _time.GetUtcNow() + keep;
         }
 
         await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
