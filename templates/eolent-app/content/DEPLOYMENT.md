@@ -246,7 +246,7 @@ This application is a single deployment: all of its data belongs to the built-in
 6. **Register a host operator** (`Identity:Bootstrap:HostOperators`) to create further tenants through the API.
 <!--#endif-->
 
-The integration test `SingleToMultiTests` of eolent-dotnet does steps 3 to 5 on one database. It writes in single and reads the same data in multi.
+The integration test `SingleToMultiTests` of eolent-dotnet checks the heart of steps 3 and 5. It writes in single, then a multi host with the tenants module and that bootstrap reads the same data, on one in-memory database. Steps 1, 2, 4 and 6 are yours: the claim at the sign-in, the stop, the migration (which `eolent migrations add` makes from the model, as for any module) and the host operator.
 
 <!--#endif-->
 ## When something is wrong

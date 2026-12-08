@@ -23,11 +23,17 @@ public sealed class SingleToMultiTests
         return await IdentityHost.ReadAsync(response);
     }
 
+    // Every user of the caller's tenant as "email status", in order.
+    private static async Task<string[]> UsersAsync(HttpClient client)
+        => [.. (await OkAsync(await client.GetAsync("/api/v1/users?limit=200"))).GetProperty("items").EnumerateArray()
+            .Select(static u => $"{u.GetProperty("email").GetString()} {u.GetProperty("status").GetString()}").Order(StringComparer.Ordinal)];
+
     [Fact]
     public async Task The_data_written_in_single_is_read_in_multi_and_nobody_is_invited_twice()
     {
         var store = (new InMemoryDatabaseRoot(), Guid.NewGuid().ToString());
         string roleId;
+        string[] usersBefore;
 
         // Single: the built-in tenant is tenant A; its first administrator is invited from the configuration, and an administrator makes a role.
         await using (var single = new IdentityHost(settings => settings["Identity:Bootstrap:TenantAdministrators:0"] = "first@alpha.example", singleTenant: true, store: store))
@@ -35,6 +41,7 @@ public sealed class SingleToMultiTests
             var admin = single.ClientWithoutTenant(IdentityHost.Admin);
             roleId = (await OkAsync(await admin.PostAsync("/api/v1/roles", IdentityHost.Json(new { name = "Clerks" })))).GetProperty("id").GetString()!;
             Assert.Equal("single", (await OkAsync(await admin.GetAsync("/api/v1/me/access"))).GetProperty("tenancy").GetString());
+            usersBefore = await UsersAsync(admin);
         }
 
         // Multi: the tenants module, Mode Multi (the kernel's default), no TenantAdministrators, and the bootstrap with the built-in tenant's id and no administrator.
@@ -67,6 +74,8 @@ public sealed class SingleToMultiTests
         // administrator, as single left it.
         await multi.WaitForOutboxAsync("tenants.tenant.created");
         Assert.Empty(multi.Errors);
+        // The users of tenant A are exactly the ones single left (the multi host seeds tenant B's administrator as well, in tenant B, which this list does not show).
+        Assert.Equal(usersBefore, await UsersAsync(client));
         var users = await OkAsync(await client.GetAsync("/api/v1/users?q=first"));
         var first = Assert.Single(users.GetProperty("items").EnumerateArray());
         Assert.Equal("invited", first.GetProperty("status").GetString());
