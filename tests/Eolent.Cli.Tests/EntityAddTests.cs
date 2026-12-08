@@ -162,7 +162,7 @@ public sealed class EntityAddTests : IDisposable
         var project = Path.Combine(_root, "tests", "Acme.Billing.Tests", "Acme.Billing.Tests.csproj");
         Directory.CreateDirectory(Path.GetDirectoryName(project)!);
         File.WriteAllText(project, "<Project>\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.EntityFrameworkCore.InMemory\" />\n  </ItemGroup>\n</Project>\n");
-        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project>\n  <ItemGroup>\n    <PackageVersion Include=\"Eolent.Kernel.AspNetCore\" Version=\"$(EolentVersion)\" />\n    <PackageVersion Include=\"Microsoft.EntityFrameworkCore.InMemory\" Version=\"10.0.15\" />\n  </ItemGroup>\n</Project>\n");
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project>\n  <ItemGroup>\n    <PackageVersion Include=\"Eolent.Kernel.AspNetCore\" Version=\"$(EolentVersion)\" />\n    <PackageVersion Include=\"Microsoft.EntityFrameworkCore.InMemory\" Version=\"10.0.99\" />\n  </ItemGroup>\n</Project>\n");
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
         var tests = Path.Combine(_root, "tests", "Acme.Billing.Tests");
         var host = Path.Combine(tests, "BillingApiHost.cs");
@@ -175,14 +175,14 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("<PackageReference Include=\"Microsoft.AspNetCore.TestHost\" />", File.ReadAllText(project), StringComparison.Ordinal);
         var props = File.ReadAllText(Path.Combine(_root, "Directory.Packages.props"));
         Assert.Contains("<PackageVersion Include=\"Eolent.Kernel.Testing\" Version=\"$(EolentVersion)\" />", props, StringComparison.Ordinal);
-        Assert.Contains("<PackageVersion Include=\"Microsoft.AspNetCore.TestHost\" Version=\"10.0.15\" />", props, StringComparison.Ordinal);
+        Assert.Contains("<PackageVersion Include=\"Microsoft.AspNetCore.TestHost\" Version=\"10.0.99\" />", props, StringComparison.Ordinal);
 
         // The host is the module's: a changed one is kept, and the next entity refers to the rows it needs.
         File.AppendAllText(host, "// changed by hand\n");
         Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer"));
         Assert.EndsWith("// changed by hand\n", File.ReadAllText(host), StringComparison.Ordinal);
         var order = File.ReadAllText(Path.Combine(tests, "OrderApiTests.cs"));
-        Assert.Contains("var customerId = await AddCustomerAsync(host, tenant);", order, StringComparison.Ordinal);
+        Assert.Contains("var referredCustomerId = await AddCustomerAsync(host, tenant);", order, StringComparison.Ordinal);
         Assert.Contains("A_customerId_of_another_tenant_is_refused_at_its_pointer", order, StringComparison.Ordinal);
         Assert.Equal(1, File.ReadAllText(project).Split("Eolent.Kernel.Testing").Length - 1);
     }

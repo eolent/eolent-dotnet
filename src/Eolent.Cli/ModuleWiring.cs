@@ -181,10 +181,25 @@ internal static class ModuleWiring
         if (!text.Contains("\"Microsoft.AspNetCore.TestHost\"", StringComparison.Ordinal))
         {
             var after = text.Contains("<PackageVersion Include=\"Microsoft.EntityFrameworkCore.InMemory\"", StringComparison.Ordinal) ? "<PackageVersion Include=\"Microsoft.EntityFrameworkCore.InMemory\"" : "<PackageVersion ";
-            text = InsertAfterLine(text, after, "<PackageVersion Include=\"Microsoft.AspNetCore.TestHost\" Version=\"10.0.15\" />");
+            text = InsertAfterLine(text, after, $"<PackageVersion Include=\"Microsoft.AspNetCore.TestHost\" Version=\"{AspNetCoreVersion(text)}\" />");
         }
 
         return text;
+    }
+
+    // The version of ASP.NET Core and EF Core packages the application already pins (they move together with the runtime), so the test host matches them; the template's when it pins none.
+    private static string AspNetCoreVersion(string props)
+    {
+        foreach (var package in new[] { "Microsoft.AspNetCore.Authentication.JwtBearer", "Microsoft.EntityFrameworkCore.InMemory", "Microsoft.EntityFrameworkCore.Design" })
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(props, "<PackageVersion Include=\"" + System.Text.RegularExpressions.Regex.Escape(package) + "\" Version=\"(?<version>[^\"$]+)\"", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            if (match.Success)
+            {
+                return match.Groups["version"].Value;
+            }
+        }
+
+        return "10.0.15";
     }
 
     // Inserts a line after the first line that contains the anchor, with the anchor line's indentation.
