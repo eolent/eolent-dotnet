@@ -178,11 +178,14 @@ public sealed class GroupRolesTests : IAsyncDisposable
     public async Task A_change_from_groups_is_audited_with_a_system_actor_that_names_the_groups()
     {
         await RoleAsync("Clerk");
+        var user = (await UserAsync()).ToString();
         await SignInAsync(await UserAsync(), Clerks);
+
+        // The development seed assigns roles at startup with a plain system actor, and audit entries arrive through the outbox: wait for the entry that assigns a role to this user, not the newest one.
         for (var attempt = 0; attempt < 50; attempt++)
         {
             var log = await IdentityHost.ReadAsync(await Admin.GetAsync("/api/v1/audit-logs?filter[actor.type]=system&filter[resource.type]=Identity.RoleAssignment"));
-            var entry = log.GetProperty("items").EnumerateArray().FirstOrDefault();
+            var entry = log.GetProperty("items").EnumerateArray().FirstOrDefault(e => AssignsTo(e, user));
             if (entry.ValueKind == JsonValueKind.Object)
             {
                 var actor = entry.GetProperty("actor");
@@ -194,8 +197,13 @@ public sealed class GroupRolesTests : IAsyncDisposable
             await Task.Delay(100);
         }
 
-        Assert.Fail("No audit entry with a system actor was recorded.");
+        Assert.Fail("No audit entry with a system actor was recorded for the user.");
     }
+
+    // Whether the audit entry creates a role assignment of the principal.
+    private static bool AssignsTo(JsonElement entry, string principal)
+        => entry.TryGetProperty("changes", out var changes)
+            && changes.EnumerateArray().Any(c => c.GetProperty("path").GetString() == "/principalId" && c.TryGetProperty("new", out var value) && value.GetString() == principal);
 }
 
 /// <summary>While assignments from groups are off the groups claim decides nothing and is not read, whatever its shape.</summary>
