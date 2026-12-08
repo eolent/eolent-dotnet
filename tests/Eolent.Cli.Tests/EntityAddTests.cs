@@ -134,6 +134,29 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_reference_field_is_a_list_filter_and_a_referred_row_must_exist_in_the_tenant()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--field", "payerId:guid:ref=Customer"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "OrderEndpoints.cs"));
+        Assert.Contains("Filterable = [new ListFilterSpec(\"customerId\", ListFilterType.Uuid), new ListFilterSpec(\"payerId\", ListFilterType.Uuid)],", endpoints, StringComparison.Ordinal);
+        Assert.Contains("var filter = new OrderFilter(Ids(request, \"customerId\"), Ids(request, \"payerId\"));", endpoints, StringComparison.Ordinal);
+        var service = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "OrderService.cs"));
+        Assert.Contains("ICustomerLookup customerLookup)", service, StringComparison.Ordinal);
+        Assert.Contains("if (request.CustomerId is { } customerId && await _customerLookup.GetAsync(customerId, cancellationToken).ConfigureAwait(false) is null)", service, StringComparison.Ordinal);
+        Assert.Contains("if (change.PayerId is { } payerId && await _customerLookup.GetAsync(payerId, cancellationToken).ConfigureAwait(false) is null)", service, StringComparison.Ordinal);
+        Assert.Contains("entity.HasIndex(static e => new { e.TenantId, e.CustomerId });", File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "OrderStore.cs")), StringComparison.Ordinal);
+        Assert.Contains("A_customerId_the_tenant_does_not_have_is_refused_at_its_pointer", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "OrderServiceTests.cs")), StringComparison.Ordinal);
+        Assert.Contains("A_filter_of_customerId_keeps_the_rows_that_hold_one_of_its_ids", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "OrderStoreTests.cs")), StringComparison.Ordinal);
+
+        // An entity that refers to nothing has no filter and no lookup.
+        var customer = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        Assert.DoesNotContain("Filterable", customer, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n\n\n", customer, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_number_on_a_field_that_is_not_text_is_still_told_it_is_not_a_length_there()
     {
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "qty:int:20"));
