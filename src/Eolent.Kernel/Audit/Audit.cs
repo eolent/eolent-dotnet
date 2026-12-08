@@ -82,6 +82,9 @@ public sealed class AuditChange
     /// <summary>A property whose value changed.</summary>
     public static AuditChange Changed(string path, JsonNode? oldValue, JsonNode? newValue) => new(path, true, oldValue, true, newValue, false);
 
+    /// <summary>A property whose value was removed.</summary>
+    public static AuditChange Removed(string path, JsonNode? oldValue) => new(path, true, oldValue, false, null, false);
+
     /// <summary>A sensitive property that was set or changed: only the fact is recorded.</summary>
     public static AuditChange Secret(string path) => new(path, false, null, false, null, true);
 
@@ -161,13 +164,11 @@ public sealed class AuditOptions
 }
 
 /// <summary>
-/// An entity whose rows decide for themselves whether a property is recorded without its values, beyond the name rule of <see cref="AuditRedaction"/>: a stored setting value is
-/// redacted when the setting is a secret, whatever the setting is called (ADR 0020 decision 4).
+/// An entity whose changes its module records itself with <see cref="IAuditTrail.RecordUpdate"/>, so the automatic recorder of the data layer skips its rows. For a resource whose audit entry
+/// does not follow its rows: a stored setting value is audited as an <c>update</c> of the setting, named by the setting's name, whether a row is added, changed or emptied (spec/settings.md section 3).
 /// </summary>
-public interface IRedactsAuditValues
+public interface IAuditedByModule
 {
-    /// <summary>True when the property <paramref name="propertyName"/> (the CLR name) of this row must be recorded with <c>redacted</c> and no values.</summary>
-    bool RedactsAuditValue(string propertyName);
 }
 
 /// <summary>
