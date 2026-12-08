@@ -174,8 +174,11 @@ public sealed class IdentityHost : IAsyncDisposable
 
     public IServiceProvider Services => _app.Services;
 
-    /// <summary>Waits until the outbox has delivered every message (at most 10 seconds) and fails when one is dead: what an event's subscribers did is then done.</summary>
-    public async Task WaitForOutboxAsync()
+    /// <summary>
+    /// Waits until the outbox holds a message of <paramref name="type"/> and has delivered every message (at most 10 seconds), and fails when one is dead: what the subscribers of that event did is
+    /// then done. Naming the event keeps an empty outbox from passing.
+    /// </summary>
+    public async Task WaitForOutboxAsync(string type)
     {
         for (var attempt = 0; attempt < 200; attempt++)
         {
@@ -183,7 +186,7 @@ public sealed class IdentityHost : IAsyncDisposable
             var context = (EolentDbContext)scope.ServiceProvider.GetRequiredService(_context);
             var rows = await context.Outbox.AsNoTracking().ToListAsync();
             Assert.DoesNotContain(rows, static r => r.Dead);
-            if (rows.TrueForAll(static r => r.DeliveredAt is not null))
+            if (rows.Exists(r => r.Type == type) && rows.TrueForAll(static r => r.DeliveredAt is not null))
             {
                 return;
             }
@@ -191,7 +194,7 @@ public sealed class IdentityHost : IAsyncDisposable
             await Task.Delay(50);
         }
 
-        Assert.Fail("The outbox did not deliver its messages within 10 seconds.");
+        Assert.Fail($"The outbox did not hold and deliver a {type} message within 10 seconds.");
     }
 
     private sealed class Capture(List<string> errors) : ILoggerProvider

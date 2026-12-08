@@ -65,7 +65,7 @@ public sealed class SingleToMultiTests
 
         // The identity module's subscriber of tenants.tenant.created runs (the outbox delivers it) and only ensures the administrator role that single made: one role, and one invitation of the first
         // administrator, as single left it.
-        await multi.WaitForOutboxAsync();
+        await multi.WaitForOutboxAsync("tenants.tenant.created");
         Assert.Empty(multi.Errors);
         var users = await OkAsync(await client.GetAsync("/api/v1/users?q=first"));
         var first = Assert.Single(users.GetProperty("items").EnumerateArray());
