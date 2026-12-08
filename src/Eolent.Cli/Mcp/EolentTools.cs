@@ -44,14 +44,6 @@ public sealed class FieldInput
     [Description("For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field's screen offers a picker of it. Not for the first entity of add_module.")]
     public string? Reference { get; init; }
 
-    /// <summary>The codes a string field takes (<c>values=Open|InProgress|Closed</c>).</summary>
-    [Description("For a string field whose value is one of a fixed list the code relies on (a workflow status): the codes, each one word starting with a capital letter (for example [\"Open\", \"InProgress\", \"Closed\"]). The server refuses any other value, the form shows a select and each value gets a label in the message catalogs. A list a tenant manages (a category, a priority) is an entity of its own with a reference instead.")]
-    public IReadOnlyList<string>? Values { get; init; }
-
-    /// <summary>The value a new row takes when the create names none (<c>default=Open</c>).</summary>
-    [Description("For a field with values: the value a new row takes when the create does not name one; one of values.")]
-    public string? Default { get; init; }
-
     /// <summary>The <c>--field</c> text of the command line for this field.</summary>
     internal string ToCommandLineText()
     {
@@ -74,16 +66,6 @@ public sealed class FieldInput
         if (Reference is { } reference)
         {
             text += ":ref=" + reference;
-        }
-
-        if (Values is { } values)
-        {
-            text += ":values=" + string.Join('|', values);
-        }
-
-        if (Default is { } defaultValue)
-        {
-            text += ":default=" + defaultValue;
         }
 
         return text;
@@ -361,7 +343,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         => RunCliAsync(["migrations", "apply"], dryRun, cancellationToken);
 
     /// <summary>
-    /// A field's name, type, reference, values and default become parts of the command line's <c>name:type:option</c> text, so none of them may hold the separator: a value such as <c>Ticket:len=5</c> would add an option
+    /// A field's name, type and reference become parts of the command line's <c>name:type:option</c> text, so none of them may hold the separator: a value such as <c>Ticket:len=5</c> would add an option
     /// the caller did not set as one. The command line checks everything else (names, types, options).
     /// </summary>
     private static string? FieldProblem(FieldInput[]? fields)
@@ -377,13 +359,6 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             if (field.Name.Contains(':', StringComparison.Ordinal) || field.Type.Contains(':', StringComparison.Ordinal) || (field.Reference?.Contains(':', StringComparison.Ordinal) ?? false))
             {
                 return $"the field \"{field.Name}\" has a ':' in its name, type or reference; each is one word (options such as required, length or reference are properties of the field)";
-            }
-
-            // Each value and the default are one code: a ':' would add an option, a '|' another value, and an empty list says nothing.
-            if (field.Values is { Count: 0 } || (field.Values?.Any(static v => string.IsNullOrEmpty(v) || v.Contains(':', StringComparison.Ordinal) || v.Contains('|', StringComparison.Ordinal)) ?? false)
-                || (field.Default?.Contains(':', StringComparison.Ordinal) ?? false) || (field.Default?.Contains('|', StringComparison.Ordinal) ?? false))
-            {
-                return $"the values or the default of the field \"{field.Name}\" are not codes; each value is one word starting with a capital letter (Open, InProgress), and the default is one of them";
             }
         }
 
