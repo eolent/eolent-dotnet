@@ -16,6 +16,7 @@
     <PackageVersion Include="Eolent.Kernel.AspNetCore" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Kernel.Data" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Kernel.Data.PostgreSql" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Kernel.Testing" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Kernel.Validation" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Localization" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Tenants" Version="$(EolentVersion)" />
@@ -23,6 +24,7 @@
 
   <ItemGroup>
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.15" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.15" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />

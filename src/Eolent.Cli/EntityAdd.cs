@@ -145,6 +145,7 @@ public sealed partial class CliApp
             session.WriteFile(path, text);
         }
 
+        WriteApiTestSupport(session, root, moduleFolder, prefix, module);
         session.Edit(moduleClass, "register " + name, code => ModuleWiring.AddRegistration(code, name));
         session.Edit(endpoints, "map the operations of " + name, code => ModuleWiring.AddEndpointMapping(code, name, module));
         session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update));
@@ -185,6 +186,42 @@ public sealed partial class CliApp
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// What the API tests of the module's entities need: the module's test host (written when it is missing, never replaced: an application adds what its handlers need to it), the test references of
+    /// its test project and, in an application, their versions in <c>Directory.Packages.props</c>.
+    /// </summary>
+    internal static void WriteApiTestSupport(Session session, string root, string moduleFolder, string prefix, string module)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var (relative, text) = ApiTestGenerator.HostFile(prefix, module);
+        var host = Path.GetFullPath(Path.Combine(moduleFolder, relative));
+        if (File.Exists(host))
+        {
+            session.Skip("create", host, "the module's test host exists and is kept");
+        }
+        else
+        {
+            session.WriteFile(host, text);
+        }
+
+        var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
+        var tests = Path.Combine(root, "tests", prefix + "." + module + ".Tests", prefix + "." + module + ".Tests.csproj");
+        if (File.Exists(tests) && File.ReadAllText(tests).Contains("<ItemGroup>", StringComparison.Ordinal))
+        {
+            session.Edit(tests, "the references of the API tests", text => ModuleWiring.AddApiTestReferences(text, inRepository));
+        }
+        else if (File.Exists(tests))
+        {
+            session.Skip("edit", tests, "no item group to add the references of the API tests to: reference Microsoft.AspNetCore.TestHost and Eolent.Kernel.Testing by hand");
+        }
+
+        var props = Path.Combine(root, "Directory.Packages.props");
+        if (!inRepository && File.Exists(props) && File.ReadAllText(props).Contains("<PackageVersion ", StringComparison.Ordinal))
+        {
+            session.Edit(props, "the versions of the test packages", ModuleWiring.AddTestPackageVersions);
+        }
     }
 
     /// <summary>The web project folder for <c>--ui</c>, or the problem (a command line that cannot work: exit 2) with the one-line fix.</summary>
