@@ -538,14 +538,23 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
-    public async Task Web_add_with_auth_proxy_in_a_host_that_issues_its_own_tokens_is_refused()
+    public async Task Web_add_with_an_auth_in_a_host_that_issues_its_own_tokens_is_refused()
     {
         MakeApplication();
         var host = Path.Combine(_root, "src", "Acme.Host");
         Directory.CreateDirectory(host);
         File.WriteAllText(Path.Combine(host, "Program.cs"), "builder.AddEolentOwnTokens(options => options.Issuer = \"Acme\");\n");
         Assert.Equal(1, await RunAsync("web", "add", "--auth", "proxy"));
+        Assert.Equal(1, await RunAsync("web", "add", "--auth", "oidc"));
         Assert.DoesNotContain(_runner.Commands, static c => c.Contains("eolent-web add", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task New_with_auth_proxy_and_no_web_project_still_says_the_host_needs_the_proxy_s_issuer()
+    {
+        Assert.Equal(0, await RunAsync("new", "Acme", "--auth", "proxy"));
+        Assert.Equal("dotnet new eolent-app -n Acme", Assert.Single(_runner.Commands));
+        Assert.Contains("Authentication:Authority", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -71,9 +71,9 @@ public sealed partial class CliApp
         }
 
         var own = HostIssuesOwnTokens(root);
-        if (own && asked == "proxy")
+        if (own && asked is not null)
         {
-            session.Fail("this host issues its own tokens (AddEolentOwnTokens): its web project signs in with a password form, not at a proxy. A host behind a proxy verifies the proxy's tokens like those of an identity provider.");
+            session.Fail("this host issues its own tokens (AddEolentOwnTokens): its web project signs in with a password form, so leave out --auth. A host of an identity provider or behind a proxy verifies their tokens instead.");
             return null;
         }
 

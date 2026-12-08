@@ -272,10 +272,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             {
                 session.Next.Add("write the login (POST /api/v1/login) and the access endpoint (app.MapEolentAccess) of your host; COMPOSE_PROFILES=web in deploy/.env serves the web project");
             }
-            else if (auth == "proxy")
-            {
-                session.Next.Add("set Authentication:Authority and Authentication:Audience of the host to your proxy's issuer and audience, and put the proxy in front of the web project and the host (the hub's guide \"Using your company's sign-in and permission services\")");
-            }
+        }
+
+        // Behind a proxy the host verifies the proxy's tokens, with or without a web project.
+        if (!session.Failed && auth == "proxy")
+        {
+            session.Next.Add("set Authentication:Authority and Authentication:Audience of the host to your proxy's issuer and audience, and put the proxy in front of the host (and the web project) (the hub's guide \"Using your company's sign-in and permission services\")");
         }
 
         if (session.Failed)
