@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared by up.sh, bootstrap.sh, add-tenant.sh and login.sh. LOCAL USE ONLY (see README.md).
+# Shared by up.sh, bootstrap.sh, add-tenant.sh, add-user.sh, password.sh and login.sh. LOCAL USE ONLY (see README.md).
 # Source it; it sets strict mode, the paths and the helpers below.
 set -euo pipefail
 

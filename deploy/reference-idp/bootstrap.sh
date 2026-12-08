@@ -123,4 +123,6 @@ The reference identity provider is ready.
   tenant     Acme = $(cat "$SECRETS/first-tenant-id")
   users      .stack/secrets/users.tsv   (login name, password, organisation, tenant); the host operator is zitadel-admin@eolent-host.localhost
   a token    ./login.sh admin@acme.test
+  sign in    open the web project (http://localhost:5173), not this provider's own pages; ./password.sh admin@acme.test puts the password on the clipboard
+  a person   ./add-user.sh new.person@acme.test, then invite the same e-mail in the application
 DONE
