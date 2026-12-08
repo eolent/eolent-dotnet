@@ -4,6 +4,7 @@ using Eolent.Kernel.Http;
 using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Outbox;
+using Eolent.Kernel.Settings;
 using Eolent.Webhooks.Application;
 using Eolent.Webhooks.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,6 +42,9 @@ public sealed class WebhooksModule : EolentModule
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton(_options);
+
+        // The signing secrets of the subscriptions are stored protected: a Production host keeps its key ring (AddEolentDataProtection refuses to start otherwise).
+        services.AddSingleton(new SecretStorage("webhooks"));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, WebhooksModel>());
         services.TryAddScoped<WebhookAdministration>();
         services.TryAddScoped<IWebhookDeliveryPruner, EfWebhookDeliveryPruner>();
