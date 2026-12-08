@@ -210,6 +210,14 @@ public sealed class EntityAddTests : IDisposable
         Assert.False(File.Exists(Path.Combine(module, "Acme.Billing.Application", "CustomerSeed.cs")));
     }
 
+    [Fact]
+    public void A_row_without_a_name_is_named_after_the_words_of_its_code()
+    {
+        var (rows, problem) = EntityDefinition.ParseRows(["Low", "VeryUrgent", "InProgress=Being worked on"]);
+        Assert.Null(problem);
+        Assert.Equal(["Low", "Very urgent", "Being worked on"], rows.Select(static r => r.Name));
+    }
+
     [Theory]
     [InlineData("--lookup --field name:string", "leave out --field")]
     [InlineData("--row Low", "give --lookup too")]

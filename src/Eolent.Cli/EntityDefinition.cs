@@ -114,7 +114,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         {
             var eq = text.IndexOf('=', StringComparison.Ordinal);
             var code = eq < 0 ? text : text[..eq];
-            var name = eq < 0 ? text : text[(eq + 1)..].Trim();
+            var name = eq < 0 ? Words(code) : text[(eq + 1)..].Trim();
             if (!IsCode(code) || code.Length > 50)
             {
                 return ([], $"the row \"{text}\" is not Code or Code=Name: the code is one word starting with a capital letter, at most 50 characters (for example --row Low or --row 'Urgent=Very urgent')");
@@ -298,6 +298,26 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         }
 
         return (field, null);
+    }
+
+    /// <summary>The words of a PascalCase code, as a name: the first as it is, the others in lower case (<c>VeryUrgent</c> gives "Very urgent", <c>InProgress</c> "In progress").</summary>
+    public static string Words(string code)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        var words = new System.Text.StringBuilder();
+        for (var i = 0; i < code.Length; i++)
+        {
+            if (i > 0 && char.IsAsciiLetterUpper(code[i]) && !char.IsAsciiLetterUpper(code[i - 1]))
+            {
+                words.Append(' ').Append(char.ToLowerInvariant(code[i]));
+            }
+            else
+            {
+                words.Append(code[i]);
+            }
+        }
+
+        return words.ToString();
     }
 
     private static bool IsCode(string text) => text.Length > 0 && char.IsAsciiLetterUpper(text[0]) && text.All(char.IsAsciiLetterOrDigit);
