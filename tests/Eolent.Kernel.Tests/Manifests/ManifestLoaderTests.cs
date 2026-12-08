@@ -13,6 +13,7 @@ public sealed class ManifestLoaderTests
     [InlineData("tenants")]
     [InlineData("audit")]
     [InlineData("localization")]
+    [InlineData("jobs")]
     public void Every_hub_example_loads(string name)
     {
         var manifest = ManifestLoader.Load(Samples.Json(name), name);
