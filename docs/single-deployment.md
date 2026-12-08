@@ -43,7 +43,7 @@ ls src/Helpdesk.Host/Migrations/PostgreSql | grep -c Initial
 ```
 
 ```text output
-1
+2
 ```
 
 ## 2. Sign in
