@@ -126,17 +126,29 @@ public sealed class OutgoingAddressGuard
             throw new OutgoingAddressRefusedException(check.Reason!);
         }
 
-        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        try
+        // Each address that passed, in the resolver's order, until one connects: a host whose first address is unreachable (IPv6 on a network without it) still works, and no other address is used.
+        SocketException? last = null;
+        foreach (var address in check.Addresses)
         {
-            await socket.ConnectAsync(check.Addresses[0], context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false);
-            return new NetworkStream(socket, ownsSocket: true);
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(address, context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (SocketException exception)
+            {
+                socket.Dispose();
+                last = exception;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
         }
-        catch
-        {
-            socket.Dispose();
-            throw;
-        }
+
+        throw last!;
     }
 
     /// <summary>Whether <paramref name="address"/> is one that an outgoing request must never reach.</summary>
@@ -170,6 +182,18 @@ public sealed class OutgoingAddressGuard
             }
 
             var b = address.GetAddressBytes();
+
+            // Translation prefixes carry an IPv4 address that a gateway reaches: NAT64 64:ff9b::/96 (RFC 6052) and its local-use 64:ff9b:1::/48, and 6to4 2002::/16. The embedded address is checked.
+            if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b)
+            {
+                return IsInternal(new IPAddress(b[12..16])) || (b[4] == 0x00 && b[5] == 0x01);
+            }
+
+            if (b[0] == 0x20 && b[1] == 0x02)
+            {
+                return IsInternal(new IPAddress(b[2..6]));
+            }
+
             return address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast
                 || (b[0] & 0xfe) == 0xfc // unique local fc00::/7
                 || (b.Take(10).All(static x => x == 0) && b[10] == 0 && b[11] == 0); // IPv4-compatible ::a.b.c.d

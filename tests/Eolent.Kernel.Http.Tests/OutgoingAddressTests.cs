@@ -64,6 +64,11 @@ public sealed class OutgoingAddressTests
     [InlineData("::ffff:10.0.0.1", true)]
     [InlineData("::ffff:93.184.215.14", false)]
     [InlineData("2606:2800:21f:cb07:6820:80da:af6b:8b2c", false)]
+    [InlineData("64:ff9b::a9fe:a9fe", true)]
+    [InlineData("64:ff9b::a00:1", true)]
+    [InlineData("64:ff9b::5db8:d70e", false)]
+    [InlineData("2002:a00:1::1", true)]
+    [InlineData("2002:5db8:d70e::1", false)]
     public void Internal_addresses_are_recognised_in_both_families(string address, bool isInternal)
         => Assert.Equal(isInternal, OutgoingAddressGuard.IsInternal(IPAddress.Parse(address)));
 
@@ -141,6 +146,18 @@ public sealed class OutgoingAddressTests
         using var response = await allowed.GetRequiredService<EolentHttpClientTests.IRates>().Http.GetAsync(new Uri($"http://127.0.0.1:{port}/hooks"));
         Assert.Equal(HttpStatusCode.Found, response.StatusCode);
         Assert.Equal(1, Volatile.Read(ref accepted));
+    }
+
+    [Fact]
+    public async Task The_hosts_configuration_is_read_when_none_is_given_so_an_exemption_is_never_missed()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Eolent:OutgoingAddresses:Exempt:0"] = "localhost:8090" }).Build());
+        services.AddSingleton<IHostEnvironment>(new EolentHttpClientTests.Environment(Environments.Production));
+        services.AddEolentOutgoingAddresses();
+        await using var provider = services.BuildServiceProvider();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Assert.Single(provider.GetServices<IHostedService>()).StartAsync(CancellationToken.None));
     }
 
     [Fact]
