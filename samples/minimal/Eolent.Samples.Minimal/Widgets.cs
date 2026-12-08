@@ -125,7 +125,7 @@ namespace Eolent.Samples.Minimal
                 .EolentOperation(Module, "widgetsWidgetsList", Tenancy.TenantScoped, "Widget", "The widgets of the current tenant.")
                 .EolentList(Spec)
                 .Produces<ListResponse<WidgetResponse>>(StatusCodes.Status200OK);
-            endpoints.MapPost("/api/v1/widgets", (Func<HttpContext, SampleContext, IUnitOfWork, IIdGenerator, TimeProvider, Task<IResult>>)CreateAsync)
+            endpoints.MapPost("/api/v1/widgets", (Func<HttpContext, SampleContext, IUnitOfWork, IIdGenerator, TimeProvider, Eolent.Kernel.Outbox.IOutbox, Task<IResult>>)CreateAsync)
                 .RequirePermission("Widgets.Widgets.Create")
                 .EolentOperation(Module, "widgetsWidgetsCreate", Tenancy.TenantScoped, "Widget", "Create a widget.")
                 .Idempotent()
@@ -149,7 +149,7 @@ namespace Eolent.Samples.Minimal
 
         private static WidgetResponse Show(Widget widget) => new(widget.Id, widget.Name, widget.Version, widget.CreatedAt, widget.UpdatedAt);
 
-        private static async Task<IResult> CreateAsync(HttpContext context, SampleContext db, IUnitOfWork unit, IIdGenerator ids, TimeProvider time)
+        private static async Task<IResult> CreateAsync(HttpContext context, SampleContext db, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, Eolent.Kernel.Outbox.IOutbox outbox)
         {
             // A body that is not JSON is a Malformed validation error (the problem-details middleware); a body that is JSON but not valid is the validator's.
             var request = await context.Request.ReadFromJsonAsync<CreateWidget>(context.RequestAborted).ConfigureAwait(false)
@@ -159,6 +159,9 @@ namespace Eolent.Samples.Minimal
             var now = time.GetUtcNow();
             var widget = new Widget { Id = ids.NewId(), Name = request.Name, CreatedAt = now, UpdatedAt = now };
             db.Widgets.Add(widget);
+
+            // The event the conformance suite's webhooks category subscribes to; its subject is the widget's id.
+            outbox.Publish("widgets.widget.created", new { id = widget.Id, name = widget.Name }, widget.Id.ToString());
             await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
             context.Response.SetETag(widget);
             return Results.Created($"/api/v1/widgets/{widget.Id}", Show(widget));

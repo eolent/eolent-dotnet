@@ -14,4 +14,8 @@
     <ProjectReference Include="..\Eolent.Kernel\Eolent.Kernel.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="buildTransitive\Eolent.Kernel.Http.targets" Pack="true" PackagePath="buildTransitive\Eolent.Kernel.Http.targets;build\Eolent.Kernel.Http.targets" />
+  </ItemGroup>
+
 </Project>

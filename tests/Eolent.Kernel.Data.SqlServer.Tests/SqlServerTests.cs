@@ -205,3 +205,11 @@ public sealed class SqlServerSettingsTests(SqlServerFixture fixture) : Eolent.Se
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
+
+/// <summary>Webhook deliveries on a real SQL Server: a verified signature, one send per claim, retries, the pause, a resend, a slow receiver.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerWebhooksTests(SqlServerFixture fixture) : Eolent.Webhooks.DataContract.WebhooksDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}

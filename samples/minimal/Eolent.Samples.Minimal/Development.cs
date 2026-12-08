@@ -45,7 +45,7 @@ internal static class Development
     {
         var store = new InMemoryGrantStore();
         store.Set(ConformanceFixture.HostSwitch.Subject, null, false, "Tenants.Tenants", "Tenants.Tenants.Switch", "Widgets.Widgets", "Widgets.Widgets.Read", "Audit.AuditLogs", "Audit.AuditLogs.Read");
-        store.Set(ConformanceFixture.Host.Subject, null, false, "Jobs.HostRuns.Read", "Widgets.HostJobs.Run", "Settings.HostSettings.Read", "Settings.HostSettings.Manage");
+        store.Set(ConformanceFixture.Host.Subject, null, false, "Jobs.HostRuns.Read", "Widgets.HostJobs.Run", "Settings.HostSettings.Read", "Settings.HostSettings.Manage", "Webhooks.HostSubscriptions.Manage");
         return store;
     }
 
@@ -65,7 +65,7 @@ internal static class Development
     public static IReadOnlyDictionary<string, string?> IdentitySettings(string? permissionService)
     {
         var external = !string.IsNullOrEmpty(permissionService);
-        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage"];
+        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage"];
         var settings = new Dictionary<string, string?>(IdentitySeedSettings.Build(
             (ConformanceFixture.UserA, "user@alpha.example", external, everything),
             (ConformanceFixture.UserB, "user@beta.example", false, everything),

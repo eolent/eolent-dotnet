@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="StandardWebhooks" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
   </ItemGroup>
@@ -21,6 +22,7 @@
     <ProjectReference Include="..\..\src\Eolent.Identity\Eolent.Identity\Eolent.Identity.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Jobs\Eolent.Jobs\Eolent.Jobs.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Settings\Eolent.Settings\Eolent.Settings.csproj" />
+    <ProjectReference Include="..\..\src\Eolent.Webhooks\Eolent.Webhooks\Eolent.Webhooks.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -32,6 +34,7 @@
     <Compile Include="..\Shared\IdentityContract\*.cs" LinkBase="IdentityContract" />
     <Compile Include="..\Shared\JobsContract\*.cs" LinkBase="JobsContract" />
     <Compile Include="..\Shared\SettingsContract\*.cs" LinkBase="SettingsContract" />
+    <Compile Include="..\Shared\WebhooksContract\*.cs" LinkBase="WebhooksContract" />
     <Compile Include="..\Shared\Clock\*.cs" LinkBase="Clock" />
   </ItemGroup>
 

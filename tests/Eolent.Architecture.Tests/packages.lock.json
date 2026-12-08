@@ -1041,6 +1041,48 @@
           "Eolent.Tenants.Domain": "[0.2.0-alpha.6, )"
         }
       },
+      "eolent.webhooks": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Webhooks.Api": "[0.2.0-alpha.6, )",
+          "Eolent.Webhooks.Application": "[0.2.0-alpha.6, )",
+          "Eolent.Webhooks.Domain": "[0.2.0-alpha.6, )",
+          "Eolent.Webhooks.Infrastructure": "[0.2.0-alpha.6, )"
+        }
+      },
+      "eolent.webhooks.api": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.2.0-alpha.6, )",
+          "Eolent.Kernel.AspNetCore": "[0.2.0-alpha.6, )",
+          "Eolent.Kernel.Http": "[0.2.0-alpha.6, )",
+          "Eolent.Webhooks.Application": "[0.2.0-alpha.6, )",
+          "Eolent.Webhooks.Infrastructure": "[0.2.0-alpha.6, )"
+        }
+      },
+      "eolent.webhooks.application": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.2.0-alpha.6, )",
+          "Eolent.Kernel.Validation": "[0.2.0-alpha.6, )",
+          "Eolent.Webhooks.Domain": "[0.2.0-alpha.6, )"
+        }
+      },
+      "eolent.webhooks.domain": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.2.0-alpha.6, )"
+        }
+      },
+      "eolent.webhooks.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel.Data": "[0.2.0-alpha.6, )",
+          "Eolent.Kernel.Http": "[0.2.0-alpha.6, )",
+          "Eolent.Webhooks.Application": "[0.2.0-alpha.6, )",
+          "Eolent.Webhooks.Domain": "[0.2.0-alpha.6, )"
+        }
+      },
       "Cronos": {
         "type": "CentralTransitive",
         "requested": "[0.13.0, )",

@@ -54,6 +54,12 @@ public sealed class EolentHttpClientOptions
     public TimeSpan BreakDuration { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// Whether the client has a circuit breaker. Default true. Off for a client that calls many unrelated targets (the deliveries of webhook subscriptions), where one failing target must not
+    /// open the circuit for all the others; such a caller keeps its own record of each target's failures.
+    /// </summary>
+    public bool CircuitBreaker { get; set; } = true;
+
+    /// <summary>
     /// For a client whose target a tenant or an operator can set: every connection goes through the <see cref="OutgoingAddressGuard"/> (no internal addresses, the checked address is the
     /// one connected to, <c>https</c> outside Development) and redirects are never followed.
     /// </summary>
@@ -154,16 +160,20 @@ public static class EolentHttpClientServiceCollectionExtensions
                 });
             }
 
-            pipeline.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
+            if (options.CircuitBreaker)
             {
-                FailureRatio = options.BreakFailureRatio,
-                SamplingDuration = options.BreakSampling,
-                MinimumThroughput = options.BreakMinimumCalls,
-                BreakDuration = options.BreakDuration,
+                pipeline.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
+                {
+                    FailureRatio = options.BreakFailureRatio,
+                    SamplingDuration = options.BreakSampling,
+                    MinimumThroughput = options.BreakMinimumCalls,
+                    BreakDuration = options.BreakDuration,
 
-                // A refused target is a decision about that one address, not a sign that the service is down: it never counts towards opening the circuit.
-                ShouldHandle = static args => ValueTask.FromResult(args.Outcome.Exception is not OutgoingAddressRefusedException && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
-            });
+                    // A refused target is a decision about that one address, not a sign that the service is down: it never counts towards opening the circuit.
+                    ShouldHandle = static args => ValueTask.FromResult(args.Outcome.Exception is not OutgoingAddressRefusedException && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
+                });
+            }
+
             pipeline.AddTimeout(options.AttemptTimeout);
         });
 

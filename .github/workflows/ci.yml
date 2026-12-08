@@ -499,6 +499,15 @@ jobs:
       # The secret of the incoming webhook (category incomingWebhooks): new for each run, given to the sample (which writes it into tenant A's secret setting) and to the suite (which signs with it).
       - name: A signing secret for the incoming webhook
         run: echo "EOLENT_INCOMING_WEBHOOK_SECRET=whsec_$(openssl rand -base64 24)" >> "$GITHUB_ENV"
+      # The suite's webhook receiver (category webhooks): the sample delivers to it, and the suite reads what arrived. The sample exempts its address from the check of private targets
+      # (Eolent:OutgoingAddresses:Exempt, a test deployment only).
+      - name: Start the webhook receiver
+        run: |
+          nohup node hub/conformance/webhook-receiver/server.mjs --port 8098 > "$RUNNER_TEMP/receiver.log" 2>&1 &
+          echo "EOLENT_WEBHOOK_RECEIVER_URL=http://127.0.0.1:8098" >> "$GITHUB_ENV"
+          echo "Eolent__OutgoingAddresses__Exempt__0=127.0.0.1:8098" >> "$GITHUB_ENV"
+          for i in $(seq 1 20); do curl -s -o /dev/null http://127.0.0.1:8098/received/ping && exit 0; sleep 0.5; done
+          echo "The webhook receiver did not start"; cat "$RUNNER_TEMP/receiver.log"; exit 1
       - name: Start the sample host
         run: |
           EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample" \
