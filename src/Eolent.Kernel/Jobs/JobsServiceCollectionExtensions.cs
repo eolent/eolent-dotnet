@@ -112,7 +112,7 @@ public sealed partial class JobSchedulerService : BackgroundService
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        await _scheduler.DisposeAsync().ConfigureAwait(false);
+        await _scheduler.StopAsync(cancellationToken).ConfigureAwait(false);
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "A round of the job scheduler failed; the next round tries again")]

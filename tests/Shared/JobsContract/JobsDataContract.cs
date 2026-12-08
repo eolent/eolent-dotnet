@@ -225,6 +225,24 @@ public abstract class JobsDataContract
     }
 
     [Fact]
+    public async Task A_takeover_loses_to_a_heartbeat_sent_after_it_read_the_run()
+    {
+        var database = Guid.NewGuid().ToString();
+        await using var one = Instance(database, "one", new ManualClock(Start), new Probe());
+        var run = NewRun(Every, Start);
+        await Store(one).ClaimAsync(run, CancellationToken.None);
+        Assert.True(await Store(one).StartAttemptAsync(run, "one", Start, null, CancellationToken.None));
+        var read = Assert.Single(await Store(one).GetRunningAsync(CancellationToken.None));
+
+        Assert.True(await Store(one).HeartbeatAsync(run.Id, 1, "one", Start.AddMinutes(11), CancellationToken.None));
+        Assert.False(await Store(one).FinishAttemptAsync(read, new JobAttemptOutcome(JobRunStatus.RetryWaiting, Start.AddMinutes(11), Start.AddMinutes(12), "stopped", TakesOver: true), CancellationToken.None));
+
+        var current = Assert.Single(await Store(one).GetRunningAsync(CancellationToken.None));
+        Assert.Equal(("one", Start.AddMinutes(11)), (current.Owner, current.HeartbeatAt));
+        Assert.True(await Store(one).FinishAttemptAsync(current, new JobAttemptOutcome(JobRunStatus.RetryWaiting, Start.AddMinutes(30), Start.AddMinutes(31), "stopped", TakesOver: true), CancellationToken.None));
+    }
+
+    [Fact]
     public async Task The_schedule_state_is_created_once_and_its_cursor_only_moves_forward()
     {
         var database = Guid.NewGuid().ToString();

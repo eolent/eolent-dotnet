@@ -59,7 +59,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
     private readonly ILogger<JobScheduler> _logger;
     private readonly ConcurrentDictionary<Guid, Task> _attempts = new();
     private readonly CancellationTokenSource _stopping = new();
-    private int _disposed;
+    private int _stopped;
 
     /// <summary>Creates the scheduler.</summary>
     public JobScheduler(JobCatalog catalog, IServiceScopeFactory scopes, JobsOptions options, TimeProvider time, IIdGenerator ids, ILogger<JobScheduler> logger)
@@ -124,17 +124,32 @@ public sealed partial class JobScheduler : IAsyncDisposable
     public Task WhenIdleAsync() => Task.WhenAll(_attempts.Values);
 
     /// <summary>Cancels the running attempts (the application stops) and waits for them to record their end.</summary>
-    /// <remarks>Called by the background service when the host stops and again by the container; only the first call does anything.</remarks>
+    /// <remarks>Called by the container; waits at most 30 seconds, like <see cref="StopAsync"/>.</remarks>
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await StopAsync(limit.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Cancels the running attempts (the application stops) and waits for them to record their end until <paramref name="cancellationToken"/> is cancelled (the host's shutdown timeout).
+    /// An attempt that has not ended by then is left as it is: another instance takes it over after its timeout. Calling it again does nothing more.
+    /// </summary>
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (Interlocked.Exchange(ref _stopped, 1) == 0)
         {
-            return;
+            await _stopping.CancelAsync().ConfigureAwait(false);
         }
 
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        await WhenIdleAsync().ConfigureAwait(false);
-        _stopping.Dispose();
+        try
+        {
+            await WhenIdleAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            LogStopTimedOut(_attempts.Count);
+        }
     }
 
     private TimeSpan OnTime => _options.OnTime > _options.PollInterval * 2 ? _options.OnTime : _options.PollInterval * 2;
@@ -285,7 +300,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
                 }
 
                 // The instance that ran the attempt stopped: the attempt counts as failed, and the run waits for its next attempt or ends.
-                var outcome = Failure(run, now, "The instance running the attempt stopped.", _catalog.Find(run.Job));
+                var outcome = Failure(run, now, "The instance running the attempt stopped.", _catalog.Find(run.Job)) with { TakesOver = true };
                 if (await store.FinishAttemptAsync(run, outcome, cancellationToken).ConfigureAwait(false))
                 {
                     LogTakenOver(run.Job, run.Id, run.Attempt, run.Owner);
@@ -506,6 +521,9 @@ public sealed partial class JobScheduler : IAsyncDisposable
         var text = (exception.GetType().Name + ": " + exception.Message).ReplaceLineEndings(" ");
         return text.Length <= MaxError ? text : text[..(MaxError - 1)] + "…";
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The application stopped with {Count} job attempts still running; other instances take them over after their timeout")]
+    private partial void LogStopTimedOut(int count);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Scheduling the job {Job} failed; the other jobs go on")]
     private partial void LogScheduleFailed(Exception exception, string job);

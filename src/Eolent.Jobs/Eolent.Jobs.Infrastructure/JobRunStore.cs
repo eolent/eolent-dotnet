@@ -169,7 +169,9 @@ public sealed class EfJobRunStore : IJobRunStore
         }))
         {
             var row = await Runs.SingleOrDefaultAsync(r => r.Id == run.Id, cancellationToken).ConfigureAwait(false);
-            if (row is null || row.Status != JobRunStatus.Running || row.Attempt != run.Attempt)
+            // A takeover also needs the heartbeat it judged too old: an owner that sent one since keeps its attempt (the heartbeat is a concurrency token too, so one sent between this read and
+            // the save makes the save fail).
+            if (row is null || row.Status != JobRunStatus.Running || row.Attempt != run.Attempt || (outcome.TakesOver && row.HeartbeatAt != run.HeartbeatAt))
             {
                 return false;
             }
