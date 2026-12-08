@@ -23,6 +23,7 @@ if [ "${1:-}" = "--service" ]; then
 fi
 
 LOGIN="${1:?usage: login.sh <login name> [--claims]}"
+[ "$(awk -F'\t' -v u="$LOGIN" '$1==u' "$SECRETS/users.tsv" | wc -l | tr -d ' ')" -le 1 ] || die "$LOGIN is in .stack/secrets/users.tsv more than once (in different organisations); add-user.sh keeps a login in one organisation, so remove the extra row (column 3 is the organisation)"
 PASSWORD="$(awk -F'\t' -v u="$LOGIN" '$1==u{print $2}' "$SECRETS/users.tsv")"
 [ -n "$PASSWORD" ] || die "no password for $LOGIN in .stack/secrets/users.tsv"
 LOGIN_PAT="$(cat "$SECRETS/login-client.pat")"

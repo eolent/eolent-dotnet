@@ -18,13 +18,15 @@ namespace Eolent.Identity.Application;
 public sealed class TenantCreatedSubscriber : IEventSubscriber
 {
     private readonly IdentityService _service;
-    private readonly ITenantAdministratorHandover _handover;
+    private readonly ITenantAdministratorHandover? _handover;
 
-    /// <summary>Creates the subscriber.</summary>
-    public TenantCreatedSubscriber(IdentityService service, ITenantAdministratorHandover handover)
+    /// <summary>
+    /// Creates the subscriber. The tenants module is an optional dependency (hub ADR 0023): without it there is no handover, and no <c>tenants.tenant.created</c> event ever comes, but the outbox
+    /// dispatcher still builds every subscriber for every event, so this one must be constructible.
+    /// </summary>
+    public TenantCreatedSubscriber(IdentityService service, ITenantAdministratorHandover? handover = null)
     {
         ArgumentNullException.ThrowIfNull(service);
-        ArgumentNullException.ThrowIfNull(handover);
         _service = service;
         _handover = handover;
     }
@@ -45,7 +47,12 @@ public sealed class TenantCreatedSubscriber : IEventSubscriber
             return;
         }
 
-        // A redelivery finds the address gone (completed) and has nothing more to do.
+        // A redelivery finds the address gone (completed) and has nothing more to do. Without the tenants module there is no handover (and no event).
+        if (_handover is null)
+        {
+            return;
+        }
+
         var email = await _handover.FindAsync(data.TenantId, cancellationToken).ConfigureAwait(false);
         if (email is null)
         {

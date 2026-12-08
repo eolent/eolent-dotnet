@@ -57,6 +57,44 @@ public sealed class ModuleSystemTests
     }
 
     [Fact]
+    public void A_missing_optional_dependency_is_not_an_error_and_waits_for_nothing()
+    {
+        var log = new List<string>();
+
+        var services = Compose(Module("identity", dependencies: """[{ "name": "tenants", "optional": true }]""", log: log), Module("audit", log: log));
+
+        Assert.Equal(["identity", "audit"], log);
+        var catalog = services.BuildServiceProvider().GetRequiredService<IModuleCatalog>();
+        Assert.True(catalog.Find("identity")!.Dependencies.Single().Optional);
+    }
+
+    [Fact]
+    public void An_installed_optional_dependency_is_ordered_first_and_its_range_holds()
+    {
+        var log = new List<string>();
+
+        Compose(
+            Module("identity", dependencies: """[{ "name": "tenants", "versionRange": ">=0.1.0 <1.0.0", "optional": true }]""", log: log),
+            Module("tenants", log: log));
+        var exception = Assert.Throws<ManifestException>(() => Compose(
+            Module("identity", dependencies: """[{ "name": "tenants", "versionRange": ">=2.0.0", "optional": true }]"""),
+            Module("tenants")));
+
+        Assert.Equal(["tenants", "identity"], log);
+        Assert.Contains(exception.Problems, p => p.Contains("needs \"tenants\" >=2.0.0, but version 0.1.0 is installed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_cycle_through_an_optional_dependency_is_still_a_cycle()
+    {
+        var exception = Assert.Throws<ManifestException>(() => Compose(
+            Module("identity", dependencies: """[{ "name": "tenants", "optional": true }]"""),
+            Module("tenants", dependencies: """[{ "name": "identity" }]""")));
+
+        Assert.Contains(exception.Problems, p => p.Contains("cycle", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public void Independent_modules_keep_the_order_they_were_added_in()
     {
         var log = new List<string>();
