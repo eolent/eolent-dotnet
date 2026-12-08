@@ -226,6 +226,12 @@ public static partial class EolentIncomingWebhooks
         }
 
         var store = services.GetRequiredService<IIdempotencyStore>();
+        if (!store.KeepsResponsesForAGivenTime)
+        {
+            // Checked before any work: a store that keeps event ids only 24 hours would let a sender's late retry run the effect again.
+            throw new InvalidOperationException($"The incoming webhook \"{name}\" needs an idempotency store that keeps a response for {options.KeepEventIds.TotalDays} days (the data layer's, AddEolentData).");
+        }
+
         var subject = "incoming-webhook:" + name;
         var key = eventId.Length <= IdempotencyLimits.MaxKeyLength ? eventId : "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(eventId)));
         var hash = Convert.ToHexStringLower(SHA256.HashData(body));
@@ -268,7 +274,9 @@ public static partial class EolentIncomingWebhooks
 
         if (response.Status is >= 200 and < 300)
         {
-            await store.CompleteAsync(subject, key, response, options.KeepEventIds, CancellationToken.None).ConfigureAwait(false);
+            // The effect is committed, so the event id must stay claimed whatever the size of the answer: a body too large to keep is kept empty (a repeat gets the status), never dropped.
+            var kept = response.Body.Length > IdempotencyLimits.MaxStoredBodyBytes ? response with { Body = [] } : response;
+            await store.CompleteAsync(subject, key, kept, options.KeepEventIds, CancellationToken.None).ConfigureAwait(false);
         }
         else
         {

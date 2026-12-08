@@ -55,7 +55,11 @@ internal static class IncomingHooks
     private static async Task<IResult> HandleAsync(IncomingWebhook hook, IServiceProvider services, CancellationToken cancellationToken)
     {
         using var json = hook.ReadJson();
-        var marker = json.RootElement.TryGetProperty("data", out var data) && data.TryGetProperty("marker", out var value) ? value.GetString() : null;
+        var marker = json.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+            && json.RootElement.TryGetProperty("data", out var data) && data.ValueKind == System.Text.Json.JsonValueKind.Object
+            && data.TryGetProperty("marker", out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String
+                ? value.GetString()
+                : null;
         if (string.IsNullOrEmpty(marker) || marker.Length > 100)
         {
             return Results.Ok(new { ignored = hook.EventId });
