@@ -14,7 +14,9 @@
     <PackageReference Include="Eolent.Kernel.Data" />
     <PackageReference Include="Eolent.Kernel.Data.PostgreSql" />
     <PackageReference Include="Eolent.Localization" />
+    <!--#if (!Single)-->
     <PackageReference Include="Eolent.Tenants" />
+    <!--#endif-->
     <!--#if (!AuthOwn)-->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
     <!--#endif-->

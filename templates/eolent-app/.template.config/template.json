@@ -1,0 +1,172 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Eolentis Labs",
+  "classifications": [
+    "Eolent",
+    "Solution",
+    "Web"
+  ],
+  "identity": "Eolent.Templates.App",
+  "name": "Eolent application",
+  "shortName": "eolent-app",
+  "description": "A solution of your own on top of the Eolent packages: a host with tenancy (--tenancy single, the default: one organisation, one built-in tenant; --tenancy multi: a platform for many tenants with the tenants module and host operators), permissions, audit and localization, central package management at the Eolent version, the architecture tests of Eolent.Architecture, and an AGENTS.md. Add modules with the eolent-module template (--external true).",
+  "tags": {
+    "language": "C#",
+    "type": "solution"
+  },
+  "sourceName": "AppPrefix",
+  "forms": {
+    "lowerCase": {
+      "identifier": "lowerCase"
+    }
+  },
+  "sources": [
+    {
+      "source": "./content/",
+      "target": "./",
+      "modifiers": [
+        {
+          "condition": "(!AuthOwn)",
+          "exclude": [
+            "src/AppPrefix.Host/OwnGrantStore.cs",
+            "deploy/Caddyfile"
+          ]
+        }
+      ]
+    }
+  ],
+  "preferNameDirectory": true,
+  "symbols": {
+    "appSlugRaw": {
+      "type": "generated",
+      "generator": "regex",
+      "datatype": "string",
+      "parameters": {
+        "source": "name",
+        "steps": [
+          {
+            "regex": "^[^A-Za-z0-9]+",
+            "replacement": ""
+          },
+          {
+            "regex": "[^A-Za-z0-9]+$",
+            "replacement": ""
+          },
+          {
+            "regex": "[^A-Za-z0-9]+",
+            "replacement": "-"
+          }
+        ]
+      }
+    },
+    "appSlug": {
+      "type": "derived",
+      "valueSource": "appSlugRaw",
+      "valueTransform": "lowerCase",
+      "replaces": "eolent-app-slug"
+    },
+    "eolentVersion": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "The version of the Eolent packages (they are released together).",
+      "defaultValue": "0.2.0-alpha.6",
+      "replaces": "EOLENT_VERSION"
+    },
+    "auth": {
+      "type": "parameter",
+      "datatype": "choice",
+      "choices": [
+        {
+          "choice": "oidc",
+          "description": "Sign people in at an external identity provider (OIDC); the identity module maps its tokens to users."
+        },
+        {
+          "choice": "own",
+          "description": "The host issues and checks its own tokens (HS256) for the accounts of the application; no identity provider, no identity module."
+        }
+      ],
+      "defaultValue": "oidc",
+      "description": "How people sign in."
+    },
+    "AuthOwn": {
+      "type": "computed",
+      "value": "(auth == \"own\")"
+    },
+    "tenancy": {
+      "type": "parameter",
+      "datatype": "choice",
+      "choices": [
+        {
+          "choice": "single",
+          "description": "One organisation runs the application: one built-in tenant, no tenants module, no host operators (hub ADR 0017)."
+        },
+        {
+          "choice": "multi",
+          "description": "A platform for many tenants: the tenants module, tenant resolution and host operators."
+        }
+      ],
+      "defaultValue": "single",
+      "description": "The deployment mode."
+    },
+    "Single": {
+      "type": "computed",
+      "value": "(tenancy == \"single\")"
+    },
+    "builtInTenantId": {
+      "type": "generated",
+      "generator": "guid",
+      "replaces": "00000000-0000-4000-8000-00000000b17e",
+      "parameters": {
+        "defaultFormat": "d"
+      }
+    }
+  },
+  "SpecialCustomOperations": {
+    "**/*.example": {
+      "operations": [
+        {
+          "type": "conditional",
+          "configuration": {
+            "if": [
+              "#if"
+            ],
+            "else": [
+              "#else"
+            ],
+            "elseif": [
+              "#elseif"
+            ],
+            "endif": [
+              "#endif"
+            ],
+            "trim": "true",
+            "wholeLine": "true"
+          }
+        }
+      ]
+    },
+    "**/*.sh": {
+      "operations": [
+        {
+          "type": "conditional",
+          "configuration": {
+            "if": [
+              "#if"
+            ],
+            "else": [
+              "#else"
+            ],
+            "elseif": [
+              "#elseif"
+            ],
+            "endif": [
+              "#endif"
+            ],
+            "trim": "true",
+            "wholeLine": "true"
+          }
+        }
+      ]
+    }
+  }
+}

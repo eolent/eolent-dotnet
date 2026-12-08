@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 namespace Eolent.Cli.Tests;
@@ -41,7 +42,7 @@ public sealed class CliTests : IDisposable
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
-            var path = Path.Combine(directory.FullName, "templates", "eolent-saas", "content", "src", "AppPrefix.Host", file);
+            var path = Path.Combine(directory.FullName, "templates", "eolent-app", "content", "src", "AppPrefix.Host", file);
             if (File.Exists(path))
             {
                 return File.ReadAllText(path);
@@ -279,7 +280,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public void The_guides_of_the_templates_name_the_tool_next_to_the_command_and_the_module_guide_says_what_a_module_is()
     {
-        var saas = TemplateFile("eolent-saas", "content", "AGENTS.md");
+        var saas = TemplateFile("eolent-app", "content", "AGENTS.md");
         foreach (var tool in new[] { "`new_application`", "`add_module`", "`add_entity`", "`add_migration`", "`apply_migrations`", "`add_web_project`", "`sync_web_client`", "--allow-database" })
         {
             Assert.Contains(tool, saas, StringComparison.Ordinal);
@@ -298,7 +299,7 @@ public sealed class CliTests : IDisposable
     {
         // Claude Code reads CLAUDE.md, and AGENTS.md only when there is no CLAUDE.md beside it; the import keeps one set of rules for every agent.
         // The first line is exactly the import (a longer name such as AGENTS.mdx would not match), and the AGENTS.md it names is in the same folder.
-        foreach (var folder in new[] { new[] { "eolent-saas", "content" }, new[] { "eolent-module", "content", "src", "AppPrefix.ModuleName" } })
+        foreach (var folder in new[] { new[] { "eolent-app", "content" }, new[] { "eolent-module", "content", "src", "AppPrefix.ModuleName" } })
         {
             var claude = TemplateFile([.. folder, "CLAUDE.md"]);
             Assert.Equal("@AGENTS.md", claude.Split('\n')[0].TrimEnd('\r'));
@@ -366,7 +367,7 @@ public sealed class CliTests : IDisposable
     public async Task New_runs_the_template_and_an_existing_application_is_skipped()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--eolentVersion", "0.1.0-alpha.1"));
-        Assert.Equal("dotnet new eolent-saas -n Acme --eolentVersion 0.1.0-alpha.1", Assert.Single(_runner.Commands));
+        Assert.Equal("dotnet new eolent-app -n Acme --eolentVersion 0.1.0-alpha.1", Assert.Single(_runner.Commands));
         Directory.CreateDirectory(Path.Combine(_root, "Acme"));
         File.WriteAllText(Path.Combine(_root, "Acme", "Acme.slnx"), "<Solution />");
         _runner.Commands.Clear();
@@ -382,14 +383,14 @@ public sealed class CliTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_root, ".git"));
         File.WriteAllText(Path.Combine(_root, ".gitignore"), "bin/\n");
         Assert.Equal(0, await RunAsync("new", "Acme", "--here", "--eolentVersion", "0.1.0-alpha.1"));
-        Assert.Equal("dotnet new eolent-saas -n Acme -o . --eolentVersion 0.1.0-alpha.1", Assert.Single(_runner.Commands));
+        Assert.Equal("dotnet new eolent-app -n Acme -o . --eolentVersion 0.1.0-alpha.1", Assert.Single(_runner.Commands));
     }
 
     [Fact]
     public async Task New_here_with_a_flag_before_the_name_still_takes_the_name()
     {
         Assert.Equal(0, await RunAsync("new", "--here", "Acme"));
-        Assert.Equal("dotnet new eolent-saas -n Acme -o .", Assert.Single(_runner.Commands));
+        Assert.Equal("dotnet new eolent-app -n Acme -o .", Assert.Single(_runner.Commands));
     }
 
     [Fact]
@@ -408,7 +409,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task New_here_that_the_template_stops_on_a_hidden_file_says_what_to_do()
     {
-        _runner.FailOn = "eolent-saas";
+        _runner.FailOn = "eolent-app";
         Assert.Equal(1, await RunAsync("new", "Acme", "--here"));
         Assert.Contains("is not overwritten", _output.ToString(), StringComparison.Ordinal);
     }
@@ -425,7 +426,7 @@ public sealed class CliTests : IDisposable
     public async Task New_here_with_web_makes_the_web_project_in_the_working_directory_and_says_where_to_run_npm()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--here", "--web"));
-        Assert.Equal([Node, "dotnet new eolent-saas -n Acme -o .", WebAdd("oidc")], _runner.Commands);
+        Assert.Equal([Node, "dotnet new eolent-app -n Acme -o .", WebAdd("oidc")], _runner.Commands);
         Assert.Contains("cd web && npm install", _output.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("cd Acme/web", _output.ToString(), StringComparison.Ordinal);
     }
@@ -442,10 +443,57 @@ public sealed class CliTests : IDisposable
     public async Task New_with_auth_own_asks_the_template_for_a_host_with_its_own_tokens()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--auth", "own"));
-        Assert.Equal("dotnet new eolent-saas -n Acme --auth own", Assert.Single(_runner.Commands));
+        Assert.Equal("dotnet new eolent-app -n Acme --auth own", Assert.Single(_runner.Commands));
         _runner.Commands.Clear();
         Assert.Equal(0, await RunAsync("new", "Other", "--auth", "oidc"));
-        Assert.Equal("dotnet new eolent-saas -n Other", Assert.Single(_runner.Commands));
+        Assert.Equal("dotnet new eolent-app -n Other", Assert.Single(_runner.Commands));
+    }
+
+    [Fact]
+    public async Task New_passes_the_tenancy_only_when_it_is_asked_for()
+    {
+        Assert.Equal(0, await RunAsync("new", "Acme", "--tenancy", "multi"));
+        Assert.Equal("dotnet new eolent-app -n Acme --tenancy multi", Assert.Single(_runner.Commands));
+        _runner.Commands.Clear();
+        Assert.Equal(0, await RunAsync("new", "Other", "--auth", "own", "--tenancy", "single"));
+        Assert.Equal("dotnet new eolent-app -n Other --auth own --tenancy single", Assert.Single(_runner.Commands));
+        _runner.Commands.Clear();
+
+        // Without --tenancy the template's default (single) decides.
+        Assert.Equal(0, await RunAsync("new", "Third"));
+        Assert.Equal("dotnet new eolent-app -n Third", Assert.Single(_runner.Commands));
+    }
+
+    [Fact]
+    public async Task New_refuses_an_unknown_tenancy_before_anything_runs()
+    {
+        Assert.Equal(2, await RunAsync("new", "Acme", "--tenancy", "shared"));
+        Assert.Empty(_runner.Commands);
+        Assert.Contains("--tenancy is single", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_former_template_name_is_the_same_template_with_multi_as_the_default()
+    {
+        // eolent-saas is kept for one release (plan single-mode-tenancy, question 1): its template.json must stay eolent-app's, apart from its name, its default mode and where its files are.
+        var app = JsonNode.Parse(TemplateFile("eolent-app", ".template.config", "template.json"))!.AsObject();
+        var saas = JsonNode.Parse(TemplateFile("eolent-saas", ".template.config", "template.json"))!.AsObject();
+        Assert.Equal("eolent-saas", (string?)saas["shortName"]);
+        Assert.Equal("multi", (string?)saas["symbols"]!["tenancy"]!["defaultValue"]);
+        Assert.Equal("single", (string?)app["symbols"]!["tenancy"]!["defaultValue"]);
+        Assert.Equal("../eolent-app/content/", (string?)saas["sources"]![0]!["source"]);
+        foreach (var node in new[] { app, saas })
+        {
+            foreach (var key in new[] { "identity", "name", "shortName", "description" })
+            {
+                node.Remove(key);
+            }
+
+            node["symbols"]!["tenancy"]!.AsObject().Remove("defaultValue");
+            node["sources"]![0]!.AsObject().Remove("source");
+        }
+
+        Assert.True(JsonNode.DeepEquals(app, saas), "templates/eolent-saas/.template.config/template.json differs from eolent-app's beyond its name, its default tenancy and its source folder: copy the change.");
     }
 
     [Fact]
@@ -460,7 +508,7 @@ public sealed class CliTests : IDisposable
     public async Task New_with_auth_own_and_web_asks_both_templates_for_the_own_variant_and_says_what_is_yours_to_write()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--auth", "own", "--web"));
-        Assert.Equal([Node, "dotnet new eolent-saas -n Acme --auth own", WebAdd("own")], _runner.Commands);
+        Assert.Equal([Node, "dotnet new eolent-app -n Acme --auth own", WebAdd("own")], _runner.Commands);
         var said = _output.ToString();
         Assert.Contains("eolent web sync", said, StringComparison.Ordinal);
         Assert.Contains("POST /api/v1/login", said, StringComparison.Ordinal);
@@ -483,7 +531,7 @@ public sealed class CliTests : IDisposable
     public async Task New_with_web_also_creates_the_web_project_and_says_what_to_do_next()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--web"));
-        Assert.Equal([Node, "dotnet new eolent-saas -n Acme", WebAdd("oidc")], _runner.Commands);
+        Assert.Equal([Node, "dotnet new eolent-app -n Acme", WebAdd("oidc")], _runner.Commands);
         Assert.Contains("eolent web sync", _output.ToString(), StringComparison.Ordinal);
     }
 

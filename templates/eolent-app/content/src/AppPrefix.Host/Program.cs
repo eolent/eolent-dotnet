@@ -14,7 +14,9 @@ using Eolent.Kernel.Settings;
 using Eolent.Identity.Api;
 #endif
 using Eolent.Localization.Api;
+#if (!Single)
 using Eolent.Tenants.Api;
+#endif
 #if (!AuthOwn)
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 #endif
@@ -31,7 +33,17 @@ using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
-#if (AuthOwn)
+#if (Single && AuthOwn)
+// A starting host for one organisation (a single deployment, hub ADR 0017): tenancy, permissions, audit with its read API, localization and the OpenAPI description, with an empty list of your own modules.
+// All data belongs to one built-in tenant (Eolent:Tenancy:BuiltInTenantId); there is no tenants module, no tenant resolution and no host principal, and a token needs no tenant claim.
+// The host issues and checks its own tokens (HS256, Tokens:SigningKey in the configuration; AddEolentOwnTokens): the accounts, the passwords and the login are the application's own, and so are the grants (OwnGrantStore).
+// There is no identity module and no identity provider; the stores for settings and features are in memory.
+#elif (Single)
+// A starting host for one organisation (a single deployment, hub ADR 0017): identity, tenancy, permissions, audit with its read API, localization and the OpenAPI description, with an empty list of your own modules.
+// All data belongs to one built-in tenant (Eolent:Tenancy:BuiltInTenantId); there is no tenants module, no tenant resolution and no host operator. Authentication validates the tokens of your identity provider
+// (Authentication:Authority and :Audience in the configuration), which need no tenant claim; the identity module maps each token to a user. The users, roles and grants are in the database (set
+// Identity:Bootstrap:TenantAdministrators for the first administrators); the stores for settings and features are in memory.
+#elif (AuthOwn)
 // A starting host: tenants, tenancy, permissions, audit with its read API, localization and the OpenAPI description, with an empty list of your own modules.
 // The host issues and checks its own tokens (HS256, Tokens:SigningKey in the configuration; AddEolentOwnTokens): the accounts, the passwords and the login are the application's own, and so are the grants (OwnGrantStore).
 // There is no identity module and no identity provider. The tenants are in the database (set Tenants:Bootstrap for the first tenant); the stores for settings and features are in memory.
@@ -58,7 +70,9 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 
 builder.Services.AddEolent(modules =>
 {
+#if (!Single)
     modules.AddModule(new TenantsModule());
+#endif
 #if (!AuthOwn)
     modules.AddModule(new IdentityModule());
 #endif
@@ -67,9 +81,15 @@ builder.Services.AddEolent(modules =>
 
     // Your modules go here, one line each: modules.AddModule(new BillingModule());
 });
+#if (Single)
+// Eolent:Tenancy in appsettings.json: Mode Single and the id of the built-in tenant, which all the data belongs to (keep it: changing it hides the data written so far).
+builder.Services.AddEolentTenancy(builder.Configuration.GetSection("Eolent:Tenancy"));
+builder.Services.AddEolentAuthorization();
+#else
 builder.Services.AddEolentTenancy();
 builder.Services.AddEolentAuthorization();
 builder.Services.AddEolentPermissionTenantSwitch();
+#endif
 builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
 builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
 builder.Services.AddEolentSettings();
@@ -79,8 +99,13 @@ builder.Services.AddEolentAudit();
 // The outbox keeps what it delivered for Outbox:RetainDelivered (7 days by default; zero keeps it for ever) and then deletes it, so the table does not grow without limit; Outbox:PruneInterval and Outbox:PruneBatchSize tune it.
 builder.Services.AddEolentOutbox(options => builder.Configuration.GetSection("Outbox").Bind(options));
 #if (AuthOwn)
+#if (Single)
+// The host issues and checks its own tokens: HS256, the claim sub, the key from Tokens:SigningKey (a host outside Development does not start with a missing, short or development key). Issue a token in your login
+// use case with IOwnTokenIssuer.Issue(accountId, null): a token without a tenant is a user of the built-in tenant.
+#else
 // The host issues and checks its own tokens: HS256, the claims sub and tenant_id, the key from Tokens:SigningKey (a host outside Development does not start with a missing, short or development key). Issue a token in your login
 // use case with IOwnTokenIssuer.Issue(accountId, tenantId).
+#endif
 builder.AddEolentOwnTokens(options => options.Issuer = "AppPrefix");
 // What an account may do: read it from your own tables (OwnGrantStore grants nothing until you do).
 builder.Services.AddSingleton<IGrantStore, OwnGrantStore>();
@@ -99,7 +124,11 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 var app = builder.Build();
 #if (AuthOwn)
 
+#if (Single)
+// `dotnet run -- --mint-token sub=<uuid> tenant=none` prints a token for that user of the built-in tenant: for tests, the conformance suite and a terminal. Development only; there is no endpoint for it.
+#else
 // `dotnet run -- --mint-token sub=<uuid> tenant=<uuid>|none` prints a token for that principal: for tests, the conformance suite and a terminal. Development only; there is no endpoint for it.
+#endif
 if (EolentDevelopmentTokens.TryRun(args, app.Services, app.Environment, out var tokenExitCode))
 {
     return tokenExitCode;
@@ -114,7 +143,9 @@ app.UseEolentTenancy();
 app.UseEolentAuthorization();
 // /health/live and /health/ready: for the proxy, the container runtime and the operator (no token, no tenant, a fixed body).
 app.MapEolentHealth();
+#if (!Single)
 app.MapEolentTenants();
+#endif
 #if (!AuthOwn)
 app.MapEolentIdentity();
 #endif

@@ -25,12 +25,14 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     private const string Usage = """
-        eolent new <Name> [--eolentVersion <version>] [--here] [--web]
-            Creates an application from the eolent-saas template (needs: dotnet new install Eolent.Templates) in a new folder <Name>; --here makes it in the current folder instead (which must be empty apart from hidden files such as .git; a hidden file that the template also writes, such as .gitignore, stops the command, because the template never overwrites; the name still names the projects);
+        eolent new <Name> [--eolentVersion <version>] [--tenancy single|multi] [--here] [--web]
+            Creates an application from the eolent-app template (needs: dotnet new install Eolent.Templates) in a new folder <Name>; --here makes it in the current folder instead (which must be empty apart from hidden files such as .git; a hidden file that the template also writes, such as .gitignore, stops the command, because the template never overwrites; the name still names the projects);
             --web (give it last) also creates its web project, with @eolent/web (see web add).
             [--auth oidc|own] chooses how people sign in: --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
             and a deployment kit that asks for TOKENS_SIGNINGKEY instead of the identity provider's settings. The default, oidc, signs people in at an external identity provider. With --web the web project signs in with a password form
             over the application's own login (a login endpoint is yours to write).
+            [--tenancy single|multi] chooses the deployment mode (hub ADR 0017): single (the template's default) is one organisation's application, with one built-in tenant, no tenants module and no host operators; multi is a platform
+            for many tenants, with the tenants module, tenant resolution and host operators.
         eolent web add [--eolentVersion <version>]
             Creates the web project (web/) of an existing application. The web commands and --ui run @eolent/web of the application's Eolent version (0.2.0-alpha.5 or later) through npx: they need Node.js 22.18 or newer;
             EOLENT_WEB_PACKAGE names a packed @eolent/web to run instead.
@@ -161,7 +163,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
     private static async Task<string?> NewAsync(Session session, Args args)
     {
-        var problem = Check(args, ["eolentVersion", "web", "auth", "here"], 2);
+        var problem = Check(args, ["eolentVersion", "web", "auth", "tenancy", "here"], 2);
         if (problem is not null)
         {
             return problem;
@@ -171,6 +173,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (auth is not ("oidc" or "own"))
         {
             return "--auth is oidc (sign people in at an identity provider, the default) or own (the host issues its own tokens)";
+        }
+
+        var tenancy = args.Get("tenancy");
+        if (tenancy is not (null or "single" or "multi"))
+        {
+            return "--tenancy is single (one organisation, one built-in tenant: the default) or multi (a platform for many tenants)";
         }
 
         var name = args.Positional[1];
@@ -213,7 +221,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             }
         }
 
-        var arguments = new List<string> { "new", "eolent-saas", "-n", name };
+        var arguments = new List<string> { "new", "eolent-app", "-n", name };
         if (here)
         {
             arguments.AddRange(["-o", "."]);
@@ -227,6 +235,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (auth == "own")
         {
             arguments.AddRange(["--auth", "own"]);
+        }
+
+        // Passed only when asked for, so the template's own default (single) decides otherwise.
+        if (tenancy is not null)
+        {
+            arguments.AddRange(["--tenancy", tenancy]);
         }
 
         await session.RunAsync(session.WorkingDirectory, "dotnet", [.. arguments]).ConfigureAwait(false);

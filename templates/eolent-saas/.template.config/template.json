@@ -7,9 +7,9 @@
     "Web"
   ],
   "identity": "Eolent.Templates.Saas",
-  "name": "Eolent application",
+  "name": "Eolent application (multi-tenant, the former name)",
   "shortName": "eolent-saas",
-  "description": "A solution of your own on top of the Eolent packages: a host with tenancy, permissions, audit and localization, central package management at the Eolent version, the architecture tests of Eolent.Architecture, and an AGENTS.md. Add modules with the eolent-module template (--external true).",
+  "description": "The eolent-app template under its former name, kept for one release: the same files, with --tenancy multi (a platform for many tenants) as the default. Use dotnet new eolent-app (--tenancy multi for this default).",
   "tags": {
     "language": "C#",
     "type": "solution"
@@ -22,7 +22,7 @@
   },
   "sources": [
     {
-      "source": "./content/",
+      "source": "../eolent-app/content/",
       "target": "./",
       "modifiers": [
         {
@@ -91,10 +91,61 @@
     "AuthOwn": {
       "type": "computed",
       "value": "(auth == \"own\")"
+    },
+    "tenancy": {
+      "type": "parameter",
+      "datatype": "choice",
+      "choices": [
+        {
+          "choice": "single",
+          "description": "One organisation runs the application: one built-in tenant, no tenants module, no host operators (hub ADR 0017)."
+        },
+        {
+          "choice": "multi",
+          "description": "A platform for many tenants: the tenants module, tenant resolution and host operators."
+        }
+      ],
+      "defaultValue": "multi",
+      "description": "The deployment mode."
+    },
+    "Single": {
+      "type": "computed",
+      "value": "(tenancy == \"single\")"
+    },
+    "builtInTenantId": {
+      "type": "generated",
+      "generator": "guid",
+      "replaces": "00000000-0000-4000-8000-00000000b17e",
+      "parameters": {
+        "defaultFormat": "d"
+      }
     }
   },
   "SpecialCustomOperations": {
     "**/*.example": {
+      "operations": [
+        {
+          "type": "conditional",
+          "configuration": {
+            "if": [
+              "#if"
+            ],
+            "else": [
+              "#else"
+            ],
+            "elseif": [
+              "#elseif"
+            ],
+            "endif": [
+              "#endif"
+            ],
+            "trim": "true",
+            "wholeLine": "true"
+          }
+        }
+      ]
+    },
+    "**/*.sh": {
       "operations": [
         {
           "type": "conditional",

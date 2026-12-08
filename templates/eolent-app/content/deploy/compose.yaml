@@ -49,13 +49,19 @@ services:
       #if (AuthOwn)
       # The key the host signs and checks its tokens with: at least 32 bytes, random, a secret of this deployment (the host does not start without it).
       Tokens__SigningKey: ${TOKENS_SIGNINGKEY:?set TOKENS_SIGNINGKEY in .env}
+      #if (!Single)
       Tenants__Bootstrap__Enabled: ${TENANT_BOOTSTRAP_ENABLED:-false}
       Tenants__Bootstrap__Id: ${TENANT_ID:-}
       Tenants__Bootstrap__Slug: ${TENANT_SLUG:-}
       Tenants__Bootstrap__Name: ${TENANT_NAME:-}
+      #endif
       #else
       Authentication__Authority: ${AUTHENTICATION_AUTHORITY:?set AUTHENTICATION_AUTHORITY in .env}
       Authentication__Audience: ${AUTHENTICATION_AUDIENCE:?set AUTHENTICATION_AUDIENCE in .env}
+      #if (Single)
+      # The first administrator of the application (invited at the start while nobody has that address); later ones are invited by an administrator.
+      Identity__Bootstrap__TenantAdministrators__0: ${ADMINISTRATOR_EMAIL:-}
+      #else
       Tenants__Bootstrap__Enabled: ${TENANT_BOOTSTRAP_ENABLED:-false}
       Tenants__Bootstrap__Slug: ${TENANT_SLUG:-}
       Tenants__Bootstrap__Name: ${TENANT_NAME:-}
@@ -63,6 +69,7 @@ services:
       Identity__Bootstrap__HostOperators__0__Issuer: ${HOST_OPERATOR_ISSUER:-}
       Identity__Bootstrap__HostOperators__0__Subject: ${HOST_OPERATOR_SUBJECT:-}
       Identity__Bootstrap__HostOperators__0__DisplayName: ${HOST_OPERATOR_NAME:-}
+      #endif
       #endif
       Outbox__RetainDelivered: ${OUTBOX_RETAIN_DELIVERED:-7.00:00:00}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
