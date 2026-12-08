@@ -502,7 +502,7 @@
   },
   {
     "name": "new_application",
-    "description": "Creates an application from the eolent-saas template in a new folder under the server\u0027s root, or with here in the server\u0027s root itself. Needs: dotnet new install Eolent.Templates.",
+    "description": "Creates an application from the eolent-app template in a new folder under the server\u0027s root, or with here in the server\u0027s root itself. Needs: dotnet new install Eolent.Templates.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -525,6 +525,14 @@
         },
         "auth": {
           "description": "How people sign in: oidc (an external identity provider, the default) or own (the host issues and checks its own tokens for the application\u0027s accounts: no identity provider, no identity module, a deployment kit with TOKENS_SIGNINGKEY).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "tenancy": {
+          "description": "The deployment mode: single (one organization runs the application, the default: one built-in tenant, no tenants module, no host operators) or multi (a platform for many tenants: the tenants module and host operators).",
           "type": [
             "string",
             "null"

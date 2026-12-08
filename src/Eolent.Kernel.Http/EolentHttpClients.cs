@@ -1,0 +1,314 @@
+using System;
+using System.Diagnostics;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Settings;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Http.Resilience;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Polly;
+
+namespace Eolent.Kernel.Http;
+
+/// <summary>How a typed client of an outside service behaves (docs/integrations.md).</summary>
+public sealed class EolentHttpClientOptions
+{
+    /// <summary>The base address, when it is fixed. Prefer <see cref="BaseAddressSetting"/>, so a test or a staging deployment points the client elsewhere without a code change.</summary>
+    public Uri? BaseAddress { get; set; }
+
+    /// <summary>
+    /// The name of a declared <c>string</c> setting that holds the base address; it is read for every request in the tenant context of the call. A request names a path relative to it.
+    /// </summary>
+    public string? BaseAddressSetting { get; set; }
+
+    /// <summary>The time one attempt may take. Default 10 seconds.</summary>
+    public TimeSpan AttemptTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>The time a call may take with all its attempts and waits. Default 30 seconds.</summary>
+    public TimeSpan TotalTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How many times a call that is safe to repeat is tried again after a transient failure (a timeout, a connection error, <c>408</c>, <c>429</c>, <c>5xx</c>). Only <c>GET</c>, <c>HEAD</c> and
+    /// <c>OPTIONS</c> are repeated, and a request marked with <see cref="EolentHttpRequests.SetRetryable"/> (one that carries the service's own idempotency key). Default 2; zero turns retries off.
+    /// </summary>
+    public int MaxRetries { get; set; } = 2;
+
+    /// <summary>The first wait before a retry; it doubles, with jitter. Default 500 ms.</summary>
+    public TimeSpan RetryDelay { get; set; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>The ratio of failed calls in <see cref="BreakSampling"/> that opens the circuit, so a service that is down does not hold every caller for its whole timeout. Default 0.5.</summary>
+    public double BreakFailureRatio { get; set; } = 0.5;
+
+    /// <summary>The window over which failures are counted. Default 60 seconds.</summary>
+    public TimeSpan BreakSampling { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>The fewest calls in the window before the circuit can open. Default 10.</summary>
+    public int BreakMinimumCalls { get; set; } = 10;
+
+    /// <summary>How long an open circuit refuses calls at once. Default 30 seconds.</summary>
+    public TimeSpan BreakDuration { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Whether the client has a circuit breaker. Default true. Off for a client that calls many unrelated targets (the deliveries of webhook subscriptions), where one failing target must not
+    /// open the circuit for all the others; such a caller keeps its own record of each target's failures.
+    /// </summary>
+    public bool CircuitBreaker { get; set; } = true;
+
+    /// <summary>
+    /// For a client whose target a tenant or an operator can set: every connection goes through the <see cref="OutgoingAddressGuard"/> (no internal addresses, the checked address is the
+    /// one connected to, <c>https</c> outside Development) and redirects are never followed.
+    /// </summary>
+    public bool CheckAddresses { get; set; }
+}
+
+/// <summary>Marks requests for the clients of <see cref="EolentHttpClientServiceCollectionExtensions.AddEolentHttpClient{TClient, TImplementation}"/>.</summary>
+public static class EolentHttpRequests
+{
+    internal static readonly HttpRequestOptionsKey<bool> Retryable = new("Eolent.Retryable");
+    internal static readonly HttpRequestOptionsKey<int> Attempt = new("Eolent.Attempt");
+
+    /// <summary>
+    /// Allows the request to be repeated after a transient failure although its method is not safe: only when the request carries the outside service's own idempotency key (or the service
+    /// documents the call as idempotent), so a repeat cannot create something twice.
+    /// </summary>
+    public static HttpRequestMessage SetRetryable(this HttpRequestMessage request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        request.Options.Set(Retryable, true);
+        return request;
+    }
+
+    internal static bool IsRetryable(HttpRequestMessage? request)
+        => request is not null
+            && (request.Method == HttpMethod.Get || request.Method == HttpMethod.Head || request.Method == HttpMethod.Options
+                || (request.Options.TryGetValue(Retryable, out var marked) && marked));
+}
+
+/// <summary>Registers typed HTTP clients for outside services the Eolent way (docs/integrations.md).</summary>
+public static class EolentHttpClientServiceCollectionExtensions
+{
+    // The address a client without a fixed base address is given, so that requests may name relative paths; SettingBaseAddressHandler replaces it before the request leaves.
+    internal static readonly Uri Placeholder = new("http://base-address-from-setting.invalid/");
+
+    /// <summary>
+    /// Adds a typed client <typeparamref name="TClient"/> under <paramref name="name"/> (a name of the client in logs and metrics, such as <c>Rates.Cnb</c>): the resilience pipeline of
+    /// <see cref="EolentHttpClientOptions"/> (a total timeout, retries of safe calls, a circuit breaker, a timeout per attempt), one structured log line per attempt with no headers, no query and no
+    /// body, the base address from a setting, and with <see cref="EolentHttpClientOptions.CheckAddresses"/> the check of the target address. The span of each call comes from the HTTP client
+    /// instrumentation of OpenTelemetry when the host turns it on.
+    /// </summary>
+    public static IHttpClientBuilder AddEolentHttpClient<TClient, TImplementation>(this IServiceCollection services, string name, Action<EolentHttpClientOptions>? configure = null)
+        where TClient : class
+        where TImplementation : class, TClient
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        var options = new EolentHttpClientOptions();
+        configure?.Invoke(options);
+        Validate(name, options);
+        services.AddEolentOutgoingAddresses();
+
+        var builder = services.AddHttpClient<TClient, TImplementation>(name, client =>
+        {
+            client.BaseAddress = options.BaseAddress ?? Placeholder;
+
+            // The pipeline's own timeouts decide; HttpClient's default of 100 seconds must not cut a call that the pipeline still allows.
+            client.Timeout = System.Threading.Timeout.InfiniteTimeSpan;
+        });
+
+        // The factory's default loggers write the request headers: an Authorization header or an API key would end up in the log.
+        builder.RemoveAllLoggers();
+
+        // Handlers run in the order they are added: the base address first, so the check of the scheme sees the real target.
+        if (options.BaseAddressSetting is { } setting)
+        {
+            builder.AddHttpMessageHandler(provider => new SettingBaseAddressHandler(setting, provider.GetRequiredService<IServiceScopeFactory>()));
+        }
+
+        if (options.CheckAddresses)
+        {
+            builder.ConfigurePrimaryHttpMessageHandler(provider => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                ConnectCallback = provider.GetRequiredService<OutgoingAddressGuard>().ConnectAsync,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            });
+            builder.AddHttpMessageHandler(provider => new SchemeCheckHandler(provider.GetRequiredService<OutgoingAddressGuard>()));
+        }
+        else
+        {
+            builder.ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) });
+        }
+
+        builder.AddResilienceHandler("eolent", pipeline =>
+        {
+            pipeline.AddTimeout(options.TotalTimeout);
+            if (options.MaxRetries > 0)
+            {
+                pipeline.AddRetry(new HttpRetryStrategyOptions
+                {
+                    MaxRetryAttempts = options.MaxRetries,
+                    Delay = options.RetryDelay,
+                    BackoffType = DelayBackoffType.Exponential,
+                    UseJitter = true,
+                    // A refused target stays refused: it is never tried again.
+                    ShouldHandle = static args => ValueTask.FromResult(args.Outcome.Exception is not OutgoingAddressRefusedException && EolentHttpRequests.IsRetryable(args.Context.GetRequestMessage()) && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
+                });
+            }
+
+            if (options.CircuitBreaker)
+            {
+                pipeline.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
+                {
+                    FailureRatio = options.BreakFailureRatio,
+                    SamplingDuration = options.BreakSampling,
+                    MinimumThroughput = options.BreakMinimumCalls,
+                    BreakDuration = options.BreakDuration,
+
+                    // A refused target is a decision about that one address, not a sign that the service is down: it never counts towards opening the circuit.
+                    ShouldHandle = static args => ValueTask.FromResult(args.Outcome.Exception is not OutgoingAddressRefusedException && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
+                });
+            }
+
+            pipeline.AddTimeout(options.AttemptTimeout);
+        });
+
+        // Inside the pipeline, so each attempt is one line.
+        builder.AddHttpMessageHandler(provider => new EolentHttpLoggingHandler(name, provider.GetRequiredService<ILoggerFactory>().CreateLogger("Eolent.Http")));
+        return builder;
+    }
+
+    /// <summary>
+    /// Registers the <see cref="OutgoingAddressGuard"/> with the settings of <paramref name="configuration"/> (section <c>Eolent:OutgoingAddresses</c>: <c>Exempt</c>, <c>AllowHttp</c>), and the
+    /// start-up check that refuses an exemption in Production. <c>AddEolentHttpClient</c> registers the guard with no exemption when this is not called.
+    /// </summary>
+    public static IServiceCollection AddEolentOutgoingAddresses(this IServiceCollection services, IConfiguration? configuration = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        if (configuration is not null)
+        {
+            services.Configure<OutgoingAddressOptions>(configuration.GetSection("Eolent:OutgoingAddresses"));
+        }
+        else
+        {
+            // Without a configuration given here, the host's own IConfiguration is bound, so an exemption in Eolent:OutgoingAddresses is always seen (and refused in Production).
+            services.AddOptions<OutgoingAddressOptions>().Configure<IServiceProvider>(static (options, provider) =>
+            {
+                if (provider.GetService<IConfiguration>() is { } hostConfiguration)
+                {
+                    hostConfiguration.GetSection("Eolent:OutgoingAddresses").Bind(options);
+                }
+            });
+        }
+
+        services.TryAddSingleton<IHostAddressResolver, DnsHostAddressResolver>();
+        services.TryAddSingleton<OutgoingAddressGuard>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, OutgoingAddressStartupCheck>());
+        return services;
+    }
+
+    private static void Validate(string name, EolentHttpClientOptions options)
+    {
+        if (options.AttemptTimeout <= TimeSpan.Zero || options.TotalTimeout < options.AttemptTimeout)
+        {
+            throw new ArgumentException($"The client \"{name}\" needs an attempt timeout above zero and a total timeout at least as long.", nameof(options));
+        }
+
+        if (options.MaxRetries < 0)
+        {
+            throw new ArgumentException($"The client \"{name}\" cannot have a negative number of retries.", nameof(options));
+        }
+
+        if (options.BaseAddress is not null && options.BaseAddressSetting is not null)
+        {
+            throw new ArgumentException($"The client \"{name}\" names both a fixed base address and a setting for it; choose one.", nameof(options));
+        }
+    }
+}
+
+/// <summary>Stops a Production host that exempts addresses from the check of outgoing addresses (spec/events.md section 9: a production deployment must not configure one).</summary>
+internal sealed class OutgoingAddressStartupCheck(IOptions<OutgoingAddressOptions> options, IHostEnvironment environment) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (environment.IsProduction() && options.Value.Exempt.Count > 0)
+        {
+            throw new InvalidOperationException("Eolent:OutgoingAddresses:Exempt is for tests and development: a Production host does not start with an exempted address.");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>Refuses an <c>http</c> target outside Development before any connection is made (the guard checks the addresses at connection time).</summary>
+internal sealed class SchemeCheckHandler(OutgoingAddressGuard guard) : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var check = await guard.CheckAsync(request.RequestUri!, cancellationToken).ConfigureAwait(false);
+        return check.Allowed ? await base.SendAsync(request, cancellationToken).ConfigureAwait(false) : throw new OutgoingAddressRefusedException(check.Reason!);
+    }
+}
+
+/// <summary>Puts the base address of a setting in front of the request's relative path, read in the tenant context of the call.</summary>
+internal sealed class SettingBaseAddressHandler(string setting, IServiceScopeFactory scopes) : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (request.RequestUri is { } uri && uri.IsAbsoluteUri && uri.Host == EolentHttpClientServiceCollectionExtensions.Placeholder.Host)
+        {
+            string value;
+            await using (var scope = scopes.CreateAsyncScope())
+            {
+                value = await scope.ServiceProvider.GetRequiredService<ISettings>().GetAsync<string>(setting, null, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (!Uri.TryCreate(value.EndsWith('/') ? value : value + "/", UriKind.Absolute, out var root))
+            {
+                throw new InvalidOperationException($"The setting \"{setting}\" does not hold an absolute address.");
+            }
+
+            request.RequestUri = new Uri(root, uri.PathAndQuery.TrimStart('/'));
+        }
+
+        return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>One structured line per attempt: the client, the method, the path without its query, the status or the failure, the duration and the attempt. Never a header or a body.</summary>
+internal sealed partial class EolentHttpLoggingHandler(string client, ILogger logger) : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var attempt = request.Options.TryGetValue(EolentHttpRequests.Attempt, out var previous) ? previous + 1 : 1;
+        request.Options.Set(EolentHttpRequests.Attempt, attempt);
+        var path = request.RequestUri is { IsAbsoluteUri: true } uri ? uri.AbsolutePath : request.RequestUri?.OriginalString.Split('?')[0] ?? string.Empty;
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            LogCall(logger, client, request.Method.Method, path, (int)response.StatusCode, elapsed, attempt);
+            return response;
+        }
+        catch (Exception exception)
+        {
+            var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            var failure = exception.GetType().Name;
+            LogFailure(logger, client, request.Method.Method, path, failure, elapsed, attempt);
+            throw;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Outgoing call {Client} {Method} {Path} answered {Status} in {DurationMs} ms (attempt {Attempt})")]
+    private static partial void LogCall(ILogger logger, string client, string method, string path, int status, double durationMs, int attempt);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Outgoing call {Client} {Method} {Path} failed with {Failure} after {DurationMs} ms (attempt {Attempt})")]
+    private static partial void LogFailure(ILogger logger, string client, string method, string path, string failure, double durationMs, int attempt);
+}
