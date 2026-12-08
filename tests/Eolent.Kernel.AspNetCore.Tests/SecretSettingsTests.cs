@@ -172,6 +172,7 @@ public sealed class SecretSettingsTests : IDisposable
         var other = Path.Combine(_keys, "other");
         await using var third = Host(store, capture, other);
         Assert.Equal(string.Empty, await third.CreateScope().ServiceProvider.GetRequiredService<ISettings>().GetAsync<string>(ApiKey, new SettingContext(TenantA)));
+        Assert.False((await third.CreateScope().ServiceProvider.GetRequiredService<ISettings>().GetStateAsync(ApiKey, SettingLevel.Tenant, new SettingContext(TenantA))).IsSet);
         Assert.Contains(capture.Lines, static l => l.Contains(ApiKey, StringComparison.Ordinal) && l.Contains("cannot be decrypted", StringComparison.Ordinal));
     }
 
