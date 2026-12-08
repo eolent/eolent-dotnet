@@ -236,6 +236,8 @@ public sealed class McpTests : IDisposable
         Assert.Equal("ticketId:guid:required:ref=Ticket", new FieldInput { Name = "ticketId", Type = "guid", Required = true, Reference = "Ticket" }.ToCommandLineText());
         Assert.Equal("name:string:required:len=50", new FieldInput { Name = "name", Type = "string", Required = true, Length = 50 }.ToCommandLineText());
         Assert.Equal("status:string:len=20:values=Open|InProgress|Closed:default=Open", new FieldInput { Name = "status", Type = "string", Length = 20, Values = ["Open", "InProgress", "Closed"], Default = "Open" }.ToCommandLineText());
+        Assert.Equal("Urgent=Very urgent", new RowInput { Code = "Urgent", Name = "Very urgent" }.ToCommandLineText());
+        Assert.Equal("Low", new RowInput { Code = "Low" }.ToCommandLineText());
     }
 
     [Fact]
@@ -293,9 +295,19 @@ public sealed class McpTests : IDisposable
             Assert.False(withValues.IsError, Text(withValues));
 
             // A lookup with its starting rows arrives as --lookup --row: the dry run plans it.
-            var lookup = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["plural"] = "Priorities", ["lookup"] = true, ["rows"] = new List<string> { "Low", "Urgent=Very urgent" }, ["dryRun"] = true });
+            var lookup = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["plural"] = "Priorities", ["lookup"] = true, ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "Low" }, new Dictionary<string, object?> { ["code"] = "Urgent", ["name"] = "Very urgent" } }, ["dryRun"] = true });
             Assert.False(lookup.IsError, Text(lookup));
             Assert.Contains("PrioritySeed.cs", Text(lookup), StringComparison.Ordinal);
+
+            // add_module takes the same lookup and rows, and refuses rows without lookup the same way.
+            var moduleLookup = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Tracker", ["entity"] = "Priority", ["plural"] = "Priorities", ["lookup"] = true, ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "Low" } }, ["dryRun"] = true });
+            Assert.DoesNotContain("leave out", Text(moduleLookup), StringComparison.Ordinal);
+            var moduleRowsOnly = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Tracker", ["entity"] = "Priority", ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "Low" } } });
+            Assert.True(moduleRowsOnly.IsError);
+            Assert.Contains("set lookup to true too", Text(moduleRowsOnly), StringComparison.Ordinal);
+            var codeless = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["lookup"] = true, ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "" } } });
+            Assert.True(codeless.IsError);
+            Assert.Contains("a row of rows has no code", Text(codeless), StringComparison.Ordinal);
 
             // A lookup with fields is refused, naming the fields; a default that is not one of the values is refused by the command line, naming the default.
             var lookupWithFields = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["lookup"] = true, ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "name", ["type"] = "string" } } });
@@ -307,7 +319,7 @@ public sealed class McpTests : IDisposable
             Assert.Contains("is not one of its values", Text(badDefault), StringComparison.Ordinal);
 
             // Rows without lookup are refused, naming the rows, and nothing is written.
-            var rowsOnly = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["plural"] = "Priorities", ["rows"] = new List<string> { "Low" } });
+            var rowsOnly = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["plural"] = "Priorities", ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "Low" } } });
             Assert.True(rowsOnly.IsError);
             Assert.Contains("rows gives a lookup its starting rows: set lookup to true too", Text(rowsOnly), StringComparison.Ordinal);
 
