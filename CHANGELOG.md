@@ -14,7 +14,7 @@ The kernel can run a deployment with one built-in tenant and no host principals 
 - `TenancyOptions.FixedTenantId` still works but is obsolete (see Changed).
 - New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.6`.
 
-The hub documents of the command line tool move from `eolent/eolent` at `fcfef5c` to `104121f`.
+The hub documents of the command line tool move from `eolent/eolent` at `fcfef5c` to `e9085c5` (the hub before the MCP tool `add_job`, which comes with the jobs work).
 
 ### Added
 
