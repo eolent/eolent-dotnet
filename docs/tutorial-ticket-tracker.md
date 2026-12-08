@@ -192,7 +192,7 @@ The access response lists exactly what the user may do, which is what the web pr
 
 ### The kit
 
-The web project depends on the `@eolent/*` packages (the *kit*: seven of them, six for an application with its own tokens). They are on npm as `0.2.0-alpha.5`, so `npm install` in `web/` fetches them and there is nothing to build first (checked on a freshly generated web project: `npm install`, `eolent web sync`, `npm run build` and `npm test` pass).
+The web project depends on the `@eolent/*` packages (the *kit*: seven of them, six for an application with its own tokens). They are on npm as `0.2.0-alpha.6`, so `npm install` in `web/` fetches them and there is nothing to build first (checked on a freshly generated web project: `npm install`, `eolent web sync`, `npm run build` and `npm test` pass).
 
 If you built the packages from the sources instead (a change to the kit itself), build the tarballs from your clone of [`eolent/eolent-react`](https://github.com/eolent/eolent-react) with `pnpm install && pnpm check:packages` (`pnpm` 10, which `corepack enable` gives you, and Node.js 22.18 or later), put them in `web/kit/` and point each `@eolent/*` dependency at its tarball with a relative path (`file:./kit/<file>.tgz`): the web image of the deployment kit copies `kit/` before it installs, and an absolute path works on your machine only.
 
@@ -311,13 +311,13 @@ EOLENT_BASE_URL="$BASE" EOLENT_FIXTURES="$WORK/fixtures.json" EOLENT_AUDIT_WAIT_
 ```
 
 ```text output
-ℹ pass 46
+ℹ pass 47
 ℹ fail 0
 ℹ cancelled 0
-ℹ skipped 3
+ℹ skipped 17
 ```
 
-What ran: 46 tests passed, none failed. What did **not** run, and why (the suite skips a test whose principal or deployment it does not have, and says so): **the fixed-tenant tests** (3), because this application has no fixed tenant. The host operators' tests call `GET /api/v1/me/access`, which needs no permission, because a host operator holds host permissions only (the specification, `permissions.md`): the operator acts within Acme without being able to read its tickets, and every such request leaves a `tenantSwitch` entry in Acme's audit log.
+What ran: 47 tests passed, none failed. What did **not** run, and why (the suite skips a test whose principal, capability or deployment it does not have, and says so): **the fixed-tenant tests** (3), because this application has no fixed tenant; **assignments from groups** (8) and **external grants** (5), because the fixtures do not claim the capabilities `groups` and `externalGrants` (the reference identity provider's tokens carry no groups, and no permission service is configured); and **the host-only operations of a multi deployment** (1), because the fixtures name no `deployment.hostOnlyPaths`. The categories for a bound tenant, imported entities and the single mode are skipped as a whole (the fixtures have no imported module, and the deployment is multi), so they add no tests to the counts. The host operators' tests call `GET /api/v1/me/access`, which needs no permission, because a host operator holds host permissions only (the specification, `permissions.md`): the operator acts within Acme without being able to read its tickets, and every such request leaves a `tenantSwitch` entry in Acme's audit log.
 
 The fixtures file and the tokens are yours; to run it against a deployed application, change `EOLENT_BASE_URL` and the five tokens.
 
