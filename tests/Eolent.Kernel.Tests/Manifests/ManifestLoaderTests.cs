@@ -140,6 +140,36 @@ public sealed class ManifestLoaderTests
     }
 
     [Fact]
+    public void A_secret_setting_loads_with_scope_global_or_tenant()
+    {
+        var json = Samples.Minimal("shop").Replace("\"version\"", "\"settings\": [{ \"name\": \"Shop.Register.ApiKey\", \"valueType\": \"secret\", \"scope\": \"tenant\" }, { \"name\": \"Shop.Bank.ClientSecret\", \"valueType\": \"secret\" }], \"version\"", System.StringComparison.Ordinal);
+
+        var settings = ManifestLoader.Load(json, "x").Settings;
+
+        Assert.All(settings, static s => Assert.Equal(ManifestValueType.Secret, s.ValueType));
+        Assert.Equal(SettingScope.Tenant, settings[0].Scope);
+        Assert.Equal(SettingScope.Global, settings[1].Scope);
+    }
+
+    [Theory]
+    [InlineData("""{ "name": "Shop.Register.ApiKey", "valueType": "secret", "default": "abc" }""")]
+    [InlineData("""{ "name": "Shop.Register.ApiKey", "valueType": "secret", "scope": "user" }""")]
+    public void A_secret_setting_has_no_default_and_no_user_scope(string setting)
+    {
+        var json = Samples.Minimal("shop").Replace("\"version\"", $"\"settings\": [{setting}], \"version\"", System.StringComparison.Ordinal);
+
+        Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+    }
+
+    [Fact]
+    public void A_feature_cannot_be_a_secret()
+    {
+        var json = Samples.Minimal("shop").Replace("\"version\"", "\"features\": [{ \"name\": \"Shop.Thing\", \"valueType\": \"secret\" }], \"version\"", System.StringComparison.Ordinal);
+
+        Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+    }
+
+    [Fact]
     public void Names_must_start_with_the_pascal_cased_module_name()
     {
         var json = Samples.Minimal("user-admin").Replace("\"version\"", "\"permissions\": [{ \"name\": \"UserAdmin.Users.Read\" }, { \"name\": \"User.Admin.Read\" }], \"version\"", System.StringComparison.Ordinal);

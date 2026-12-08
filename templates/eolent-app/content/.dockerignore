@@ -8,5 +8,6 @@ web/dist/
 web/.env.local
 deploy/.env
 deploy/backups/
+deploy/key-backups/
 tests/
 *.user

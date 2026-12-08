@@ -47,6 +47,11 @@ public sealed class IdentityHost : IAsyncDisposable
     private sealed class Context(DbContextOptions<Context> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
         : EolentDbContext(options, tenant, catalog, models);
 
+    // A single deployment has no tenants module, so its model has no Tenant: EF builds the model once per context type and keeps it for the process, so the two kinds of host need two types, or
+    // whichever host is built first decides the model of the other ("Cannot create a DbSet for 'Tenant'").
+    private sealed class SingleContext(DbContextOptions<SingleContext> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
+        : EolentDbContext(options, tenant, catalog, models);
+
     private sealed class Directory : ITenantDirectory
     {
         private static readonly TenantInfo[] All = [new(ConformanceFixture.TenantA, "alpha", TenantStatus.Active), new(ConformanceFixture.TenantB, "beta", TenantStatus.Active)];
@@ -127,7 +132,15 @@ public sealed class IdentityHost : IAsyncDisposable
         builder.Services.AddEolentSettings();
         builder.Services.AddEolentListQueries();
         var database = Guid.NewGuid().ToString();
-        builder.Services.AddEolentData<Context>((_, options) => options.UseInMemoryDatabase(database));
+        if (singleTenant)
+        {
+            builder.Services.AddEolentData<SingleContext>((_, options) => options.UseInMemoryDatabase(database));
+        }
+        else
+        {
+            builder.Services.AddEolentData<Context>((_, options) => options.UseInMemoryDatabase(database));
+        }
+
         builder.Services.AddEolentOutbox();
         builder.Services.AddEolentAudit();
         builder.Services.AddEolentTestAuthentication(_issuer);

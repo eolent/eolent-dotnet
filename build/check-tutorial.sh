@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Runs the documents (docs/getting-started.md, then docs/tutorial-ticket-tracker.md) the way a reader follows them (plan GL5): every command in a block marked `bash run` is executed in order on a clean folder,
+# Runs the documents (docs/getting-started.md, then docs/tutorial-ticket-tracker.md, then docs/single-deployment.md) the way a reader follows them (plan GL5): every command in a block marked `bash run` is executed in order on a clean folder,
 # against the reference identity provider, and where a document shows the output of a command the script compares it. build/run-tutorial.py says what the blocks are and which ones are documented only.
 # The packages and the templates come from this checkout (the documents' own step 2 packs and installs them), into a work folder; the global state it touches (the installed templates) is removed at the end.
 # Needs: Docker, jq, curl, python3, Node.js, a clone of the hub (HUB) at the commit of build/hub-ref.txt, the .NET SDK of global.json, and the reference identity provider up and bootstrapped (deploy/reference-idp/up.sh and bootstrap.sh) and not used by the second part of this script before:
-# the tutorial creates the organisation Initech, which add-tenant.sh refuses to create twice (up.sh reset, up.sh, bootstrap.sh for another run).
+# the tutorial creates the organisation Initech and the single-deployment page the organisation Contoso, which add-tenant.sh refuses to create twice (up.sh reset, up.sh, bootstrap.sh for another run).
+# The conformance suite runs twice: against the tutorial's multi application and against the single application of docs/single-deployment.md (with EOLENT_REQUIRE_ALL_PRINCIPALS=1).
 # Usage: build/check-tutorial.sh   (from the repository root)
 set -euo pipefail
 
@@ -11,7 +12,7 @@ root="$(pwd)"
 [ -f "$root/docs/getting-started.md" ] && [ -d "$root/deploy/reference-idp" ] || { echo "Run build/check-tutorial.sh from the repository root." >&2; exit 2; }
 work="$(mktemp -d)"
 cleanup() {
-  docker rm -f tickets-pg >/dev/null 2>&1 || true
+  docker rm -f tickets-pg helpdesk-pg >/dev/null 2>&1 || true
   for template in eolent-app eolent-module; do dotnet new uninstall "$root/templates/$template" >/dev/null 2>&1 || true; done
   # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
@@ -33,6 +34,8 @@ export HUB="${HUB:-}"
 command -v node >/dev/null || { echo "Node.js (22 or later) is needed for the conformance suite." >&2; exit 1; }
 "$IDP/login.sh" admin@acme.test >/dev/null 2>&1 || { echo "The reference identity provider is not up and bootstrapped (deploy/reference-idp/up.sh, bootstrap.sh)." >&2; exit 1; }
 docker info >/dev/null 2>&1 || { echo "Docker is not running." >&2; exit 1; }
-if ss -ltn 2>/dev/null | grep -q ':5190 ' || (command -v lsof >/dev/null && lsof -iTCP:5190 -sTCP:LISTEN >/dev/null 2>&1); then echo "Port 5190 is in use: the documents run their host there." >&2; exit 1; fi
+for port in 5190 5191; do
+  if ss -ltn 2>/dev/null | grep -q ":$port " || (command -v lsof >/dev/null && lsof -iTCP:$port -sTCP:LISTEN >/dev/null 2>&1); then echo "Port $port is in use: the documents run their hosts on 5190 and 5191." >&2; exit 1; fi
+done
 
-python3 build/run-tutorial.py docs/getting-started.md docs/tutorial-ticket-tracker.md
+python3 build/run-tutorial.py docs/getting-started.md docs/tutorial-ticket-tracker.md docs/single-deployment.md
