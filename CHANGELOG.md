@@ -12,7 +12,7 @@ The kernel and the identity module can run a deployment with one built-in tenant
 - **Schema change** (identity, roles from groups): add a migration (`eolent migrations add GroupRoles`) and apply it; see Added.
 - A web project: raise the `@eolent/*` versions in `web/package.json` to `0.2.0-alpha.6` and run `npm install`; then `npm run api:generate` writes the new `src/generated/sortable.ts`. A web project made with `dotnet new eolent-web` keeps working; new ones come from `eolent web add`.
 - `TenancyOptions.FixedTenantId` still works but is obsolete (see Changed).
-- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.6`. `dotnet new eolent-app` (and `eolent new`) now makes a **single** deployment; add `--tenancy multi` for the application you got before. `dotnet new eolent-saas` still makes a multi one, with a notice, for this release.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.6`. `dotnet new eolent-app` (and `eolent new`, and the MCP tool `new_application`) now makes a **single** deployment; add `--tenancy multi` (`tenancy: "multi"` for the tool) for the application you got before. An agent prompt or script that called `new_application` without `tenancy` and expects tenants and host operators must pass it now. `dotnet new eolent-saas` still makes a multi one, with a notice, for this release.
 
 The hub documents of the command line tool, and the conformance suite of the tutorial check, move from `eolent/eolent` at `fcfef5c` to `3541f4d` (the hub with the MCP tool `add_job` and `new_application`'s `tenancy`).
 
