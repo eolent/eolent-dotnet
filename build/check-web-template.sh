@@ -79,9 +79,10 @@ dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2
 
 echo "3. Install the web project's dependencies, the kit from the tarballs."
 cd web
-for package in api-client audit core identity shell tenants ui; do
-  [[ "$auth" == oidc || "$package" != identity ]] || continue
-  file="$(ls "$tarballs"/eolent-"$package"-*.tgz | head -n 1)"
+# Every @eolent package the generated project depends on comes from the tarballs (a new screen package of the kit is covered without a change here); one without a tarball stops the check.
+for package in $(jq -r '.dependencies | keys[] | select(startswith("@eolent/")) | sub("^@eolent/"; "")' package.json); do
+  file="$(ls "$tarballs"/eolent-"$package"-*.tgz 2>/dev/null | head -n 1)"
+  [[ -n "$file" ]] || { echo "The web project depends on @eolent/$package, and there is no tarball of it in $tarballs."; exit 1; }
   npm pkg set "dependencies.@eolent/$package=file:$file" >/dev/null
 done
 npm install --no-audit --no-fund 2>&1 | tail -3
