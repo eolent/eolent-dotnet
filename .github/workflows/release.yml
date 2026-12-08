@@ -23,7 +23,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
       - name: The version of the build
@@ -131,7 +131,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: packages
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       # Trusted publishing: nuget.org trusts this repository and workflow and hands out an API key that lives for minutes. There is no long-lived key in the repository.
