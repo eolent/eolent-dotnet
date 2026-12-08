@@ -478,11 +478,11 @@ public sealed class JobSchedulerTests
     }
 
     [Fact]
-    public async Task A_bound_tenant_job_runs_in_the_fixed_tenant()
+    public async Task A_bound_tenant_job_runs_in_the_built_in_tenant_of_a_single_deployment()
     {
         await using var harness = new Harness(
             """{ "name": "Sched.Tenant.Every", "tenancy": "boundTenant", "schedule": { "cron": "* * * * *" } }""",
-            services => services.AddSingleton(new TenancyOptions { FixedTenantId = TenantA }));
+            Single(TenantA));
         var scheduler = harness.Scheduler("one");
         await Harness.TickAsync(scheduler);
 
@@ -492,6 +492,35 @@ public sealed class JobSchedulerTests
         Assert.Equal(TenantA, Assert.Single(harness.Store.Runs).TenantKey);
         Assert.Equal(TenantA, Assert.Single(harness.Journal.Calls).AmbientTenant);
     }
+
+    [Fact]
+    public async Task A_per_tenant_job_runs_once_in_the_built_in_tenant_of_a_single_deployment()
+    {
+        // The tenants module may be installed; a single deployment still has one tenant (spec/jobs.md section 4).
+        await using var harness = new Harness(
+            """{ "name": "Sched.Tenant.Every", "tenancy": "perTenant", "schedule": { "cron": "* * * * *" } }""",
+            services =>
+            {
+                Single(TenantA)(services);
+                services.AddSingleton<IActiveTenantList>(new StubTenants(TenantA, TenantB));
+            });
+        var provider = harness.Provider("check", validateScopes: true);
+        provider.GetRequiredService<JobScheduler>().CheckHost(provider);
+        var scheduler = harness.Scheduler("one");
+        await Harness.TickAsync(scheduler);
+
+        harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await Harness.TickAsync(scheduler);
+
+        Assert.Equal(TenantA, Assert.Single(harness.Store.Runs).TenantKey);
+    }
+
+    private static Action<IServiceCollection> Single(Guid builtIn) => services =>
+    {
+        var options = new TenancyOptions { Mode = TenancyMode.SingleTenant, BuiltInTenantId = builtIn };
+        services.AddSingleton(options);
+        services.AddSingleton<ITenancyMode>(options);
+    };
 
     [Fact]
     public void The_error_summary_is_one_line_and_cut()
