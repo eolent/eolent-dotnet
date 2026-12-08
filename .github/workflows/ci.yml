@@ -370,7 +370,8 @@ jobs:
           [ "$(./password.sh ci.person@acme.test --show)" = "$(awk -F'\t' '$1=="ci.person@acme.test"{print $2}' .stack/secrets/users.tsv)" ]
           set +e; out="$(./password.sh ci.person@acme.test)"; code=$?; set -e
           [ "$code" -eq 3 ] && [ -z "$out" ] || { echo "password.sh without a clipboard: exit $code, stdout '$out'"; exit 1; }
-          if ./add-user.sh ci.other@acme.test NoSuchOrganisation; then echo "add-user.sh accepted an organisation that does not exist"; exit 1; fi
+          if err="$(./add-user.sh ci.other@acme.test NoSuchOrganisation 2>&1)"; then echo "add-user.sh accepted an organisation that does not exist"; exit 1; fi
+          grep -q "there is no organisation 'NoSuchOrganisation'" <<<"$err" || { echo "add-user.sh failed for another reason: $err"; exit 1; }
       # A host generated from the eolent-saas template signs people in with these tokens (plan GL4a step 3): AutoProvision off, the first administrator by invitation, a second tenant, two tenants kept apart.
       - uses: actions/setup-dotnet@v4
         with:

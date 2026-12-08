@@ -10,6 +10,8 @@ LOGIN="${1:-}"
 [ -n "$LOGIN" ] && { [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = "--show" ]; }; } || die "usage: password.sh <login name> [--show]"
 refuse_unless_local
 [ -f "$SECRETS/users.tsv" ] || die "no users yet; run ./bootstrap.sh first"
+ROWS="$(awk -F'\t' -v u="$LOGIN" '$1==u' "$SECRETS/users.tsv" | wc -l | tr -d ' ')"
+[ "$ROWS" -le 1 ] || die "$LOGIN is in .stack/secrets/users.tsv $ROWS times (in different organisations); look it up there by its organisation (column 3)"
 PASSWORD="$(awk -F'\t' -v u="$LOGIN" '$1==u{print $2; exit}' "$SECRETS/users.tsv")"
 [ -n "$PASSWORD" ] || die "no password for $LOGIN in .stack/secrets/users.tsv; the users are: $(awk -F'\t' '{print $1}' "$SECRETS/users.tsv" | paste -sd ' ' -)"
 

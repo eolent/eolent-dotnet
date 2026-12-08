@@ -16,9 +16,9 @@ refuse_unless_local
 ADMIN="$(admin_token)"
 ORG="$(find_org "$ADMIN" "$NAME")"
 [ -n "$ORG" ] || die "there is no organisation '$NAME'; ./add-tenant.sh <tenant-id> \"$NAME\" $MAIL creates one for a tenant of your application"
-# The metadata is read here, not with org_tenant, so that a failed call stops with its error instead of looking like an organisation without a tenant.
-METADATA="$(api "$ADMIN" POST "/v2/organizations/$ORG/metadata/search" '{}')" || die "cannot read the metadata of the organisation '$NAME' ($ORG)"
-TENANT="$(jq -r '.metadata[]? | select(.key=="tenant_id") | .value' <<<"$METADATA" | head -n 1 | tr '_-' '/+' | base64 -d 2>/dev/null || true)"
+# Not org_tenant, so that a failed call stops with its error instead of looking like an organisation without a tenant.
+METADATA="$(org_metadata "$ADMIN" "$ORG")" || die "cannot read the metadata of the organisation '$NAME' ($ORG)"
+TENANT="$(tenant_of_metadata <<<"$METADATA")"
 [ -n "$TENANT" ] || die "the organisation '$NAME' has no tenant_id (the host organisation?); use ./add-host-user.sh for a person of the host"
 # add-tenant.sh with the organisation's own tenant changes nothing that exists and adds the user
 OUT="$("$IDP_DIR/add-tenant.sh" "$TENANT" "$NAME" "$MAIL")"
