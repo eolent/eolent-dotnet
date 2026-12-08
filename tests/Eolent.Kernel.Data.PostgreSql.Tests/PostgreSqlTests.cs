@@ -369,3 +369,11 @@ public sealed class PostgreSqlReadinessTests(PostgreSqlFixture fixture)
         Assert.Equal(Eolent.Kernel.Health.ReadinessReasons.MigrationsPending, await CheckAsync<ReadinessContext>(connection));
     }
 }
+
+/// <summary>The scheduler's claim on a real PostgreSql: one run per occurrence across instances, the lock, conditional attempts, and the takeover of a stopped instance's attempt.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlJobsTests(PostgreSqlFixture fixture) : Eolent.Jobs.DataContract.JobsDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}

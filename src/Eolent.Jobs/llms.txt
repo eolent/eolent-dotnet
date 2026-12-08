@@ -1,0 +1,13 @@
+# Eolent.Jobs
+
+> The jobs module of Eolent: the runs of background jobs, the paused state of their schedules and the tenants' holiday overrides, with the operations of spec/jobs.md section 5. The scheduler itself is in the kernel (Eolent.Kernel.Jobs).
+
+## Contract
+
+- [Manifest](Eolent.Jobs.Api/module.json): permissions, entities, events, the pruning job and the operations
+- [Specification](https://github.com/eolent/eolent/blob/main/spec/jobs.md) and [ADR 0019](https://github.com/eolent/eolent/blob/main/docs/adr/0019-background-jobs-and-the-scheduler.md)
+
+## Docs
+
+- [Module guide](AGENTS.md): what the module owns, how its tables keep tenants apart, and how to test it
+- [Plan](../../docs/plans/background-jobs.md): the design and the order of the work

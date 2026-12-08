@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Jobs.Domain</RootNamespace>
+    <Description>The entities of the Jobs module.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+  </ItemGroup>
+
+</Project>

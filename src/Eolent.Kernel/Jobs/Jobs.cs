@@ -149,3 +149,14 @@ public sealed class JobsOptions
     /// <summary>The name of this instance in the runs it owns, for the logs. Default the machine name and the process id.</summary>
     public string InstanceName { get; set; } = Environment.MachineName + ":" + Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }
+
+/// <summary>Starts a run of a job from a module's own code (spec/jobs.md section 1, trigger <c>code</c>), for example from an event handler. The jobs module implements it.</summary>
+public interface IJobStarter
+{
+    /// <summary>
+    /// Queues a run of <paramref name="job"/> in the current tenant (none for a <c>host</c> job) and saves it with the unit of work; the scheduler runs it. A run in progress is
+    /// <c>409 Jobs.Runs.AlreadyRunning</c>.
+    /// </summary>
+    /// <returns>The run's id.</returns>
+    Task<Guid> StartAsync(string job, CancellationToken cancellationToken);
+}
