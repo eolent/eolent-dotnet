@@ -145,8 +145,8 @@ public interface ISettings
     Task RemoveAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Whether a value is set at exactly <paramref name="level"/> for <paramref name="context"/>, and when it was last changed, without reading the value: for a secret setting this is
-    /// all the API shows (spec/settings.md section 2). It reads the store, not the cache.
+    /// Whether a value is set at exactly <paramref name="level"/> for <paramref name="context"/>, and when it was last changed: for a secret setting this is all the API shows (spec/settings.md
+    /// section 2). A secret that cannot be decrypted (its key is gone) is not set. It reads the store, not the cache.
     /// </summary>
     Task<SettingState> GetStateAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default);
 }
@@ -335,7 +335,9 @@ internal sealed partial class SettingsService : ISettings
 
         var (tenant, user) = Owner(level, who);
         var entry = await _store.GetEntryAsync(name, level, tenant, user, cancellationToken).ConfigureAwait(false);
-        return entry is { } found && Convert(setting.ValueType, found.Value) is not null ? new SettingState(true, found.UpdatedAt) : new SettingState(false, null);
+
+        // A secret counts as set only when it can be read: one whose key is gone shows as not set, so the operator sees that it must be set again (the log says so too).
+        return entry is { } found && Reveal(setting, Convert(setting.ValueType, found.Value)) is not null ? new SettingState(true, found.UpdatedAt) : new SettingState(false, null);
     }
 
     private ISecretProtector Protector(ManifestSetting setting)
