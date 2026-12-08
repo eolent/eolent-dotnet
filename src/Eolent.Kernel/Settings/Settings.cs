@@ -11,6 +11,8 @@ using Eolent.Kernel.Localization;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Eolent.Kernel.Settings;
 
@@ -36,11 +38,28 @@ public sealed record SettingContext(Guid? TenantId = null, Guid? UserId = null)
     public static SettingContext Global { get; } = new();
 }
 
-/// <summary>Where setting values are stored. The settings and features module (D16) implements it over a database.</summary>
+/// <summary>A value stored at one level, with the time it was last changed.</summary>
+/// <param name="Value">The stored value: for a secret setting the protected text, never the plain value.</param>
+/// <param name="UpdatedAt">When the value was last set, or null when the store does not keep the time.</param>
+public sealed record SettingEntry(JsonElement Value, DateTimeOffset? UpdatedAt);
+
+/// <summary>Whether a value is set at one level, and when it was last changed: what the API shows of a secret setting (spec/settings.md section 2).</summary>
+/// <param name="IsSet">A value is set at exactly this level.</param>
+/// <param name="UpdatedAt">When it was last set; null when it is not set or the store does not keep the time.</param>
+public sealed record SettingState(bool IsSet, DateTimeOffset? UpdatedAt);
+
+/// <summary>
+/// Where setting values are stored. The settings module implements it over a database. A store never sees the plain value of a secret setting: <see cref="ISettings"/> protects it
+/// with the <see cref="ISecretProtector"/> before it is stored.
+/// </summary>
 public interface ISettingStore
 {
     /// <summary>The value stored at exactly this level, or null when none is set.</summary>
     Task<JsonElement?> GetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, CancellationToken cancellationToken);
+
+    /// <summary>The value stored at exactly this level with the time of its last change, or null when none is set. A store that does not keep the time keeps this default.</summary>
+    async Task<SettingEntry?> GetEntryAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, CancellationToken cancellationToken)
+        => await GetAsync(name, level, tenantId, userId, cancellationToken).ConfigureAwait(false) is { } value ? new SettingEntry(value, null) : null;
 
     /// <summary>Stores a value at this level, replacing the earlier one.</summary>
     Task SetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, JsonElement value, CancellationToken cancellationToken);
@@ -52,16 +71,24 @@ public interface ISettingStore
 /// <summary>An in-memory <see cref="ISettingStore"/> for tests, samples and development.</summary>
 public sealed class InMemorySettingStore : ISettingStore
 {
-    private readonly ConcurrentDictionary<(string Name, SettingLevel Level, Guid? Tenant, Guid? User), JsonElement> _values = new();
+    private readonly ConcurrentDictionary<(string Name, SettingLevel Level, Guid? Tenant, Guid? User), SettingEntry> _values = new();
+    private readonly TimeProvider _time;
+
+    /// <summary>Creates an empty store that stamps changes with <paramref name="time"/> (the system clock when null).</summary>
+    public InMemorySettingStore(TimeProvider? time = null) => _time = time ?? TimeProvider.System;
 
     /// <inheritdoc />
     public Task<JsonElement?> GetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, CancellationToken cancellationToken)
-        => Task.FromResult(_values.TryGetValue((name, level, tenantId, userId), out var value) ? (JsonElement?)value : null);
+        => Task.FromResult(_values.TryGetValue((name, level, tenantId, userId), out var entry) ? (JsonElement?)entry.Value : null);
+
+    /// <inheritdoc />
+    public Task<SettingEntry?> GetEntryAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, CancellationToken cancellationToken)
+        => Task.FromResult(_values.TryGetValue((name, level, tenantId, userId), out var entry) ? entry : null);
 
     /// <inheritdoc />
     public Task SetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, JsonElement value, CancellationToken cancellationToken)
     {
-        _values[(name, level, tenantId, userId)] = value.Clone();
+        _values[(name, level, tenantId, userId)] = new SettingEntry(value.Clone(), _time.GetUtcNow());
         return Task.CompletedTask;
     }
 
@@ -116,6 +143,12 @@ public interface ISettings
 
     /// <summary>Removes the value at a level, so the next level or the default applies again.</summary>
     Task RemoveAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether a value is set at exactly <paramref name="level"/> for <paramref name="context"/>, and when it was last changed, without reading the value: for a secret setting this is
+    /// all the API shows (spec/settings.md section 2). It reads the store, not the cache.
+    /// </summary>
+    Task<SettingState> GetStateAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default);
 }
 
 /// <summary>The cache of values read from the store, shared by all requests of the process. Registered by <c>AddEolentSettings</c>.</summary>
@@ -163,7 +196,7 @@ public sealed class SettingCache
     }
 }
 
-internal sealed class SettingsService : ISettings
+internal sealed partial class SettingsService : ISettings
 {
     private readonly IModuleCatalog _modules;
     private readonly ISettingStore _store;
@@ -172,8 +205,19 @@ internal sealed class SettingsService : ISettings
     private readonly TimeProvider _time;
     private readonly ITenantContext? _tenant;
     private readonly ICallerAccessor? _caller;
+    private readonly ISecretProtector? _protector;
+    private readonly ILogger<SettingsService> _logger;
 
-    public SettingsService(IModuleCatalog modules, ISettingStore store, SettingCache cache, SettingsOptions options, TimeProvider time, ITenantContext? tenant = null, ICallerAccessor? caller = null)
+    public SettingsService(
+        IModuleCatalog modules,
+        ISettingStore store,
+        SettingCache cache,
+        SettingsOptions options,
+        TimeProvider time,
+        ITenantContext? tenant = null,
+        ICallerAccessor? caller = null,
+        ISecretProtector? protector = null,
+        ILogger<SettingsService>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(modules);
         ArgumentNullException.ThrowIfNull(store);
@@ -187,6 +231,8 @@ internal sealed class SettingsService : ISettings
         _time = time;
         _tenant = tenant;
         _caller = caller;
+        _protector = protector;
+        _logger = logger ?? NullLogger<SettingsService>.Instance;
     }
 
     public async Task<T> GetAsync<T>(string name, SettingContext? context = null, CancellationToken cancellationToken = default)
@@ -202,7 +248,7 @@ internal sealed class SettingsService : ISettings
             }
 
             var value = await ReadAsync(name, level, who, cancellationToken).ConfigureAwait(false);
-            if (value is { } found && Convert(setting.ValueType, found) is { } typed && Fit(typed, typeof(T)) is { } fitted)
+            if (value is { } found && Reveal(setting, Convert(setting.ValueType, found)) is { } typed && Fit(typed, typeof(T)) is { } fitted)
             {
                 return (T)fitted;
             }
@@ -239,7 +285,7 @@ internal sealed class SettingsService : ISettings
         }
 
         var value = await ReadAsync(name, level, who, cancellationToken).ConfigureAwait(false);
-        return value is { } found ? Convert(setting.ValueType, found) as string : null;
+        return value is { } found ? Reveal(setting, Convert(setting.ValueType, found)) as string : null;
     }
 
     public async Task SetAsync(string name, SettingLevel level, object value, SettingContext? context = null, CancellationToken cancellationToken = default)
@@ -254,6 +300,17 @@ internal sealed class SettingsService : ISettings
             throw new EolentValidationException([new ValidationItem("Eolent.Validation.Invalid", "/value")]);
         }
 
+        if (setting.ValueType == ManifestValueType.Secret)
+        {
+            // spec/settings.md section 2: an empty secret is refused; the store only ever sees the protected text.
+            if (element.GetString() is not { Length: > 0 } plain)
+            {
+                throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", "/value")]);
+            }
+
+            element = JsonSerializer.SerializeToElement(Protector(setting).Protect(SecretPurposes.Setting(name), plain));
+        }
+
         await _store.SetAsync(name, level, Owner(level, who).Tenant, Owner(level, who).User, element, cancellationToken).ConfigureAwait(false);
         _cache.Invalidate((name, level, Owner(level, who).Tenant, Owner(level, who).User));
     }
@@ -266,6 +323,45 @@ internal sealed class SettingsService : ISettings
         await _store.RemoveAsync(name, level, Owner(level, who).Tenant, Owner(level, who).User, cancellationToken).ConfigureAwait(false);
         _cache.Invalidate((name, level, Owner(level, who).Tenant, Owner(level, who).User));
     }
+
+    public async Task<SettingState> GetStateAsync(string name, SettingLevel level, SettingContext? context = null, CancellationToken cancellationToken = default)
+    {
+        var setting = Find(name);
+        var who = Resolve(context);
+        if (!LevelsFor(setting.Scope).Contains(level) || !HasOwner(level, who))
+        {
+            return new SettingState(false, null);
+        }
+
+        var (tenant, user) = Owner(level, who);
+        var entry = await _store.GetEntryAsync(name, level, tenant, user, cancellationToken).ConfigureAwait(false);
+        return entry is { } found && Convert(setting.ValueType, found.Value) is not null ? new SettingState(true, found.UpdatedAt) : new SettingState(false, null);
+    }
+
+    private ISecretProtector Protector(ManifestSetting setting)
+        => _protector ?? throw new InvalidOperationException(
+            $"The setting \"{setting.Name}\" is a secret, and no ISecretProtector is registered: call AddEolentDataProtection in the host (Eolent.Kernel.AspNetCore).");
+
+    // The plain value of a secret, or the value itself for any other setting. A secret that cannot be decrypted (its key is gone, or the stored text is damaged) is treated like any
+    // other bad stored value: the next level or the default applies, and the log names the setting (never the value) so an operator can set it again.
+    private object? Reveal(ManifestSetting setting, object? stored)
+    {
+        if (setting.ValueType != ManifestValueType.Secret || stored is not string text)
+        {
+            return stored;
+        }
+
+        if (Protector(setting).TryUnprotect(SecretPurposes.Setting(setting.Name), text, out var plain, out _))
+        {
+            return plain;
+        }
+
+        LogUnreadableSecret(_logger, setting.Name);
+        return null;
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The stored value of the secret setting {SettingName} cannot be decrypted (its key is not in the key ring, or the value is damaged); set it again")]
+    private static partial void LogUnreadableSecret(ILogger logger, string settingName);
 
     private ManifestSetting Find(string name)
         => _modules.Manifests.SelectMany(static m => m.Settings).FirstOrDefault(s => s.Name == name)
@@ -390,7 +486,7 @@ internal sealed class SettingsService : ISettings
         ManifestValueType.Boolean when element.ValueKind is JsonValueKind.True or JsonValueKind.False => element.GetBoolean(),
         ManifestValueType.WholeNumber when element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var whole) => whole,
         ManifestValueType.Number when element.ValueKind == JsonValueKind.Number => element.GetDouble(),
-        ManifestValueType.Text when element.ValueKind == JsonValueKind.String => element.GetString() ?? string.Empty,
+        ManifestValueType.Text or ManifestValueType.Secret when element.ValueKind == JsonValueKind.String => element.GetString() ?? string.Empty,
         _ => null,
     };
 

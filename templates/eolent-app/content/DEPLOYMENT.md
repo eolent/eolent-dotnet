@@ -167,15 +167,16 @@ To go back to the previous code, check out the previous tag (`git checkout <prev
 Run these in `deploy/` (with `bash`, because the files may not be executable after generation).
 
 ```bash
-bash backup.sh                      # deploy/backups/app-<time>.dump, .counts (the manifest) and .sha256; 14 days kept
+bash backup.sh                      # deploy/backups/app-<time>.dump, .counts (the manifest), .sha256 and .keys.tar (the key ring); 14 days kept
 bash restore-drill.sh               # restores the newest dump into a scratch database: PASS or FAIL
 ```
 
 - **`backup.sh`** takes a consistent dump while the application runs: the dump and the row counts of the manifest come from one snapshot. `--to <folder>` and `--keep <days>` change the folder and the retention; the time stamp in the file name orders the dumps.
+- **The key ring is half of the backup.** Secrets that the application stores (secret settings, webhook signing secrets) are encrypted with the Data Protection keys on the volume `keys` (`Eolent:DataProtection:KeysPath`), which is kept apart from the database on purpose: a dump alone does not reveal them. `backup.sh` copies the key ring next to each dump (`.keys.tar`), the drill FAILs without it, and `restore.sh` adds it back to the volume before the host starts (keys already there stay). **A dump without its key ring restores every row but no secret**: the operators would have to set each secret again. Never delete a key from the volume by hand.
 <!--#if (Single)-->
-- **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest. **A backup that was never restored is a hope: run the drill after every backup.**
+- **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest and the key ring is there. **A backup that was never restored is a hope: run the drill after every backup.**
 <!--#else-->
-- **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest and a tenant exists. **A backup that was never restored is a hope: run the drill after every backup.**
+- **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest, the key ring is there and a tenant exists. **A backup that was never restored is a hope: run the drill after every backup.**
 <!--#endif-->
 - **Schedule them.** For example, in `/etc/cron.d/app-backup` (a backup every night and the drill right after). Both write to a log, and the `||` part prints one line **only when something failed**, which is the one thing cron mails (to the address in `MAILTO`, if the machine can send mail) or you see in a monitoring of cron's output:
 
@@ -185,7 +186,7 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
   ```
 
   Without a mailer, watch the log yourself (`grep FAIL /var/log/app-backup.log`) or have your monitoring read the exit status of that command. A failure nobody is told about is no better than no backup.
-- **Copy them off the machine.** A backup on the machine that fails is gone with it. Copy `deploy/backups` somewhere else after the backup, for example `rsync -a deploy/backups/ backup-host:/srv/app-backups/` or `rclone copy deploy/backups remote:app-backups`. The dumps hold all your tenants' data: encrypt them in transit and at rest (for example `age` or your storage's own encryption), and limit who can read the folder.
+- **Copy them off the machine.** A backup on the machine that fails is gone with it. Copy `deploy/backups` somewhere else after the backup, for example `rsync -a deploy/backups/ backup-host:/srv/app-backups/` or `rclone copy deploy/backups remote:app-backups`. The dumps hold all your tenants' data, and with the key rings next to them, their secrets: encrypt them in transit and at rest (for example `age` or your storage's own encryption), and limit who can read the folder.
 - **Point-in-time recovery** (WAL archiving) is not part of this kit. If losing a day of data is too much, add it at the PostgreSQL level (pgBackRest or WAL-G) and keep these dumps as the simple second line.
 - **Recovering** (a lost disk, a bad change, a new machine): install the stack as in steps 2 to 4 on the new machine, copy a dump with its `.counts` and `.sha256` there, then
 

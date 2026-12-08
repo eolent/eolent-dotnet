@@ -161,6 +161,16 @@ public sealed class AuditOptions
 }
 
 /// <summary>
+/// An entity whose rows decide for themselves whether a property is recorded without its values, beyond the name rule of <see cref="AuditRedaction"/>: a stored setting value is
+/// redacted when the setting is a secret, whatever the setting is called (ADR 0020 decision 4).
+/// </summary>
+public interface IRedactsAuditValues
+{
+    /// <summary>True when the property <paramref name="propertyName"/> (the CLR name) of this row must be recorded with <c>redacted</c> and no values.</summary>
+    bool RedactsAuditValue(string propertyName);
+}
+
+/// <summary>
 /// Which properties are recorded as redacted (spec/audit.md section 5): names ending in a secret word, and the ones the manifest lists. The list adds <c>hash</c> to the specification's words
 /// (the specification allows more), so a stored password hash, which can be attacked offline, is never recorded. Events keep the specification's rule (<see cref="IsSpecSecret"/>).
 /// </summary>

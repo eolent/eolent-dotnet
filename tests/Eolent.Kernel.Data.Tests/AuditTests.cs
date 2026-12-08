@@ -24,7 +24,7 @@ namespace Eolent.Shop.Domain
         Gold,
     }
 
-    public sealed class Customer : ITenantScoped, ISoftDeletable
+    public sealed class Customer : ITenantScoped, ISoftDeletable, Eolent.Kernel.Audit.IRedactsAuditValues
     {
         public Guid Id { get; set; } = Guid.CreateVersion7();
 
@@ -48,6 +48,11 @@ namespace Eolent.Shop.Domain
 
         [Eolent.Kernel.Audit.AuditIgnore]
         public DateTimeOffset? UpdatedAt { get; set; }
+
+        /// <summary>The row decides that its e-mail is recorded without values, as a stored secret setting does for its value.</summary>
+        public bool EmailIsSecret { get; set; }
+
+        public bool RedactsAuditValue(string propertyName) => EmailIsSecret && propertyName == nameof(Email);
     }
 
     public sealed class Product
@@ -356,6 +361,26 @@ namespace Eolent.Kernel.Data.Tests
             Assert.False(secret.TryGetProperty("new", out _));
             Assert.DoesNotContain("tok-123", events[0].Data.GetRawText(), StringComparison.Ordinal);
             Assert.Equal("dark", Change(Entry(events[1]), "/settings").GetProperty("new").GetProperty("theme").GetString());
+        }
+
+        [Fact]
+        public async Task A_row_that_marks_a_property_redacted_is_recorded_without_its_values_whatever_the_name()
+        {
+            using var host = new Host();
+            await host.CommitAsync(db =>
+            {
+                db.Customers.Add(new Customer { Name = "Jana", Email = "jana@example.com", EmailIsSecret = true });
+                db.Customers.Add(new Customer { Name = "Eva", Email = "eva@example.com" });
+                return Task.CompletedTask;
+            });
+
+            var events = await host.EventsAsync();
+
+            var hidden = Change(Entry(events.Single(e => e.Data.GetRawText().Contains("Jana", StringComparison.Ordinal))), "/email");
+            Assert.True(hidden.GetProperty("redacted").GetBoolean());
+            Assert.False(hidden.TryGetProperty("new", out _));
+            Assert.DoesNotContain(events, static e => e.Data.GetRawText().Contains("jana@example.com", StringComparison.Ordinal));
+            Assert.Equal("eva@example.com", Change(Entry(events.Single(e => e.Data.GetRawText().Contains("Eva", StringComparison.Ordinal))), "/email").GetProperty("new").GetString());
         }
 
         [Fact]

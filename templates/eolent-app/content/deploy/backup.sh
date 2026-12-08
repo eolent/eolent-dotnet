@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # A backup of the application's database (docs/plans/deployment-kit.md of eolent-dotnet, K4).
 #   bash backup.sh [--to <folder>] [--keep <days>]      the default folder is deploy/backups (it holds personal data: it is git-ignored), the default retention 14 days
-# It writes app-<UTC time>.dump (pg_dump, custom format), app-<UTC time>.dump.counts (the manifest: the latest migration and the rows of every table) and app-<UTC time>.dump.sha256.
+# It writes app-<UTC time>.dump (pg_dump, custom format), app-<UTC time>.dump.counts (the manifest: the latest migration and the rows of every table), app-<UTC time>.dump.sha256, and
+# app-<UTC time>.dump.keys.tar with its .sha256: the Data Protection key ring of the volume `keys`. Secrets in the database (secret settings, webhook secrets) are encrypted with those keys and
+# cannot be read without them, so a dump is only half a backup without its key ring. Keep both, off the machine too; whoever has both can read the secrets.
 # The dump and the counts come from ONE snapshot: one psql session begins REPEATABLE READ, exports its snapshot, runs pg_dump --snapshot from inside the session and counts the rows before it commits, so writes that arrive while the dump runs
 # cannot make the counts differ from the dump (the restore drill compares them). The application keeps running.
 # The time stamp in a dump's name is what orders dumps and decides retention (and which one is the newest): keep the names as they are written; a dump that is copied or renamed by hand is ordered by its new name.
@@ -50,13 +52,17 @@ cleanup_container
 [ -s "$dump" ] && [ -s "$dump.counts" ] || { rm -f "$dump" "$dump.counts"; die "The backup is empty: nothing was written."; }
 sha256_of "$dump" > "$dump.sha256"
 
+# The key ring, after the dump: a key created in between is in the copy as well, and a newer key never hurts (every key of the ring stays readable). It is read through the host image, which has tar.
+dc run --rm --no-deps -T --entrypoint tar host -C /keys -cf - . > "$dump.keys.tar" 2>/dev/null || { rm -f "$dump" "$dump.counts" "$dump.sha256" "$dump.keys.tar"; die "Could not copy the key ring (volume keys): no backup was made."; }
+sha256_of "$dump.keys.tar" > "$dump.keys.tar.sha256"
+
 # Retention: dumps (and their companions) whose time stamp is older than --keep days go; the newest one always stays. The stamp in the name is used, not the file's own time.
 cutoff="app-$(cutoff_stamp "$keep").dump"
 newest="$(newest_dump "$dir")"
 for old in "$dir"/app-*.dump; do
   [ "$old" != "$newest" ] || continue
   [[ "$(basename "$old")" < "$cutoff" ]] || continue
-  rm -f "$old" "$old.counts" "$old.sha256"
+  rm -f "$old" "$old.counts" "$old.sha256" "$old.keys.tar" "$old.keys.tar.sha256"
 done
 
 echo "$dump"

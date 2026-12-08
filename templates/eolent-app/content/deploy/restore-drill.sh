@@ -2,7 +2,7 @@
 # The restore drill (docs/plans/deployment-kit.md of eolent-dotnet, K4): proves that a dump can be read, without touching the live database.
 #   bash restore-drill.sh [<dump>] [--folder <folder>]      the newest dump of the folder (default deploy/backups) when none is given
 # It restores the dump into a scratch database next to the live one and prints PASS only when all of this holds: the checksum matches, the restore exits 0, the latest migration is the one the manifest names, every table has the row count
-# the manifest recorded (taken from the same snapshot as the dump), and (a multi deployment) the tenants table has at least one row. Otherwise it prints FAIL and the first difference, and exits 1. The scratch database is dropped either way. Run it on a schedule.
+# the manifest recorded (taken from the same snapshot as the dump), the key ring next to the dump matches its checksum and holds at least one key, and (a multi deployment) the tenants table has at least one row. Otherwise it prints FAIL and the first difference, and exits 1. The scratch database is dropped either way. Run it on a schedule.
 set -euo pipefail
 EOLENT_FAIL_PREFIX="FAIL: "
 # shellcheck source=lib.sh
@@ -33,6 +33,10 @@ trap cleanup EXIT
 
 verify_dump "$dump" || fail "the dump is not what was written (see above)."
 [ -f "$dump.counts" ] || fail "the manifest $dump.counts is missing."
+[ -f "$dump.keys.tar" ] && [ -f "$dump.keys.tar.sha256" ] || fail "the key ring $dump.keys.tar (or its checksum) is missing: the secrets in this dump could not be read after a restore."
+[ "$(sha256_of "$dump.keys.tar")" = "$(cut -d' ' -f1 < "$dump.keys.tar.sha256")" ] || fail "the key ring $dump.keys.tar does not match its checksum."
+keycount="$(tar -tf "$dump.keys.tar" 2>/dev/null | grep -c 'key-.*\.xml$' || true)"
+[ "${keycount:-0}" -ge 1 ] || fail "the key ring $dump.keys.tar holds no key."
 dc ps --status running --services 2>/dev/null | grep -qx postgres || die "The database is not running (docker compose up -d postgres)."
 
 psql_in -d postgres -c "CREATE DATABASE $scratch" >/dev/null || fail "the scratch database could not be created."
@@ -49,9 +53,9 @@ if [ "$restored" != "$expected" ]; then
   fail "the restored database differs from the manifest (first difference: $difference)"
 fi
 #if (Single)
-echo "PASS: $(basename "$dump") restores, and its migration and the rows of all $(grep -c '^table|' "$dump.counts") tables match the manifest."
+echo "PASS: $(basename "$dump") restores, its migration and the rows of all $(grep -c '^table|' "$dump.counts") tables match the manifest, and its key ring holds $keycount key(s)."
 #else
 tenants="$(psql_in -d "$scratch" -tA -c "SELECT count(*) FROM tenants_tenants" 2>/dev/null || echo 0)"
 [ "${tenants:-0}" -ge 1 ] || fail "the restored database has no tenant."
-echo "PASS: $(basename "$dump") restores, its migration and the rows of all $(grep -c '^table|' "$dump.counts") tables match the manifest, and $tenants tenant(s) are in it."
+echo "PASS: $(basename "$dump") restores, its migration and the rows of all $(grep -c '^table|' "$dump.counts") tables match the manifest, its key ring holds $keycount key(s), and $tenants tenant(s) are in it."
 #endif

@@ -142,7 +142,7 @@ public sealed class AuditChangeRecorder
         {
             var name = property.Metadata.Name;
             var path = "/" + Pointer(JsonNamingPolicy.CamelCase.ConvertName(name));
-            var secret = AuditRedaction.IsSecret(name, entity.SensitiveProperties);
+            var secret = AuditRedaction.IsSecret(name, entity.SensitiveProperties) || (entry.Entity is IRedactsAuditValues row && row.RedactsAuditValue(name));
             if (added)
             {
                 if (property.CurrentValue is not null && !IsPlaceholder(entry, property))
