@@ -57,6 +57,13 @@
       "description": "A secret of the tenant: the conformance suite's secret settings category writes and clears it (spec/settings.md section 2).",
       "valueType": "secret",
       "scope": "tenant"
+    },
+    {
+      "name": "Widgets.Hooks.Secret",
+      "displayName": "Signing secret of the conformance sender",
+      "description": "The Standard Webhooks secret that verifies the conformance suite's notifications (spec/events.md section 10).",
+      "valueType": "secret",
+      "scope": "tenant"
     }
   ],
   "entities": [
@@ -127,6 +134,13 @@
       "tenancy": "perTenant",
       "timeout": "PT5M",
       "missedRuns": "skip"
+    }
+  ],
+  "errors": [
+    {
+      "code": "Widgets.Hooks.Processing",
+      "status": 409,
+      "description": "A notification with the same event id is still being processed; the sender tries again later."
     }
   ],
   "localization": {
