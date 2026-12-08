@@ -1,0 +1,9 @@
+<Project>
+  <!-- Microsoft.Extensions.Telemetry.Abstractions (brought by Microsoft.Extensions.Http.Resilience) ships its own logging source generator, Microsoft.Gen.Logging. A project that also gets the standard
+       one (every project on the shared framework) generates each [LoggerMessage] method twice and fails with CS0757. The standard generator is kept and the telemetry one is removed before compiling. -->
+  <Target Name="EolentKernelHttpUseStandardLoggingGenerator" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Filename)' == 'Microsoft.Gen.Logging'" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -298,15 +298,17 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
-    public async Task New_application_makes_the_multi_application_its_description_names_until_the_contract_has_tenancy()
+    public async Task New_application_passes_the_tenancy_only_when_it_is_given()
     {
-        // The pinned contract has no tenancy for new_application yet and describes the eolent-saas template (multi): the tool keeps that promise until S4 moves the pin (docs/plans/single-mode-tenancy.md).
         var (client, stop) = await ConnectAsync();
         try
         {
-            var result = await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Shop" });
-            Assert.False(result.IsError, Text(result));
-            Assert.Equal("dotnet new eolent-app -n Shop --tenancy multi", Assert.Single(_runner.Commands));
+            Assert.False((await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Shop", ["tenancy"] = "multi" })).IsError);
+            Assert.False((await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Desk" })).IsError);
+            Assert.Equal(["dotnet new eolent-app -n Shop --tenancy multi", "dotnet new eolent-app -n Desk"], _runner.Commands);
+            var refused = await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Other", ["tenancy"] = "shared", ["dryRun"] = true });
+            Assert.True(refused.IsError);
+            Assert.Contains("--tenancy is single", Text(refused), StringComparison.Ordinal);
         }
         finally
         {

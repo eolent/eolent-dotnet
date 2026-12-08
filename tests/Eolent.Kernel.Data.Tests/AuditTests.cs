@@ -66,6 +66,18 @@ namespace Eolent.Shop.Domain
         public string Label { get; set; } = string.Empty;
     }
 
+    /// <summary>A row whose module records its changes itself, as the settings module does for a stored value.</summary>
+    public sealed class Flag : ITenantScoped, Eolent.Kernel.Audit.IAuditedByModule
+    {
+        public Guid Id { get; set; } = Guid.CreateVersion7();
+
+        public Guid TenantId { get; set; }
+
+        public string Name { get; set; } = string.Empty;
+
+        public string? Value { get; set; }
+    }
+
     public sealed class Cache : ITenantScoped
     {
         public Guid Id { get; set; } = Guid.CreateVersion7();
@@ -90,7 +102,7 @@ namespace Eolent.Kernel.Data.Tests
               "entities": [
                 { "name": "Customer", "softDelete": true, "sensitiveProperties": ["internalNote"] },
                 { "name": "Product", "tenancy": "none" },
-                { "name": "Cache", "auditing": false }, { "name": "Numbered" } ] }
+                { "name": "Cache", "auditing": false }, { "name": "Numbered" }, { "name": "Flag" } ] }
             """;
 
         private const string AuditManifest = """
@@ -114,6 +126,8 @@ namespace Eolent.Kernel.Data.Tests
             public DbSet<Cache> Caches => Set<Cache>();
 
             public DbSet<Numbered> Numbers => Set<Numbered>();
+
+            public DbSet<Flag> Flags => Set<Flag>();
 
             protected override void OnModelCreating(ModelBuilder modelBuilder)
             {
@@ -356,6 +370,29 @@ namespace Eolent.Kernel.Data.Tests
             Assert.False(secret.TryGetProperty("new", out _));
             Assert.DoesNotContain("tok-123", events[0].Data.GetRawText(), StringComparison.Ordinal);
             Assert.Equal("dark", Change(Entry(events[1]), "/settings").GetProperty("new").GetProperty("theme").GetString());
+        }
+
+        [Fact]
+        public async Task A_row_audited_by_its_module_gets_only_the_entry_the_module_records()
+        {
+            using var host = new Host();
+            using (AmbientTenantContext.Use(Tenant))
+            using (AmbientEventContext.Use(new EventContext(Tenant, ActorType.User, Jana)))
+            {
+                await using var scope = host.Provider.CreateAsyncScope();
+                scope.ServiceProvider.GetRequiredService<ShopContext>().Flags.Add(new Flag { Name = "Shop.Dark", Value = "secret-value" });
+                scope.ServiceProvider.GetRequiredService<IAuditTrail>().RecordUpdate("shop", "Flag", "Shop.Dark", [AuditChange.Secret("/value")]);
+                await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+            }
+
+            var entry = Entry(Assert.Single(await host.EventsAsync()));
+
+            Assert.Equal("update", entry.GetProperty("kind").GetString());
+            Assert.Equal("Shop.Flag", entry.GetProperty("resource").GetProperty("type").GetString());
+            Assert.Equal("Shop.Dark", entry.GetProperty("resource").GetProperty("id").GetString());
+            var change = Change(entry, "/value");
+            Assert.True(change.GetProperty("redacted").GetBoolean());
+            Assert.DoesNotContain("secret-value", entry.GetRawText(), StringComparison.Ordinal);
         }
 
         [Fact]

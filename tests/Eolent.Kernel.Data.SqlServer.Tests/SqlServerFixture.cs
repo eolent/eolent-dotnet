@@ -31,7 +31,7 @@ public sealed class SqlServerFixture : IAsyncLifetime, IAsyncDisposable
     {
         var builder = new DbContextOptionsBuilder<BillingContext>();
         builder.UseEolentSqlServer(connectionString);
-        using var context = new BillingContext(builder.Options, new AmbientTenantContext(), null, [new Eolent.Audit.Infrastructure.AuditModel(), new Eolent.Parties.Infrastructure.PartiesModel(), new Eolent.Invoicing.Infrastructure.InvoicingModel(), new Eolent.Tenants.Infrastructure.TenantsModel(), new Eolent.Identity.Infrastructure.IdentityModel(), new Eolent.Jobs.Infrastructure.JobsModel()]);
+        using var context = new BillingContext(builder.Options, new AmbientTenantContext(), null, [new Eolent.Audit.Infrastructure.AuditModel(), new Eolent.Parties.Infrastructure.PartiesModel(), new Eolent.Invoicing.Infrastructure.InvoicingModel(), new Eolent.Tenants.Infrastructure.TenantsModel(), new Eolent.Identity.Infrastructure.IdentityModel(), new Eolent.Jobs.Infrastructure.JobsModel(), new Eolent.Settings.Infrastructure.SettingsModel(), new Eolent.Webhooks.Infrastructure.WebhooksModel()]);
         context.Database.EnsureCreated();
     }
 }
