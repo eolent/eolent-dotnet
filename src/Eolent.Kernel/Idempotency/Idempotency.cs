@@ -41,6 +41,9 @@ public interface IIdempotencyStore
     Task<bool> CompleteAsync(string subject, string key, IdempotencyResponse response, TimeSpan keep, CancellationToken cancellationToken)
         => throw new NotSupportedException("This idempotency store cannot keep a response for a given time, which incoming webhooks need (7 days).");
 
+    /// <summary>Whether <see cref="CompleteAsync(string, string, IdempotencyResponse, TimeSpan, CancellationToken)"/> keeps a response for the time given. Incoming webhooks refuse a store that cannot, before any work is done.</summary>
+    bool KeepsResponsesForAGivenTime => false;
+
     /// <summary>
     /// Releases a key whose claim was committed but whose request did not end in a success, so that a repeated request runs again (errors are not stored). The work that was committed is not undone. Does nothing for a key this request did not commit.
     /// </summary>

@@ -167,7 +167,9 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
         }
 
         await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
-        return Results.Json(new { received = hook.EventId, tenant = hook.TenantId });
+        return marker.StartsWith("big", StringComparison.Ordinal)
+            ? Results.Text(new string('x', 300 * 1024))
+            : Results.Json(new { received = hook.EventId, tenant = hook.TenantId });
     }
 
     private static string Body(string marker, Guid? decoy = null) => "{\"type\":\"shop.payment\",\"event\":{\"id\":\"" + marker + "\"},\"data\":{\"marker\":\"" + marker + "\",\"tenantId\":\"" + (decoy ?? TenantB) + "\"}}";
@@ -275,6 +277,22 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.UnprocessableEntity, first.Status);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, retry.Status);
         Assert.Empty(await PingsAsync(marker));
+    }
+
+    [Fact]
+    public async Task An_answer_too_large_to_keep_still_keeps_the_event_id_so_a_repeat_has_no_second_effect()
+    {
+        var marker = "big-" + Guid.NewGuid().ToString("N");
+        var body = Body(marker);
+        var id = Guid.NewGuid().ToString();
+
+        var first = await Send("/hooks/gateway/alpha", body, Standard(_standardSecret, id, body));
+        var again = await Send("/hooks/gateway/alpha", body, Standard(_standardSecret, id, body));
+
+        Assert.Equal(HttpStatusCode.OK, first.Status);
+        Assert.Equal(300 * 1024, first.Text.Length);
+        Assert.Equal(HttpStatusCode.OK, again.Status);
+        Assert.Single(await PingsAsync(marker));
     }
 
     [Fact]
