@@ -131,14 +131,18 @@ set +e; out="$(deploy restore-drill.sh --folder "$work/empty-folder" 2>&1)"; cod
 [ "$(sql "select count(*) from pg_database where datname like 'eolent_drill_%'")" = 0 ] || { echo "A scratch database of the drill was left behind."; exit 1; }
 
 echo "4. restore.sh asks first, and after the volume is deleted it brings the data back."
-set +e; out="$(echo wrong | deploy restore.sh "$dump" 2>&1)"; code=$?; set -e
+set +e; out="$(echo wrong | deploy restore.sh "$dump" --keys-from "$keyring" 2>&1)"; code=$?; set -e
 [ "$code" != 0 ] && grep -q 'Not confirmed' <<<"$out" || { echo "$out"; echo "restore.sh went on without the confirmation (exit $code)."; exit 1; }
 [ "$(sql 'select "Id" || chr(124) || "Slug" from tenants_tenants')" = "$before" ] || { echo "The refused restore changed the database."; exit 1; }
 # A dump that matches its checksum but is not an archive changes nothing: the database is not dropped.
 mkdir "$work/notarchive" && head -c 4096 /dev/urandom > "$work/notarchive/app-20990101T000000Z.dump" && sha256sum "$work/notarchive/app-20990101T000000Z.dump" 2>/dev/null | cut -d' ' -f1 > "$work/notarchive/app-20990101T000000Z.dump.sha256" || shasum -a 256 "$work/notarchive/app-20990101T000000Z.dump" | cut -d' ' -f1 > "$work/notarchive/app-20990101T000000Z.dump.sha256"
-set +e; out="$(deploy restore.sh "$work/notarchive/app-20990101T000000Z.dump" --yes 2>&1)"; code=$?; set -e
+set +e; out="$(deploy restore.sh "$work/notarchive/app-20990101T000000Z.dump" --without-keys --yes 2>&1)"; code=$?; set -e
 [ "$code" != 0 ] && grep -q 'not a readable archive: nothing was changed' <<<"$out" || { echo "$out"; echo "restore.sh went on with a file that is not an archive (exit $code)."; exit 1; }
 [ "$(sql 'select "Id" || chr(124) || "Slug" from tenants_tenants')" = "$before" ] || { echo "The refused restore of a non-archive changed the database."; exit 1; }
+# A dump whose key ring copy is not there is refused (its secrets could not be read), unless --without-keys says so.
+set +e; out="$(deploy restore.sh "$dump" --keys-from "$work/nokeys" --yes 2>&1)"; code=$?; set -e
+[ "$code" != 0 ] && grep -q 'no key ring copy of this dump' <<<"$out" || { echo "$out"; echo "restore.sh went on without the key ring copy (exit $code)."; exit 1; }
+[ "$(sql 'select "Id" || chr(124) || "Slug" from tenants_tenants')" = "$before" ] || { echo "The refused restore without keys changed the database."; exit 1; }
 compose down >/dev/null 2>&1
 docker volume rm "${project}_postgres-data" "${project}_keys" >/dev/null
 compose up -d postgres >/dev/null 2>&1
