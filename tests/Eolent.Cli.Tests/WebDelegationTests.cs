@@ -271,6 +271,31 @@ public sealed class WebDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task An_application_of_a_release_before_version_2_gets_a_definition_of_version_1_and_values_with_ui_are_refused()
+    {
+        MakeWebProject();
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>0.2.0-alpha.6</EolentVersion></PropertyGroup></Project>");
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "state:string:values=Active|Closed"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--ui"));
+        using (var order = JsonDocument.Parse(File.ReadAllText(Definition("Order"))))
+        {
+            Assert.Equal(1, order.RootElement.GetProperty("definitionVersion").GetInt32());
+            Assert.False(order.RootElement.GetProperty("references").GetProperty("customerId").TryGetProperty("plural", out _));
+        }
+
+        using (var customer = JsonDocument.Parse(File.ReadAllText(Definition("Customer"))))
+        {
+            Assert.False(customer.RootElement.GetProperty("fields")[1].TryGetProperty("values", out _));
+        }
+
+        Assert.Equal(2, await RunAsync("entity", "add", "Supplier", "--module", "Billing", "--field", "name:string:required", "--field", "state:string:values=Active|Closed", "--ui"));
+        Assert.Contains("need 0.2.0-alpha.7 or later", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, WebDefinition.VersionFor("0.2.0-alpha.6"));
+        Assert.Equal(2, WebDefinition.VersionFor("0.2.0-alpha.7"));
+        Assert.Equal(2, WebDefinition.VersionFor("0.2.0"));
+    }
+
+    [Fact]
     public async Task A_target_s_display_is_its_first_free_text_field_not_a_field_of_fixed_values()
     {
         MakeWebProject();
