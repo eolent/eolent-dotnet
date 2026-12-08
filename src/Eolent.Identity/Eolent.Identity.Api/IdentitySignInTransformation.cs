@@ -32,10 +32,14 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
     private readonly PrincipalCache _cache;
     private readonly GroupRoleReconciler? _groupRoles;
     private readonly IHttpContextAccessor? _http;
+    private readonly Guid? _builtInTenant;
 
-    /// <summary>Creates the transformation.</summary>
-    public IdentitySignInTransformation(IServiceScopeFactory scopes, IdentityOptions options, PrincipalCache cache, GroupRoleReconciler? groupRoles = null, IHttpContextAccessor? http = null)
+    /// <summary>
+    /// Creates the transformation. In a single deployment (<paramref name="tenancy"/>, hub ADR 0017) there are no host operators: a token without a tenant claim belongs to a user of the built-in tenant.
+    /// </summary>
+    public IdentitySignInTransformation(IServiceScopeFactory scopes, IdentityOptions options, PrincipalCache cache, GroupRoleReconciler? groupRoles = null, IHttpContextAccessor? http = null, ITenancyMode? tenancy = null)
     {
+        _builtInTenant = tenancy is { Mode: TenancyMode.SingleTenant } ? tenancy.BuiltInTenantId : null;
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(cache);
@@ -72,7 +76,7 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         if (issuer is not null && _options.Issuers.Any(i => i.SubjectIsPrincipalId && string.Equals(i.Issuer, issuer, StringComparison.Ordinal)))
         {
             // Tokens whose subject is the principal id (tests, samples) are reconciled like the others: a user of a tenant, or a host operator when there is no tenant claim.
-            var ownTenantText = principal.FindFirst(names.Tenant)?.Value;
+            var ownTenantText = principal.FindFirst(names.Tenant)?.Value ?? _builtInTenant?.ToString();
             if (Guid.TryParse(principal.FindFirst(names.Subject)?.Value, out var ownId))
             {
                 if (ownTenantText is null)
@@ -89,7 +93,8 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         }
 
         var subject = principal.FindFirst(names.Subject)?.Value;
-        var tenantText = principal.FindFirst(names.Tenant)?.Value;
+        // A single deployment has no host operators: a token without a tenant claim is a user's of the built-in tenant. One that names another tenant is refused below (no such tenant in the directory).
+        var tenantText = principal.FindFirst(names.Tenant)?.Value ?? _builtInTenant?.ToString();
         if (issuer is null || string.IsNullOrEmpty(subject) || principal.FindFirst("principal_type")?.Value == "agent")
         {
             return With(principal, null, subject);

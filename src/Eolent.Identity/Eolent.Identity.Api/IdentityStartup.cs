@@ -21,11 +21,13 @@ public sealed class IdentityStartup : IHostedService
     private readonly IdentityOptions _options;
     private readonly IHostEnvironment _environment;
     private readonly IPermissionCatalog? _catalog;
+    private readonly ITenancyMode? _tenancy;
 
     /// <summary>Creates the startup step.</summary>
-    public IdentityStartup(IServiceScopeFactory scopes, IdentityOptions options, IHostEnvironment environment, IPermissionCatalog? catalog = null)
+    public IdentityStartup(IServiceScopeFactory scopes, IdentityOptions options, IHostEnvironment environment, IPermissionCatalog? catalog = null, ITenancyMode? tenancy = null)
     {
         _catalog = catalog;
+        _tenancy = tenancy;
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(environment);
@@ -37,13 +39,22 @@ public sealed class IdentityStartup : IHostedService
     /// <inheritdoc />
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        var problems = _options.Problems(_environment.IsProduction()).Concat(_catalog is null ? [] : ExternalGrantChecks.Problems(_options.ExternalGrants, _catalog)).ToList();
+        var single = _tenancy is { Mode: TenancyMode.SingleTenant };
+        var problems = _options.Problems(_environment.IsProduction(), single).Concat(_catalog is null ? [] : ExternalGrantChecks.Problems(_options.ExternalGrants, _catalog)).ToList();
         if (problems.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", problems));
         }
 
-        await BootstrapHostOperatorsAsync(cancellationToken).ConfigureAwait(false);
+        if (single)
+        {
+            await BootstrapBuiltInTenantAsync(_tenancy!.BuiltInTenantId!.Value, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await BootstrapHostOperatorsAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         if (!_options.Seed.Enabled)
         {
             return;
@@ -55,6 +66,36 @@ public sealed class IdentityStartup : IHostedService
             using var tenant = AmbientTenantContext.Use(principal.TenantId);
             var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
             await service.SeedAsync(principal.PrincipalId, principal.Email, principal.Administrator, [.. principal.Permissions], cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // A single deployment (hub ADR 0017): no tenants.tenant.created event will ever come, so the built-in tenant's administrator role is ensured here, and its first administrators are invited from
+    // Identity:Bootstrap:TenantAdministrators. Both are idempotent, so several instances starting together are fine: one that loses the race on a unique index tries once more and finds the winner's row.
+    private async Task BootstrapBuiltInTenantAsync(Guid builtIn, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await using var scope = _scopes.CreateAsyncScope();
+                using var tenant = AmbientTenantContext.Use(builtIn);
+                var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
+                await service.EnsureAdministratorRoleAsync(cancellationToken).ConfigureAwait(false);
+                foreach (var address in _options.Bootstrap.ConfiguredAdministrators())
+                {
+                    await service.BootstrapAdministratorAsync(address, cancellationToken).ConfigureAwait(false);
+                }
+
+                return;
+            }
+            catch (UniqueViolationException) when (attempt == 1)
+            {
+                // Another instance wrote the same row first: a new scope sees it.
+            }
+            catch (Exception failure) when (failure is not OperationCanceledException)
+            {
+                throw new InvalidOperationException("The built-in tenant's administrator role or Identity:Bootstrap:TenantAdministrators could not be set up. Apply the application's migrations before the host starts (the module creates no tables).", failure);
+            }
         }
     }
 

@@ -56,7 +56,11 @@ public sealed class IdentityHost : IAsyncDisposable
         public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult(All.FirstOrDefault(t => t.Slug == slug));
     }
 
-    public IdentityHost(Action<IDictionary<string, string?>>? configure = null, string environment = "Development", Action<IServiceCollection>? services = null)
+    /// <summary>
+    /// Starts the host. With <paramref name="singleTenant"/> it is a single deployment (hub ADR 0017) whose built-in tenant is tenant A: no tenants module (an optional dependency of identity, hub ADR 0023), no
+    /// tenant B, and its seed has tenant A's principals only.
+    /// </summary>
+    public IdentityHost(Action<IDictionary<string, string?>>? configure = null, string environment = "Development", Action<IServiceCollection>? services = null, bool singleTenant = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
@@ -83,11 +87,38 @@ public sealed class IdentityHost : IAsyncDisposable
             ["Identity:Seed:Principals:3:Email"] = "admin@beta.example",
             ["Identity:Seed:Principals:3:Administrator"] = "true",
         };
+        if (singleTenant)
+        {
+            foreach (var key in settings.Keys.Where(static k => k.StartsWith("Identity:Seed:Principals:3:", StringComparison.Ordinal)).ToList())
+            {
+                settings.Remove(key);
+            }
+        }
+
         configure?.Invoke(settings);
         builder.Configuration.AddInMemoryCollection(settings);
-        builder.Services.AddEolent(modules => modules.AddModule(new TenantsModule()).AddModule(new AuditModule()).AddModule(new IdentityModule()));
-        builder.Services.AddEolentTenancy();
-        builder.Services.AddSingleton<ITenantDirectory, Directory>();
+        builder.Services.AddEolent(modules =>
+        {
+            if (!singleTenant)
+            {
+                modules.AddModule(new TenantsModule());
+            }
+
+            modules.AddModule(new AuditModule()).AddModule(new IdentityModule());
+        });
+        if (singleTenant)
+        {
+            builder.Services.AddEolentTenancy(o =>
+            {
+                o.Mode = TenancyMode.SingleTenant;
+                o.BuiltInTenantId = ConformanceFixture.TenantA;
+            });
+        }
+        else
+        {
+            builder.Services.AddEolentTenancy();
+            builder.Services.AddSingleton<ITenantDirectory, Directory>();
+        }
 
         // A cache that lasts a millisecond: a change of grants is seen by the next request.
         builder.Services.AddEolentAuthorization(options => options.CacheDuration = TimeSpan.FromMilliseconds(1));
@@ -108,7 +139,11 @@ public sealed class IdentityHost : IAsyncDisposable
         _app.UseEolentAuthenticationCheck();
         _app.UseEolentTenancy();
         _app.UseEolentAuthorization();
-        _app.MapEolentTenants();
+        if (!singleTenant)
+        {
+            _app.MapEolentTenants();
+        }
+
         _app.MapEolentAudit();
         _app.MapEolentIdentity();
         _app.StartAsync().GetAwaiter().GetResult();
@@ -146,10 +181,14 @@ public sealed class IdentityHost : IAsyncDisposable
         return client;
     }
 
-    public HttpClient Client(Guid subject, Guid? tenant = null)
+    public HttpClient Client(Guid subject, Guid? tenant = null) => ClientFor(new TestPrincipal("test", subject, tenant ?? (subject == OtherAdmin ? ConformanceFixture.TenantB : ConformanceFixture.TenantA)));
+
+    /// <summary>A client whose token has no tenant claim: a host operator's in a multi deployment, a user's of the built-in tenant in a single one.</summary>
+    public HttpClient ClientWithoutTenant(Guid subject) => ClientFor(new TestPrincipal("test", subject));
+
+    private HttpClient ClientFor(TestPrincipal principal)
     {
         var client = _app.GetTestClient();
-        var principal = new TestPrincipal("test", subject, tenant ?? (subject == OtherAdmin ? ConformanceFixture.TenantB : ConformanceFixture.TenantA));
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _issuer.Issue(principal));
         return client;
     }
