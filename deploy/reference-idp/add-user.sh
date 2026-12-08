@@ -10,15 +10,18 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || die "usage: add-user.sh <e-mail> [organisation]"
 MAIL="$1"; NAME="${2:-Acme}"
 [[ "$MAIL" =~ ^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$ ]] || die "not an e-mail address: $MAIL"
+[[ "$NAME" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]*$ ]] || die "the organisation name may contain letters, digits, spaces, dot, underscore and dash only"
 refuse_unless_local
 [ -f "$SECRETS/project-id" ] || die "run ./bootstrap.sh first"
 ADMIN="$(admin_token)"
 ORG="$(find_org "$ADMIN" "$NAME")"
 [ -n "$ORG" ] || die "there is no organisation '$NAME'; ./add-tenant.sh <tenant-id> \"$NAME\" $MAIL creates one for a tenant of your application"
-TENANT="$(org_tenant "$ADMIN" "$ORG")"
+# The metadata is read here, not with org_tenant, so that a failed call stops with its error instead of looking like an organisation without a tenant.
+METADATA="$(api "$ADMIN" POST "/v2/organizations/$ORG/metadata/search" '{}')" || die "cannot read the metadata of the organisation '$NAME' ($ORG)"
+TENANT="$(jq -r '.metadata[]? | select(.key=="tenant_id") | .value' <<<"$METADATA" | head -n 1 | tr '_-' '/+' | base64 -d 2>/dev/null || true)"
 [ -n "$TENANT" ] || die "the organisation '$NAME' has no tenant_id (the host organisation?); use ./add-host-user.sh for a person of the host"
 # add-tenant.sh with the organisation's own tenant changes nothing that exists and adds the user
 OUT="$("$IDP_DIR/add-tenant.sh" "$TENANT" "$NAME" "$MAIL")"
 printf '%s\n' "$OUT" | grep -v "carries tenant_id" || true
-awk -F '\t' -v mail="$MAIL" '$1 == mail { found = 1 } END { exit !found }' "$SECRETS/users.tsv" || die "user $MAIL exists in ZITADEL but has no password in .stack/secrets/users.tsv; ./up.sh reset starts again"
+awk -F '\t' -v mail="$MAIL" -v org="$ORG" '$1 == mail && $3 == org { found = 1 } END { exit !found }' "$SECRETS/users.tsv" || die "user $MAIL exists in ZITADEL but has no password for the organisation '$NAME' in .stack/secrets/users.tsv; ./up.sh reset starts again"
 echo "next: invite $MAIL in the application (Users page) and give them a role; ./password.sh $MAIL puts the password on the clipboard" >&2

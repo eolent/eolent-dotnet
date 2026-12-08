@@ -358,7 +358,8 @@ jobs:
       - run: deploy/reference-idp/bootstrap.sh
       - run: deploy/reference-idp/check.sh --full
       # add-user.sh adds a person to an existing organisation (again: nothing changes), login.sh signs in as them with the Acme tenant, password.sh --show prints the password of users.tsv,
-      # and without a clipboard tool (a runner has none) password.sh copies nothing, prints nothing on stdout and exits 3.
+      # and without a clipboard tool password.sh copies nothing, prints nothing on stdout and exits 3. That assertion assumes the runner image has none of pbcopy, wl-copy, xclip, xsel, clip.exe
+      # and clip with DISPLAY and WAYLAND_DISPLAY unset (true of ubuntu-latest today); if an image adds one, the step fails here and needs a PATH without it.
       - name: add-user.sh and password.sh
         working-directory: deploy/reference-idp
         run: |
