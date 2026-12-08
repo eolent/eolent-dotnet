@@ -51,6 +51,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
     private const int MaxError = 1000;
 
     private readonly JobCatalog _catalog;
+    private readonly IReadOnlyCollection<string> _jobNames;
     private readonly IServiceScopeFactory _scopes;
     private readonly JobsOptions _options;
     private readonly TimeProvider _time;
@@ -70,6 +71,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(ids);
         ArgumentNullException.ThrowIfNull(logger);
         _catalog = catalog;
+        _jobNames = [.. catalog.Jobs.Select(static j => j.Name)];
         _scopes = scopes;
         _options = options;
         _time = time;
@@ -304,7 +306,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
         await using (scope.ConfigureAwait(false))
         {
             var store = scope.ServiceProvider.GetRequiredService<IJobRunStore>();
-            foreach (var run in await store.GetDueAsync(_time.GetUtcNow(), free, cancellationToken).ConfigureAwait(false))
+            foreach (var run in await store.GetDueAsync(_time.GetUtcNow(), free, _jobNames, cancellationToken).ConfigureAwait(false))
             {
                 if (_catalog.Find(run.Job) is not { } job)
                 {
