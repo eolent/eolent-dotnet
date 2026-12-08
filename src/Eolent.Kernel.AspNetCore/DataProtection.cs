@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -46,7 +47,7 @@ public static class EolentDataProtectionServiceCollectionExtensions
     /// <summary>
     /// Adds Data Protection with the key ring of <paramref name="configuration"/> (the section <c>Eolent:DataProtection</c>: <c>ApplicationName</c>, <c>KeysPath</c>,
     /// <c>CertificatePath</c>, <c>CertificatePassword</c>) and the <see cref="ISecretProtector"/> that secret settings and webhook secrets use. A Production host that stores secrets
-    /// (an installed module declares a secret setting, or the webhooks module is installed) refuses to start without <c>KeysPath</c>: keys that live only in the container would make
+    /// (an installed module declares a secret setting, or a module registers a <see cref="SecretStorage"/>) refuses to start without <c>KeysPath</c>: keys that live only in the container would make
     /// every stored secret unreadable after the next deployment.
     /// </summary>
     public static IServiceCollection AddEolentDataProtection(this IServiceCollection services, IConfiguration configuration)
@@ -146,9 +147,11 @@ internal sealed class KeyRingCheck : IHostedService
     private readonly IHostEnvironment _environment;
     private readonly IDataProtectionProvider _provider;
     private readonly IModuleCatalog? _modules;
+    private readonly IEnumerable<SecretStorage> _storages;
 
-    public KeyRingCheck(EolentDataProtectionOptions options, IHostEnvironment environment, IDataProtectionProvider provider, IModuleCatalog? modules = null)
+    public KeyRingCheck(EolentDataProtectionOptions options, IHostEnvironment environment, IDataProtectionProvider provider, IEnumerable<SecretStorage> storages, IModuleCatalog? modules = null)
     {
+        _storages = storages;
         _options = options;
         _environment = environment;
         _provider = provider;
@@ -157,7 +160,7 @@ internal sealed class KeyRingCheck : IHostedService
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (_environment.IsProduction() && string.IsNullOrWhiteSpace(_options.KeysPath) && StoresSecrets(_modules))
+        if (_environment.IsProduction() && string.IsNullOrWhiteSpace(_options.KeysPath) && (StoresSecrets(_modules) || _storages.Any()))
         {
             throw new InvalidOperationException(
                 "This application stores secrets (a secret setting or webhook subscriptions), so its Data Protection key ring must be kept: set Eolent:DataProtection:KeysPath to a folder "
@@ -184,5 +187,5 @@ internal sealed class KeyRingCheck : IHostedService
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     internal static bool StoresSecrets(IModuleCatalog? modules)
-        => modules is not null && modules.Manifests.Any(static m => m.Name == "webhooks" || m.Settings.Any(static s => s.ValueType == ManifestValueType.Secret));
+        => modules is not null && modules.Manifests.Any(static m => m.Settings.Any(static s => s.ValueType == ManifestValueType.Secret));
 }
