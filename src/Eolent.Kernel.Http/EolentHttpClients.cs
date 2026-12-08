@@ -149,7 +149,8 @@ public static class EolentHttpClientServiceCollectionExtensions
                     Delay = options.RetryDelay,
                     BackoffType = DelayBackoffType.Exponential,
                     UseJitter = true,
-                    ShouldHandle = static args => ValueTask.FromResult(EolentHttpRequests.IsRetryable(args.Context.GetRequestMessage()) && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
+                    // A refused target stays refused: it is never tried again.
+                    ShouldHandle = static args => ValueTask.FromResult(args.Outcome.Exception is not OutgoingAddressRefusedException && EolentHttpRequests.IsRetryable(args.Context.GetRequestMessage()) && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
                 });
             }
 
