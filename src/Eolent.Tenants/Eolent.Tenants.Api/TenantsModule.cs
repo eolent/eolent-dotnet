@@ -38,6 +38,7 @@ public sealed class TenantsModule : EolentModule
         });
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, TenantsModel>());
         services.TryAddScoped<ITenantStore, EfTenantStore>();
+        services.TryAddScoped<Eolent.Kernel.Jobs.IActiveTenantList, EfActiveTenantList>();
         services.TryAddSingleton<IReservedSlugs, TenancyReservedSlugs>();
         services.TryAddScoped<TenantService>();
         services.TryAddScoped<TenantProvisioner>();
