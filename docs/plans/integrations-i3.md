@@ -21,12 +21,12 @@ Integrations need three things that do not exist here yet. An operator must be a
 
 | Library | Version | Licence | Use |
 |---|---|---|---|
-| Microsoft.Extensions.Http.Resilience | 10.x (the latest 10.* when the pull request is opened; 11.x targets the next runtime) | MIT (NuGet licence expression; dotnet/extensions) | The standard resilience pipeline of typed clients: timeouts, retries, circuit breaker |
-| Polly.Core, Polly.Extensions, Polly.RateLimiting | 8.x, through the package above | BSD-3-Clause (NuGet licence expression) | Transitive; no Polly type in a public Eolent contract |
-| StandardWebhooks | 1.1.2 | MIT (licence file in the package; no dependencies) | **Tests only**: the test receiver verifies Eolent's signatures with an existing Standard Webhooks library, as the "done" criterion asks |
-| WireMock.Net | 2.x | Apache-2.0, but `WireMock.Net` pulls in GraphQL, ProtoBuf, OpenAPI and templating packages | **To verify** in the pull request of the HTTP convention: the whole tree is scanned with the licence tool. If every package passes, the convention's test pattern and `eolent client add` use `WireMock.Net.Minimal`; if not, they use a stub `HttpMessageHandler` and a recorded-response file, which needs no package (the integrations plan names both) |
+| Microsoft.Extensions.Http.Resilience | 10.11.1 (11.x targets the next runtime) | MIT (NuGet licence expression; dotnet/extensions) | The standard resilience pipeline of typed clients: timeouts, retries, circuit breaker |
+| Polly.Core, Polly.Extensions, Polly.RateLimiting | 8.4.2, through the package above | BSD-3-Clause (NuGet licence expression) | Transitive; no Polly type in a public Eolent contract |
+| StandardWebhooks | 1.1.2 | MIT (licence file in the package, which the scanner cannot read, so `license-overrides.json` gets an entry; no dependencies) | **Tests only**: the test receiver verifies Eolent's signatures with an existing Standard Webhooks library, as the "done" criterion asks |
+| WireMock.Net | 2.36.0 | Apache-2.0 itself, but `WireMock.Net.Minimal` brings XPath2 (MS-PL, outside the allow-list) and SimMetrics.Net (licence the scanner cannot determine) | **Rejected** (checked 2026-12-08 with the licence tool on a scratch project). The test pattern for outgoing calls is a stub `HttpMessageHandler` with recorded responses, which needs no package |
 
-A hub pull request adds the adopted rows to the ADR 0005 table before the code that uses them is merged, as for Cronos and PublicHoliday. ASP.NET Core Data Protection is part of the shared framework and needs no row.
+A hub pull request (eolent/eolent#116) adds the rows to the ADR 0005 table before the code that uses them is merged, as for Cronos and PublicHoliday. ASP.NET Core Data Protection is part of the shared framework and needs no row.
 
 ## Design
 
@@ -84,7 +84,7 @@ A separate package, so a module that calls nothing does not bring Polly into its
 
 ### 7. `eolent client add <module> <service>` and the MCP tool `add_client`
 
-Writes the typed client (interface in Application, implementation in Infrastructure), its registration with `AddEolentHttpClient`, a manifest setting for the base address and, with `--auth key`, a secret setting for the API key with the header it is sent in, and a test with a recorded response (the pattern of section 4). `--json`, `--dry-run`, idempotent like `job add`. The tool is added to the hub's `spec/tooling/tools.v1.json` in a hub pull request first; `build/hub-ref.txt` moves to it.
+Writes the typed client (interface in Application, implementation in Infrastructure), its registration with `AddEolentHttpClient`, a manifest setting for the base address and, with `--auth key`, a secret setting for the API key with the header it is sent in, and a test with a recorded response through a stub handler (the pattern of section 4). `--json`, `--dry-run`, idempotent like `job add`. The tool is added to the hub's `spec/tooling/tools.v1.json` in a hub pull request first; `build/hub-ref.txt` moves to it.
 
 ### 8. Sample and conformance
 
@@ -99,7 +99,7 @@ Each step that builds a capability also adds it to the minimal sample and its fi
 ## Pull requests
 
 1. **This plan.**
-2. **Hub**: the ADR 0005 rows (Microsoft.Extensions.Http.Resilience with Polly, StandardWebhooks for tests, and WireMock.Net adopted or rejected after its tree is scanned).
+2. **Hub**: the ADR 0005 rows (Microsoft.Extensions.Http.Resilience with Polly, StandardWebhooks for tests, WireMock.Net rejected): eolent/eolent#116.
 3. **Key ring and secret values**: `AddEolentDataProtection`, the kit's volume, backup and restore of the key ring with its CI proof, `ISecretProtector`, the manifest's `secret` type, `ISettings` and `ISettingStore` changes, the audit rule, the log test.
 4. **The settings module**: store, operations, audit, the re-encryption job, data contracts, the template wiring, and the sample's `secretSettings` capability.
 5. **Outgoing HTTP**: `Eolent.Kernel.Http` (typed clients, resilience, logging, the address check) and `docs/integrations.md`.
