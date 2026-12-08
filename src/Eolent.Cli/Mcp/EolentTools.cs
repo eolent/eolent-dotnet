@@ -289,6 +289,11 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             return Task.FromResult(Failed(fieldProblem));
         }
 
+        if (rows is { Length: > 0 } && !lookup)
+        {
+            return Task.FromResult(Failed("rows gives a lookup its starting rows: set lookup to true too, or leave out rows"));
+        }
+
         if (rows?.FirstOrDefault(static r => string.IsNullOrWhiteSpace(r) || r.StartsWith('-')) is { } badRow)
         {
             return Task.FromResult(Failed($"the row \"{badRow}\" is not Code or Code=Name"));

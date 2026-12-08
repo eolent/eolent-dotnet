@@ -297,6 +297,11 @@ public sealed class McpTests : IDisposable
             Assert.False(lookup.IsError, Text(lookup));
             Assert.Contains("PrioritySeed.cs", Text(lookup), StringComparison.Ordinal);
 
+            // Rows without lookup are refused, naming the rows, and nothing is written.
+            var rowsOnly = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["plural"] = "Priorities", ["rows"] = new List<string> { "Low" } });
+            Assert.True(rowsOnly.IsError);
+            Assert.Contains("rows gives a lookup its starting rows: set lookup to true too", Text(rowsOnly), StringComparison.Ordinal);
+
             // A field without a name or a type is refused the same way, not with an exception.
             var nameless = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = null, ["type"] = "guid" } }, ["dryRun"] = true });
             Assert.True(nameless.IsError);
