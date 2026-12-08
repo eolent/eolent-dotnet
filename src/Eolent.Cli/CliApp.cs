@@ -197,7 +197,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         var here = args.Flag("here");
         var folder = here ? session.WorkingDirectory : Path.Combine(session.WorkingDirectory, name);
         // Behind a proxy the web project needs an @eolent/web that has the variant: checked before the application is created, so the command does not stop at the web step.
-        if (auth == "proxy" && args.Flag("web") && WebTool.ProxyProblem(args.Get("eolentVersion") ?? WebTool.CliVersion) is { } proxyProblem)
+        if (auth == "proxy" && args.Flag("web") && !session.DryRun && WebTool.ProxyProblem(args.Get("eolentVersion") ?? WebTool.CliVersion) is { } proxyProblem)
         {
             session.Fail(proxyProblem);
             return null;
@@ -262,6 +262,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (!session.Failed && args.Flag("web") && !session.DryRun && WebTool.VersionProblem(webVersion) is { } webVersionProblem)
         {
             session.Fail(webVersionProblem + "; then run `eolent web add` in the application");
+        }
+
+        // The template wrote the application's version, which may not be the one checked above: behind a proxy it must have the variant too.
+        if (!session.Failed && auth == "proxy" && args.Flag("web") && !session.DryRun && WebTool.ProxyProblem(webVersion) is { } writtenProxyProblem)
+        {
+            session.Fail(writtenProxyProblem + "; then run `eolent web add --auth proxy` in the application");
         }
 
         if (!session.Failed && args.Flag("web") && await AddWebProjectAsync(session, folder, name, webVersion, auth).ConfigureAwait(false))
