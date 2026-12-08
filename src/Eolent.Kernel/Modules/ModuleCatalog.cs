@@ -148,6 +148,12 @@ internal sealed class ModuleCatalog : IModuleCatalog
                 }
                 else if (!byName.TryGetValue(dependency.Name, out var target))
                 {
+                    // An optional dependency may be missing (hub ADR 0023); when it is installed, its range below holds as for a required one.
+                    if (dependency.Optional)
+                    {
+                        continue;
+                    }
+
                     problems.Add($"module \"{manifest.Name}\" depends on \"{dependency.Name}\", which is not part of the application");
                 }
                 else if (dependency.VersionRange is not null)
@@ -226,9 +232,11 @@ internal sealed class ModuleCatalog : IModuleCatalog
         var remaining = new List<(IEolentModule Module, ModuleManifest Manifest)>(loaded);
         var ordered = new List<(IEolentModule Module, ModuleManifest Manifest)>();
         var placed = new HashSet<string>(StringComparer.Ordinal);
+        var installed = loaded.Select(static item => item.Manifest.Name).ToHashSet(StringComparer.Ordinal);
         while (remaining.Count > 0)
         {
-            var next = remaining.FindIndex(item => item.Manifest.Dependencies.All(dependency => placed.Contains(dependency.Name)));
+            // A missing optional dependency places nothing and waits for nothing (CheckSet refuses a missing required one).
+            var next = remaining.FindIndex(item => item.Manifest.Dependencies.All(dependency => placed.Contains(dependency.Name) || !installed.Contains(dependency.Name)));
             if (next < 0)
             {
                 // CheckSet reports cycles, so a valid set always has a next module.
