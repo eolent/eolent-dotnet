@@ -98,7 +98,24 @@ public static class OpenApiDocument
     /// <summary>Builds the description.</summary>
     public static JsonObject Build(IEnumerable<EndpointDataSource> sources, OpenApiOptions options) => Build(sources, options, null);
 
-    /// <summary>Builds the description of the operations <paramref name="include"/> accepts (all when it is null): a single deployment leaves out its host-only operations (<see cref="HostOnlyOperations"/>).</summary>
+    /// <summary>
+    /// Which operations the host serves, as the <c>include</c> of <see cref="Build(IEnumerable{EndpointDataSource}, OpenApiOptions, Func{DeclaredOperation, bool}?)"/>: null (all of them) in a multi deployment; in a single
+    /// deployment everything but its host-only operations (<see cref="HostOnlyOperations"/>, spec/tenancy.md section 2a). <c>MapEolentOpenApi</c> uses it, and so should a host that writes its description to a file
+    /// (<c>--openapi=</c>), so the file and the served description agree.
+    /// </summary>
+    public static Func<DeclaredOperation, bool>? ServedOperations(IServiceProvider services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        if (services.GetService<Eolent.Kernel.Tenants.TenancyOptions>() is not { Mode: Eolent.Kernel.Tenants.TenancyMode.SingleTenant })
+        {
+            return null;
+        }
+
+        var permissions = services.GetService<Eolent.Kernel.Authorization.IPermissionCatalog>();
+        return operation => !HostOnlyOperations.IsHostOnly(operation.Endpoint.Metadata, permissions);
+    }
+
+    /// <summary>Builds the description of the operations <paramref name="include"/> accepts (all when it is null; <see cref="ServedOperations"/> gives the one a host serves): a single deployment leaves out its host-only operations (<see cref="HostOnlyOperations"/>).</summary>
     public static JsonObject Build(IEnumerable<EndpointDataSource> sources, OpenApiOptions options, Func<DeclaredOperation, bool>? include)
     {
         ArgumentNullException.ThrowIfNull(sources);
@@ -736,15 +753,7 @@ public static class OpenApiEndpoints
                         throw new InvalidOperationException("The API description does not conform to spec/api-conventions.md: " + string.Join("; ", problems));
                     }
 
-                    // A single deployment does not serve its host-only operations, so it does not describe them either (spec/tenancy.md section 2a).
-                    Func<DeclaredOperation, bool>? include = null;
-                    if (context.RequestServices.GetService<Eolent.Kernel.Tenants.TenancyOptions>() is { Mode: Eolent.Kernel.Tenants.TenancyMode.SingleTenant })
-                    {
-                        var permissions = context.RequestServices.GetService<Eolent.Kernel.Authorization.IPermissionCatalog>();
-                        include = operation => !HostOnlyOperations.IsHostOnly(operation.Endpoint.Metadata, permissions);
-                    }
-
-                    cached = (sources.GetChangeToken(), OpenApiDocument.Build([sources], options, include).ToJsonString());
+                    cached = (sources.GetChangeToken(), OpenApiDocument.Build([sources], options, OpenApiDocument.ServedOperations(context.RequestServices)).ToJsonString());
                 }
 
                 json = cached.Value.Json;

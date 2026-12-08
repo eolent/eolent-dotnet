@@ -1,6 +1,6 @@
 # AppPrefix
 
-> An application on Eolent, the open-source modular framework for multi-tenant business applications.
+> An application on Eolent, the open-source modular framework for multi-tenant business applications. This one runs as a single or a multi deployment: Eolent:Tenancy in appsettings.json and "The deployment mode" in AGENTS.md say which.
 
 ## Docs
 

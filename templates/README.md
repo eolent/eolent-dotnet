@@ -6,12 +6,15 @@
 dotnet new install Eolent.Templates
 ```
 
-## eolent-saas: an application of your own
+## eolent-app: an application of your own
 
 ```bash
-dotnet new eolent-saas -n Acme
+dotnet new eolent-app -n Acme                    # one organisation: a single deployment (the default)
+dotnet new eolent-app -n Acme --tenancy multi    # a platform for many tenants
 cd Acme
 ```
+
+`--tenancy` chooses the deployment mode (hub ADR 0017). **`single`** (the default): one organisation runs the application, all data belongs to one built-in tenant whose id is generated into `appsettings.json` (`Eolent:Tenancy`), and there is no tenants module, no tenant resolution and no host operator; the identity provider needs no tenant claim, and the first administrators come from `Identity:Bootstrap:TenantAdministrators`. **`multi`**: the tenants module, tenant resolution and host operators, the first tenant from `Tenants:Bootstrap`. `--auth oidc` (the default) or `own` works with either. `eolent-saas`, the former name, is the same template with `--tenancy multi` as its default; it prints a notice and is kept for one release.
 
 A solution on the Eolent packages (all released together; the templates default to the version they were released with, `--eolent-version` changes it): a host with tenancy, permissions, audit, localization and the OpenAPI description, central package management, warnings as errors, an architecture test project that applies the rules of the `Eolent.Architecture` package to your solution, an `AGENTS.md` for agents (with a `CLAUDE.md` that imports it, for Claude Code), and an `eolent.json` at the root that marks the stack (`dotnet`), the Eolent version and the name for tools such as the Claude plugin. The host validates the tokens of your identity provider (`Authentication:Authority` and `:Audience`); the tenants and the administrators come from the configuration until the tenants and identity modules exist.
 
@@ -30,7 +33,7 @@ A Vite and React project (`web/`) on the Eolent kit: sign-in at your identity pr
 
 ## eolent-module: a module
 
-Inside your application (an `Acme` solution made with `eolent-saas`):
+Inside your application (an `Acme` solution made with `eolent-app`):
 
 ```bash
 dotnet new eolent-module -n Billing --entity Invoice --plural Invoices --prefix Acme --external true

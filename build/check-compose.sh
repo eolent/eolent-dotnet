@@ -21,12 +21,12 @@ cleanup() {
   if [ "$status" != 0 ] && [ -d "$work/Tickets/deploy" ]; then { echo "--- compose ps"; compose ps -a; echo "--- logs"; compose logs --tail 25; } >&2 || true; fi
   [ ! -d "$work/Tickets/deploy" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
   docker image rm -f "tickets-host:$project" "tickets-web:$project" >/dev/null 2>&1 || true
-  dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
+  dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
   # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
 }
 trap cleanup EXIT
-dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
+dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
 export NUGET_PACKAGES="$work/packages"
 # With the kit, --web runs @eolent/web (docs/plans/web-delegation.md): the one packed with the kit, unless the caller names another.
 if [ -n "${tarballs:-}" ]; then
@@ -36,22 +36,22 @@ fi
 
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
 dotnet pack Eolent.sln -c Release -o "$work/feed" --no-build > "$work/pack.log" 2>&1 || { tail -n 20 "$work/pack.log"; echo "dotnet pack failed."; exit 1; }
-dotnet new install "$root/templates/eolent-saas" >/dev/null
+dotnet new install "$root/templates/eolent-app" >/dev/null
 cd "$work"
 dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$work/feed" --version "$version" >/dev/null
 dotnet tool install dotnet-ef --tool-path "$work/tools" >/dev/null
 export PATH="$work/tools:$PATH"
 
 # A name with a dot (dotnet new accepts one) must not reach the compose project name or the image names: compose allows lowercase letters, digits, hyphens and underscores only.
-mkdir "$work/slug" && (cd "$work/slug" && dotnet new eolent-saas -n Acme.Tickets >/dev/null)
+mkdir "$work/slug" && (cd "$work/slug" && dotnet new eolent-app --tenancy multi -n Acme.Tickets >/dev/null)
 grep -q '^name: ${COMPOSE_PROJECT_NAME:-acme-tickets}$' "$work/slug/Acme.Tickets/deploy/compose.yaml" || { echo "The compose project name of Acme.Tickets is not acme-tickets."; exit 1; }
 grep -q 'image: acme-tickets-host:' "$work/slug/Acme.Tickets/deploy/compose.yaml" || { echo "The image name of Acme.Tickets is not acme-tickets-host."; exit 1; }
-(cd "$work/slug" && dotnet new eolent-saas -n _Odd..Name_ >/dev/null)
+(cd "$work/slug" && dotnet new eolent-app --tenancy multi -n _Odd..Name_ >/dev/null)
 grep -q '^name: ${COMPOSE_PROJECT_NAME:-odd-name}$' "$work/slug"/_Odd..Name_/deploy/compose.yaml || { echo "The compose project name of _Odd..Name_ is not odd-name."; exit 1; }
 rm -rf "$work/slug"
 
 echo "1. Generate the application${tarballs:+ with its web project}, give it its first migration."
-"$work/tools/eolent" new Tickets $([[ "$auth" == own ]] && echo "--auth own") ${tarballs:+--web} >/dev/null
+"$work/tools/eolent" new Tickets --tenancy multi $([[ "$auth" == own ]] && echo "--auth own") ${tarballs:+--web} >/dev/null
 cd Tickets
 mkdir .nuget-feed && cp "$work/feed"/*.nupkg .nuget-feed/
 cat > nuget.config <<'NUGET'

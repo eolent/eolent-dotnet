@@ -9,7 +9,7 @@ The .NET backend of [Eolent](https://github.com/eolent/eolent), and its C# refer
 - **The kernel** (`Eolent.Kernel*`): the module system and manifests, tenant isolation, versioned entities with `ETag`/`If-Match`, a transactional outbox and events, validation and problem-details errors, and the data layer for **PostgreSQL** and **SQL Server**.
 - **Platform modules**: identity (users, roles, permissions), tenants, audit, localization, parties and invoicing.
 - **The `eolent` command line** (`Eolent.Cli`) and its MCP server: creates an application and its modules from templates, adds entities, creates and applies migrations. Every command has `--dry-run` and `--json`.
-- **Templates** (`Eolent.Templates`): `eolent-saas` (an application of your own) and `eolent-module`. An application's React web project comes from `@eolent/web` (eolent-react), which `eolent web add` and `--ui` run.
+- **Templates** (`Eolent.Templates`): `eolent-app` (an application of your own, `--tenancy single` for one organisation, the default, or `multi` for a platform of many tenants; `eolent-saas` is its former name, multi by default, kept for one release) and `eolent-module`. An application's React web project comes from `@eolent/web` (eolent-react), which `eolent web add` and `--ui` run.
 - **Architecture tests and analyzers** (`Eolent.Architecture`) that fail the build when a layer or module boundary is crossed.
 - **A deployment kit** in the generated application: image, compose stack, backup and restore scripts.
 

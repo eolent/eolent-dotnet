@@ -2,7 +2,7 @@
 # The restore drill (docs/plans/deployment-kit.md of eolent-dotnet, K4): proves that a dump can be read, without touching the live database.
 #   bash restore-drill.sh [<dump>] [--folder <folder>]      the newest dump of the folder (default deploy/backups) when none is given
 # It restores the dump into a scratch database next to the live one and prints PASS only when all of this holds: the checksum matches, the restore exits 0, the latest migration is the one the manifest names, every table has the row count
-# the manifest recorded (taken from the same snapshot as the dump), and the tenants table has at least one row. Otherwise it prints FAIL and the first difference, and exits 1. The scratch database is dropped either way. Run it on a schedule.
+# the manifest recorded (taken from the same snapshot as the dump), and (a multi deployment) the tenants table has at least one row. Otherwise it prints FAIL and the first difference, and exits 1. The scratch database is dropped either way. Run it on a schedule.
 set -euo pipefail
 EOLENT_FAIL_PREFIX="FAIL: "
 # shellcheck source=lib.sh
@@ -48,6 +48,10 @@ if [ "$restored" != "$expected" ]; then
   difference="$( { diff <(printf '%s\n' "$expected") <(printf '%s\n' "$restored") || true; } | grep -E '^[<>]' | head -n 2 | tr '\n' ' ')"
   fail "the restored database differs from the manifest (first difference: $difference)"
 fi
+#if (Single)
+echo "PASS: $(basename "$dump") restores, and its migration and the rows of all $(grep -c '^table|' "$dump.counts") tables match the manifest."
+#else
 tenants="$(psql_in -d "$scratch" -tA -c "SELECT count(*) FROM tenants_tenants" 2>/dev/null || echo 0)"
 [ "${tenants:-0}" -ge 1 ] || fail "the restored database has no tenant."
 echo "PASS: $(basename "$dump") restores, its migration and the rows of all $(grep -c '^table|' "$dump.counts") tables match the manifest, and $tenants tenant(s) are in it."
+#endif

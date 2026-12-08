@@ -10,6 +10,8 @@ dotnet run --project src/AppPrefix.Host     # needs PostgreSQL: set APP_CONNECTI
 
 <!--#if (AuthOwn)-->
 To sign in the host issues its own tokens (`Tokens:SigningKey`; the accounts and the login are yours): "How people sign in: the host's own tokens" in [AGENTS.md](AGENTS.md) says what is in place, how to mint a development token and what to write.
+<!--#elseif (Single)-->
+To sign in you need an identity provider (no tenant claim: this application has one built-in tenant) and a first administrator: "Run it locally" in [AGENTS.md](AGENTS.md) starts a local reference provider (`deploy/reference-idp` of eolent-dotnet) and lists the known gotchas.
 <!--#else-->
 To sign in you need an identity provider and a first tenant: "Run it locally" in [AGENTS.md](AGENTS.md) starts a local reference provider (`deploy/reference-idp` of eolent-dotnet) and lists the known gotchas.
 <!--#endif-->

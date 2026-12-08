@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves the recipe of "A host that issues its own tokens" (docs/plans/own-token-host.md, the application guide): an application is generated with eolent-saas, its host is changed as the guide says
+# Proves the recipe of "A host that issues its own tokens" (docs/plans/own-token-host.md, the application guide): an application is generated with eolent-app --tenancy multi, its host is changed as the guide says
 # (AddEolentOwnTokens instead of the identity provider, no identity module and no Identity settings, an IGrantStore of its own, the settings of a first tenant without an administrator, EolentDevelopmentTokens.TryRun),
 # and it builds with warnings as errors, passes the manifest check, prints a development token, and a host in Production refuses a missing, a short and a development signing key.
 # Not exercised here: the access endpoint (MapEolentAccess needs a module), the creation of the first tenant at startup (Tenants:Bootstrap runs with the host and needs a database; the settings are written,
@@ -14,7 +14,7 @@ mode="${1:-recipe}"
 
 root="$(pwd)"
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; }
+uninstall() { dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true; }
 trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
 uninstall
 feed="$work/feed"
@@ -22,10 +22,10 @@ mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
 dotnet pack Eolent.sln -c Release -o "$feed" --no-build >/dev/null
-dotnet new install "$root/templates/eolent-saas" >/dev/null
+dotnet new install "$root/templates/eolent-app" >/dev/null
 cd "$work"
 dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$feed" --version "$version" >/dev/null
-if [[ "$mode" == template ]]; then "$work/tools/eolent" new Acme --auth own >/dev/null; else "$work/tools/eolent" new Acme >/dev/null; fi
+if [[ "$mode" == template ]]; then "$work/tools/eolent" new Acme --tenancy multi --auth own >/dev/null; else "$work/tools/eolent" new Acme --tenancy multi >/dev/null; fi
 cd Acme
 cat > nuget.config <<NUGET
 <?xml version="1.0" encoding="utf-8"?>

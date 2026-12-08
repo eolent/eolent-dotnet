@@ -208,6 +208,24 @@ public sealed class SingleModePipelineTests
         Assert.True(paths.TryGetProperty("/api/v1/orders", out _));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_description_written_to_a_file_has_the_operations_the_host_serves(bool singleTenant)
+    {
+        // What a host's --openapi=<file> writes (eolent web sync types the web client from it) must be what /openapi/v1.json serves.
+        using var host = await StartAsync(singleTenant);
+        var sources = host.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>();
+
+        var file = OpenApiDocument.Build([sources], new OpenApiOptions(), OpenApiDocument.ServedOperations(host.Services));
+        var served = await Get(host, "/openapi/v1.json");
+
+        Assert.Equal(singleTenant, OpenApiDocument.ServedOperations(host.Services) is not null);
+        Assert.Equal(
+            served.Body.GetProperty("paths").EnumerateObject().Select(static p => p.Name).Order(StringComparer.Ordinal),
+            file["paths"]!.AsObject().Select(static p => p.Key).Order(StringComparer.Ordinal));
+    }
+
     [Fact]
     public async Task A_multi_deployment_says_multi_and_still_describes_its_host_only_operations()
     {

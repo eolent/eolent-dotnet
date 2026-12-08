@@ -53,11 +53,11 @@ The `tenant_id` is a UUID (36 characters). The issuer, the audience, the tenant 
 
 ## 2. The packages, the templates and the command line
 
-An application is made by `eolent new` from the **eolent-saas** template; modules by `eolent module add` from **eolent-module**. Both are in this repository and on nuget.org. To use the published ones, run the three commands at the end of this step and go on to step 3. The commands below build the same packages from your clone into a feed folder and install the templates and the tool from it, which is what CI does to prove the sources:
+An application is made by `eolent new` from the **eolent-app** template; modules by `eolent module add` from **eolent-module**. Both are in this repository and on nuget.org. To use the published ones, run the three commands at the end of this step and go on to step 3. The commands below build the same packages from your clone into a feed folder and install the templates and the tool from it, which is what CI does to prove the sources:
 
 ```bash run
 dotnet pack "$EOLENT_DOTNET/Eolent.sln" -c Release -o "$WORK/feed" > "$WORK/pack.log" 2>&1 || { tail -n 20 "$WORK/pack.log"; false; }
-dotnet new install --force "$EOLENT_DOTNET/templates/eolent-saas" "$EOLENT_DOTNET/templates/eolent-module" > /dev/null
+dotnet new install --force "$EOLENT_DOTNET/templates/eolent-app" "$EOLENT_DOTNET/templates/eolent-module" > /dev/null
 dotnet tool install Eolent.Cli --tool-path "$WORK/tools" --add-source "$WORK/feed" --prerelease > /dev/null
 dotnet tool install dotnet-ef --tool-path "$WORK/tools" > /dev/null
 export PATH="$WORK/tools:$PATH"
@@ -65,7 +65,7 @@ eolent --help | head -n 1
 ```
 
 ```text output
-eolent new <Name> [--eolentVersion <version>] [--here] [--web]
+eolent new <Name> [--eolentVersion <version>] [--tenancy single|multi] [--here] [--web]
 ```
 
 `dotnet-ef` is what `eolent migrations add` calls. If you pack a second time under the same version, clear NuGet's copy of the old packages first (`dotnet nuget locals all --clear`), or the restore keeps using them.
@@ -82,11 +82,11 @@ dotnet tool install --global dotnet-ef
 
 ```bash run
 cd "$WORK"
-eolent new Tickets --web > /dev/null
+eolent new Tickets --tenancy multi --web > /dev/null
 cd Tickets
 ```
 
-`--web` also creates the web project, with `@eolent/web` run through npx (it needs Node.js 22.18 or later; leave `--web` out for an API-only application; `eolent web add` adds it later). Everything is in `Tickets/`: a solution, a host, a test project for the architecture rules, a `Dockerfile` and the `deploy/` folder (see the [deployment guide](../templates/eolent-saas/content/DEPLOYMENT.md) the application carries), and `AGENTS.md`, which tells a coding agent (or you) the layout and the rules. The layout:
+`--tenancy multi` makes a platform for many tenants, with the tenants module and host operators, which this guide and the tutorial use (they create a second tenant). Without it the application is a **single deployment** (hub ADR 0017): one organisation, one built-in tenant, no tenants module and no host operators, the right choice when one company runs the application; its `AGENTS.md` says how to run it. `--web` also creates the web project, with `@eolent/web` run through npx (it needs Node.js 22.18 or later; leave `--web` out for an API-only application; `eolent web add` adds it later). Everything is in `Tickets/`: a solution, a host, a test project for the architecture rules, a `Dockerfile` and the `deploy/` folder (see the [deployment guide](../templates/eolent-app/content/DEPLOYMENT.md) the application carries), and `AGENTS.md`, which tells a coding agent (or you) the layout and the rules. The layout:
 
 ```
 Tickets/
@@ -196,7 +196,7 @@ curl -sS "$BASE/openapi/v1.json" | jq -r '.paths | keys[]' | grep -E '^/api/v1/(
 ## Where next
 
 - [The tutorial](tutorial-ticket-tracker.md): a ticket tracker with two entities, a second tenant, a read-only user, the audit entry, and the screens.
-- [The deployment guide](../templates/eolent-saas/content/DEPLOYMENT.md): the same application on a server.
+- [The deployment guide](../templates/eolent-app/content/DEPLOYMENT.md): the same application on a server.
 - The hub's [module author guide](https://github.com/eolent/eolent/blob/main/docs/module-author-guide.md) and the conventions every module follows.
 
 Stop the host with Ctrl-C in its terminal, and the database with `docker rm -f tickets-pg`. `"$IDP/up.sh" down` stops the reference provider and keeps its data; `"$IDP/up.sh" reset` deletes it.

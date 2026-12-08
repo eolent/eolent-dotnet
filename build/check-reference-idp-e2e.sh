@@ -16,7 +16,7 @@ cleanup() {
   if [ -n "$hostpid" ]; then pkill -P "$hostpid" 2>/dev/null || true; kill "$hostpid" 2>/dev/null || true; fi
   if [ "$status" != 0 ] || [ "$failed" != 0 ]; then [ -z "${hostlog:-}" ] || { echo "--- the host's log"; tail -n 80 "$hostlog" || true; } >&2; fi
   docker rm -f "$pg" >/dev/null 2>&1 || true
-  dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
+  dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
   dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true
   # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
@@ -38,11 +38,11 @@ feed="$work/feed"; mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
 dotnet pack Eolent.sln -c Release -o "$feed" --no-build >/dev/null 2>&1
-dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
-dotnet new install "$root/templates/eolent-saas" >/dev/null
+dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
+dotnet new install "$root/templates/eolent-app" >/dev/null
 cd "$work"
 dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$feed" --version "$version" >/dev/null
-"$work/tools/eolent" new Tickets >/dev/null
+"$work/tools/eolent" new Tickets --tenancy multi >/dev/null
 cd Tickets
 cat > nuget.config <<NUGET
 <?xml version="1.0" encoding="utf-8"?>

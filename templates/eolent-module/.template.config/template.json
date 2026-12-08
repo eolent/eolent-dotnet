@@ -100,7 +100,7 @@
     "external": {
       "type": "parameter",
       "datatype": "bool",
-      "description": "true for a module in an application of your own (packages from nuget.org instead of the projects of the Eolent repository; the versions come from the Directory.Packages.props of the solution, which the eolent-saas template creates).",
+      "description": "true for a module in an application of your own (packages from nuget.org instead of the projects of the Eolent repository; the versions come from the Directory.Packages.props of the solution, which the eolent-app template creates).",
       "defaultValue": "false"
     }
   },

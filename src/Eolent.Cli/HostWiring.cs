@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 namespace Eolent.Cli;
 
 /// <summary>
-/// The edits that put a module into a host made from the <c>eolent-saas</c> template: a project reference, a using, the module registration and the endpoint mapping. Each edit is idempotent and refuses
+/// The edits that put a module into a host made from the <c>eolent-app</c> template: a project reference, a using, the module registration and the endpoint mapping. Each edit is idempotent and refuses
 /// (names what to add by hand) when the host does not look like the template.
 /// </summary>
 internal static class HostWiring
