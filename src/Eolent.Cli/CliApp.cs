@@ -196,6 +196,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         // --here makes the application in the working directory, which must hold nothing but hidden files (.git, .gitignore of a new repository); the name still names the projects.
         var here = args.Flag("here");
         var folder = here ? session.WorkingDirectory : Path.Combine(session.WorkingDirectory, name);
+        // Behind a proxy the web project needs an @eolent/web that has the variant: checked before the application is created, so the command does not stop at the web step.
+        if (auth == "proxy" && args.Flag("web") && WebTool.ProxyProblem(args.Get("eolentVersion") ?? WebTool.CliVersion) is { } proxyProblem)
+        {
+            session.Fail(proxyProblem);
+            return null;
+        }
+
         // --web runs @eolent/web through npx: an old or missing Node stops the command before the application is created.
         if (args.Flag("web") && !session.DryRun && await WebTool.ProblemAsync(session, session.WorkingDirectory, args.Get("eolentVersion") ?? WebTool.CliVersion).ConfigureAwait(false) is { } nodeProblem)
         {

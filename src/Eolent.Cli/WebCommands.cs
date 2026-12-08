@@ -79,6 +79,12 @@ public sealed partial class CliApp
 
         var auth = own ? "own" : asked ?? "oidc";
         var version = args.Get("eolentVersion") ?? WebTool.ApplicationVersion(root);
+        if (auth == "proxy" && WebTool.ProxyProblem(version) is { } proxyProblem)
+        {
+            session.Fail(proxyProblem);
+            return null;
+        }
+
         if (!session.DryRun && await WebTool.ProblemAsync(session, root, version).ConfigureAwait(false) is { } webProblem)
         {
             session.Fail(webProblem);
