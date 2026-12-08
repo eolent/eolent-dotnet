@@ -14,15 +14,17 @@ The kernel and the identity module can run a deployment with one built-in tenant
 - `TenancyOptions.FixedTenantId` still works but is obsolete (see Changed).
 - New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.6`. `dotnet new eolent-app` (and `eolent new`) now makes a **single** deployment; add `--tenancy multi` for the application you got before. `dotnet new eolent-saas` still makes a multi one, with a notice, for this release.
 
-The hub documents of the command line tool move from `eolent/eolent` at `fcfef5c` to `e9085c5` (the hub before the MCP tool `add_job`, which comes with the jobs work).
+The hub documents of the command line tool, and the conformance suite of the tutorial check, move from `eolent/eolent` at `fcfef5c` to `3541f4d` (the hub with the MCP tool `add_job` and `new_application`'s `tenancy`).
 
 ### Added
 
 - **Single-tenant deployments, the template** (`docs/plans/single-mode-tenancy.md`, S3).
   - `eolent-app --tenancy single|multi` (single by default): a single application has no tenants module, a built-in tenant whose id is generated into `appsettings.json` (`Eolent:Tenancy`), `Identity:Bootstrap:TenantAdministrators` (`ADMINISTRATOR_EMAIL` in the deployment kit) for its first administrators, and no host operators; with `--auth own` its tokens carry no tenant. Its deployment kit, restore drill, `DEPLOYMENT.md` and `AGENTS.md` follow the mode.
-  - `eolent new --tenancy single|multi`. The MCP tool `new_application` keeps making a multi application, as its description says, until step S4 moves this repository's hub pin to a commit with the hub's `tenancy` input (eolent/eolent#115).
+  - `eolent new --tenancy single|multi`.
   - `OpenApiDocument.ServedOperations(services)`: the operations a host serves, so a description written to a file (`--openapi=`, which `eolent web sync` types the client from) leaves out a single deployment's host-only operations as `/openapi/v1.json` does.
   - `deploy/reference-idp/host-env.sh --single`: the settings of a single host against the reference provider.
+  - The MCP tool `new_application` takes `tenancy` (S4; the hub's `tools.v1.json` at the new pin).
+  - `docs/single-deployment.md`: a single application made, signed in to and checked by the hub's conformance suite in single mode; `build/check-tutorial.sh` runs it after the tutorial, so CI runs the suite against a multi and a single application (S4).
 - **Single-tenant deployments, identity part** (hub ADR 0017; `docs/plans/single-mode-tenancy.md`, S2).
   - The identity module runs without the tenants module, whose dependency is now optional (hub ADR 0023).
   - A token without a tenant claim is a user of the built-in tenant, never a host operator.
