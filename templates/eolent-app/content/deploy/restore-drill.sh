@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # The restore drill (docs/plans/deployment-kit.md of eolent-dotnet, K4): proves that a dump can be read, without touching the live database.
-#   bash restore-drill.sh [<dump>] [--folder <folder>]      the newest dump of the folder (default deploy/backups) when none is given
+#   bash restore-drill.sh [<dump>] [--folder <folder>] [--keys-from <folder>]      the newest dump of the folder (default deploy/backups) when none is given; its key ring copy in deploy/key-backups
 # It restores the dump into a scratch database next to the live one and prints PASS only when all of this holds: the checksum matches, the restore exits 0, the latest migration is the one the manifest names, every table has the row count
-# the manifest recorded (taken from the same snapshot as the dump), the key ring next to the dump matches its checksum and holds at least one key, and (a multi deployment) the tenants table has at least one row. Otherwise it prints FAIL and the first difference, and exits 1. The scratch database is dropped either way. Run it on a schedule.
+# the manifest recorded (taken from the same snapshot as the dump), the key ring copy of the dump matches its checksum and holds at least one key, and (a multi deployment) the tenants table has at least one row. Otherwise it prints FAIL and the first difference, and exits 1. The scratch database is dropped either way. Run it on a schedule.
 set -euo pipefail
 EOLENT_FAIL_PREFIX="FAIL: "
 # shellcheck source=lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
-dump=""; folder="$BACKUP_DIR_DEFAULT"
+dump=""; folder="$BACKUP_DIR_DEFAULT"; keys_dir="$KEYS_DIR_DEFAULT"
 while [ $# -gt 0 ]; do
   case "$1" in
     --folder) folder="$(abspath "${2:?--folder needs a folder}")"; shift 2 ;;
-    -*) die "Unknown argument: $1. Usage: bash restore-drill.sh [<dump>] [--folder <folder>]" ;;
+    --keys-from) keys_dir="$(abspath "${2:?--keys-from needs a folder}")"; shift 2 ;;
+    -*) die "Unknown argument: $1. Usage: bash restore-drill.sh [<dump>] [--folder <folder>] [--keys-from <folder>]" ;;
     *) dump="$(abspath "$1")"; shift ;;
   esac
 done
@@ -33,10 +34,11 @@ trap cleanup EXIT
 
 verify_dump "$dump" || fail "the dump is not what was written (see above)."
 [ -f "$dump.counts" ] || fail "the manifest $dump.counts is missing."
-[ -f "$dump.keys.tar" ] && [ -f "$dump.keys.tar.sha256" ] || fail "the key ring $dump.keys.tar (or its checksum) is missing: the secrets in this dump could not be read after a restore."
-[ "$(sha256_of "$dump.keys.tar")" = "$(cut -d' ' -f1 < "$dump.keys.tar.sha256")" ] || fail "the key ring $dump.keys.tar does not match its checksum."
-keycount="$(tar -tf "$dump.keys.tar" 2>/dev/null | grep -c 'key-.*\.xml$' || true)"
-[ "${keycount:-0}" -ge 1 ] || fail "the key ring $dump.keys.tar holds no key."
+keys="$(keys_of "$dump" "$keys_dir")"
+[ -f "$keys" ] && [ -f "$keys.sha256" ] || fail "the key ring copy $keys (or its checksum) is missing: the secrets in this dump could not be read after a restore."
+[ "$(sha256_of "$keys")" = "$(cut -d' ' -f1 < "$keys.sha256")" ] || fail "the key ring copy $keys does not match its checksum."
+keycount="$(tar -tf "$keys" 2>/dev/null | grep -c 'key-.*\.xml$' || true)"
+[ "${keycount:-0}" -ge 1 ] || fail "the key ring copy $keys holds no key."
 dc ps --status running --services 2>/dev/null | grep -qx postgres || die "The database is not running (docker compose up -d postgres)."
 
 psql_in -d postgres -c "CREATE DATABASE $scratch" >/dev/null || fail "the scratch database could not be created."
