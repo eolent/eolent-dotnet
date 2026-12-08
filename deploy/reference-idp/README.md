@@ -17,6 +17,8 @@ cd deploy/reference-idp
 ./login.sh admin@acme.test --claims    # a token's claims as JSON
 ./add-tenant.sh <tenant-id> "Beta" admin@beta.test    # an organisation for another Eolent tenant
 ./add-host-user.sh support@eolent-host.localhost        # another person of the host organisation; prints the subject to register as a host operator
+./add-user.sh new.person@acme.test [Acme]               # another person of an existing organisation (default Acme); then invite the same e-mail in the application and give a role
+./password.sh admin@acme.test                           # puts the password on the clipboard and prints nothing; --show prints it (in your own terminal only, never into a coding agent's conversation)
 ./check.sh --full  # the assertions below, plus second tenant, no metadata, conflicting metadata, unsigned call
 export $(./host-env.sh)   # the settings of a host that signs in with this provider (issuer, audience, the first tenant and its administrator's invitation, the host operator, AutoProvision off)
 ./up.sh down       # stop, keep the data
@@ -75,7 +77,7 @@ If ZITADEL does not accept the list, `bootstrap.sh` fails with the reason; it do
 
 ## Guards
 
-- `up.sh`, `bootstrap.sh`, `add-tenant.sh`, `login.sh` and `check.sh` refuse to run when `ASPNETCORE_ENVIRONMENT` or `DOTNET_ENVIRONMENT` is `Production` or when ZITADEL's domain in `.stack/.env` is not `localhost`.
+- `up.sh`, `bootstrap.sh`, `add-tenant.sh`, `add-user.sh`, `password.sh`, `login.sh` and `check.sh` refuse to run when `ASPNETCORE_ENVIRONMENT` or `DOTNET_ENVIRONMENT` is `Production` or when ZITADEL's domain in `.stack/.env` is not `localhost`.
 - The claim target exits at start-up in the `Production` environment (the compose file sets `Development`, because ASP.NET's default is `Production`).
 - ZITADEL's own files are fetched at the version in `ZITADEL_VERSION` and are **not** part of this repository. `ZITADEL_FILES.sha256` holds the SHA-256 of `docker-compose.yml` and `.env.example` at that tag; `up.sh` stops when they differ. To move to another version: change `ZITADEL_VERSION`, read the diff of the two files, update the checksums, run `./check-denylist.py`, run `./up.sh reset`, `./up.sh`, `./bootstrap.sh`, `./check.sh --full`, and re-verify the facts below.
 
