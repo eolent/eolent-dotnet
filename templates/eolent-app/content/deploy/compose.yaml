@@ -59,8 +59,8 @@ services:
       Authentication__Authority: ${AUTHENTICATION_AUTHORITY:?set AUTHENTICATION_AUTHORITY in .env}
       Authentication__Audience: ${AUTHENTICATION_AUDIENCE:?set AUTHENTICATION_AUDIENCE in .env}
       #if (Single)
-      # The first administrator of the application (invited at the start while nobody has that address); later ones are invited by an administrator.
-      Identity__Bootstrap__TenantAdministrators__0: ${ADMINISTRATOR_EMAIL:-}
+      # The first administrator of the application, required: the only way into a new single deployment. Invited at each start only while nobody has that address, so it can stay set; later ones are invited by an administrator.
+      Identity__Bootstrap__TenantAdministrators__0: ${ADMINISTRATOR_EMAIL:?set ADMINISTRATOR_EMAIL in .env (the verified address of the first administrator)}
       #else
       Tenants__Bootstrap__Enabled: ${TENANT_BOOTSTRAP_ENABLED:-false}
       Tenants__Bootstrap__Slug: ${TENANT_SLUG:-}

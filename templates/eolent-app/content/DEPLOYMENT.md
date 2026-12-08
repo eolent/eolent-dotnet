@@ -73,7 +73,7 @@ The Eolent packages come from nuget.org and the web kit from npm, so the build n
 <!--#endif-->
 <!--#else-->
 <!--#if (!AuthOwn)-->
-| `ADMINISTRATOR_EMAIL` | the **verified** e-mail address of the first administrator (see step 5) | you |
+| `ADMINISTRATOR_EMAIL` | the **verified** e-mail address of the first administrator (see step 5); required, `docker compose up` refuses to start without it | you |
 <!--#endif-->
 <!--#endif-->
 <!--#if (AuthOwn)-->
