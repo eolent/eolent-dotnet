@@ -64,6 +64,9 @@ public sealed class EfIdempotencyStore<TContext> : IIdempotencyStore
     }
 
     /// <inheritdoc />
+    public bool KeepsResponsesForAGivenTime => true;
+
+    /// <inheritdoc />
     public Task<bool> CompleteAsync(string subject, string key, IdempotencyResponse response, CancellationToken cancellationToken)
         => CompleteAsync(subject, key, response, IdempotencyLimits.ResponseLifetime, cancellationToken);
 
