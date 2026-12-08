@@ -55,14 +55,14 @@ public sealed class HostService
     private readonly IOutbox _outbox;
     private readonly IPermissionCatalog _catalog;
     private readonly IPrincipalCache _cache;
-    private readonly ITenantLookup _tenants;
+    private readonly ITenantLookup? _tenants;
     private readonly IdentityService _identity;
     private readonly IAuditTrail _audit;
     private readonly IPermissionChecker _checker;
     private readonly ICallerAccessor _callers;
 
-    /// <summary>Creates the service.</summary>
-    public HostService(IHostStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache, ITenantLookup tenants, IdentityService identity, IAuditTrail audit, IPermissionChecker checker, ICallerAccessor callers)
+    /// <summary>Creates the service. Without the tenants module, an optional dependency (hub ADR 0023), <paramref name="tenants"/> is null and no tenant can be named.</summary>
+    public HostService(IHostStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache, IdentityService identity, IAuditTrail audit, IPermissionChecker checker, ICallerAccessor callers, ITenantLookup? tenants = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(unit);
@@ -71,7 +71,6 @@ public sealed class HostService
         ArgumentNullException.ThrowIfNull(outbox);
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(cache);
-        ArgumentNullException.ThrowIfNull(tenants);
         ArgumentNullException.ThrowIfNull(identity);
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(checker);
@@ -359,7 +358,7 @@ public sealed class HostService
     {
         ArgumentNullException.ThrowIfNull(request);
         new InviteAdministratorValidator().Validate(request).ThrowIfInvalid();
-        if (await _tenants.GetAsync(tenantId, cancellationToken).ConfigureAwait(false) is null)
+        if (_tenants is null || await _tenants.GetAsync(tenantId, cancellationToken).ConfigureAwait(false) is null)
         {
             throw EolentException.NotFound();
         }

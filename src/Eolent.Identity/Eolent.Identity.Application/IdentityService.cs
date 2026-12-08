@@ -500,6 +500,22 @@ public sealed class IdentityService : IPrincipalLookup
     }
 
     /// <summary>
+    /// Invites a first administrator of the built-in tenant of a single deployment, from <c>Identity:Bootstrap:TenantAdministrators</c>: only when no principal has the address yet, so a person who exists is
+    /// left as they are (a restart never gives the role back). Returns whether it invited. Runs in the current tenant.
+    /// </summary>
+    public async Task<bool> BootstrapAdministratorAsync(string email, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(email);
+        if (await _store.FindPrincipalByEmailAsync(email.Trim().ToLowerInvariant(), cancellationToken).ConfigureAwait(false) is not null)
+        {
+            return false;
+        }
+
+        await InviteAdministratorAsync(email, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
     /// What <see cref="InviteAdministratorAsync"/> writes, without committing: the caller commits it together with whatever else must stand or fall with it (an audit entry). Nothing is saved until the unit of work commits.
     /// </summary>
     public async Task StageAdministratorInvitationAsync(string email, CancellationToken cancellationToken)

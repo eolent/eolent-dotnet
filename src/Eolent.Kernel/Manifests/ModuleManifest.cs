@@ -97,7 +97,8 @@ public sealed record ModuleManifest
     public ManifestLocalization? Localization { get; init; }
 }
 
-public sealed record ManifestDependency(string Name, string? VersionRange = null);
+/// <summary>A module this one depends on. An optional one may be missing: the application starts without it, and the module's code works without it (hub ADR 0023).</summary>
+public sealed record ManifestDependency(string Name, string? VersionRange = null, bool Optional = false);
 
 public sealed record PermissionDeclaration
 {

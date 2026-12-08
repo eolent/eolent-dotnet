@@ -188,10 +188,39 @@ public sealed class IdentityOptions
     /// <summary>Grants from an external source; see <see cref="ExternalGrantOptions"/>.</summary>
     public ExternalGrantOptions ExternalGrants { get; set; } = new();
 
-    /// <summary>The problems with these settings in the environment <paramref name="isProduction"/>; empty when they are valid.</summary>
-    public IReadOnlyList<string> Problems(bool isProduction)
+    /// <summary>The problems with these settings in the environment <paramref name="isProduction"/> of a multi deployment; empty when they are valid.</summary>
+    public IReadOnlyList<string> Problems(bool isProduction) => Problems(isProduction, singleTenant: false);
+
+    /// <summary>
+    /// The problems with these settings in the environment <paramref name="isProduction"/>; empty when they are valid. A single deployment (hub ADR 0017) has no host operators, so their bootstrap and their
+    /// roles from groups are refused there; a multi deployment gets its first tenant administrators from the tenants module, so <c>Bootstrap:TenantAdministrators</c> is refused there.
+    /// </summary>
+    public IReadOnlyList<string> Problems(bool isProduction, bool singleTenant)
     {
         var problems = new List<string>();
+        if (singleTenant && Bootstrap.ConfiguredOperators().Count > 0)
+        {
+            problems.Add("Identity:Bootstrap:HostOperators belongs to a multi deployment: a single deployment has no host operators. Name its first administrators under Identity:Bootstrap:TenantAdministrators.");
+        }
+
+        if (singleTenant && GroupRoles.HostRoles.Count > 0)
+        {
+            problems.Add("Identity:GroupRoles:HostRoles belongs to a multi deployment: a single deployment has no host operators.");
+        }
+
+        if (!singleTenant && Bootstrap.ConfiguredAdministrators().Count > 0)
+        {
+            problems.Add("Identity:Bootstrap:TenantAdministrators belongs to a single deployment: in a multi deployment a tenant's first administrator comes with the tenant (the tenants module).");
+        }
+
+        foreach (var address in Bootstrap.ConfiguredAdministrators())
+        {
+            if (!address.Contains('@', StringComparison.Ordinal) || address.Length > 254)
+            {
+                problems.Add($"Identity:Bootstrap:TenantAdministrators: \"{address}\" is not an e-mail address.");
+            }
+        }
+
         if (isProduction && Seed.Enabled)
         {
             problems.Add("Identity:Seed:Enabled must not be true in the Production environment: the seed registers principals with grants and is for development and tests only.");
@@ -274,6 +303,17 @@ public sealed class BootstrapOptions
     /// </summary>
     public IReadOnlyList<BootstrapOperator> ConfiguredOperators()
         => [.. HostOperators.Where(static o => !string.IsNullOrWhiteSpace(o.Issuer) || !string.IsNullOrWhiteSpace(o.Subject) || !string.IsNullOrWhiteSpace(o.DisplayName))];
+
+    /// <summary>
+    /// The first administrators of the built-in tenant of a single deployment (hub ADR 0017), by e-mail address. Each is invited with the administrator role at startup unless a principal with that address
+    /// exists already, so a restart never gives the role back to someone who lost it. Like the first administrator of a tenant a host operator creates, they are exempt from the rule that a grantor gives only
+    /// what they hold (hub ADR 0011): nobody gives them the role, the deployment's configuration does.
+    /// </summary>
+    public IList<string> TenantAdministrators { get; } = [];
+
+    /// <summary>The addresses that are really configured, trimmed and without empty entries (an environment variable that is always named but empty means "none").</summary>
+    public IReadOnlyList<string> ConfiguredAdministrators()
+        => [.. TenantAdministrators.Where(static a => !string.IsNullOrWhiteSpace(a)).Select(static a => a.Trim()).Distinct(StringComparer.OrdinalIgnoreCase)];
 }
 
 /// <summary>A host operator of the bootstrap.</summary>

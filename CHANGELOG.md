@@ -6,6 +6,13 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Added
 
+- **Single-tenant deployments, identity part** (hub ADR 0017; `docs/plans/single-mode-tenancy.md`, S2).
+  - The identity module runs without the tenants module, whose dependency is now optional (hub ADR 0023).
+  - A token without a tenant claim is a user of the built-in tenant, never a host operator.
+  - At startup the built-in tenant's administrator role is ensured, and `Identity:Bootstrap:TenantAdministrators` (e-mail addresses) are invited with it, each only while no principal has the address.
+  - Host-operator settings are refused in a single deployment, and `TenantAdministrators` in a multi one.
+- **Optional module dependencies** (hub ADR 0023). A manifest dependency may say `"optional": true`: the application starts without it, and when it is installed its version range and order hold as for a required one. `ManifestDependency` gains `Optional`.
+
 - **Single-tenant deployments, kernel part** (hub ADR 0017, `spec/tenancy.md` section 2a; `docs/plans/single-mode-tenancy.md`, S1).
   - **Configuration.** `TenancyOptions.Mode` (`TenancyMode.SingleTenant` or `MultiTenant`, the default) and `BuiltInTenantId`, and `AddEolentTenancy(IConfiguration)`, which reads `Eolent:Tenancy` (`Mode` `Single` or `Multi`, `BuiltInTenantId`, `BuiltInTenantName`, `BaseDomain`, `ReservedLabels`).
   - **Behaviour of a single deployment.** It has one built-in tenant (`BuiltInTenantDirectory`, always active), no tenant resolution (`X-Eolent-Tenant` and the host name are ignored) and no host principals. A token without `tenant_id` is a user of the built-in tenant; one naming another tenant is `401`. Host-only operations (`none` tenancy with a host permission) are neither served (`404`) nor described in the OpenAPI document.
@@ -20,6 +27,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Changed
 
+- **`HostService` takes `ITenantLookup` last and optional**, and **`TenantCreatedSubscriber` takes `ITenantAdministratorHandover` optional**, so both work without the tenants module. Code that constructs them by hand passes `tenants` as the last argument.
 - **`TenancyOptions.FixedTenantId` is obsolete** (hub ADR 0017): a deployment with one tenant uses the single mode instead. The fixed tenant still works, and is removed once every implementation supports the single mode.
 - **The web commands run `@eolent/web`** (docs/plans/web-delegation.md, #206 and this change). `eolent web add`, `eolent web sync`, `eolent new --web` and `--ui` on `entity add` and `module add` run `@eolent/web` of the application's Eolent version through npx, the web tooling the Kotlin command line uses too, so both stacks write the same web project and screens. They need Node.js 22.18 or later, and an application on 0.2.0-alpha.5 or later (`EOLENT_WEB_PACKAGE` names a packed `@eolent/web` to run instead). `entity add` writes each entity's definition, `src/<Prefix>.<Module>/entities/<Entity>.json`, which the screens are written from.
 
