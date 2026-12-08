@@ -9,6 +9,7 @@ using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -117,8 +118,62 @@ public static class EolentServiceCollectionExtensions
     }
 
     /// <summary>
+    /// Adds tenancy with the settings of a configuration section, normally <c>Eolent:Tenancy</c>: <c>Mode</c> (<c>Single</c> or <c>Multi</c>, Multi when absent),
+    /// <c>BuiltInTenantId</c>, <c>BuiltInTenantName</c>, <c>BaseDomain</c> and <c>ReservedLabels</c> (a list). <paramref name="configure"/> runs after the section
+    /// is read. See <see cref="AddEolentTenancy(IServiceCollection, Action{TenancyOptions}?)"/>.
+    /// </summary>
+    public static IServiceCollection AddEolentTenancy(this IServiceCollection services, IConfiguration section, Action<TenancyOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(section);
+        return services.AddEolentTenancy(options =>
+        {
+            Bind(section, options);
+            configure?.Invoke(options);
+        });
+    }
+
+    // Read by hand, so a wrong value names its key instead of failing somewhere in a binder.
+    private static void Bind(IConfiguration section, TenancyOptions options)
+    {
+        if (section["Mode"] is { Length: > 0 } mode)
+        {
+            options.Mode = TenancyModes.TryParse(mode, out var parsed)
+                ? parsed
+                : throw new InvalidOperationException($"Eolent:Tenancy:Mode must be Single or Multi, not '{mode}'.");
+        }
+
+        if (section["BuiltInTenantId"] is { Length: > 0 } id)
+        {
+            options.BuiltInTenantId = Guid.TryParse(id, out var parsedId)
+                ? parsedId
+                : throw new InvalidOperationException($"Eolent:Tenancy:BuiltInTenantId must be a UUID, not '{id}'.");
+        }
+
+        if (section["BuiltInTenantName"] is { Length: > 0 } name)
+        {
+            options.BuiltInTenantName = name;
+        }
+
+        if (section["BaseDomain"] is { Length: > 0 } domain)
+        {
+            options.BaseDomain = domain;
+        }
+
+        foreach (var label in section.GetSection("ReservedLabels").GetChildren())
+        {
+            if (label.Value is { Length: > 0 } value)
+            {
+                options.ReservedLabels.Add(value);
+            }
+        }
+    }
+
+    /// <summary>
     /// Adds tenancy: the ambient <see cref="ITenantContext"/>, the options of resolution and the delivery scope that gives event
-    /// handlers the tenant of the event. The host or the tenants module supplies <see cref="ITenantDirectory"/>.
+    /// handlers the tenant of the event. In a multi deployment the host or the tenants module supplies <see cref="ITenantDirectory"/>; in a single
+    /// deployment (<see cref="TenancyMode.SingleTenant"/>) this registers <see cref="BuiltInTenantDirectory"/>. Settings that do not fit together (a single
+    /// deployment without a built-in tenant, with a fixed tenant or a base domain; a multi deployment with a built-in tenant) stop the application here.
     /// </summary>
     public static IServiceCollection AddEolentTenancy(this IServiceCollection services, Action<TenancyOptions>? configure = null)
     {
@@ -130,7 +185,18 @@ public static class EolentServiceCollectionExtensions
 
         var options = new TenancyOptions();
         configure?.Invoke(options);
+        if (options.Problems() is { Count: > 0 } problems)
+        {
+            throw new InvalidOperationException("The tenancy settings do not fit together: " + string.Join(" ", problems));
+        }
+
         services.AddSingleton(options);
+        services.AddSingleton<ITenancyMode>(options);
+        if (options.Mode == TenancyMode.SingleTenant)
+        {
+            services.TryAddSingleton<ITenantDirectory>(new BuiltInTenantDirectory(options));
+        }
+
         services.TryAddSingleton<ITenantContext, AmbientTenantContext>();
         // Events carry the tenant of the request or job: take it from the tenant context, not from a second place to set.
         // Only the framework default is replaced: a host that registered its own accessor keeps it (and supplies the tenant itself).

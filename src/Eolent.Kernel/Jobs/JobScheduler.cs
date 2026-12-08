@@ -92,9 +92,9 @@ public sealed partial class JobScheduler : IAsyncDisposable
         var problems = new List<string>();
         if (_catalog.Jobs.Any(static j => j.Tenancy == JobTenancy.PerTenant)
             && services.GetService<IServiceProviderIsService>()?.IsService(typeof(IActiveTenantList)) != true
-            && services.GetService<TenancyOptions>()?.FixedTenantId is null)
+            && SingleTenantOf(services) is null)
         {
-            problems.Add("perTenant jobs need the active tenants: add the tenants module (it registers IActiveTenantList) or set TenancyOptions.FixedTenantId");
+            problems.Add("perTenant jobs need the active tenants: add the tenants module (it registers IActiveTenantList), or run a single deployment (TenancyOptions.Mode SingleTenant with its BuiltInTenantId)");
         }
 
         var bound = services.GetService<IBoundTenantProvider>();
@@ -102,7 +102,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
         {
             if (bound?.BoundTenantOf(module) is null)
             {
-                problems.Add($"module \"{module}\" has boundTenant jobs but no bound tenant: set TenancyOptions.FixedTenantId or register an IBoundTenantProvider");
+                problems.Add($"module \"{module}\" has boundTenant jobs but no bound tenant: run a single deployment (its built-in tenant is the bound tenant) or register an IBoundTenantProvider");
             }
         }
 
@@ -256,12 +256,26 @@ public sealed partial class JobScheduler : IAsyncDisposable
 
     private static async Task<IReadOnlyList<Guid>> ActiveTenantsAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
-        if (services.GetService<IActiveTenantList>() is { } list)
+        if (services.GetService<ITenancyMode>() is not { Mode: TenancyMode.SingleTenant } && services.GetService<IActiveTenantList>() is { } list)
         {
             return await list.ListActiveAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return services.GetService<TenancyOptions>()?.FixedTenantId is { } fixedTenant ? [fixedTenant] : [];
+        return SingleTenantOf(services) is { } single ? [single] : [];
+    }
+
+    /// <summary>
+    /// The one tenant of a deployment that has only one: the built-in tenant of a single deployment (spec/jobs.md section 4: <c>perTenant</c> and <c>boundTenant</c> jobs run once, in it), or
+    /// the deprecated fixed tenant of a multi deployment that still sets it.
+    /// </summary>
+    internal static Guid? SingleTenantOf(IServiceProvider services)
+    {
+        if (services.GetService<ITenancyMode>() is { Mode: TenancyMode.SingleTenant, BuiltInTenantId: { } builtIn })
+        {
+            return builtIn;
+        }
+
+        return services.GetService<TenancyOptions>()?.FixedTenant;
     }
 
     // The calendar of a target: the job's calendar, with the tenant's holiday overrides for tenant runs (host jobs use the calendars without them, spec/jobs.md section 6).

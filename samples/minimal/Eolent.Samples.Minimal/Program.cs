@@ -16,6 +16,7 @@ using Eolent.Kernel.Testing;
 using Eolent.Localization.Api;
 using Eolent.Samples.Minimal;
 using Eolent.Tenants.Api;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,8 +25,11 @@ using Microsoft.Extensions.DependencyInjection;
 // Authentication is the test token issuer of the conformance fixtures: THIS SAMPLE IS NOT FOR PRODUCTION. A real host validates the tokens of its identity provider.
 // Development: the identity module's seed and its pass-through issuer are refused in Production.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, EnvironmentName = SampleEnvironment.Name });
-builder.Configuration.AddInMemoryCollection(Development.IdentitySettings());
-var issuer = new TestTokenIssuer();
+var permissionService = builder.Configuration["EOLENT_SAMPLE_PERMISSION_SERVICE"];
+builder.Configuration.AddInMemoryCollection(Development.IdentitySettings(permissionService));
+using var key = System.Security.Cryptography.RSA.Create(2048);
+var issuer = new TestTokenIssuer(key);
+var providerTokens = new ProviderTokens(key, issuer);
 var connection = builder.Configuration["EOLENT_SAMPLE_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample";
 
 builder.Services.AddEolent(modules =>
@@ -40,10 +44,22 @@ builder.Services.AddEolent(modules =>
 builder.Services.AddEolentTenancy();
 // The kernel's default is OFF. The sample turns the option on only because the conformance fixtures have an operator who reads a tenant's data once it acts within it (its host-level role names tenant
 // permissions). WARNING: such a permission passes in EVERY tenant that operator switches into; do not copy this line unless you mean to give operators that reach.
-builder.Services.AddEolentAuthorization(options => options.HostPrincipalsMayHoldTenantPermissions = true);
+builder.Services.AddEolentAuthorization(options =>
+{
+    options.HostPrincipalsMayHoldTenantPermissions = true;
+
+    // The external grants run: a change at the source reaches the checks sooner, so the suite's 60 seconds keep a margin.
+    if (!string.IsNullOrEmpty(permissionService))
+    {
+        options.CacheDuration = TimeSpan.FromSeconds(5);
+    }
+});
 builder.Services.AddEolentPermissionTenantSwitch();
 // The grants of the tenants' principals are the roles of the identity module; the host principal of the fixtures is not registered there, so its grants come from memory.
-builder.Services.AddScoped<IGrantStore>(provider => new Development.FixtureGrants(provider.GetRequiredService<IdentityGrantStore>(), Development.HostGrants()));
+// With Identity:ExternalGrants:CheckUri (the external grants run of the conformance suite) the tenants' grants come from the permission service through the module's ExternalGrantStore.
+builder.Services.AddScoped<IGrantStore>(provider => new Development.FixtureGrants(
+    provider.GetRequiredService<IdentityOptions>().ExternalGrants.Enabled ? provider.GetRequiredService<ExternalGrantStore>() : provider.GetRequiredService<IdentityGrantStore>(),
+    Development.HostGrants()));
 builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
 builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
 builder.Services.AddEolentSettings();
@@ -54,6 +70,12 @@ builder.Services.AddEolentOutbox();
 // The scheduler polls every second so that the conformance suite's retries (backoff PT1S) end quickly; the default is 15 seconds.
 builder.Services.AddEolentJobs(options => options.PollInterval = TimeSpan.FromSeconds(1));
 builder.Services.AddEolentTestAuthentication(issuer);
+// The sample's test identity provider signs with the same key under its own issuer (ProviderTokens); EOLENT_GROUP_TOKENS_PORT starts the suite's group token endpoint on the loopback interface.
+builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options => options.TokenValidationParameters.ValidIssuers = [TestTokenIssuer.Issuer, ProviderTokens.Issuer]);
+if (int.TryParse(builder.Configuration["EOLENT_GROUP_TOKENS_PORT"], System.Globalization.CultureInfo.InvariantCulture, out var groupTokensPort))
+{
+    builder.Services.AddHostedService(_ => new GroupTokenEndpoint(providerTokens, groupTokensPort));
+}
 
 var app = builder.Build();
 
@@ -97,7 +119,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 }
 
 await Development.EnsureTenantsAsync(app.Services);
-Development.WriteTokens(issuer);
+Development.WriteTokens(issuer, providerTokens);
 
 await app.RunAsync();
 return 0;
