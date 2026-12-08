@@ -114,8 +114,11 @@ public interface IJobRunStore
     /// </summary>
     Task<JobClaimResult> ClaimAsync(JobRun run, CancellationToken cancellationToken);
 
-    /// <summary>Runs that are queued or waiting for a retry and whose next attempt is due at <paramref name="now"/>, oldest first, at most <paramref name="limit"/>.</summary>
-    Task<IReadOnlyList<JobRun>> GetDueAsync(DateTimeOffset now, int limit, CancellationToken cancellationToken);
+    /// <summary>
+    /// Runs of the jobs named in <paramref name="jobs"/> that are queued or waiting for a retry and whose next attempt is due at <paramref name="now"/>, oldest first, at most <paramref name="limit"/>.
+    /// The scheduler names the jobs it knows, so a run of a job that no installed module declares any more (a module was removed) never takes a place another run needs.
+    /// </summary>
+    Task<IReadOnlyList<JobRun>> GetDueAsync(DateTimeOffset now, int limit, IReadOnlyCollection<string> jobs, CancellationToken cancellationToken);
 
     /// <summary>Runs whose status is running.</summary>
     Task<IReadOnlyList<JobRun>> GetRunningAsync(CancellationToken cancellationToken);
