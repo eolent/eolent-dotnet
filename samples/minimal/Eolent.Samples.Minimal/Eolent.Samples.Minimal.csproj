@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\..\src\Eolent.Localization\Eolent.Localization\Eolent.Localization.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Identity\Eolent.Identity\Eolent.Identity.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Jobs\Eolent.Jobs\Eolent.Jobs.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Settings\Eolent.Settings\Eolent.Settings.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Tenants\Eolent.Tenants\Eolent.Tenants.csproj" />
   </ItemGroup>
 

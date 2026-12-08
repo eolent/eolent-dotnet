@@ -11,10 +11,10 @@ using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.PostgreSql;
 using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Modules;
-using Eolent.Kernel.Settings;
 using Eolent.Kernel.Testing;
 using Eolent.Localization.Api;
 using Eolent.Samples.Minimal;
+using Eolent.Settings.Api;
 using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
@@ -39,6 +39,7 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new AuditModule());
     modules.AddModule(new LocalizationModule());
     modules.AddModule(new JobsModule());
+    modules.AddModule(new SettingsModule());
     modules.AddModule(new WidgetsModule());
 });
 builder.Services.AddEolentTenancy();
@@ -61,8 +62,9 @@ builder.Services.AddScoped<IGrantStore>(provider => new Development.FixtureGrant
     provider.GetRequiredService<IdentityOptions>().ExternalGrants.Enabled ? provider.GetRequiredService<ExternalGrantStore>() : provider.GetRequiredService<IdentityGrantStore>(),
     Development.HostGrants()));
 builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
-builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
 builder.Services.AddEolentSettings();
+// The key ring of the secret settings (Widgets.Register.ApiKey): Eolent:DataProtection:KeysPath keeps it; the sample runs with the default (keys in the user profile).
+builder.Services.AddEolentDataProtection(builder.Configuration);
 builder.Services.AddEolentListQueries();
 builder.Services.AddEolentData<SampleContext>((_, options) => options.UseEolentPostgreSql(connection));
 builder.Services.AddEolentAudit();
@@ -90,6 +92,7 @@ app.MapEolentIdentity();
 app.MapEolentLocalization();
 app.MapEolentAudit();
 app.MapEolentJobs();
+app.MapEolentSettings();
 app.MapEolentWidgets();
 app.MapEolentOpenApi(options => options.Title = "Eolent minimal sample");
 

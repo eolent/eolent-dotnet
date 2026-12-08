@@ -9,11 +9,11 @@ using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.PostgreSql;
 using Eolent.Kernel.Modules;
-using Eolent.Kernel.Settings;
 #if (!AuthOwn)
 using Eolent.Identity.Api;
 #endif
 using Eolent.Localization.Api;
+using Eolent.Settings.Api;
 #if (!Single)
 using Eolent.Tenants.Api;
 #endif
@@ -78,6 +78,8 @@ builder.Services.AddEolent(modules =>
 #endif
     modules.AddModule(new AuditModule());
     modules.AddModule(new LocalizationModule());
+    // The values of the settings that modules declare, in the database (/api/v1/settings); a secret setting is encrypted with the key ring below.
+    modules.AddModule(new SettingsModule());
 
     // Your modules go here, one line each: modules.AddModule(new BillingModule());
 });
@@ -91,10 +93,9 @@ builder.Services.AddEolentAuthorization();
 builder.Services.AddEolentPermissionTenantSwitch();
 #endif
 builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
-builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
 builder.Services.AddEolentSettings();
 builder.Services.AddEolentListQueries();
-// The Data Protection key ring that encrypts secrets and list cursors: Eolent:DataProtection:KeysPath keeps it on a volume (deploy/compose.yaml), and backup.sh copies it next to each dump.
+// The Data Protection key ring that encrypts secrets and list cursors: Eolent:DataProtection:KeysPath keeps it on a volume (deploy/compose.yaml), and backup.sh copies it at each backup into a folder of its own.
 // A Production host that stores secrets refuses to start without it.
 builder.Services.AddEolentDataProtection(builder.Configuration);
 builder.Services.AddEolentData<HostContext>((_, options) => options.UseEolentPostgreSql(connection));
@@ -154,6 +155,7 @@ app.MapEolentIdentity();
 #endif
 app.MapEolentLocalization();
 app.MapEolentAudit();
+app.MapEolentSettings();
 
 // Your modules' operations go here, one line each: app.MapEolentBilling();
 void Describe(OpenApiOptions options) => options.Title = "AppPrefix";

@@ -50,6 +50,15 @@
       "scope": "host"
     }
   ],
+  "settings": [
+    {
+      "name": "Widgets.Register.ApiKey",
+      "displayName": "API key of the widget register",
+      "description": "A secret of the tenant: the conformance suite's secret settings category writes and clears it (spec/settings.md section 2).",
+      "valueType": "secret",
+      "scope": "tenant"
+    }
+  ],
   "entities": [
     {
       "name": "Widget",

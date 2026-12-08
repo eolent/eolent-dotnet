@@ -14,6 +14,7 @@
     <PackageReference Include="Eolent.Kernel.Data" />
     <PackageReference Include="Eolent.Kernel.Data.PostgreSql" />
     <PackageReference Include="Eolent.Localization" />
+    <PackageReference Include="Eolent.Settings" />
     <!--#if (!Single)-->
     <PackageReference Include="Eolent.Tenants" />
     <!--#endif-->
