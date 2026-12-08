@@ -168,5 +168,17 @@
         }
       ]
     }
-  }
+  },
+  "postActions": [
+    {
+      "description": "A notice: eolent-saas is a former name.",
+      "manualInstructions": [
+        {
+          "text": "eolent-saas is the former name of eolent-app and is removed in a later release: this made a multi deployment, the same as `dotnet new eolent-app --tenancy multi`. Use that command from now on, or `dotnet new eolent-app` for an application of one organisation (a single deployment)."
+        }
+      ],
+      "actionId": "AC1156F7-BB77-4DB8-B28F-24EEBCCA1E5C",
+      "continueOnError": true
+    }
+  ]
 }

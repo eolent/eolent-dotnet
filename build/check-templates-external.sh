@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Proves the templates for an application of your own (plan item P0): the packages are packed into a local feed, an application is generated with eolent-saas, a module is added with
+# Proves the templates for an application of your own (plan item P0): the packages are packed into a local feed, an application is generated with eolent-app (single, the default), a module is added with
 # eolent-module --external true, and the whole solution restores from the feed, builds with warnings as errors, passes its tests (the module's and the architecture tests) and its host
-# starts far enough to check the manifest operations against the endpoints.
+# starts far enough to check the manifest operations against the endpoints. Then every combination of --tenancy single|multi and --auth oidc|own is generated, built and started far enough to describe its API,
+# and the former name eolent-saas is checked to give the multi application.
 # Usage: build/check-templates-external.sh   (run from the repository root, after a restore and a build)
 set -euo pipefail
 
 root="$(pwd)"
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall Eolent.Templates >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
+uninstall() { dotnet new uninstall Eolent.Templates >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
 # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
 trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
 uninstall
@@ -17,8 +18,8 @@ mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"
 
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
-default=$(sed -n 's/.*"defaultValue": "\([^"]*\)".*/\1/p' templates/eolent-saas/.template.config/template.json | head -n 1)
-[[ "$version" == "$default" ]] || { echo "The Eolent version in the eolent-saas template ($default) is not the version of the repository ($version): update it."; exit 1; }
+default=$(sed -n 's/.*"defaultValue": "\([^"]*\)".*/\1/p' templates/eolent-app/.template.config/template.json | head -n 1)
+[[ "$version" == "$default" ]] || { echo "The Eolent version in the eolent-app template ($default) is not the version of the repository ($version): update it."; exit 1; }
 
 dotnet pack Eolent.sln -c Release -o "$feed" --no-build >/dev/null
 # From the packed package, as a person installs it from nuget.org (not from the template folders: the first alpha packed files with no extension, Dockerfile and Caddyfile, as folders and this check did not see it).
@@ -120,5 +121,42 @@ expected = {'stack': 'dotnet', 'eolentVersion': sys.argv[1], 'name': 'Acme', 'da
 if marker != expected:
     sys.exit('The eolent.json of the application is not ' + json.dumps(expected) + ': ' + json.dumps(marker))
 PY2
+
+echo "8. Every combination of the deployment mode and the sign-in builds, and its host describes its API (single: no tenants module, no host operations; multi: both)."
+cd "$work"
+# Development, because a Production host with its own tokens refuses the empty signing key of appsettings.json (the application's AGENTS.md, "Checks").
+for tenancy in single multi; do
+  for auth in oidc own; do
+    app="Mode$([[ "$tenancy" == single ]] && echo Single || echo Multi)$([[ "$auth" == oidc ]] && echo Oidc || echo Own)"
+    "$eolent" new "$app" --tenancy "$tenancy" --auth "$auth" >/dev/null
+    cp Acme/nuget.config "$app/"
+    (cd "$app" && dotnet restore "$app.slnx" >/dev/null && dotnet build "$app.slnx" --no-restore -c Release >/dev/null) || { echo "The $tenancy/$auth application does not build."; exit 1; }
+    (cd "$app" && ASPNETCORE_ENVIRONMENT=Development dotnet run --project "src/$app.Host" -c Release --no-build -- --manifests=check >/dev/null) || { echo "The manifests of the $tenancy/$auth application do not match its endpoints."; exit 1; }
+    (cd "$app" && ASPNETCORE_ENVIRONMENT=Development dotnet run --project "src/$app.Host" -c Release --no-build -- --openapi="$work/$app.openapi.json" >/dev/null) || { echo "The $tenancy/$auth host did not describe its API."; exit 1; }
+    python3 - "$work/$app.openapi.json" "$tenancy" "$auth" <<'PY3' || exit 1
+import json, sys
+paths = json.load(open(sys.argv[1]))['paths']
+tenancy, auth = sys.argv[2], sys.argv[3]
+tenants = any(p.startswith('/api/v1/tenants') for p in paths)
+host = any(p.startswith('/api/v1/host/') for p in paths)
+identity = '/api/v1/users' in paths
+if tenancy == 'single' and (tenants or host):
+    sys.exit(f'The single {auth} application describes tenant or host operations.')
+if tenancy == 'multi' and not tenants:
+    sys.exit(f'The multi {auth} application has no tenants operations.')
+if identity != (auth == 'oidc'):
+    sys.exit(f'The {tenancy} {auth} application has the identity module where it should not, or lacks it.')
+PY3
+    if [[ "$tenancy" == single ]]; then
+      grep -q '"Mode": "Single"' "$app/src/$app.Host/appsettings.json" || { echo "The single $auth application does not configure the single mode."; exit 1; }
+      if grep -rq 'Tenants__Bootstrap\|TENANT_BOOTSTRAP\|HOST_OPERATOR\|tenants_tenants' "$app/deploy"; then echo "The deployment kit of the single $auth application speaks of tenants or host operators."; exit 1; fi
+    fi
+  done
+done
+# Two applications get different built-in tenants: the id is generated, never a value every application shares.
+[[ "$(grep -h BuiltInTenantId ModeSingleOidc/src/*/appsettings.json)" != "$(grep -h BuiltInTenantId ModeSingleOwn/src/*/appsettings.json)" ]] || { echo "Two single applications got the same built-in tenant id."; exit 1; }
+# The former name is the multi application under another name, kept for one release.
+mkdir former && (cd former && dotnet new eolent-saas -n ModeMultiOidc >/dev/null)
+diff -r ModeMultiOidc former/ModeMultiOidc -x bin -x obj -x nuget.config -x 'packages.lock.json' >/dev/null || { echo "dotnet new eolent-saas does not give the multi application of eolent-app."; exit 1; }
 
 echo "The templates work for an application of your own."

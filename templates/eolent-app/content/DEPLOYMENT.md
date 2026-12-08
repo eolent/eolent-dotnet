@@ -3,7 +3,11 @@
 <!--#if (AuthOwn)-->
 This is the reference deployment: **one machine with Docker**, PostgreSQL, the host, and Caddy in front of them with HTTPS. It is what `deploy/` sets up. The host issues and checks its own tokens, so the deployment needs a signing key and no identity provider.
 <!--#else-->
+<!--#if (Single)-->
+This is the reference deployment: **one machine with Docker**, PostgreSQL, the host, and Caddy in front of them with HTTPS and the web project. It is what `deploy/` sets up. What the checks of the Eolent repository run on a generated application is: the first migration, the images, the start of the stack in order, readiness, the proxy and the web project (plain http), a backup taken while the application writes, the restore drill, and the recovery after the database volume is deleted. What they do **not** run, and you should try once on your machine before you rely on it: a real domain and its certificate, the cron example, an upgrade and a rollback, signing in at your identity provider. It is not high availability: a restart of the host is a short outage, and there is one database. That is the right size for a first deployment and for many small ones. See "What this does not cover" at the end.
+<!--#else-->
 This is the reference deployment: **one machine with Docker**, PostgreSQL, the host, and Caddy in front of them with HTTPS and the web project. It is what `deploy/` sets up. What the checks of the Eolent repository run on a generated application is: the first migration, the images, the start of the stack in order, readiness, the first tenant in the database, the proxy and the web project (plain http), a backup taken while the application writes, the restore drill, and the recovery after the database volume is deleted. What they do **not** run, and you should try once on your machine before you rely on it: a real domain and its certificate, the cron example, an upgrade and a rollback, signing in at your identity provider, and the host operator steps. It is not high availability: a restart of the host is a short outage, and there is one database. That is the right size for a first deployment and for many small ones. See "What this does not cover" at the end.
+<!--#endif-->
 <!--#endif-->
 
 ## What you need
@@ -13,7 +17,11 @@ This is the reference deployment: **one machine with Docker**, PostgreSQL, the h
 <!--#if (AuthOwn)-->
 - **A signing key** for the host's tokens: at least 32 random bytes (`openssl rand -base64 48`), kept in `.env` and nowhere else. The application's login (which accounts exist, how a password is checked) is the application's own.
 <!--#else-->
+<!--#if (Single)-->
+- **An identity provider** of yours (ZITADEL, Keycloak, Entra ID, ...). It is not part of this setup: the reference provider of `deploy/reference-idp` in the Eolent repository is for local use only. What the application needs from it is in "Sign in in production" of [AGENTS.md](AGENTS.md): JWT access tokens, `email` and `email_verified`, the audience of your API, a public client for the web project (authorization code with PKCE, `offline_access`) with the redirect URI `https://<your domain>/callback` and the post-logout redirect URI `https://<your domain>`.
+<!--#else-->
 - **An identity provider** of yours (ZITADEL, Keycloak, Entra ID, ...). It is not part of this setup: the reference provider of `deploy/reference-idp` in the Eolent repository is for local use only. What the application needs from it is in "Sign in in production" of [AGENTS.md](AGENTS.md): JWT access tokens, a `tenant_id` claim for a user of a tenant, `email` and `email_verified`, the audience of your API, a public client for the web project (authorization code with PKCE, `offline_access`) with the redirect URI `https://<your domain>/callback` and the post-logout redirect URI `https://<your domain>`.
+<!--#endif-->
 <!--#endif-->
 - **On your own machine**, once, before the first deployment: the first database migration.
 
@@ -56,11 +64,17 @@ The Eolent packages come from nuget.org and the web kit from npm, so the build n
 | `AUTHENTICATION_AUDIENCE` | the id of your API at the provider (the `aud` the tokens carry) | the provider |
 | `WEB_CLIENT_ID`, `WEB_SCOPE` | the web client's id, and its scopes: `openid profile email`, the scope that puts the audience into the access token, and `offline_access` | the provider |
 <!--#endif-->
+<!--#if (!Single)-->
 <!--#if (AuthOwn)-->
 | `TENANT_BOOTSTRAP_ENABLED`, `TENANT_ID`, `TENANT_SLUG`, `TENANT_NAME` | the first tenant (see step 5); `TENANT_ID` is the id of the application's one tenant, or empty for a generated one | you |
 <!--#else-->
 | `TENANT_BOOTSTRAP_ENABLED`, `TENANT_SLUG`, `TENANT_NAME`, `TENANT_ADMINISTRATOR_EMAIL` | the first tenant and the **verified** e-mail address of its administrator (see step 5) | you |
 | `HOST_OPERATOR_ISSUER`, `HOST_OPERATOR_SUBJECT` | the `iss` and `sub` of your own token, to create further tenants through the API (optional) | the provider |
+<!--#endif-->
+<!--#else-->
+<!--#if (!AuthOwn)-->
+| `ADMINISTRATOR_EMAIL` | the **verified** e-mail address of the first administrator (see step 5) | you |
+<!--#endif-->
 <!--#endif-->
 <!--#if (AuthOwn)-->
 | `COMPOSE_PROFILES` | `api` (the default: Caddy proxies `/api` and `/openapi`), or `web` when the application has a web project in `web/` (Caddy then serves it and proxies the same) | |
@@ -95,7 +109,11 @@ curl -s -o /dev/null -w '%{http_code}\n' https://app.example.com/             # 
 curl -I https://app.example.com/                                            # 200, with a certificate
 <!--#endif-->
 <!--#if (AuthOwn)-->
+<!--#if (Single)-->
+curl -s -o /dev/null -w '%{http_code}\n' https://app.example.com/api/v1/audit-logs   # 401: the API needs a token
+<!--#else-->
 curl -s -o /dev/null -w '%{http_code}\n' https://app.example.com/api/v1/tenants   # 401: the API needs a token
+<!--#endif-->
 <!--#else-->
 curl -s -o /dev/null -w '%{http_code}\n' https://app.example.com/api/v1/me/access   # 401: the API needs a token
 <!--#endif-->
@@ -106,15 +124,29 @@ curl -s -o /dev/null -w '%{http_code}\n' https://app.example.com/api/v1/me/acces
 If `migrate` does not finish, read its log (`docker compose logs migrate`): the reason is the first thing it prints (no migration yet, a database that was made from the model, a database that does not answer).
 
 <!--#if (AuthOwn)-->
+<!--#if (Single)-->
+## 5. The first sign-in
+
+There is no tenant to create: the application's data belongs to its built-in tenant (`Eolent:Tenancy:BuiltInTenantId` in `appsettings.json`, chosen when the application was made; keep it). Nobody is invited: the sign-in is the application's own (its login use case issues a token with `IOwnTokenIssuer.Issue(accountId, null)`, a user of the built-in tenant), and what a signed-in account may do is what the application's `OwnGrantStore` says.
+<!--#else-->
 ## 5. The first tenant and the first sign-in
 
 Set `TENANT_BOOTSTRAP_ENABLED=true` (with the id, slug and name of step 3) **before the first start**: it is `false` in `.env.example`, and with it off the host creates no tenant. With it on, the host creates the first tenant at its start, while there is none, and logs its id. Nobody is invited: the sign-in is the application's own (its login use case issues a token with `IOwnTokenIssuer.Issue(accountId, tenantId)`), and what a signed-in account may do is what the application's `OwnGrantStore` says.
+<!--#endif-->
+<!--#else-->
+<!--#if (Single)-->
+## 5. The first administrator and the first sign-in
+
+Set `ADMINISTRATOR_EMAIL` **before the first start**. The host invites that address with the administrator role at its start, unless a person with that address exists already (so a restart never gives the role back). The person signs in at your identity provider with that address, **verified**, and is bound to the invitation: they become the administrator. An unverified address never binds. Anyone else needs an invitation from that administrator (`POST /api/v1/users`) before they can sign in: nobody signs themselves in (`Identity:AutoProvision` is off).
+
+There is no tenant to create and no host operator: the application's data belongs to its built-in tenant (`Eolent:Tenancy:BuiltInTenantId` in `appsettings.json`, chosen when the application was made; keep it), and your identity provider needs no `tenant_id` claim.
 <!--#else-->
 ## 5. The first tenant and the first sign-in
 
 Set `TENANT_BOOTSTRAP_ENABLED=true` (with the slug, name and administrator's e-mail of step 3) **before the first start**: it is `false` in `.env.example`, and with it off the host creates no tenant. With it on, the host creates the first tenant at its start and an **invitation** for `TENANT_ADMINISTRATOR_EMAIL`. The person signs in at your identity provider with that address, **verified**, and is bound to the invitation: they become the tenant's administrator. An unverified address never binds. Anyone else needs an invitation from that administrator (`POST /api/v1/users`) before they can sign in: nobody signs themselves in (`Identity:AutoProvision` is off).
 
 Your identity provider must put the tenant's id into that person's tokens as the `tenant_id` claim; the host logs the id of the tenant it created. A host operator (set `HOST_OPERATOR_ISSUER` and `HOST_OPERATOR_SUBJECT` once) creates further tenants with `POST /api/v1/tenants`.
+<!--#endif-->
 <!--#endif-->
 
 ## 6. Upgrades and rollbacks
@@ -140,7 +172,11 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 ```
 
 - **`backup.sh`** takes a consistent dump while the application runs: the dump and the row counts of the manifest come from one snapshot. `--to <folder>` and `--keep <days>` change the folder and the retention; the time stamp in the file name orders the dumps.
+<!--#if (Single)-->
+- **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest. **A backup that was never restored is a hope: run the drill after every backup.**
+<!--#else-->
 - **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest and a tenant exists. **A backup that was never restored is a hope: run the drill after every backup.**
+<!--#endif-->
 - **Schedule them.** For example, in `/etc/cron.d/app-backup` (a backup every night and the drill right after). Both write to a log, and the `||` part prints one line **only when something failed**, which is the one thing cron mails (to the address in `MAILTO`, if the machine can send mail) or you see in a monitoring of cron's output:
 
   ```
@@ -203,7 +239,11 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 | every call answers 403 | the application's `OwnGrantStore` grants that principal nothing |
 | Caddy has no certificate | the domain does not point at this machine, or ports 80 and 443 are not reachable |
 <!--#else-->
+<!--#if (Single)-->
+| every call answers 401 after sign-in | the audience is wrong, the token names a tenant other than the built-in one, or the person has no invitation (see step 5) |
+<!--#else-->
 | every call answers 401 after sign-in | the token has no `tenant_id`, the audience is wrong, or the person has no invitation (see step 5) |
+<!--#endif-->
 | Caddy has no certificate | the domain does not point at this machine, or ports 80 and 443 are not reachable |
 | `docker compose up --build` fails while it builds the web image, "Set VITE_AUTHORITY, VITE_CLIENT_ID and VITE_SCOPE" | `WEB_CLIENT_ID` or `WEB_SCOPE` is still empty in `.env` (`.env.example` ships them empty): the web project cannot sign in without them, so the build refuses |
 | the web page loads but sign-in fails at once | `WEB_CLIENT_ID` or `WEB_SCOPE` is wrong, or the redirect URIs at the provider differ from `https://<domain>/callback` |

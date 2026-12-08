@@ -18,24 +18,24 @@ cleanup() {
   if [ "$status" != 0 ] && [ -d "$app/deploy" ]; then { echo "--- compose ps"; compose ps -a; echo "--- logs"; compose logs --tail 20; } >&2 || true; fi
   [ ! -d "$app/deploy" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
   docker image rm -f "tickets-host:$project" >/dev/null 2>&1 || true
-  dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
+  dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
   # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
 }
 trap cleanup EXIT
-dotnet new uninstall "$root/templates/eolent-saas" >/dev/null 2>&1 || true
+dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
 export NUGET_PACKAGES="$work/packages"
 
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
 dotnet pack Eolent.sln -c Release -o "$work/feed" --no-build > "$work/pack.log" 2>&1 || { tail -n 20 "$work/pack.log"; echo "dotnet pack failed."; exit 1; }
-dotnet new install "$root/templates/eolent-saas" >/dev/null
+dotnet new install "$root/templates/eolent-app" >/dev/null
 cd "$work"
 dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$work/feed" --version "$version" >/dev/null
 dotnet tool install dotnet-ef --tool-path "$work/tools" >/dev/null
 export PATH="$work/tools:$PATH"
 
 echo "1. Generate the application, bring the stack up."
-"$work/tools/eolent" new Tickets >/dev/null
+"$work/tools/eolent" new Tickets --tenancy multi >/dev/null
 cd Tickets
 mkdir .nuget-feed && cp "$work/feed"/*.nupkg .nuget-feed/
 cat > nuget.config <<'NUGET'

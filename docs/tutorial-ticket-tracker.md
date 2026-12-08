@@ -4,7 +4,7 @@ A multi-tenant ticket tracker on Eolent: a module with two entities, permissions
 
 It continues [Getting started](getting-started.md): you are in `Tickets/`, the database is running, the host is running in a second terminal (`http://127.0.0.1:5190`), and `$ADMIN` holds the administrator's token. The same commands, in the same order, are run by [`build/check-tutorial.sh`](../build/check-tutorial.sh) in CI. A block that says **Documented only** is not run there, and says why.
 
-The tutorial follows the nine steps of the *stranger test*, the task that an outside developer is asked to do before Eolent is called ready; a heading that says "(step N)" is that step. The parts are numbered in the order you do them, and that is not the order of the steps (part 4 does step 6, part 5 step 5, part 6 step 7). Step 1 and 2 are Getting started, step 9 is the [deployment guide](../templates/eolent-saas/content/DEPLOYMENT.md).
+The tutorial follows the nine steps of the *stranger test*, the task that an outside developer is asked to do before Eolent is called ready; a heading that says "(step N)" is that step. The parts are numbered in the order you do them, and that is not the order of the steps (part 4 does step 6, part 5 step 5, part 6 step 7). Step 1 and 2 are Getting started, step 9 is the [deployment guide](../templates/eolent-app/content/DEPLOYMENT.md).
 
 ## 1. A module with two entities
 
@@ -323,7 +323,7 @@ The fixtures file and the tokens are yours; to run it against a deployed applica
 
 ## 9. Putting it on a server (step 9)
 
-The [deployment guide](../templates/eolent-saas/content/DEPLOYMENT.md) is in the application (`DEPLOYMENT.md`): one `docker compose` stack with PostgreSQL, the migration step, the host, and Caddy serving the web project over TLS; backups and a restore drill; upgrades and rollbacks. CI proves the stack on a generated application (the image, the compose stack with the first tenant, the backup and the restore); a real server and a real TLS certificate have not been tried.
+The [deployment guide](../templates/eolent-app/content/DEPLOYMENT.md) is in the application (`DEPLOYMENT.md`): one `docker compose` stack with PostgreSQL, the migration step, the host, and Caddy serving the web project over TLS; backups and a restore drill; upgrades and rollbacks. CI proves the stack on a generated application (the image, the compose stack with the first tenant, the backup and the restore); a real server and a real TLS certificate have not been tried.
 
 ## Clean up
 

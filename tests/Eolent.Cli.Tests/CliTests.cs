@@ -482,9 +482,10 @@ public sealed class CliTests : IDisposable
         Assert.Equal("multi", (string?)saas["symbols"]!["tenancy"]!["defaultValue"]);
         Assert.Equal("single", (string?)app["symbols"]!["tenancy"]!["defaultValue"]);
         Assert.Equal("../eolent-app/content/", (string?)saas["sources"]![0]!["source"]);
+        Assert.Contains("former name", saas["postActions"]![0]!["manualInstructions"]![0]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
         foreach (var node in new[] { app, saas })
         {
-            foreach (var key in new[] { "identity", "name", "shortName", "description" })
+            foreach (var key in new[] { "identity", "name", "shortName", "description", "postActions" })
             {
                 node.Remove(key);
             }

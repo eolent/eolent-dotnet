@@ -4,7 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## 0.2.0-alpha.6 (single-tenant kernel, external groups and grants, the web commands run @eolent/web)
 
-The kernel and the identity module can run a deployment with one built-in tenant and no host principals (hub ADR 0017, steps S1 and S2; the template and conformance follow), and a module dependency can be optional (hub ADR 0023). Identity takes roles from the `groups` claim of a token and can ask a company's permission service for grants (hub ADR 0016, #210 to #212). The web commands of the command line run `@eolent/web` of the application's Eolent version, and the `eolent-web` template and the C# screen generator are gone (#206, #207): released together with `@eolent/*` `0.2.0-alpha.6`, which brings the `DataGrid` and the `@eolent/ui` contract. In this repository the Parties and Invoicing copies are frozen; those modules are released from `eolent-parties-dotnet` and `eolent-invoicing-dotnet`. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+The kernel and the identity module can run a deployment with one built-in tenant and no host principals (hub ADR 0017, steps S1 to S3; conformance follows), and the application template, now `eolent-app`, makes one by default, and a module dependency can be optional (hub ADR 0023). Identity takes roles from the `groups` claim of a token and can ask a company's permission service for grants (hub ADR 0016, #210 to #212). The web commands of the command line run `@eolent/web` of the application's Eolent version, and the `eolent-web` template and the C# screen generator are gone (#206, #207): released together with `@eolent/*` `0.2.0-alpha.6`, which brings the `DataGrid` and the `@eolent/ui` contract. In this repository the Parties and Invoicing copies are frozen; those modules are released from `eolent-parties-dotnet` and `eolent-invoicing-dotnet`. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
 
 **Upgrade from `0.2.0-alpha.5`:**
 - Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.6`.
@@ -12,12 +12,17 @@ The kernel and the identity module can run a deployment with one built-in tenant
 - **Schema change** (identity, roles from groups): add a migration (`eolent migrations add GroupRoles`) and apply it; see Added.
 - A web project: raise the `@eolent/*` versions in `web/package.json` to `0.2.0-alpha.6` and run `npm install`; then `npm run api:generate` writes the new `src/generated/sortable.ts`. A web project made with `dotnet new eolent-web` keeps working; new ones come from `eolent web add`.
 - `TenancyOptions.FixedTenantId` still works but is obsolete (see Changed).
-- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.6`.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.6`. `dotnet new eolent-app` (and `eolent new`) now makes a **single** deployment; add `--tenancy multi` for the application you got before. `dotnet new eolent-saas` still makes a multi one, with a notice, for this release.
 
 The hub documents of the command line tool move from `eolent/eolent` at `fcfef5c` to `e9085c5` (the hub before the MCP tool `add_job`, which comes with the jobs work).
 
 ### Added
 
+- **Single-tenant deployments, the template** (`docs/plans/single-mode-tenancy.md`, S3).
+  - `eolent-app --tenancy single|multi` (single by default): a single application has no tenants module, a built-in tenant whose id is generated into `appsettings.json` (`Eolent:Tenancy`), `Identity:Bootstrap:TenantAdministrators` (`ADMINISTRATOR_EMAIL` in the deployment kit) for its first administrators, and no host operators; with `--auth own` its tokens carry no tenant. Its deployment kit, restore drill, `DEPLOYMENT.md` and `AGENTS.md` follow the mode.
+  - `eolent new --tenancy single|multi` and the MCP tool `new_application`'s `tenancy` (hub `tools.v1.json`, an optional extension).
+  - `OpenApiDocument.ServedOperations(services)`: the operations a host serves, so a description written to a file (`--openapi=`, which `eolent web sync` types the client from) leaves out a single deployment's host-only operations as `/openapi/v1.json` does.
+  - `deploy/reference-idp/host-env.sh --single`: the settings of a single host against the reference provider.
 - **Single-tenant deployments, identity part** (hub ADR 0017; `docs/plans/single-mode-tenancy.md`, S2).
   - The identity module runs without the tenants module, whose dependency is now optional (hub ADR 0023).
   - A token without a tenant claim is a user of the built-in tenant, never a host operator.
@@ -40,6 +45,7 @@ The hub documents of the command line tool move from `eolent/eolent` at `fcfef5c
 
 ### Changed
 
+- **The application template is `eolent-app`** (was `eolent-saas`, which stays for one release as the same template with `--tenancy multi` as its default and a notice). `eolent new` uses `eolent-app`, so a new application is a single deployment unless you pass `--tenancy multi`.
 - **`HostService` takes `ITenantLookup` last and optional**, and **`TenantCreatedSubscriber` takes `ITenantAdministratorHandover` optional**, so both work without the tenants module. Code that constructs them by hand passes `tenants` as the last argument.
 - **`TenancyOptions.FixedTenantId` is obsolete** (hub ADR 0017): a deployment with one tenant uses the single mode instead. The fixed tenant still works, and is removed once every implementation supports the single mode.
 - **The web commands run `@eolent/web`** (docs/plans/web-delegation.md, #206 and this change). `eolent web add`, `eolent web sync`, `eolent new --web` and `--ui` on `entity add` and `module add` run `@eolent/web` of the application's Eolent version through npx, the web tooling the Kotlin command line uses too, so both stacks write the same web project and screens. They need Node.js 22.18 or later, and an application on 0.2.0-alpha.5 or later (`EOLENT_WEB_PACKAGE` names a packed `@eolent/web` to run instead). `entity add` writes each entity's definition, `src/<Prefix>.<Module>/entities/<Entity>.json`, which the screens are written from.
