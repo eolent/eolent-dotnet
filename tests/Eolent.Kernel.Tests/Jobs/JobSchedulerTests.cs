@@ -345,6 +345,48 @@ public sealed class JobSchedulerTests
     }
 
     [Fact]
+    public async Task A_stop_waits_only_as_long_as_the_host_allows_for_an_attempt_that_ignores_its_cancellation()
+    {
+        await using var harness = new Harness("""{ "name": "Sched.Host.Slow", "tenancy": "host" }""");
+        var scheduler = harness.Scheduler("one");
+        var id = harness.Queue("Sched.Host.Slow");
+        await scheduler.TickAsync(CancellationToken.None);
+        await harness.Journal.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        using var shutdown = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await scheduler.StopAsync(shutdown.Token).WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Left running for a takeover after its timeout.
+        Assert.Equal(JobRunStatus.Running, harness.Store.Run(id).Status);
+    }
+
+    [Fact]
+    public async Task A_takeover_loses_to_a_heartbeat_sent_after_it_read_the_run()
+    {
+        var store = new InMemoryJobRunStore();
+        var start = new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
+        var run = new JobRun
+        {
+            Id = Guid.CreateVersion7(),
+            Job = "Sched.Host.Every",
+            TenantKey = JobTenantKey.Host,
+            ScheduledAt = start,
+            Trigger = JobTrigger.Schedule,
+            Status = JobRunStatus.Running,
+            Attempt = 1,
+            MaxAttempts = 3,
+            HeartbeatAt = start,
+            Owner = "one",
+        };
+        store.Put(run, locked: true);
+
+        // The owner is alive after all: its heartbeat lands between the takeover's read and its write.
+        Assert.True(await store.HeartbeatAsync(run.Id, 1, "one", start.AddMinutes(11), CancellationToken.None));
+        Assert.False(await store.FinishAttemptAsync(run, new JobAttemptOutcome(JobRunStatus.RetryWaiting, start.AddMinutes(11), start.AddMinutes(12), "stopped", TakesOver: true), CancellationToken.None));
+        Assert.Equal(JobRunStatus.Running, store.Run(run.Id).Status);
+    }
+
+    [Fact]
     public async Task An_attempt_that_exceeds_its_timeout_is_cancelled_and_counts_as_failed()
     {
         await using var harness = new Harness("""{ "name": "Sched.Host.Hang", "tenancy": "host", "timeout": "PT1M", "retry": { "maxAttempts": 1 } }""");

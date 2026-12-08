@@ -90,7 +90,8 @@ public enum JobClaimResult
 /// <param name="NextAttemptAt">For a retry, when the next attempt may start.</param>
 /// <param name="Error">For a failure, the summary.</param>
 /// <param name="GivesAttemptBack">For <see cref="JobRunStatus.RetryWaiting"/>: the attempt was interrupted (the instance stopped), not failed, so its number is given back and the next attempt has the same number.</param>
-public sealed record JobAttemptOutcome(JobRunStatus Status, DateTimeOffset At, DateTimeOffset? NextAttemptAt = null, string? Error = null, bool GivesAttemptBack = false);
+/// <param name="TakesOver">Another instance ends the attempt because its heartbeat was too old: the change is also conditional on the heartbeat being still the one that was read, so an owner that sent a heartbeat in the meantime keeps its attempt.</param>
+public sealed record JobAttemptOutcome(JobRunStatus Status, DateTimeOffset At, DateTimeOffset? NextAttemptAt = null, string? Error = null, bool GivesAttemptBack = false, bool TakesOver = false);
 
 /// <summary>
 /// Where runs, their locks and the schedule state are kept. The jobs module implements it over the application's database. Every change of an existing run is conditional on the
