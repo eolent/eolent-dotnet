@@ -166,12 +166,21 @@ public sealed class SingleModeTests
 
     [Theory]
     [InlineData("single", TenancyMode.SingleTenant)]
+    [InlineData("SINGLE", TenancyMode.SingleTenant)]
     [InlineData("Multi", TenancyMode.MultiTenant)]
-    [InlineData("SingleTenant", TenancyMode.SingleTenant)]
     public void The_contracts_names_of_the_modes(string text, TenancyMode mode)
     {
         Assert.True(TenancyModes.TryParse(text, out var parsed));
         Assert.Equal(mode, parsed);
-        Assert.Equal(text.StartsWith('s') || text.StartsWith('S') ? "single" : "multi", TenancyModes.Name(parsed));
+        Assert.Equal(text.ToLowerInvariant(), TenancyModes.Name(parsed));
+    }
+
+    [Theory]
+    [InlineData("SingleTenant")]
+    [InlineData("MultiTenant")]
+    [InlineData("both")]
+    public void Only_the_contracts_names_are_read(string text)
+    {
+        Assert.False(TenancyModes.TryParse(text, out _));
     }
 }
