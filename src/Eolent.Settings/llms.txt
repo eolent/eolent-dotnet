@@ -1,0 +1,13 @@
+# Eolent.Settings
+
+> The settings module of Eolent: the stored values of declared settings per tenant, per user and for the deployment, secret settings encrypted with the Data Protection key ring, and the operations of spec/settings.md section 3.
+
+## Contract
+
+- [Manifest](Eolent.Settings.Api/module.json): permissions, entities, the re-encryption jobs and the operations
+- [Specification](https://github.com/eolent/eolent/blob/main/spec/settings.md) and [ADR 0020](https://github.com/eolent/eolent/blob/main/docs/adr/0020-secret-settings.md)
+
+## Docs
+
+- [Module guide](AGENTS.md): what the module owns, the rules for secrets and audit, wiring and tests
+- [Plan](../../docs/plans/integrations-i3.md): the design and the order of the work

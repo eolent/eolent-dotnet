@@ -1,0 +1,54 @@
+# Integrations: calling outside services, secrets and webhooks
+
+How a module of an Eolent application talks to the outside world: calls to outside services (a register, a bank, a rates feed), the credentials they need, and webhooks in both directions. The decisions behind it are the hub's ADR 0020 (secret settings) and ADR 0021 (webhooks in and out); the plan of this implementation is `docs/plans/integrations-i3.md`.
+
+## 1. A typed client per outside service
+
+Each outside service gets one interface in the module's Application layer and one implementation in its Infrastructure layer, registered in the module's `ConfigureServices` with the package `Eolent.Kernel.Http`:
+
+```csharp
+services.AddEolentHttpClient<IRatesClient, CnbRatesClient>("Rates.Cnb", o =>
+{
+    o.BaseAddressSetting = "Rates.Cnb.BaseAddress";   // a string setting the module declares; tests and staging change it, not the code
+});
+```
+
+The client then has:
+
+- **Timeouts, always.** 10 seconds per attempt and 30 seconds for the whole call with its retries (`AttemptTimeout`, `TotalTimeout`). The `HttpClient`'s own 100-second timeout is turned off, so the pipeline decides.
+- **Retries only when they are safe.** A transient failure (a timeout, a connection error, `408`, `429`, `5xx`) of a `GET`, `HEAD` or `OPTIONS` is tried again twice, with jittered exponential waits (`MaxRetries`, `RetryDelay`). A `POST`, `PUT`, `PATCH` or `DELETE` is **never repeated**, because a repeat could create something twice, unless the request carries the service's own idempotency key and is marked so: `request.SetRetryable()`.
+- **A circuit breaker** per client: when half the calls of the last minute failed (with at least 10 calls), the circuit opens for 30 seconds and calls fail at once with `BrokenCircuitException`, so a service that is down does not hold every job run for its full timeout. A job that meets it fails its attempt and is retried by the scheduler later.
+- **One log line per attempt**: client, method, path **without the query**, status or failure, duration, attempt. No header and no body is ever logged; the factory's default loggers, which write headers, are removed. The span of each call comes from OpenTelemetry's HTTP client instrumentation (the template turns it on with `OTEL_EXPORTER_OTLP_ENDPOINT`), under the trace of the request or of the job run that made it. Calls are not stored in the database.
+- **No redirects followed.** A redirect is returned to the caller as it is.
+
+## 2. Credentials are secret settings
+
+An API key, a password or a client secret of an outside service is a **secret setting**, never a constant, a configuration file of the repository or an environment variable of the application (ADR 0020; the deployment's own secrets, such as the database password, are the exception and stay in the environment):
+
+```json
+{ "name": "Rates.Cnb.ApiKey", "valueType": "secret", "scope": "tenant" }
+```
+
+The module reads it with `ISettings.GetAsync<string>(name)` in the tenant context of the call and puts it into the request it builds (for example a header). An operator sets it through `PUT /api/v1/settings/Rates.Cnb.ApiKey` (or the host operation for a global one); the API never returns it. The value is encrypted with the Data Protection key ring of the deployment (`Eolent:DataProtection:KeysPath`), which the deployment kit keeps on a volume and backs up into a folder of its own.
+
+## 3. Addresses a tenant or an operator can set
+
+When the target of a call comes from data a tenant or an operator controls (a webhook URL, a callback address, a partner's endpoint), set `o.CheckAddresses = true`. Every connection then goes through the `OutgoingAddressGuard`: the host is resolved, and the call is refused (`OutgoingAddressRefusedException`) when any of its addresses is private, loopback, link-local, unspecified, shared or multicast (IPv4 and IPv6, IPv4-mapped IPv6 included). The connection is made to the address that passed, so a second, different DNS answer cannot reach an internal service. `https` is required outside Development. Check an address when it is stored too, with `OutgoingAddressGuard.CheckAsync(uri)`, so a person sees the refusal as a `400` and not as a failing delivery later.
+
+A test deployment may exempt named targets (`Eolent:OutgoingAddresses:Exempt`, `host:port` items, with `services.AddEolentOutgoingAddresses(configuration)`); a Production host refuses to start with one.
+
+## 4. Tests: one per failure the caller must survive
+
+Outgoing calls are tested with a stub `HttpMessageHandler` that answers from a script, put in place of the real handler:
+
+```csharp
+services.AddEolentHttpClient<IRatesClient, CnbRatesClient>("Rates.Cnb", o => o.BaseAddress = new Uri("https://rates.example.com/"))
+    .ConfigurePrimaryHttpMessageHandler(() => new ScriptedHandler(Recorded("cnb-2026-12-08.txt")));
+```
+
+Keep the recorded answers next to the tests (an answer of the real service, with any personal data or credential removed). Write one test for each thing the caller must survive: a normal answer, a timeout, a `5xx`, a malformed body, an empty answer (a holiday with no rates), and, for a job, a run that is repeated. `tests/Eolent.Kernel.Http.Tests` shows the pattern. WireMock.Net was considered and not adopted: its dependency tree brings a licence outside the allow-list (hub ADR 0005).
+
+## 5. Webhooks
+
+- **Out:** the webhooks module (`Eolent.Webhooks`) delivers events to subscribers' URLs as CloudEvents, signed with Standard Webhooks; a receiver verifies with any Standard Webhooks library using the secret shown when the subscription was created. During a rotation both signatures are sent, the new secret's first: some libraries (the .NET StandardWebhooks package among them) check only the first signature, so update a receiver's secret when you rotate. A subscription whose deliveries fail for 3 days is paused: a tenant reactivates it with `PATCH` (`active` true); a host subscription, which has no `PATCH` in this version, is deleted and created again (with a new secret). See `src/Eolent.Webhooks/AGENTS.md`.
+- **In:** a call from an outside service is received by the module that owns its effect, on an endpoint mapped with the incoming-webhook helper of `Eolent.Kernel.AspNetCore`, which limits the body, sets the tenant from the endpoint, verifies the signature on the raw bytes with a secret setting, claims the sender's event id and runs the handler as the `system` actor. The handler answers quickly and leaves long work to a job.

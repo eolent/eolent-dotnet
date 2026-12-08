@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Webhooks</RootNamespace>
+    <Description>The Eolent Webhooks module: install this package and add WebhooksModule.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Webhooks.Api\Eolent.Webhooks.Api.csproj" />
+    <ProjectReference Include="..\Eolent.Webhooks.Application\Eolent.Webhooks.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Webhooks.Domain\Eolent.Webhooks.Domain.csproj" />
+    <ProjectReference Include="..\Eolent.Webhooks.Infrastructure\Eolent.Webhooks.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
