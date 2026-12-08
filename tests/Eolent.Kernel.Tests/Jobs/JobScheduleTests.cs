@@ -100,6 +100,16 @@ public sealed class JobScheduleTests
     }
 
     [Fact]
+    public void The_search_for_the_latest_occurrence_looks_back_at_most_its_limit()
+    {
+        // 29 February at 00:00 on a Monday: 2016, then 2044. From 2051 the last one is within the look-back. An expression that never occurs answers null within the look-back
+        // instead of walking from the start of time.
+        var leap = JobSchedule.Parse("0 0 29 2 1", "UTC");
+        Assert.Equal(At("2044-02-29T00:00:00Z"), leap.LatestBetween(DateTimeOffset.MinValue, At("2051-06-01T00:00:00Z")));
+        Assert.Null(JobSchedule.Parse("0 0 30 2 *", "UTC").LatestBetween(DateTimeOffset.MinValue, At("2026-12-07T00:00:00Z")));
+    }
+
+    [Fact]
     public void A_day_that_is_not_a_working_day_is_skipped_not_moved()
     {
         var schedule = JobSchedule.Parse("45 14 * * *", "Europe/Prague");

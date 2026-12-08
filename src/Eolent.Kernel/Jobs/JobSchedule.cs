@@ -113,6 +113,11 @@ public sealed partial class JobSchedule
     /// The latest occurrence in (<paramref name="after"/>, <paramref name="upTo"/>] whose local date is a working day of <paramref name="calendar"/> (every day when it is null), or null.
     /// An occurrence on another day is skipped, not moved (spec/jobs.md section 3).
     /// </summary>
+    /// <remarks>
+    /// The search looks back at most <see cref="MaxLookBack"/> from <paramref name="upTo"/>: null also means that no such occurrence falls within it, even when one falls earlier. The scheduler
+    /// asks only about occurrences since the job became known to its target (missed runs count from then), so a gap that long cannot hide a missed run of a job that runs at all; it only
+    /// bounds the work for an expression that never or almost never occurs (for example 30 February).
+    /// </remarks>
     public DateTimeOffset? LatestBetween(DateTimeOffset after, DateTimeOffset upTo, Func<DateOnly, bool>? calendar = null)
     {
         if (upTo <= after)
@@ -146,7 +151,10 @@ public sealed partial class JobSchedule
     /// <summary>The date of <paramref name="instant"/> in the schedule's time zone, the day a calendar is asked about.</summary>
     public DateOnly LocalDate(DateTimeOffset instant) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, TimeZone).DateTime);
 
-    private static readonly TimeSpan[] Windows = [TimeSpan.FromHours(2), TimeSpan.FromDays(2), TimeSpan.FromDays(40), TimeSpan.FromDays(400), TimeSpan.FromDays(3000), TimeSpan.FromDays(12000)];
+    /// <summary>How far back <see cref="LatestBetween"/> looks: 12000 days, about 33 years.</summary>
+    public static readonly TimeSpan MaxLookBack = TimeSpan.FromDays(12000);
+
+    private static readonly TimeSpan[] Windows = [TimeSpan.FromHours(2), TimeSpan.FromDays(2), TimeSpan.FromDays(40), TimeSpan.FromDays(400), TimeSpan.FromDays(3000), MaxLookBack];
 
     // The second instance of a repeated local time: its local time is ambiguous and the instant is not the earliest one that shows that local time.
     private bool IsSecondInstance(DateTime utc)
