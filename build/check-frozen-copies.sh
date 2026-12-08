@@ -27,8 +27,7 @@ sys.exit(0 if before == after else 1)
 
 check() {
   local base=$1 head=$2 refused=() files
-  # Both commits must exist: an empty or unknown one (a failed merge-base, a shallow checkout) stops the check instead of passing it. The list is a plain
-  # assignment, not a process substitution, so that a failing git diff stops the script too (set -e).
+  # Both commits must exist: an empty or unknown one (a failed merge-base, a shallow checkout) stops the check instead of passing it.
   git rev-parse --quiet --verify "${base:-missing}^{commit}" > /dev/null || { echo "Unknown base commit: '$base'"; return 2; }
   git rev-parse --quiet --verify "${head:-missing}^{commit}" > /dev/null || { echo "Unknown head commit: '$head'"; return 2; }
   # NUL-separated and unquoted (-z), so a name with any character is compared as it is; into a file, so that a failing git diff stops the script (set -e).
