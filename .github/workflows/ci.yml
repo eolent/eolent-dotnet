@@ -446,7 +446,7 @@ jobs:
     name: conformance (sample)
     runs-on: ubuntu-latest
     env:
-      HUB_REF: fcfef5c87a7e87fb21922fe0686fa51605d901bd
+      HUB_REF: e60f598c3d544d5bad99bb34f320b0b64ebd86bf
       SAMPLE: samples/minimal/Eolent.Samples.Minimal
     services:
       postgres:
@@ -482,6 +482,7 @@ jobs:
         run: |
           EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample" \
           EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/tokens.env" \
+          EOLENT_GROUP_TOKENS_PORT=8091 \
           ASPNETCORE_URLS=http://localhost:8080 \
           nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/sample.log" 2>&1 &
           pid=$!
@@ -500,11 +501,36 @@ jobs:
           EOLENT_FIXTURES="$GITHUB_WORKSPACE/samples/minimal/conformance-fixtures.json" \
           EOLENT_REQUIRE_ALL_PRINCIPALS=1 \
           EOLENT_AUDIT_WAIT_MS=30000 \
+          EOLENT_GROUP_TOKEN_URL=http://127.0.0.1:8091/group-tokens \
           node --test hub/conformance/tests/*.test.mjs
       - name: Paging under every declared sort, one item at a time
         run: |
           set -a; . "$RUNNER_TEMP/tokens.env"; set +a
           EOLENT_BASE_URL=http://localhost:8080 node samples/minimal/check-paging.mjs
+      # The external grants category (hub ADR 0016): the sample again, with EOLENT_SAMPLE_PERMISSION_SERVICE, takes its grants from the hub's permission service, which the suite controls. Only that category runs:
+      # with grants from the source, the other categories' principals hold what the source says.
+      - name: External grants category
+        run: |
+          pkill -f Eolent.Samples.Minimal || true
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:8080/ || break; sleep 1; done
+          node hub/conformance/permission-service/server.mjs --port 8099 > "$RUNNER_TEMP/permission-service.log" 2>&1 &
+          ready=0
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8099/ && ready=1 && break; sleep 1; done
+          [ "$ready" = 1 ] || { echo "The permission service did not start"; cat "$RUNNER_TEMP/permission-service.log"; exit 1; }
+          EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample" \
+          EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/tokens-external.env" \
+          EOLENT_SAMPLE_PERMISSION_SERVICE=http://127.0.0.1:8099 \
+          ASPNETCORE_URLS=http://localhost:8080 \
+          nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/sample-external.log" 2>&1 &
+          ready=0
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://localhost:8080/openapi/v1.json && ready=1 && break; sleep 1; done
+          [ "$ready" = 1 ] || { cat "$RUNNER_TEMP/sample-external.log"; exit 1; }
+          set -a; . "$RUNNER_TEMP/tokens-external.env"; set +a
+          EOLENT_BASE_URL=http://localhost:8080 \
+          EOLENT_FIXTURES="$GITHUB_WORKSPACE/samples/minimal/conformance-fixtures-external.json" \
+          EOLENT_REQUIRE_ALL_PRINCIPALS=1 \
+          EOLENT_PERMISSION_SERVICE_URL=http://127.0.0.1:8099 \
+          node --test hub/conformance/tests/external-grants.test.mjs
       - name: The sample refuses to start in Production (its seed and its pass-through issuer are for development)
         run: |
           set +e

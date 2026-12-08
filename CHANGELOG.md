@@ -6,6 +6,13 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Added
 
+- **Single-tenant deployments, kernel part** (hub ADR 0017, `spec/tenancy.md` section 2a; `docs/plans/single-mode-tenancy.md`, S1).
+  - **Configuration.** `TenancyOptions.Mode` (`TenancyMode.SingleTenant` or `MultiTenant`, the default) and `BuiltInTenantId`, and `AddEolentTenancy(IConfiguration)`, which reads `Eolent:Tenancy` (`Mode` `Single` or `Multi`, `BuiltInTenantId`, `BuiltInTenantName`, `BaseDomain`, `ReservedLabels`).
+  - **Behaviour of a single deployment.** It has one built-in tenant (`BuiltInTenantDirectory`, always active), no tenant resolution (`X-Eolent-Tenant` and the host name are ignored) and no host principals. A token without `tenant_id` is a user of the built-in tenant; one naming another tenant is `401`. Host-only operations (`none` tenancy with a host permission) are neither served (`404`) nor described in the OpenAPI document.
+  - **Refused at start-up.** Settings that do not fit together, and the tenants module in a single deployment.
+  - **Other additions.** `GET /api/v1/me/access` returns `tenancy` (`single` or `multi`). `ITenancyMode` gives the mode to code that runs without a request.
+  - **What is not here yet.** Identity, the template and conformance follow in S2 to S4.
+
 - **Grants from an external source** (hub ADR 0016). `Identity:ExternalGrants:CheckUri` and `Identity:ExternalGrants:Mapping` take the ordinary permissions of users and host operators from a company's permission service, asked over HTTP one check at a time; administrators stay the identity module's. A service that cannot answer is `503`, never a pass. The operations that change roles, their grants or role assignments, and an invitation that names roles, answer `409 Eolent.ExternallyManaged` (a new platform code, `EolentException.ExternallyManaged()`).
 - **Roles from the groups of a token** (hub ADR 0016, `spec/permissions.md` section 2, assignments from groups). `Identity:GroupRoles:TenantRoles:<group>` maps a group of the token's `groups` claim to a tenant role by name, or `@administrator` for the tenant's administrator role. A token's groups give and take those roles; a role given by hand stays; only a newer token (`iat`) changes anything; a token without the claim changes nothing. While the mapping is on, a token with groups needs an `iat` and may live at most `Identity:GroupRoles:MaxTokenLifetime` (60 s). Changes are audited with a `system` actor that carries `x-component` and `x-group` (`EventContext.ActorExtensions`). `TestTokenIssuer.IssueClaims` takes an `iat` among the claims as the token's issue time. `Identity:GroupRoles:HostRoles:<group>` does the same for host roles, from a host operator's token only. **Schema change:** the identity module adds the columns `FromGroups` and `GroupsOnly` to `identity_role_assignments` and `identity_host_role_assignments` (false for existing rows, which keeps them as given by hand) and the tables `identity_group_roles` and `identity_host_group_roles`: add a migration (`eolent migrations add GroupRoles`) and apply it.
 
@@ -13,6 +20,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Changed
 
+- **`TenancyOptions.FixedTenantId` is obsolete** (hub ADR 0017): a deployment with one tenant uses the single mode instead. The fixed tenant still works, and is removed once every implementation supports the single mode.
 - **The web commands run `@eolent/web`** (docs/plans/web-delegation.md, #206 and this change). `eolent web add`, `eolent web sync`, `eolent new --web` and `--ui` on `entity add` and `module add` run `@eolent/web` of the application's Eolent version through npx, the web tooling the Kotlin command line uses too, so both stacks write the same web project and screens. They need Node.js 22.18 or later, and an application on 0.2.0-alpha.5 or later (`EOLENT_WEB_PACKAGE` names a packed `@eolent/web` to run instead). `entity add` writes each entity's definition, `src/<Prefix>.<Module>/entities/<Entity>.json`, which the screens are written from.
 
 ### Removed

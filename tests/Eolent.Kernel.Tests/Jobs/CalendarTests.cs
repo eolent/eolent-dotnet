@@ -56,6 +56,18 @@ public sealed class CalendarTests
     }
 
     [Fact]
+    public void The_pinned_data_covers_the_current_and_the_next_year()
+    {
+        // spec/jobs.md section 6 pins the current and the next year; when this fails, copy the hub's extended conformance/data/holidays.json here.
+        var year = DateTime.UtcNow.Year;
+        foreach (var calendar in Pinned().RootElement.GetProperty("calendars").EnumerateObject())
+        {
+            Assert.True(calendar.Value.TryGetProperty(year.ToString(CultureInfo.InvariantCulture), out _), $"{calendar.Name} has no pinned holidays for {year}");
+            Assert.True(calendar.Value.TryGetProperty((year + 1).ToString(CultureInfo.InvariantCulture), out _), $"{calendar.Name} has no pinned holidays for {year + 1}");
+        }
+    }
+
+    [Fact]
     public void The_plain_calendar_is_monday_to_friday()
     {
         var calendar = WorkingDayCalendars.BuiltIn(WorkingDayCalendars.WorkingDays)!;
