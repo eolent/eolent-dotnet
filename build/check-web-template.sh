@@ -92,18 +92,27 @@ echo "4. eolent web sync: the host writes web/openapi/v1.json and the typed clie
 test -s web/openapi/v1.json && test -s web/src/generated/schema.d.ts && test -s web/src/generated/filterable.ts || { echo "web sync did not write the description and the generated files."; exit 1; }
 # A host with its own tokens has no identity module: its first module serves the access endpoint (app.MapEolentAccess), which this application does not have yet.
 [[ "$auth" == own ]] || grep -q '"/api/v1/me/access"' web/openapi/v1.json || { echo "The description does not hold /api/v1/me/access."; exit 1; }
-# The screens of the platform modules (@eolent/identity, @eolent/tenants, @eolent/audit) are typed with the kit's own description of the platform operations: this host's must be the same, byte for byte once it is sorted (the paths,
-# methods, operation ids, parameters with their names, the request and response schemas, which the description writes inline, the permission annotations, and the one shared schema the operations refer to: the error format, components.schemas.Problem). A host that drifted from the kit, or a kit that drifted from the host, fails here and not in a browser.
+# The screens of the platform modules (@eolent/identity, @eolent/tenants, @eolent/audit, and the jobs, settings and webhooks screens once the kit has them) are typed with the kit's own description of the platform
+# operations: this host's must be the same, byte for byte once it is sorted (the paths, methods, operation ids, parameters with their names, the request and response schemas, which the description writes inline, the
+# permission annotations, and the one shared schema the operations refer to: the error format, components.schemas.Problem). A host that drifted from the kit, or a kit that drifted from the host, fails here and not in a
+# browser. Which platform modules are compared comes from the kit: a path's first segment after /api/v1/ names its module's resource, so the host's paths are taken for the segments the kit describes, and the kit's
+# are cut to the segments the host has (a host without the jobs or webhooks module has none of their paths, and the kit's screens for them stay hidden: their permissions do not exist). The identity, tenants and audit
+# operations are required (at least 10 paths with an identity module, 4 without), so a host that lost them still fails.
 kit="$(ls "$tarballs"/eolent-api-client-*.tgz | head -n 1)"
-tar -xzOf "$kit" package/openapi/platform.v1.json | jq -S '{paths: .paths, problem: .components.schemas.Problem}' > "$work/kit-platform.json" || { echo "The api-client package has no openapi/platform.v1.json."; exit 1; }
-jq -S '{paths: (.paths | with_entries(select(.key | test("^/api/v1/(users|roles|permissions|tenants|audit-logs)(/|$)")))), problem: .components.schemas.Problem}' web/openapi/v1.json > "$work/host-platform.json"
+tar -xzOf "$kit" package/openapi/platform.v1.json > "$work/kit-description.json" || { echo "The api-client package has no openapi/platform.v1.json."; exit 1; }
+segment='(.key | capture("^/api/v1/(?<s>[^/]+)").s)'
+jq -c "[.paths | to_entries[] | $segment] | unique" "$work/kit-description.json" > "$work/kit-segments.json"
+jq -S --slurpfile segments "$work/kit-segments.json" "{paths: (.paths | with_entries(select($segment as \$s | \$segments[0] | index(\$s)))), problem: .components.schemas.Problem}" web/openapi/v1.json > "$work/host-platform.json"
+core='^/api/v1/(users|roles|permissions|tenants|audit-logs)(/|$)'
+# The kit's identity, tenants and audit operations are always compared (a host that lost one fails the diff), except for a host with its own tokens, which has no identity module; the other modules only where the host has them.
+keep_core=true; [[ "$auth" == own ]] && keep_core=false
+jq -S --slurpfile host "$work/host-platform.json" --arg core "$core" --argjson keepCore "$keep_core" '{paths: (.paths | with_entries(select(($keepCore and (.key | test($core))) or ((.key | capture("^/api/v1/(?<s>[^/]+)").s) as $s | [$host[0].paths | keys[] | capture("^/api/v1/(?<s>[^/]+)").s] | index($s))))), problem: .components.schemas.Problem}' "$work/kit-description.json" > "$work/kit-platform.json"
 if [[ "$auth" == own ]]; then
-  # No identity module: only the platform operations the host has (the tenants and the audit log) are compared, and the kit's description is cut to those paths.
-  jq -S --slurpfile host "$work/host-platform.json" '{paths: (.paths | with_entries(select(.key as $k | $host[0].paths | has($k)))), problem: .components.schemas.Problem}' <(tar -xzOf "$kit" package/openapi/platform.v1.json) > "$work/kit-platform.json"
-  test "$(jq '.paths | length' "$work/host-platform.json")" -ge 4 || { echo "The host's description holds fewer platform operations than expected."; exit 1; }
+  # No identity module: its operations must not be described.
+  test "$(jq --arg core "$core" '[.paths | keys[] | select(test($core))] | length' "$work/host-platform.json")" -ge 4 || { echo "The host's description holds fewer platform operations than expected."; exit 1; }
   ! jq -e '.paths | keys[] | select(test("^/api/v1/(users|roles|permissions)"))' "$work/host-platform.json" >/dev/null || { echo "A host with its own tokens describes the identity module's operations."; exit 1; }
 else
-  test "$(jq '.paths | length' "$work/host-platform.json")" -ge 10 || { echo "The host's description holds fewer platform operations than expected."; exit 1; }
+  test "$(jq --arg core "$core" '[.paths | keys[] | select(test($core))] | length' "$work/host-platform.json")" -ge 10 || { echo "The host's description holds fewer platform operations than expected."; exit 1; }
 fi
 diff -u "$work/kit-platform.json" "$work/host-platform.json" > "$work/platform.diff" || { head -n 40 "$work/platform.diff"; echo "The platform operations of the host are not the ones the kit's screens were written for (the diff above: - the kit, + the host)."; exit 1; }
 
