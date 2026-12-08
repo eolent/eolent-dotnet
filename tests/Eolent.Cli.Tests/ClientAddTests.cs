@@ -136,6 +136,20 @@ public sealed class ClientAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_setting_of_the_same_name_with_another_definition_stops_the_command_before_anything_is_written()
+    {
+        var manifest = Module("Acme.Rates.Api/module.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(manifest))!.AsObject();
+        json["settings"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["name"] = "Rates.Cnb.BaseAddress", ["valueType"] = "string", ["scope"] = "global" });
+        File.WriteAllText(manifest, json.ToJsonString());
+
+        Assert.Equal(1, await RunAsync("client", "add", "Rates", "Cnb"));
+
+        Assert.False(File.Exists(Module("Acme.Rates.Infrastructure/CnbClient.cs")));
+        Assert.Contains("another definition", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_dry_run_writes_nothing()
     {
         Assert.Equal(0, await RunAsync("client", "add", "Rates", "Cnb", "--dry-run"));
