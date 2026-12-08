@@ -159,6 +159,9 @@ public static class EolentHttpClientServiceCollectionExtensions
                 SamplingDuration = options.BreakSampling,
                 MinimumThroughput = options.BreakMinimumCalls,
                 BreakDuration = options.BreakDuration,
+
+                // A refused target is a decision about that one address, not a sign that the service is down: it never counts towards opening the circuit.
+                ShouldHandle = static args => ValueTask.FromResult(args.Outcome.Exception is not OutgoingAddressRefusedException && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
             });
             pipeline.AddTimeout(options.AttemptTimeout);
         });
@@ -178,6 +181,17 @@ public static class EolentHttpClientServiceCollectionExtensions
         if (configuration is not null)
         {
             services.Configure<OutgoingAddressOptions>(configuration.GetSection("Eolent:OutgoingAddresses"));
+        }
+        else
+        {
+            // Without a configuration given here, the host's own IConfiguration is bound, so an exemption in Eolent:OutgoingAddresses is always seen (and refused in Production).
+            services.AddOptions<OutgoingAddressOptions>().Configure<IServiceProvider>(static (options, provider) =>
+            {
+                if (provider.GetService<IConfiguration>() is { } hostConfiguration)
+                {
+                    hostConfiguration.GetSection("Eolent:OutgoingAddresses").Bind(options);
+                }
+            });
         }
 
         services.TryAddSingleton<IHostAddressResolver, DnsHostAddressResolver>();
