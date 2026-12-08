@@ -268,6 +268,23 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
+    public async Task New_application_makes_the_multi_application_its_description_names_until_the_contract_has_tenancy()
+    {
+        // The pinned contract has no tenancy for new_application yet and describes the eolent-saas template (multi): the tool keeps that promise (docs/plans/single-mode-tenancy.md, S3).
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var result = await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Shop" });
+            Assert.False(result.IsError, Text(result));
+            Assert.Equal("dotnet new eolent-app -n Shop --tenancy multi", Assert.Single(_runner.Commands));
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
     public async Task Add_module_takes_the_fields_of_its_first_entity_and_its_report_says_what_follows_with_the_tools_named()
     {
         var (client, stop) = await ConnectAsync();

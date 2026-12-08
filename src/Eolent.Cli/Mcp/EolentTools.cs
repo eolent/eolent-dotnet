@@ -198,17 +198,18 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
     private CallToolResult ReadDoc([Description("The path as search_docs gave it.")] string path, [Description("The heading of one section (as search_docs gave it), or omit for the whole document.")] string? heading = null)
         => docs.Read(path, heading) is { } text ? Ok(new JsonObject { ["path"] = path, ["heading"] = heading, ["text"] = text }) : Failed($"no document \"{path}\"; search_docs names them");
 
-    [Description("Creates an application from the eolent-app template in a new folder under the server's root, or with here in the server's root itself. Needs: dotnet new install Eolent.Templates.")]
+    // The contract (hub spec/tooling/tools.v1.json at build/hub-ref.txt) has no tenancy yet here: the hub added it after add_job, which this server does not offer yet, and the copy must match the pinned hub byte
+    // for byte. Until the pin moves, the tool makes what its description says, the multi application that eolent-saas made (docs/plans/single-mode-tenancy.md, S3).
+    [Description("Creates an application from the eolent-saas template in a new folder under the server's root, or with here in the server's root itself. Needs: dotnet new install Eolent.Templates.")]
     private Task<CallToolResult> NewApplication(
         [Description("The application name: letters and digits, starting with a capital letter.")] string name,
         [Description("The Eolent package version to use.")] string? eolentVersion = null,
         [Description("Also create the web project (web/) of the application with @eolent/web (needs Node.js 22.18 or later): sign-in (at the identity provider, or a password form with auth own), the shell and a typed client.")] bool web = false,
         [Description("How people sign in: oidc (an external identity provider, the default) or own (the host issues and checks its own tokens for the application's accounts: no identity provider, no identity module, a deployment kit with TOKENS_SIGNINGKEY).")] string? auth = null,
-        [Description("The deployment mode: single (one organization runs the application, the default: one built-in tenant, no tenants module, no host operators) or multi (a platform for many tenants: the tenants module and host operators).")] string? tenancy = null,
         [Description("Make the application in the server's root folder itself instead of a new folder named after it (the root must be empty apart from hidden files such as .git; the name still names the projects).")] bool here = false,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
-        => RunCliAsync(["new", name, .. Opt("eolentVersion", eolentVersion), .. Opt("auth", auth), .. Opt("tenancy", tenancy), .. Flag("here", here), .. Flag("web", web)], dryRun, cancellationToken);
+        => RunCliAsync(["new", name, .. Opt("eolentVersion", eolentVersion), .. Opt("auth", auth), "--tenancy", "multi", .. Flag("here", here), .. Flag("web", web)], dryRun, cancellationToken);
 
     [Description("Creates a module with one entity from the eolent-module template and wires it into the host. In an application of your own the module has the application's prefix, outside the Eolent. namespace (the template's --external true, which this sets itself).")]
     private Task<CallToolResult> AddModule(
