@@ -2,10 +2,27 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
-## Unreleased
+## 0.2.0-alpha.7 (background jobs, settings with secrets, outgoing calls and webhooks; the single-tenant template)
+
+The integration pieces of the kernel (hub ADRs 0019 to 0021): background jobs with schedules and working-day calendars, tenant and host settings with secrets, a convention for outgoing HTTP calls, outgoing webhooks and a helper for incoming ones, each with its generator command. Four new packages: `Eolent.Jobs`, `Eolent.Settings` and `Eolent.Webhooks` (modules) and `Eolent.Kernel.Http` (outgoing calls, so Polly reaches only applications that call out). The application template makes a single deployment by default, and the conformance suite runs in both tenancy modes (hub ADR 0017, steps S3 to S5). Released together with `@eolent/*` `0.2.0-alpha.7`, which brings the jobs, settings and webhooks screens and registers them in the web project. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.2.0-alpha.6`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.7`.
+- Restore, and commit the `packages.lock.json` files it rewrites (only the Eolent versions change).
+- The new modules are opt-in: nothing changes until an application adds one. Adding the jobs, settings or webhooks module adds its tables: add a migration (`eolent migrations add <Name>`) and apply it.
+- Secret settings need a kept Data Protection key ring: the deployment kit keeps and backs it up (see Added); a deployment of your own must keep the key ring too, or stored secrets cannot be read after a restart.
+- A web project: raise the `@eolent/*` versions in `web/package.json` to `0.2.0-alpha.7`, add `@eolent/settings`, `@eolent/jobs` and `@eolent/webhooks`, and register their screens as the template now does (`registerPlatformModule` and the client providers); then `npm install`.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.7`.
+
+The hub documents of the command line tool move from `eolent/eolent` at `eb8b4c0` to `9200278` (the guide "Using your company's sign-in and permission services" and the Kotlin libraries of ADR 0014; before the tooling change of eolent/eolent#121, which this repository has not taken yet).
 
 ### Added
 
+- **Background jobs** (hub ADR 0019, `spec/jobs.md`; #225 to #229). A module declares `jobs` in its manifest (cron within the contract, IANA zone, calendars, durations); `IJob`, `AddEolentJob<T>`, `AddEolentCalendar` and the scheduler (`AddEolentJobs`) claim the latest due occurrence once, skip an overlap, honour pause and suspended tenants and record missed runs. The jobs module (`Eolent.Jobs`) stores the runs and serves the operations of `spec/jobs.md` section 5 for tenant and host jobs, with holiday overrides and audited run, pause and resume. The minimal sample runs the hub's jobs conformance tests. `eolent job add` (MCP tool `add_job`) writes a job, registers it and adds its manifest entry and run permission.
+- **Secret settings and the settings module** (hub ADR 0020, `spec/settings.md`; #240, #242). Secret settings in the kernel, encrypted with a Data Protection key ring that the deployment kit keeps and backs up; the settings module (`Eolent.Settings`) serves the tenant and host settings, and a secret is never returned.
+- **Outgoing HTTP calls** (`Eolent.Kernel.Http`, #244): the convention for calling outside services (typed clients, timeouts, retries, allowed addresses), described in `docs/integrations.md`. `eolent client add` (MCP tool `add_client`, #253) adds a typed client of an outside service to a module.
+- **Webhooks** (hub ADR 0021, `spec/events.md` sections 9 and 10). `MapEolentIncomingWebhook` (#248) maps a signed incoming webhook outside `/api/`; the webhooks module (`Eolent.Webhooks`, #252) delivers events to tenant and host subscriptions with Standard Webhooks signatures, retries, resend and a prune job.
+- **The single-tenant template** (hub ADR 0017; #236, #238, #254). `eolent-app` makes a single deployment by default (`--tenancy single|multi`), the conformance suite runs in both modes, and a single deployment can become multi and keep its data (no product code was needed).
 - `eolent new <Name> --auth proxy` (with `--web`) and `eolent web add --auth proxy`: an application behind your own proxy, which signs people in and adds the token (hub ADR 0016 and its guide "Using your company's sign-in and permission services"). The host is the one of `oidc`, with `Authentication:Authority` and `Authentication:Audience` set to the proxy's issuer and audience; the web project is `@eolent/web`'s proxy variant (`createProxySession`, no OIDC client), which needs `@eolent/web` 0.2.0-alpha.7 or later: with an older Eolent version (and no `EOLENT_WEB_PACKAGE`), `--auth proxy` with a web project is refused before anything is written. The MCP tool `new_application` passes `auth` through already; its description names `proxy` once this repository moves to the hub commit that has it.
 
 ## 0.2.0-alpha.6 (single-tenant kernel, external groups and grants, the web commands run @eolent/web)

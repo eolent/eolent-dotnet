@@ -302,7 +302,7 @@
       "eolent.kernel.http": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.6, )",
+          "Eolent.Kernel": "[0.2.0-alpha.7, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Http.Resilience": "[10.11.1, )"
         }
