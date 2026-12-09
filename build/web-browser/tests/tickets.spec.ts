@@ -1,4 +1,4 @@
-// The browser proof of the web project of a generated application (docs/plans/entity-add-ui.md, GL1d): real sign-ins at the reference identity provider (ZITADEL), a ticket created through the generated screens, a comment made by choosing that ticket in the generated picker,
+// The browser proof of the web project of a generated application (docs/plans/entity-add-ui.md, GL1d): real sign-ins at the reference identity provider (ZITADEL), a ticket created through the generated screens (its status a select of fixed values, its priority a select of a lookup's starting rows), a comment made by choosing that ticket in the generated picker,
 // and a user who may only read. build/web-browser/run.sh starts everything and passes the users in the environment.
 import { expect, test } from "@playwright/test";
 import { env, loginStep, signIn, signOut } from "./helpers";
@@ -32,13 +32,17 @@ test("the administrator creates a ticket and finds it again", async ({ page }) =
     }
   });
   const dialog = page.getByRole("dialog");
+  // The status is a select of its fixed values that starts at the default, Open; the priority is a select of the rows of the Priority lookup, which the module seeded for the tenant.
+  await expect(dialog.getByLabel("Status", { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("Priority", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(dialog.getByText("This field is required.")).toBeVisible();
+  await expect(dialog.getByText("This field is required.").first()).toBeVisible();
   await expect(page.getByLabel("Name")).toBeFocused();
   // A request the click started may still be on its way: a negative assertion needs a bounded wait, so give it time to be sent before the count is read.
   await page.waitForTimeout(1000);
   expect(creates).toBe(0);
   await page.getByLabel("Name").fill("First ticket");
+  await dialog.getByLabel("Priority", { exact: true }).selectOption({ label: "Very urgent" });
   await expect(dialog.getByText("This field is required.")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   // The new ticket is open in its detail, and its address is linkable.
@@ -57,6 +61,7 @@ test("the administrator creates a comment by choosing its ticket in the picker, 
   await page.getByRole("link", { name: "Tickets" }).first().click();
   await page.getByRole("button", { name: "New ticket" }).first().click();
   await page.getByLabel("Name").fill("Another ticket");
+  await page.getByRole("dialog").getByLabel("Priority", { exact: true }).selectOption({ label: "Low" });
   await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Another ticket" })).toBeVisible();
   await page.getByRole("link", { name: "Comments" }).first().click();
@@ -106,6 +111,11 @@ test("the administrator creates a comment by choosing its ticket in the picker, 
   await page.reload();
   await expect(page.getByRole("heading", { name: "First comment" })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Ticket", exact: true })).toHaveValue("First ticket");
+  // The ticket's page lists its comments (the section @eolent/web writes for an entity that a required reference points at).
+  await page.getByRole("link", { name: "Tickets" }).first().click();
+  await page.getByRole("link", { name: "First ticket" }).click();
+  await expect(page.getByRole("heading", { name: "First ticket" })).toBeVisible();
+  await expect(page.getByText("First comment")).toBeVisible();
 });
 
 test("the header names the tenant and the person's menu says who is signed in", async ({ page }) => {

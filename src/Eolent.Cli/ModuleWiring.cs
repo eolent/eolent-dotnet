@@ -12,7 +12,7 @@ internal static class ModuleWiring
     private static readonly JsonSerializerOptions ManifestJson = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>Adds the registrations of the entity at the end of <c>ConfigureServices</c> of the module class.</summary>
-    public static string AddRegistration(string code, string entity)
+    public static string AddRegistration(string code, string entity, bool lookup = false)
     {
         ArgumentNullException.ThrowIfNull(code);
         var marker = $"IModuleModel, {entity}Model>";
@@ -36,7 +36,39 @@ internal static class ModuleWiring
                     services.TryAddScoped<{entity}Service>();
                     services.TryAddScoped<I{entity}Lookup>(static provider => provider.GetRequiredService<{entity}Service>());
             """.Replace("\r\n", "\n", StringComparison.Ordinal);
-        return code.Insert(end, block.TrimEnd('\n').Replace("\n\n\n", "\n\n", StringComparison.Ordinal));
+        var registered = code.Insert(end, block.TrimEnd('\n').Replace("\n\n\n", "\n\n", StringComparison.Ordinal));
+        return lookup ? AddTenantSeed(registered, entity) : registered;
+    }
+
+    /// <summary>
+    /// Adds <c>services.AddEolentTenantSeed&lt;{Entity}Seed&gt;();</c> at the end of the module's <c>ConfigureServices</c> (the starting rows of a lookup, for every tenant), with the using of the kernel's
+    /// tenants namespace; a module class that has it is left alone.
+    /// </summary>
+    public static string AddTenantSeed(string code, string entity)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        var line = $"services.AddEolentTenantSeed<{entity}Seed>();";
+        if (code.Contains(line, StringComparison.Ordinal))
+        {
+            return code;
+        }
+
+        if (!code.Contains("using Eolent.Kernel.Tenants;", StringComparison.Ordinal))
+        {
+            var at = code.IndexOf("using Eolent.Kernel.Modules;", StringComparison.Ordinal);
+            if (at >= 0)
+            {
+                code = code.Insert(code.IndexOf('\n', at) + 1, "using Eolent.Kernel.Tenants;\n");
+            }
+        }
+
+        var end = code.LastIndexOf("\n    }\n", StringComparison.Ordinal);
+        if (end < 0 || !code.Contains("ConfigureServices(IServiceCollection services)", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"this does not look like the module class of the template; add {line} to its ConfigureServices by hand");
+        }
+
+        return code.Insert(end, "\n\n        // The starting rows of every tenant (ITenantSeed of the kernel).\n        " + line);
     }
 
     /// <summary>Adds <c>endpoints.Map{Entity}Operations();</c> before the return of <c>MapEolent{Module}</c>.</summary>
@@ -137,5 +169,85 @@ internal static class ModuleWiring
 
         var text = manifest.ToJsonString(ManifestJson);
         return json.EndsWith('\n') ? text + "\n" : text;
+    }
+
+    /// <summary>
+    /// The references the module's API tests need in its test project (an in-process host and the test tokens): <c>Microsoft.AspNetCore.TestHost</c> and <c>Eolent.Kernel.Testing</c>, a package in an
+    /// application and a project in the eolent-dotnet repository. A test project made from an older template gets them; one that has them is left alone. It throws when the project has no item group to add them to.
+    /// </summary>
+    public static string AddApiTestReferences(string csproj, bool inRepository)
+    {
+        ArgumentNullException.ThrowIfNull(csproj);
+        var text = csproj;
+        // After the in-memory provider the template references; in a project without it, at the start of its first item group.
+        var anchor = text.Contains("<PackageReference Include=\"Microsoft.EntityFrameworkCore.InMemory\" />", StringComparison.Ordinal)
+            ? "<PackageReference Include=\"Microsoft.EntityFrameworkCore.InMemory\" />"
+            : "<ItemGroup>";
+        var indent = anchor == "<ItemGroup>" ? "  " : string.Empty;
+        if (!text.Contains("\"Microsoft.AspNetCore.TestHost\"", StringComparison.Ordinal))
+        {
+            text = InsertAfterLine(text, anchor, indent + "<PackageReference Include=\"Microsoft.AspNetCore.TestHost\" />");
+        }
+
+        if (!text.Contains("Eolent.Kernel.Testing", StringComparison.Ordinal))
+        {
+            text = InsertAfterLine(text, anchor, indent + (inRepository
+                ? "<ProjectReference Include=\"..\\..\\src\\Eolent.Kernel.Testing\\Eolent.Kernel.Testing.csproj\" />"
+                : "<PackageReference Include=\"Eolent.Kernel.Testing\" />"));
+        }
+
+        return text;
+    }
+
+    /// <summary>The versions of the test packages of <see cref="AddApiTestReferences"/> in an application's <c>Directory.Packages.props</c> (central package management), when it lacks them.</summary>
+    public static string AddTestPackageVersions(string props)
+    {
+        ArgumentNullException.ThrowIfNull(props);
+        var text = props;
+        if (!text.Contains("\"Eolent.Kernel.Testing\"", StringComparison.Ordinal))
+        {
+            var after = text.Contains("<PackageVersion Include=\"Eolent.Kernel.AspNetCore\"", StringComparison.Ordinal) ? "<PackageVersion Include=\"Eolent.Kernel.AspNetCore\"" : "<PackageVersion ";
+            text = InsertAfterLine(text, after, "<PackageVersion Include=\"Eolent.Kernel.Testing\" Version=\"$(EolentVersion)\" />");
+        }
+
+        if (!text.Contains("\"Microsoft.AspNetCore.TestHost\"", StringComparison.Ordinal))
+        {
+            var after = text.Contains("<PackageVersion Include=\"Microsoft.EntityFrameworkCore.InMemory\"", StringComparison.Ordinal) ? "<PackageVersion Include=\"Microsoft.EntityFrameworkCore.InMemory\"" : "<PackageVersion ";
+            text = InsertAfterLine(text, after, $"<PackageVersion Include=\"Microsoft.AspNetCore.TestHost\" Version=\"{AspNetCoreVersion(text)}\" />");
+        }
+
+        return text;
+    }
+
+    // The version of ASP.NET Core and EF Core packages the application already pins (they move together with the runtime), so the test host matches them; the template's when it pins none.
+    private static string AspNetCoreVersion(string props)
+    {
+        foreach (var package in new[] { "Microsoft.AspNetCore.Authentication.JwtBearer", "Microsoft.EntityFrameworkCore.InMemory", "Microsoft.EntityFrameworkCore.Design" })
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(props, "<PackageVersion Include=\"" + System.Text.RegularExpressions.Regex.Escape(package) + "\" Version=\"(?<version>[^\"$]+)\"", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            if (match.Success)
+            {
+                return match.Groups["version"].Value;
+            }
+        }
+
+        return "10.0.15";
+    }
+
+    // Inserts a line after the first line that contains the anchor, with the anchor line's indentation.
+    private static string InsertAfterLine(string text, string anchor, string line)
+    {
+        var at = text.IndexOf(anchor, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            throw new InvalidOperationException($"no line with {anchor} to add {line} after: add it by hand");
+        }
+
+        var start = text.LastIndexOf('\n', at) + 1;
+        var end = text.IndexOf('\n', at);
+        end = end < 0 ? text.Length : end;
+        var crlf = end > start && text[end - 1] == '\r';
+        var lineEnd = crlf ? end - 1 : end;
+        return text[..lineEnd] + (crlf ? "\r\n" : "\n") + text[start..at] + line + text[lineEnd..];
     }
 }

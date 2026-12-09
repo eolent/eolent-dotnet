@@ -132,20 +132,35 @@ jobs:
         run: |
           dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Order --module Probe --prefix Eolent --plural Orders --json \
             --field title:string:required --field note:string:300 --field qty:int:required --field big:long --field amount:decimal:precision=18,2 \
-            --field paid:bool --field day:date --field at:datetime --field ref:guid | tee entity-add.json
+            --field paid:bool --field day:date --field at:datetime --field ref:guid \
+            --field 'status:string:required:20:values=Open|InProgress|Closed:default=Open' --field 'size:string:values=Small|Large' | tee entity-add.json
           grep -q '"ok": true' entity-add.json
           grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 8
           dotnet build -c Release
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
-      # The delete option (issue #112): a third entity with DELETE, its permission, the service and store methods and their tests; the manifest gets the five operations of it.
+      # The delete option (issue #112): a third entity with DELETE, its permission, the service and store methods and their tests; the manifest gets the five operations of it. It has a required reference to Order:
+      # a list filter of it and the check that the referred order exists in the tenant, with their tests.
       - name: Add an entity with the delete operation and test the module
         run: |
           dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Note --module Probe --prefix Eolent --plural Notes --json \
-            --field title:string:required --field body:string:300 --delete | tee entity-delete.json
+            --field title:string:required --field body:string:300 --field orderId:guid:required:ref=Order --delete | tee entity-delete.json
           grep -q '"ok": true' entity-delete.json
           grep -q '"operationId": "probeNotesDelete"' src/Eolent.Probe/Eolent.Probe.Api/module.json
           grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 13
+          dotnet build -c Release
+          dotnet test tests/Eolent.Probe.Tests --no-build -c Release
+          dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
+      # A lookup (plan SQ2): name, code and sortOrder, a list sorted by sortOrder, starting rows for every tenant (the kernel's ITenantSeed), and a required reference to it.
+      - name: Add a lookup and an entity that refers to it, and test the module
+        run: |
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Priority --module Probe --prefix Eolent --plural Priorities --json \
+            --lookup --row Low --row Normal --row 'Urgent=Very urgent' | tee entity-lookup.json
+          grep -q '"ok": true' entity-lookup.json
+          grep -q 'services.AddEolentTenantSeed<PrioritySeed>();' src/Eolent.Probe/Eolent.Probe.Api/ProbeModule.cs
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Errand --module Probe --prefix Eolent --plural Errands --json \
+            --field title:string:required --field priorityId:guid:required:ref=Priority | tee entity-ref-lookup.json
+          grep -q '"ok": true' entity-ref-lookup.json
           dotnet build -c Release
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release

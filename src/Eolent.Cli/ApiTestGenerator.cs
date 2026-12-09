@@ -1,0 +1,309 @@
+using System;
+using System.Linq;
+
+namespace Eolent.Cli;
+
+/// <summary>
+/// The API tests of a generated module (plan SQ6): the module in a real pipeline (tenancy, test tokens, permissions, the data layer on the in-memory provider) with two tenants, an administrator in each and
+/// a user of the first tenant with no grants. Every tenant-scoped entity gets a test that tenant B can neither read, list nor change a row of tenant A, one that a person without the permission is
+/// refused, and, for a reference field, one that a row of another tenant is refused at the field's pointer. The referred rows are created first.
+/// </summary>
+internal static class ApiTestGenerator
+{
+    /// <summary>The module's test host, as a path relative to the module's folder, with its text. It is written once per module and never replaced: an application adds what its handlers need to it.</summary>
+    public static (string Path, string Text) HostFile(string prefix, string module)
+    {
+        var ns = prefix + "." + module;
+        return ($"../../tests/{ns}.Tests/{module}ApiHost.cs", HostText.Replace("@Ns@", ns, StringComparison.Ordinal).Replace("@Module@", module, StringComparison.Ordinal));
+    }
+
+    private const string HostText = """
+        using System;
+        using System.Collections.Generic;
+        using System.Linq;
+        using System.Net.Http;
+        using System.Net.Http.Headers;
+        using System.Text;
+        using System.Text.Json;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Eolent.Kernel.AspNetCore;
+        using Eolent.Kernel.Authorization;
+        using Eolent.Kernel.Data;
+        using Eolent.Kernel.Modules;
+        using Eolent.Kernel.Settings;
+        using Eolent.Kernel.Tenants;
+        using Eolent.Kernel.Testing;
+        using @Ns@.Api;
+        using Microsoft.AspNetCore.Builder;
+        using Microsoft.AspNetCore.TestHost;
+        using Microsoft.EntityFrameworkCore;
+        using Microsoft.Extensions.DependencyInjection;
+        using Microsoft.Extensions.Logging;
+
+        namespace @Ns@.Tests;
+
+        /// <summary>
+        /// The @Module@ module in a real pipeline: tenancy, authentication with test tokens, permissions, problem details, ETags, idempotency and the data layer on the in-memory provider. Two tenants, an
+        /// administrator in each (every permission of the installed modules) and a user of tenant A with no grants. Register here what the module's handlers need beyond the kernel (another module it depends
+        /// on, a service of the host): `eolent entity add` writes this file only when it is missing.
+        /// </summary>
+        public sealed class @Module@ApiHost : IAsyncDisposable
+        {
+            /// <summary>The first tenant.</summary>
+            public static readonly Guid TenantA = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
+
+            /// <summary>The second tenant.</summary>
+            public static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
+
+            /// <summary>The administrator of tenant A.</summary>
+            public static readonly Guid AdminA = Guid.Parse("aaaaaaaa-0000-4000-8000-0000000000aa");
+
+            /// <summary>The administrator of tenant B.</summary>
+            public static readonly Guid AdminB = Guid.Parse("bbbbbbbb-0000-4000-8000-0000000000bb");
+
+            /// <summary>A user of tenant A with no role and no grant.</summary>
+            public static readonly Guid NoRoleA = Guid.Parse("aaaaaaaa-0000-4000-8000-0000000000cc");
+
+            private readonly WebApplication _app;
+            private readonly TestTokenIssuer _issuer = new();
+
+            private sealed class Context(DbContextOptions<Context> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
+                : EolentDbContext(options, tenant, catalog, models);
+
+            private sealed class Tenants : ITenantDirectory
+            {
+                private static readonly TenantInfo[] All = [new(TenantA, "alpha", TenantStatus.Active, "Alpha"), new(TenantB, "beta", TenantStatus.Active, "Beta")];
+
+                public Task<TenantInfo?> FindByIdAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(All.FirstOrDefault(t => t.Id == id));
+
+                public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult(All.FirstOrDefault(t => t.Slug == slug));
+            }
+
+            /// <summary>Builds and starts the host.</summary>
+            public @Module@ApiHost()
+            {
+                var builder = WebApplication.CreateBuilder();
+                builder.WebHost.UseTestServer();
+                builder.Logging.ClearProviders();
+                builder.Services.AddEolent(modules => modules.AddModule(new @Module@Module()));
+                builder.Services.AddEolentTenancy();
+                builder.Services.AddSingleton<ITenantDirectory, Tenants>();
+                builder.Services.AddEolentAuthorization();
+                var grants = new InMemoryGrantStore();
+                grants.Set(AdminA, TenantA, true);
+                grants.Set(AdminB, TenantB, true);
+                builder.Services.AddSingleton<IGrantStore>(grants);
+                builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
+                builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
+                builder.Services.AddEolentSettings();
+                builder.Services.AddEolentListQueries();
+                var database = Guid.NewGuid().ToString();
+                builder.Services.AddEolentData<Context>((_, options) => options.UseInMemoryDatabase(database));
+                builder.Services.AddEolentTestAuthentication(_issuer);
+                _app = builder.Build();
+                _app.UseEolentProblemDetails();
+                _app.UseRouting();
+                _app.UseAuthentication();
+                _app.UseEolentAuthenticationCheck();
+                _app.UseEolentTenancy();
+                _app.UseEolentAuthorization();
+                _app.MapEolent@Module@();
+                _app.StartAsync().GetAwaiter().GetResult();
+            }
+
+            /// <summary>A client that sends the token of <paramref name="subject"/>, a user of <paramref name="tenant"/>.</summary>
+            public HttpClient Client(Guid subject, Guid tenant)
+            {
+                var client = _app.GetTestClient();
+                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _issuer.Issue(new TestPrincipal("test", subject, tenant)));
+                return client;
+            }
+
+            /// <summary>Adds rows in <paramref name="tenant"/> straight through the data layer (the tenant is stamped, the version set): rows a test needs before it calls the API.</summary>
+            public async Task InTenantAsync(Guid tenant, Action<EolentDbContext> add)
+            {
+                ArgumentNullException.ThrowIfNull(add);
+                using var scope = AmbientTenantContext.Use(tenant);
+                await using var services = _app.Services.CreateAsyncScope();
+                var context = services.ServiceProvider.GetRequiredService<EolentDbContext>();
+                add(context);
+                await context.SaveChangesAsync();
+            }
+
+            /// <summary>A JSON body.</summary>
+            public static StringContent Json(object body, string contentType = "application/json") => new(JsonSerializer.Serialize(body), Encoding.UTF8, contentType);
+
+            /// <summary>The JSON of a response.</summary>
+            public static async Task<JsonElement> ReadAsync(HttpResponseMessage response)
+            {
+                ArgumentNullException.ThrowIfNull(response);
+                using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                return document.RootElement.Clone();
+            }
+
+            /// <inheritdoc />
+            public async ValueTask DisposeAsync()
+            {
+                await _app.DisposeAsync();
+                _issuer.Dispose();
+            }
+        }
+
+        """;
+
+    /// <summary>The API tests of one entity, with the template's markers (<c>@Entity@</c>, the operation blocks) still in it.</summary>
+    public static string TestsFile(EntityDefinition entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        var references = entity.Fields.Where(static f => f.Reference is not null).ToList();
+        var targets = references.Select(static f => f.Reference!).Distinct(StringComparer.Ordinal).ToList();
+        var adders = string.Concat(targets.Select(static t => $$"""
+
+                // A {{t}} of the tenant, added through the data layer: a row the @Entity@ can refer to.
+                private static async Task<Guid> Add{{t}}Async(@Module@ApiHost host, Guid tenant)
+                {
+                    var id = Guid.CreateVersion7();
+                    var now = DateTimeOffset.UtcNow;
+                    await host.InTenantAsync(tenant, context => context.Set<{{t}}>().Add(new {{t}} { Id = id, CreatedAt = now, UpdatedAt = now }));
+                    return id;
+                }
+
+            """));
+        // The referred rows are locals named after their field with a prefix no other local of the generated methods has (a field may be called tenant or client).
+        static string Local(EntityField f) => "referred" + f.Name;
+        string Body(string? foreign) => string.Join(", ", entity.Fields.Select(f => $"[\"{f.Wire}\"] = {(f.Reference is not null ? (foreign is not null && f == references[0] ? foreign : Local(f)) : f.Sample)}"));
+        var referred = string.Concat(references.Select(static f => $"        var {Local(f)} = await Add{f.Reference}Async(host, tenant);\n"));
+        var create = entity.Create
+            ? $$"""
+                // A @Entity@ of the tenant, created through the API by its administrator{{(references.Count > 0 ? " after the rows it refers to" : string.Empty)}}.
+                private static async Task<Guid> CreateAsync(@Module@ApiHost host, Guid subject, Guid tenant)
+                {
+            {{referred}}        using var client = host.Client(subject, tenant);
+                    using var response = await client.PostAsync(new Uri("/api/v1/@plural@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?> { {{Body(null)}} }));
+                    Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                    return (await @Module@ApiHost.ReadAsync(response)).GetProperty("id").GetGuid();
+                }
+            """
+            : $$"""
+                // A @Entity@ of the tenant, added through the data layer (the entity has no create operation).
+                private static async Task<Guid> CreateAsync(@Module@ApiHost host, Guid subject, Guid tenant)
+                {
+                    _ = subject;
+                    var id = Guid.CreateVersion7();
+                    var now = DateTimeOffset.UtcNow;
+                    await host.InTenantAsync(tenant, context => context.Set<@Entity@>().Add(new @Entity@ { Id = id, @Display@ = "Sample", CreatedAt = now, UpdatedAt = now }));
+                    return id;
+                }
+            """;
+        var foreignTest = entity.Create && references.Count > 0
+            ? $$"""
+
+                [Fact]
+                public async Task A_{{references[0].Wire}}_of_another_tenant_is_refused_at_its_pointer()
+                {
+                    await using var host = new @Module@ApiHost();
+                    var tenant = @Module@ApiHost.TenantA;
+                    var foreign = await Add{{references[0].Reference}}Async(host, @Module@ApiHost.TenantB);
+            {{referred}}        using var client = host.Client(@Module@ApiHost.AdminA, tenant);
+                    using var response = await client.PostAsync(new Uri("/api/v1/@plural@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?> { {{Body("foreign")}} }));
+                    Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+                    var problem = await @Module@ApiHost.ReadAsync(response);
+                    Assert.Equal("Eolent.Validation", problem.GetProperty("code").GetString());
+                    Assert.Contains(problem.GetProperty("errors").EnumerateArray(), static e => e.GetProperty("pointer").GetString() == "/{{references[0].Wire}}");
+                }
+
+            """
+            : string.Empty;
+        var usings = (entity.Update ? "using System.Net.Http;\n" : string.Empty) + "using System.Threading.Tasks;\n" + (targets.Count > 0 || !entity.Create || entity.Lookup ? "using @Ns@.Domain;\n" : string.Empty);
+        return $$"""
+            using System;
+            {{(entity.Create || entity.Update ? "using System.Collections.Generic;\n" : string.Empty)}}using System.Net;
+            {{usings.TrimEnd('\n')}}
+
+            namespace @Ns@.Tests;
+
+            /// <summary>The operations of the @Entity@ over HTTP: a tenant sees and changes only its own rows, and a person without the permission is refused.</summary>
+            public sealed class @Entity@ApiTests
+            {
+            {{create}}
+            {{adders.TrimEnd('\n')}}
+
+                [Fact]
+                public async Task Tenant_B_can_neither_read_list_nor_change_a_@entity@_of_tenant_A()
+                {
+                    await using var host = new @Module@ApiHost();
+                    var id = await CreateAsync(host, @Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
+                    var row = new Uri($"/api/v1/@plural@/{id}", UriKind.Relative);
+                    using var a = host.Client(@Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
+                    using (var own = await a.GetAsync(row))
+                    {
+                        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+                    }
+
+                    using var b = host.Client(@Module@ApiHost.AdminB, @Module@ApiHost.TenantB);
+                    using (var read = await b.GetAsync(row))
+                    {
+                        Assert.Equal(HttpStatusCode.NotFound, read.StatusCode);
+                    }
+
+                    using (var list = await b.GetAsync(new Uri("/api/v1/@plural@", UriKind.Relative)))
+                    {
+                        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+                        Assert.Equal(0, (await @Module@ApiHost.ReadAsync(list)).GetProperty("items").GetArrayLength());
+                    }
+            @UpdateBegin@
+
+                    using (var change = new HttpRequestMessage(HttpMethod.Patch, row) { Content = @Module@ApiHost.Json(new Dictionary<string, object?>(), "application/merge-patch+json") })
+                    {
+                        change.Headers.TryAddWithoutValidation("If-Match", "*");
+                        using var changed = await b.SendAsync(change);
+                        Assert.Equal(HttpStatusCode.NotFound, changed.StatusCode);
+                    }
+            @UpdateEnd@
+            @DeleteApiTest@
+                }
+
+                [Fact]
+                public async Task A_person_without_the_permission_is_refused()
+                {
+                    await using var host = new @Module@ApiHost();
+                    using var client = host.Client(@Module@ApiHost.NoRoleA, @Module@ApiHost.TenantA);
+                    using (var list = await client.GetAsync(new Uri("/api/v1/@plural@", UriKind.Relative)))
+                    {
+                        Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
+                    }
+            @CreateBegin@
+
+                    using var create = await client.PostAsync(new Uri("/api/v1/@plural@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?>()));
+                    Assert.Equal(HttpStatusCode.Forbidden, create.StatusCode);
+            @CreateEnd@
+                }
+            {{foreignTest.TrimEnd('\n')}}
+            @LookupBegin@
+
+                [Fact]
+                public async Task The_list_sorts_by_sortOrder_and_pages_in_that_order()
+                {
+                    await using var host = new @Module@ApiHost();
+                    var now = DateTimeOffset.UtcNow;
+                    await host.InTenantAsync(@Module@ApiHost.TenantA, context =>
+                    {
+                        context.Set<@Entity@>().Add(new @Entity@ { Id = Guid.CreateVersion7(), Name = "Second", Code = "Second", SortOrder = 20, CreatedAt = now, UpdatedAt = now });
+                        context.Set<@Entity@>().Add(new @Entity@ { Id = Guid.CreateVersion7(), Name = "First", Code = "First", SortOrder = 10, CreatedAt = now, UpdatedAt = now });
+                    });
+                    using var client = host.Client(@Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
+                    using var first = await client.GetAsync(new Uri("/api/v1/@plural@?sort=sortOrder&limit=1", UriKind.Relative));
+                    Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+                    var page = await @Module@ApiHost.ReadAsync(first);
+                    Assert.Equal("First", page.GetProperty("items")[0].GetProperty("name").GetString());
+                    var cursor = Uri.EscapeDataString(page.GetProperty("nextCursor").GetString()!);
+                    using var second = await client.GetAsync(new Uri($"/api/v1/@plural@?sort=sortOrder&limit=1&cursor={cursor}", UriKind.Relative));
+                    Assert.Equal("Second", (await @Module@ApiHost.ReadAsync(second)).GetProperty("items")[0].GetProperty("name").GetString());
+                }
+            @LookupEnd@
+            }
+
+            """;
+    }
+}

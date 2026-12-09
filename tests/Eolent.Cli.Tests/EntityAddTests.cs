@@ -88,6 +88,152 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public void Values_and_a_default_are_read_from_the_field_text()
+    {
+        var (fields, problem) = EntityDefinition.ParseFields(["title:string:required", "status:string:values=Open|InProgress|Closed:default=Open"]);
+        Assert.Null(problem);
+        Assert.Equal(["Open", "InProgress", "Closed"], fields[1].Values);
+        Assert.Equal("Open", fields[1].Default);
+        Assert.Equal("\"Open\"", fields[1].Sample);
+        Assert.Equal("\"Closed\"", fields[1].OtherSample);
+
+        // The display skips a field of fixed values while there is a free text field, as @eolent/web does.
+        var (first, _) = EntityDefinition.ParseFields(["status:string:required:values=Open|Closed", "title:string"]);
+        Assert.Equal("Title", EntityDefinition.DisplayOf(first).Name);
+    }
+
+    [Theory]
+    [InlineData("status:int:values=Open|Closed", "values=A|B|C is for a string field")]
+    [InlineData("status:string:values=open|Closed", "values=A|B|C is for a string field")]
+    [InlineData("status:string:values=Open||Closed", "values=A|B|C is for a string field")]
+    [InlineData("status:string:values=Open|Open", "is given twice")]
+    [InlineData("status:string:default=Open", "is not one of its values")]
+    [InlineData("status:string:values=Open|Closed:default=Pending", "is not one of its values")]
+    [InlineData("status:string:5:values=Open|InProgress", "is longer than the field")]
+    [InlineData("status:string:values=Open:values=Closed", "is not required, a length")]
+    public void Values_that_cannot_work_are_refused_with_the_reason(string text, string reason)
+    {
+        var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
+        Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_field_of_fixed_values_gets_its_codes_its_check_and_its_default_on_create()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "state:string:required:20:values=Active|Closed:default=Active", "--field", "kind:string:values=Person|Company"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var rules = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerRules.cs"));
+        Assert.Contains("public static readonly IReadOnlyList<string> StateValues = [\"Active\", \"Closed\"];", rules, StringComparison.Ordinal);
+        Assert.Contains("public const string StateDefault = \"Active\";", rules, StringComparison.Ordinal);
+        Assert.Contains("string? State", rules, StringComparison.Ordinal);
+        Assert.Contains("Must(static v => v is null || KindValues.Contains(v))", rules, StringComparison.Ordinal);
+        Assert.Contains("State = request.State ?? CreateCustomerValidator.StateDefault", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
+        var tests = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "CustomerServiceTests.cs"));
+        Assert.Contains("A_state_that_is_not_one_of_its_values_is_refused_at_its_pointer", tests, StringComparison.Ordinal);
+        Assert.Contains("A_new_customer_without_a_state_takes_the_default", tests, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_reference_field_is_a_list_filter_and_a_referred_row_must_exist_in_the_tenant()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--field", "payerId:guid:ref=Customer"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "OrderEndpoints.cs"));
+        Assert.Contains("Filterable = [new ListFilterSpec(\"customerId\", ListFilterType.Uuid), new ListFilterSpec(\"payerId\", ListFilterType.Uuid)],", endpoints, StringComparison.Ordinal);
+        Assert.Contains("var filter = new OrderFilter(Ids(request, \"customerId\"), Ids(request, \"payerId\"));", endpoints, StringComparison.Ordinal);
+        var service = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "OrderService.cs"));
+        Assert.Contains("ICustomerLookup customerLookup)", service, StringComparison.Ordinal);
+        Assert.Contains("if (request.CustomerId is { } customerId && await _customerLookup.GetAsync(customerId, cancellationToken).ConfigureAwait(false) is null)", service, StringComparison.Ordinal);
+        Assert.Contains("if (change.PayerId is { } payerId && await _customerLookup.GetAsync(payerId, cancellationToken).ConfigureAwait(false) is null)", service, StringComparison.Ordinal);
+        Assert.Contains("entity.HasIndex(static e => new { e.TenantId, e.CustomerId });", File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "OrderStore.cs")), StringComparison.Ordinal);
+        Assert.Contains("A_customerId_the_tenant_does_not_have_is_refused_at_its_pointer", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "OrderServiceTests.cs")), StringComparison.Ordinal);
+        Assert.Contains("A_filter_of_customerId_keeps_the_rows_that_hold_one_of_its_ids", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "OrderStoreTests.cs")), StringComparison.Ordinal);
+
+        // An entity that refers to nothing has no filter and no lookup.
+        var customer = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        Assert.DoesNotContain("Filterable", customer, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n\n\n", customer, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Every_entity_gets_api_tests_of_isolation_and_permission_and_the_module_its_test_host_once()
+    {
+        var project = Path.Combine(_root, "tests", "Acme.Billing.Tests", "Acme.Billing.Tests.csproj");
+        Directory.CreateDirectory(Path.GetDirectoryName(project)!);
+        File.WriteAllText(project, "<Project>\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.EntityFrameworkCore.InMemory\" />\n  </ItemGroup>\n</Project>\n");
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project>\n  <ItemGroup>\n    <PackageVersion Include=\"Eolent.Kernel.AspNetCore\" Version=\"$(EolentVersion)\" />\n    <PackageVersion Include=\"Microsoft.EntityFrameworkCore.InMemory\" Version=\"10.0.99\" />\n  </ItemGroup>\n</Project>\n");
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        var tests = Path.Combine(_root, "tests", "Acme.Billing.Tests");
+        var host = Path.Combine(tests, "BillingApiHost.cs");
+        Assert.Contains("grants.Set(AdminB, TenantB, true);", File.ReadAllText(host), StringComparison.Ordinal);
+        Assert.Contains("_app.MapEolentBilling();", File.ReadAllText(host), StringComparison.Ordinal);
+        var api = File.ReadAllText(Path.Combine(tests, "CustomerApiTests.cs"));
+        Assert.Contains("Tenant_B_can_neither_read_list_nor_change_a_customer_of_tenant_A", api, StringComparison.Ordinal);
+        Assert.Contains("A_person_without_the_permission_is_refused", api, StringComparison.Ordinal);
+        Assert.Contains("<PackageReference Include=\"Eolent.Kernel.Testing\" />", File.ReadAllText(project), StringComparison.Ordinal);
+        Assert.Contains("<PackageReference Include=\"Microsoft.AspNetCore.TestHost\" />", File.ReadAllText(project), StringComparison.Ordinal);
+        var props = File.ReadAllText(Path.Combine(_root, "Directory.Packages.props"));
+        Assert.Contains("<PackageVersion Include=\"Eolent.Kernel.Testing\" Version=\"$(EolentVersion)\" />", props, StringComparison.Ordinal);
+        Assert.Contains("<PackageVersion Include=\"Microsoft.AspNetCore.TestHost\" Version=\"10.0.99\" />", props, StringComparison.Ordinal);
+
+        // The host is the module's: a changed one is kept, and the next entity refers to the rows it needs.
+        File.AppendAllText(host, "// changed by hand\n");
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer"));
+        Assert.EndsWith("// changed by hand\n", File.ReadAllText(host), StringComparison.Ordinal);
+        var order = File.ReadAllText(Path.Combine(tests, "OrderApiTests.cs"));
+        Assert.Contains("var referredCustomerId = await AddCustomerAsync(host, tenant);", order, StringComparison.Ordinal);
+        Assert.Contains("A_customerId_of_another_tenant_is_refused_at_its_pointer", order, StringComparison.Ordinal);
+        Assert.Equal(1, File.ReadAllText(project).Split("Eolent.Kernel.Testing").Length - 1);
+    }
+
+    [Fact]
+    public async Task A_lookup_has_name_code_and_sort_order_a_list_in_that_order_and_starting_rows_for_every_tenant()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Priority", "--module", "Billing", "--plural", "Priorities", "--lookup", "--row", "Low", "--row", "Urgent=Very \"urgent\"\\\nnow"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var seed = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "PrioritySeed.cs"));
+        Assert.Contains("public static readonly IReadOnlyList<PriorityStartingRow> Rows = [new(\"Low\", \"Low\"), new(\"Urgent\", \"Very \\\"urgent\\\"\\\\\\u000anow\")];", seed, StringComparison.Ordinal);
+        Assert.Contains("services.AddEolentTenantSeed<PrioritySeed>();", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
+        Assert.Contains("using Eolent.Kernel.Tenants;", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
+        var endpoints = File.ReadAllText(Api("PriorityEndpoints.cs"));
+        Assert.Contains("Sortable = [\"createdAt\", \"sortOrder\"],", endpoints, StringComparison.Ordinal);
+        Assert.Contains("return await ListInOrderAsync(context, service, codec, request).ConfigureAwait(false);", endpoints, StringComparison.Ordinal);
+        Assert.Contains("entity.HasIndex(static e => new { e.TenantId, e.Code }).IsUnique();", File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "PriorityStore.cs")), StringComparison.Ordinal);
+        var serviceTests = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "PriorityServiceTests.cs"));
+        Assert.Contains("The_starting_rows_are_added_once_in_their_order", serviceTests, StringComparison.Ordinal);
+        Assert.Contains("A_code_another_row_has_is_refused_at_its_field", serviceTests, StringComparison.Ordinal);
+        Assert.Contains("throw new EolentValidationException([ValidationItem.Invalid(\"/code\")]);", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "PriorityService.cs")), StringComparison.Ordinal);
+        Assert.Contains("catch (UniqueViolationException)", seed, StringComparison.Ordinal);
+        using var definition = JsonDocument.Parse(File.ReadAllText(Path.Combine(module, "entities", "Priority.json")));
+        Assert.Equal(["name", "code", "sortOrder"], definition.RootElement.GetProperty("fields").EnumerateArray().Select(static f => f.GetProperty("name").GetString()));
+
+        // An ordinary entity has none of it.
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.DoesNotContain("sortOrder", File.ReadAllText(Api("CustomerEndpoints.cs")), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(module, "Acme.Billing.Application", "CustomerSeed.cs")));
+    }
+
+    [Fact]
+    public void A_row_without_a_name_is_named_after_the_words_of_its_code()
+    {
+        var (rows, problem) = EntityDefinition.ParseRows(["Low", "VeryUrgent", "InProgress=Being worked on"]);
+        Assert.Null(problem);
+        Assert.Equal(["Low", "Very urgent", "Being worked on"], rows.Select(static r => r.Name));
+    }
+
+    [Theory]
+    [InlineData("--lookup --field name:string", "leave out --field")]
+    [InlineData("--row Low", "give --lookup too")]
+    [InlineData("--lookup --row low", "is not Code or Code=Name")]
+    [InlineData("--lookup --row Low --row Low", "is given twice")]
+    public async Task A_lookup_that_cannot_work_is_refused(string options, string reason)
+    {
+        Assert.Equal(2, await RunAsync(["entity", "add", "Priority", "--module", "Billing", "--plural", "Priorities", .. options.Split(' ')]));
+        Assert.Contains(reason, _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_number_on_a_field_that_is_not_text_is_still_told_it_is_not_a_length_there()
     {
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "qty:int:20"));

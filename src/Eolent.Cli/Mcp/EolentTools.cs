@@ -41,8 +41,16 @@ public sealed class FieldInput
     public int? Scale { get; init; }
 
     /// <summary>The entity of the same module whose id this field holds (<c>ref=Ticket</c>).</summary>
-    [Description("For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field's screen offers a picker of it. Not for the first entity of add_module.")]
+    [Description("For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field's screen offers a picker of it. With required, a create must name a row of the tenant (there is no foreign key). Not for the first entity of add_module.")]
     public string? Reference { get; init; }
+
+    /// <summary>The codes a string field takes (<c>values=Open|InProgress|Closed</c>).</summary>
+    [Description("For a string field: the codes it takes, a fixed list the code relies on (for example [\"Open\", \"InProgress\", \"Closed\"]), each PascalCase and no longer than the field's length (a code is never null, so unlike other lists here its items are plain strings; the PascalCase and length rules are checked by the tool, not by this schema, and a call that breaks one is refused with a validation error naming values); the --field form values=Open|InProgress|Closed. The server refuses any other value; the web form shows a select. A list a tenant manages is a lookup entity instead.")]
+    public string[]? Values { get; init; }
+
+    /// <summary>The value a new row takes when the create names none (<c>default=Open</c>).</summary>
+    [Description("With values: the value a create without the field starts at; it must be one of the values, and a call with a default without values, or with any other default, is refused with a validation error naming default (the schema cannot express this, so the server checks it); the --field form default=Open.")]
+    public string? Default { get; init; }
 
     /// <summary>The <c>--field</c> text of the command line for this field.</summary>
     internal string ToCommandLineText()
@@ -68,8 +76,33 @@ public sealed class FieldInput
             text += ":ref=" + reference;
         }
 
+        if (Values is { } values)
+        {
+            text += ":values=" + string.Join('|', values);
+        }
+
+        if (Default is { } defaultValue)
+        {
+            text += ":default=" + defaultValue;
+        }
+
         return text;
     }
+}
+
+/// <summary>A starting row of a lookup for <c>add_entity</c> and <c>add_module</c> (<c>--row Code=Name</c>).</summary>
+public sealed class RowInput
+{
+    /// <summary>The row's code.</summary>
+    [Description("The row's code, PascalCase; never null (a row without a code is refused).")]
+    public required string Code { get; init; }
+
+    /// <summary>The row's name; the code's words when omitted.</summary>
+    [Description("The row's name.")]
+    public string? Name { get; init; }
+
+    /// <summary>The <c>--row</c> text of the command line for this row.</summary>
+    internal string ToCommandLineText() => string.IsNullOrWhiteSpace(Name) ? Code : Code + "=" + Name;
 }
 
 /// <summary>
@@ -123,7 +156,28 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             Idempotent = idempotent,
             Destructive = destructive,
             OpenWorld = false,
+            SchemaCreateOptions = new Microsoft.Extensions.AI.AIJsonSchemaCreateOptions { TransformSchemaNode = NeverNull },
         };
+
+    // The contract (hub spec/tooling/tools.v1.json) says that a code is never null: the items of a field's values, a starting row and its code have a plain type, where the serializer would allow null
+    // for every reference type. Everything else keeps the serializer's schema, which the contract was made from.
+    private static JsonNode NeverNull(Microsoft.Extensions.AI.AIJsonSchemaCreateContext context, JsonNode node)
+    {
+        var path = context.Path.ToArray();
+        var valuesItem = path.Length >= 2 && path[^1] == "items" && path[^2] == "values" && context.TypeInfo.Type == typeof(string);
+        var row = context.TypeInfo.Type == typeof(RowInput);
+        var code = context.PropertyInfo?.DeclaringType == typeof(RowInput) && context.PropertyInfo.Name == "code";
+        if ((valuesItem || row || code) && node is JsonObject schema && schema["type"] is JsonArray types)
+        {
+            var plain = types.Select(static t => t?.GetValue<string>()).Where(static t => t != "null").ToList();
+            if (plain.Count == 1)
+            {
+                schema["type"] = plain[0];
+            }
+        }
+
+        return node;
+    }
 
     [Description("The modules of the application: folder, prefix, manifest name and version, entities and dependencies.")]
     private CallToolResult ListModules()
@@ -220,6 +274,8 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The first part of the project names (default: that of the host).")] string? prefix = null,
         [Description("The fields of the first entity, as for add_entity. The first text field names a row in lookups; omit for one required text field called name.")] FieldInput[]? fields = null,
         [Description("Also write the screens of the first entity into the web project with @eolent/web (needs web/ and Node.js 22.18 or later).")] bool ui = false,
+        [Description("Make the entity a lookup, a list a tenant manages (a priority, a category): its fields are name, code and sortOrder, and a call with lookup that also gives fields is refused with a validation error naming fields (the default of fields does not apply to a lookup); its list sorts by sortOrder, a reference to it is a select of all its rows, and every tenant gets the starting rows.")] bool lookup = false,
+        [Description("With lookup: the starting rows, in their order (sortOrder 10, 20, ...): each a PascalCase code and a name (the code's words when omitted); the --row Code=Name form. Without lookup true, a call with rows is refused with a validation error that names rows, and nothing is written.")] RowInput[]? rows = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
@@ -228,11 +284,17 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             return Task.FromResult(Failed(fieldProblem));
         }
 
+        if (LookupProblem(lookup, fields, rows) is { } lookupProblem)
+        {
+            return Task.FromResult(Failed(lookupProblem));
+        }
+
         var words = new List<string> { "module", "add", name, "--entity", entity };
         words.AddRange(Opt("plural", plural));
         words.AddRange(Opt("prefix", prefix));
         words.AddRange(FieldWords(fields));
         words.AddRange(Flag("ui", ui));
+        words.AddRange(LookupWords(lookup, rows));
         return RunCliAsync(words, dryRun, cancellationToken);
     }
 
@@ -261,12 +323,19 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("Leave out the native create (POST): no endpoint, no Create permission, and with ui no create form. The service keeps CreateAsync for the application's own code.")] bool noCreate = false,
         [Description("Leave out the native update (PATCH): no endpoint, no Update permission, and with ui a read-only detail. The service keeps UpdateAsync.")] bool noUpdate = false,
         [Description("With delete: the permission of the delete operation and of the Remove button, as one word (for example Moderate gives <Module>.<Plural>.Moderate); Delete when omitted.")] string? deletePermission = null,
+        [Description("Make the entity a lookup, a list a tenant manages (a priority, a category): its fields are name, code and sortOrder, and a call with lookup that also gives fields is refused with a validation error naming fields (the default of fields does not apply to a lookup); its list sorts by sortOrder, a reference to it is a select of all its rows, and every tenant gets the starting rows.")] bool lookup = false,
+        [Description("With lookup: the starting rows, in their order (sortOrder 10, 20, ...): each a PascalCase code and a name (the code's words when omitted); the --row Code=Name form. Without lookup true, a call with rows is refused with a validation error that names rows, and nothing is written.")] RowInput[]? rows = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
         if (FieldProblem(fields) is { } fieldProblem)
         {
             return Task.FromResult(Failed(fieldProblem));
+        }
+
+        if (LookupProblem(lookup, fields, rows) is { } lookupProblem)
+        {
+            return Task.FromResult(Failed(lookupProblem));
         }
 
         var words = new List<string> { "entity", "add", entity, "--module", module };
@@ -299,6 +368,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             words.Add(deletePermission);
         }
 
+        words.AddRange(LookupWords(lookup, rows));
         return RunCliAsync(words, dryRun, cancellationToken);
     }
 
@@ -361,7 +431,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         => RunCliAsync(["migrations", "apply"], dryRun, cancellationToken);
 
     /// <summary>
-    /// A field's name, type and reference become parts of the command line's <c>name:type:option</c> text, so none of them may hold the separator: a value such as <c>Ticket:len=5</c> would add an option
+    /// A field's name, type, reference, values and default become parts of the command line's <c>name:type:option</c> text, so none of them may hold the separator: a value such as <c>Ticket:len=5</c> would add an option
     /// the caller did not set as one. The command line checks everything else (names, types, options).
     /// </summary>
     private static string? FieldProblem(FieldInput[]? fields)
@@ -378,10 +448,47 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             {
                 return $"the field \"{field.Name}\" has a ':' in its name, type or reference; each is one word (options such as required, length or reference are properties of the field)";
             }
+
+            // Each value and the default are one code: a ':' would add an option, a '|' another value, and an empty list says nothing.
+            if (field.Values is { Length: 0 } || (field.Values?.Any(static v => string.IsNullOrEmpty(v) || v.Contains(':', StringComparison.Ordinal) || v.Contains('|', StringComparison.Ordinal)) ?? false)
+                || (field.Default?.Contains(':', StringComparison.Ordinal) ?? false) || (field.Default?.Contains('|', StringComparison.Ordinal) ?? false))
+            {
+                return $"the values or the default of the field \"{field.Name}\" are not codes; each value is one word starting with a capital letter (Open, InProgress), and the default is one of them";
+            }
         }
 
         return null;
     }
+
+    /// <summary>
+    /// The refusals of a lookup that the schema cannot express (hub spec/tooling, the rules of <c>lookup</c> and <c>rows</c>): fields with a lookup, rows without one, and a row whose code is missing or
+    /// holds the command line's separator. Each names the input it is about; nothing is written.
+    /// </summary>
+    private static string? LookupProblem(bool lookup, FieldInput[]? fields, RowInput[]? rows)
+    {
+        if (lookup && fields is { Length: > 0 })
+        {
+            return "a lookup has the fields name, code and sortOrder: leave out fields (a list with fields of its own is an ordinary entity)";
+        }
+
+        if (rows is { Length: > 0 } && !lookup)
+        {
+            return "rows gives a lookup its starting rows: set lookup to true too, or leave out rows";
+        }
+
+        foreach (var row in rows ?? [])
+        {
+            if (row is null || string.IsNullOrWhiteSpace(row.Code) || row.Code.Contains('=', StringComparison.Ordinal) || row.Code.StartsWith('-'))
+            {
+                return $"a row of rows has no code, or a code that is not one word (\"{row?.Code}\"): each row is {{ code, name? }} with a PascalCase code";
+            }
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> LookupWords(bool lookup, RowInput[]? rows)
+        => (lookup ? ["--lookup"] : Array.Empty<string>()).Concat((rows ?? []).SelectMany(static r => new[] { "--row", r.ToCommandLineText() }));
 
     private static IEnumerable<string> FieldWords(FieldInput[]? fields) => (fields ?? []).SelectMany(static field => new[] { "--field", field.ToCommandLineText() });
 

@@ -112,7 +112,7 @@ internal static partial class WebTool
             : null;
 
     /// <summary>Whether <paramref name="version"/> comes before <paramref name="threshold"/> (SemVer, a prerelease <c>-alpha.N</c>, <c>-beta.N</c>, <c>-rc.N</c> or none); a version that cannot be read is not judged.</summary>
-    private static bool IsOlder(string version, string threshold)
+    internal static bool IsOlder(string version, string threshold)
     {
         static (int[] Core, int Pre)? Parse(string text)
         {
