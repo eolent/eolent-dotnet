@@ -39,13 +39,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             EOLENT_WEB_PACKAGE names a packed @eolent/web to run instead.
         eolent web sync [--host <Host.csproj>]
             Has the host write its OpenAPI description (the host runs with --openapi and exits), then @eolent/web copies it to web/openapi/v1.json and generates the typed client from it. Needs npm install in web/.
-        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
+        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project.
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
-            values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is an entity with a reference.
+            values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is a lookup: --lookup makes an entity with the fields name, code and sortOrder, a list that sorts by sortOrder and starting rows (--row Low --row 'Urgent=Very urgent', sortOrder 10, 20, ...) that the module adds to every tenant, and a ref= to it is a select of all its rows.
             Every entity gets its definition for the web project, src/<Prefix>.<Module>/entities/<Entity>.json. --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>)
             from that definition, with @eolent/web, and registers them; it needs the web project (eolent web add) and writes files only: run `eolent web sync` and the web project's tests afterwards.
             --delete also writes the delete operation: DELETE /api/v1/<plural>/{id} with If-Match, the <Module>.<Plural>.Delete permission, the service's DeleteAsync and the store's Remove, with their tests. With --ui the detail of the entity also gets a Remove button (a question first, If-Match, a stale notice) shown to a person who holds that permission.
@@ -311,7 +311,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
     private static async Task<string?> ModuleAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web"], 3);
+        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row"], 3);
         if (problem is not null)
         {
             return problem;
@@ -330,12 +330,32 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return "--plural starts with a capital letter (letters and digits only)";
         }
 
-        var givenFields = args.GetAll("field");
-        var (fields, fieldProblem) = EntityDefinition.ParseFields(givenFields);
+        // A lookup as the first entity (a list a tenant manages, which the module's later entities refer to): its fields are fixed, so they count as given.
+        var lookup = args.Flag("lookup");
+        if (lookup && args.GetAll("field").Count > 0)
+        {
+            return "a lookup has the fields name, code and sortOrder: leave out --field (a list with fields of its own is an ordinary entity)";
+        }
+
+        if (!lookup && args.GetAll("row").Count > 0)
+        {
+            return "--row gives a lookup its starting rows: give --lookup too";
+        }
+
+        var (rows, rowProblem) = EntityDefinition.ParseRows(args.GetAll("row"));
+        if (rowProblem is not null)
+        {
+            return rowProblem;
+        }
+
+        IReadOnlyList<string> givenFields = lookup ? ["lookup"] : args.GetAll("field");
+        var (fields, fieldProblem) = lookup ? (EntityDefinition.LookupFields, null) : EntityDefinition.ParseFields(givenFields);
         if (fieldProblem is not null)
         {
             return fieldProblem;
         }
+
+        var first = new EntityDefinition(entity, plural, fields, Lookup: lookup, Rows: lookup ? rows : null);
 
         if (fields.Any(f => string.Equals(f.Name, entity, StringComparison.OrdinalIgnoreCase)))
         {
@@ -415,7 +435,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
         // The template gives its first entity the one field name and a list without search. The generator of `entity add` writes the entity it was given (the one field name when none is given) over the files the template has just written, so
         // that the first entity is the same as every later one: its list searches (a picker of it works) and its fields are the ones asked for. For a module that exists, they must already be so when fields are given.
-        if ((givenFields.Count > 0 || created) && !WriteFirstEntity(session, projectFolder, prefix, module, new EntityDefinition(entity, plural, fields), created))
+        if ((givenFields.Count > 0 || created) && !WriteFirstEntity(session, projectFolder, prefix, module, first, created))
         {
             return null;
         }
@@ -425,10 +445,29 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             WriteApiTestSupport(session, root, projectFolder, prefix, module);
         }
 
+        // A lookup's starting rows: the template's module class registers its first entity, and the seed is added to it.
+        if (lookup && (givenFields.Count > 0 || created))
+        {
+            var moduleClass = Path.Combine(projectFolder, prefix + "." + module + ".Api", module + "Module.cs");
+            if (File.Exists(moduleClass))
+            {
+                session.Edit(moduleClass, "the starting rows of " + entity, code => ModuleWiring.AddTenantSeed(code, entity));
+            }
+            else if (session.DryRun)
+            {
+                session.Record(new ReportStep("edit", moduleClass, "planned", "the starting rows of " + entity));
+            }
+            else
+            {
+                // Without the registration the seed never runs, so the report says what to add.
+                session.Skip("edit", moduleClass, $"no module class to register the starting rows of {entity} in: add services.AddEolentTenantSeed<{entity}Seed>(); (using Eolent.Kernel.Tenants) to the module's ConfigureServices by hand");
+            }
+        }
+
         // The first entity's definition for the web project (a first entity refers to nothing).
         if (givenFields.Count > 0 || created)
         {
-            WriteDefinition(session, projectFolder, module, new EntityDefinition(entity, plural, fields), new Dictionary<string, ReferenceTarget>());
+            WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
         }
 
         if (host is null)
@@ -459,7 +498,6 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             }
             else
             {
-                var first = new EntityDefinition(entity, plural, fields);
                 // Written above when the module was created or fields were given; here only for a module that exists and keeps its default first entity.
                 if (givenFields.Count == 0 && !created)
                 {

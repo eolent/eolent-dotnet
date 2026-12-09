@@ -12,7 +12,7 @@ internal static class ModuleWiring
     private static readonly JsonSerializerOptions ManifestJson = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>Adds the registrations of the entity at the end of <c>ConfigureServices</c> of the module class.</summary>
-    public static string AddRegistration(string code, string entity)
+    public static string AddRegistration(string code, string entity, bool lookup = false)
     {
         ArgumentNullException.ThrowIfNull(code);
         var marker = $"IModuleModel, {entity}Model>";
@@ -36,7 +36,39 @@ internal static class ModuleWiring
                     services.TryAddScoped<{entity}Service>();
                     services.TryAddScoped<I{entity}Lookup>(static provider => provider.GetRequiredService<{entity}Service>());
             """.Replace("\r\n", "\n", StringComparison.Ordinal);
-        return code.Insert(end, block.TrimEnd('\n').Replace("\n\n\n", "\n\n", StringComparison.Ordinal));
+        var registered = code.Insert(end, block.TrimEnd('\n').Replace("\n\n\n", "\n\n", StringComparison.Ordinal));
+        return lookup ? AddTenantSeed(registered, entity) : registered;
+    }
+
+    /// <summary>
+    /// Adds <c>services.AddEolentTenantSeed&lt;{Entity}Seed&gt;();</c> at the end of the module's <c>ConfigureServices</c> (the starting rows of a lookup, for every tenant), with the using of the kernel's
+    /// tenants namespace; a module class that has it is left alone.
+    /// </summary>
+    public static string AddTenantSeed(string code, string entity)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        var line = $"services.AddEolentTenantSeed<{entity}Seed>();";
+        if (code.Contains(line, StringComparison.Ordinal))
+        {
+            return code;
+        }
+
+        if (!code.Contains("using Eolent.Kernel.Tenants;", StringComparison.Ordinal))
+        {
+            var at = code.IndexOf("using Eolent.Kernel.Modules;", StringComparison.Ordinal);
+            if (at >= 0)
+            {
+                code = code.Insert(code.IndexOf('\n', at) + 1, "using Eolent.Kernel.Tenants;\n");
+            }
+        }
+
+        var end = code.LastIndexOf("\n    }\n", StringComparison.Ordinal);
+        if (end < 0 || !code.Contains("ConfigureServices(IServiceCollection services)", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"this does not look like the module class of the template; add {line} to its ConfigureServices by hand");
+        }
+
+        return code.Insert(end, "\n\n        // The starting rows of every tenant (ITenantSeed of the kernel).\n        " + line);
     }
 
     /// <summary>Adds <c>endpoints.Map{Entity}Operations();</c> before the return of <c>MapEolent{Module}</c>.</summary>

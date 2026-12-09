@@ -88,9 +88,54 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     };
 }
 
-/// <summary>The entity <c>eolent entity add</c> generates: its names and its fields.</summary>
-internal sealed partial record EntityDefinition(string Name, string Plural, IReadOnlyList<EntityField> Fields, bool Delete = false, string DeletePermission = "Delete", bool Create = true, bool Update = true)
+/// <summary>A starting row of a lookup entity (<c>--row Urgent=Very urgent</c>): its code and its name.</summary>
+internal sealed record LookupRow(string Code, string Name);
+
+/// <summary>
+/// The entity <c>eolent entity add</c> generates: its names and its fields. A lookup (<c>--lookup</c>, plan SQ2: a list a tenant manages, such as priorities) has the fields name, code and sortOrder,
+/// a list that sorts by sortOrder, and starting rows the module adds to every tenant.
+/// </summary>
+internal sealed partial record EntityDefinition(string Name, string Plural, IReadOnlyList<EntityField> Fields, bool Delete = false, string DeletePermission = "Delete", bool Create = true, bool Update = true, bool Lookup = false, IReadOnlyList<LookupRow>? Rows = null)
 {
+    /// <summary>The fields of a lookup, in this order on both stacks: name first, so that it names a row.</summary>
+    public static IReadOnlyList<EntityField> LookupFields { get; } =
+    [
+        new("Name", FieldType.String, true, 100, 0, 0),
+        new("Code", FieldType.String, true, 50, 0, 0),
+        new("SortOrder", FieldType.Int, true, 0, 0, 0),
+    ];
+
+    /// <summary>Reads the <c>--row Code[=Name]</c> texts of a lookup; the problem is the message for a command line that is wrong, or null.</summary>
+    public static (IReadOnlyList<LookupRow> Rows, string? Problem) ParseRows(IReadOnlyList<string> texts)
+    {
+        ArgumentNullException.ThrowIfNull(texts);
+        var rows = new List<LookupRow>();
+        foreach (var text in texts)
+        {
+            var eq = text.IndexOf('=', StringComparison.Ordinal);
+            var code = eq < 0 ? text : text[..eq];
+            var name = eq < 0 ? Words(code) : text[(eq + 1)..].Trim();
+            if (!IsCode(code) || code.Length > 50)
+            {
+                return ([], $"the row \"{text}\" is not Code or Code=Name: the code is one word starting with a capital letter, at most 50 characters (for example --row Low or --row 'Urgent=Very urgent')");
+            }
+
+            if (name.Length is 0 or > 100)
+            {
+                return ([], $"the name of the row {code} is empty or longer than 100 characters");
+            }
+
+            if (rows.Any(r => string.Equals(r.Code, code, StringComparison.Ordinal)))
+            {
+                return ([], $"the row {code} is given twice");
+            }
+
+            rows.Add(new LookupRow(code, name));
+        }
+
+        return (rows, null);
+    }
+
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "Id", "TenantId", "CreatedAt", "UpdatedAt", "Version", "Cleared" };
 
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9]*$")]
@@ -253,6 +298,26 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         }
 
         return (field, null);
+    }
+
+    /// <summary>The words of a PascalCase code, as a name: the first as it is, the others in lower case (<c>VeryUrgent</c> gives "Very urgent", <c>InProgress</c> "In progress").</summary>
+    public static string Words(string code)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        var words = new System.Text.StringBuilder();
+        for (var i = 0; i < code.Length; i++)
+        {
+            if (i > 0 && char.IsAsciiLetterUpper(code[i]) && !char.IsAsciiLetterUpper(code[i - 1]))
+            {
+                words.Append(' ').Append(char.ToLowerInvariant(code[i]));
+            }
+            else
+            {
+                words.Append(code[i]);
+            }
+        }
+
+        return words.ToString();
     }
 
     private static bool IsCode(string text) => text.Length > 0 && char.IsAsciiLetterUpper(text[0]) && text.All(char.IsAsciiLetterOrDigit);

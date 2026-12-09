@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "delete-permission", "no-create", "no-update"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "delete-permission", "no-create", "no-update", "lookup", "row"], 3);
         if (problem is not null)
         {
             return problem;
@@ -34,7 +34,24 @@ public sealed partial class CliApp
             return "--delete-permission is one word starting with a capital letter (letters and digits only) that is not Read, Create or Update, for example Moderate";
         }
 
-        var (fields, fieldProblem) = EntityDefinition.ParseFields(args.GetAll("field"));
+        var lookup = args.Flag("lookup");
+        if (lookup && args.GetAll("field").Count > 0)
+        {
+            return "a lookup has the fields name, code and sortOrder: leave out --field (a list with fields of its own is an ordinary entity)";
+        }
+
+        if (!lookup && args.GetAll("row").Count > 0)
+        {
+            return "--row gives a lookup its starting rows: give --lookup too";
+        }
+
+        var (rows, rowProblem) = EntityDefinition.ParseRows(args.GetAll("row"));
+        if (rowProblem is not null)
+        {
+            return rowProblem;
+        }
+
+        var (fields, fieldProblem) = lookup ? (EntityDefinition.LookupFields, null) : EntityDefinition.ParseFields(args.GetAll("field"));
         if (fieldProblem is not null)
         {
             return fieldProblem;
@@ -79,7 +96,7 @@ public sealed partial class CliApp
             return null;
         }
 
-        var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"));
+        var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null);
         // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
         IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
         if (fields.Any(static f => f.Reference is not null))
@@ -146,7 +163,7 @@ public sealed partial class CliApp
         }
 
         WriteApiTestSupport(session, root, moduleFolder, prefix, module);
-        session.Edit(moduleClass, "register " + name, code => ModuleWiring.AddRegistration(code, name));
+        session.Edit(moduleClass, "register " + name, code => ModuleWiring.AddRegistration(code, name, lookup));
         session.Edit(endpoints, "map the operations of " + name, code => ModuleWiring.AddEndpointMapping(code, name, module));
         session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update));
         if (session.Failed)

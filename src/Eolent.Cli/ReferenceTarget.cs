@@ -14,7 +14,8 @@ namespace Eolent.Cli;
 /// <param name="ApiPath">The path of its list under <c>/api/v1</c> (<c>tickets</c>).</param>
 /// <param name="IdParam">The name of the id in the path of its record (<c>ticketId</c>).</param>
 /// <param name="Display">The wire name of the field that names a row (<c>title</c>).</param>
-internal sealed record ReferenceTarget(string Entity, string Plural, string ApiPath, string IdParam, string Display)
+/// <param name="Lookup">Whether the target is a lookup (a list a tenant manages): the form then offers a select of all its rows instead of a search.</param>
+internal sealed record ReferenceTarget(string Entity, string Plural, string ApiPath, string IdParam, string Display, bool Lookup = false)
 {
     /// <summary>
     /// Checks that <paramref name="target"/> can be chosen from a picker and reads what the picker needs: an entity of the same module, whose list searches (<c>q</c>), with a definition.

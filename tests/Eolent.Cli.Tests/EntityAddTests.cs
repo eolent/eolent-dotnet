@@ -188,6 +188,52 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_lookup_has_name_code_and_sort_order_a_list_in_that_order_and_starting_rows_for_every_tenant()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Priority", "--module", "Billing", "--plural", "Priorities", "--lookup", "--row", "Low", "--row", "Urgent=Very \"urgent\"\\\nnow"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var seed = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "PrioritySeed.cs"));
+        Assert.Contains("public static readonly IReadOnlyList<PriorityStartingRow> Rows = [new(\"Low\", \"Low\"), new(\"Urgent\", \"Very \\\"urgent\\\"\\\\\\u000anow\")];", seed, StringComparison.Ordinal);
+        Assert.Contains("services.AddEolentTenantSeed<PrioritySeed>();", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
+        Assert.Contains("using Eolent.Kernel.Tenants;", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
+        var endpoints = File.ReadAllText(Api("PriorityEndpoints.cs"));
+        Assert.Contains("Sortable = [\"createdAt\", \"sortOrder\"],", endpoints, StringComparison.Ordinal);
+        Assert.Contains("return await ListInOrderAsync(context, service, codec, request).ConfigureAwait(false);", endpoints, StringComparison.Ordinal);
+        Assert.Contains("entity.HasIndex(static e => new { e.TenantId, e.Code }).IsUnique();", File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "PriorityStore.cs")), StringComparison.Ordinal);
+        var serviceTests = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "PriorityServiceTests.cs"));
+        Assert.Contains("The_starting_rows_are_added_once_in_their_order", serviceTests, StringComparison.Ordinal);
+        Assert.Contains("A_code_another_row_has_is_refused_at_its_field", serviceTests, StringComparison.Ordinal);
+        Assert.Contains("throw new EolentValidationException([ValidationItem.Invalid(\"/code\")]);", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "PriorityService.cs")), StringComparison.Ordinal);
+        Assert.Contains("catch (UniqueViolationException)", seed, StringComparison.Ordinal);
+        using var definition = JsonDocument.Parse(File.ReadAllText(Path.Combine(module, "entities", "Priority.json")));
+        Assert.Equal(["name", "code", "sortOrder"], definition.RootElement.GetProperty("fields").EnumerateArray().Select(static f => f.GetProperty("name").GetString()));
+
+        // An ordinary entity has none of it.
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.DoesNotContain("sortOrder", File.ReadAllText(Api("CustomerEndpoints.cs")), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(module, "Acme.Billing.Application", "CustomerSeed.cs")));
+    }
+
+    [Fact]
+    public void A_row_without_a_name_is_named_after_the_words_of_its_code()
+    {
+        var (rows, problem) = EntityDefinition.ParseRows(["Low", "VeryUrgent", "InProgress=Being worked on"]);
+        Assert.Null(problem);
+        Assert.Equal(["Low", "Very urgent", "Being worked on"], rows.Select(static r => r.Name));
+    }
+
+    [Theory]
+    [InlineData("--lookup --field name:string", "leave out --field")]
+    [InlineData("--row Low", "give --lookup too")]
+    [InlineData("--lookup --row low", "is not Code or Code=Name")]
+    [InlineData("--lookup --row Low --row Low", "is given twice")]
+    public async Task A_lookup_that_cannot_work_is_refused(string options, string reason)
+    {
+        Assert.Equal(2, await RunAsync(["entity", "add", "Priority", "--module", "Billing", "--plural", "Priorities", .. options.Split(' ')]));
+        Assert.Contains(reason, _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_number_on_a_field_that_is_not_text_is_still_told_it_is_not_a_length_there()
     {
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "qty:int:20"));

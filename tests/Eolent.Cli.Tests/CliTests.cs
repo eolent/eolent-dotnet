@@ -87,6 +87,15 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void The_lookup_flag_does_not_swallow_the_word_after_it()
+    {
+        var args = new Args(["entity", "add", "--lookup", "Priority", "--row", "Low"]);
+        Assert.Equal(["entity", "add", "Priority"], args.Positional);
+        Assert.True(args.Flag("lookup"));
+        Assert.Equal(["Low"], args.GetAll("row"));
+    }
+
+    [Fact]
     public void Wiring_edits_the_template_host_and_is_idempotent()
     {
         var code = TemplateHost("Program.cs");
@@ -202,6 +211,45 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal(1, await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--plural", "Invoices", "--field", "other:string:required"));
         Assert.Contains("the module exists and its first entity has another definition", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Module_add_with_a_lookup_plans_its_seed_and_its_registration()
+    {
+        MakeApplication();
+        Assert.Equal(0, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--plural", "Priorities", "--lookup", "--row", "Low", "--row", "Urgent=Very urgent", "--dry-run", "--json"));
+        using var report = JsonDocument.Parse(_output.ToString());
+        var targets = report.RootElement.GetProperty("steps").EnumerateArray().Select(static s => s.GetProperty("target").GetString()!).ToList();
+        Assert.Contains(targets, static t => t.EndsWith("PrioritySeed.cs", StringComparison.Ordinal));
+        Assert.Contains(report.RootElement.GetProperty("steps").EnumerateArray(), static s => s.GetProperty("target").GetString()!.EndsWith("TrackerModule.cs", StringComparison.Ordinal) && s.GetProperty("action").GetString() == "edit");
+
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--lookup", "--field", "name:string"));
+        Assert.Contains("leave out --field", _output.ToString(), StringComparison.Ordinal);
+
+        // Rows without --lookup are refused before anything runs or is written.
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--row", "Low"));
+        Assert.Contains("--row gives a lookup its starting rows: give --lookup too", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+
+        // A module class that is not there (the fake template writes none) is reported with the line to add, never passed over in silence.
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--plural", "Priorities", "--lookup", "--json"));
+        using var real = JsonDocument.Parse(_output.ToString());
+        var seedStep = Assert.Single(real.RootElement.GetProperty("steps").EnumerateArray(), static s => s.GetProperty("target").GetString()!.EndsWith("TrackerModule.cs", StringComparison.Ordinal));
+        Assert.Equal("skipped", seedStep.GetProperty("status").GetString());
+        Assert.Contains("services.AddEolentTenantSeed<PrioritySeed>();", seedStep.GetProperty("detail").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_seed_of_a_lookup_is_registered_once_with_the_using_it_needs()
+    {
+        const string code = "using System;\nusing Eolent.Kernel.Modules;\n\npublic sealed class TrackerModule : EolentModule\n{\n    public override void ConfigureServices(IServiceCollection services)\n    {\n        services.TryAddScoped<PriorityService>();\n    }\n}\n";
+        var once = ModuleWiring.AddTenantSeed(code, "Priority");
+        Assert.Contains("using Eolent.Kernel.Tenants;\n", once, StringComparison.Ordinal);
+        Assert.Contains("        services.AddEolentTenantSeed<PrioritySeed>();\n    }\n}", once, StringComparison.Ordinal);
+        Assert.Equal(once, ModuleWiring.AddTenantSeed(once, "Priority"));
     }
 
     [Fact]
