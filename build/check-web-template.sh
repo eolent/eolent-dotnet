@@ -59,20 +59,30 @@ cat > nuget.config <<NUGET
   </packageSources>
 </configuration>
 NUGET
-echo "2. A module and five entities, with their screens (module add --ui, entity add --ui, with and without --delete, --no-create and --no-update), and the host that describes its API (--openapi)."
-"$eolent" module add Tracker --entity Ticket --plural Tickets --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
+echo "2. A module and six entities, with their screens (module add --lookup --ui, entity add --ui, with and without --delete, --no-create and --no-update), and the host that describes its API (--openapi)."
+# The S2 module (plan of the Kotlin-run fixes): a lookup with starting rows (Priority, the module's first entity), a ticket with a status of fixed values and a required reference to the lookup, a comment with a required
+# reference to the ticket (the ticket's page gets the section of its comments), and the entities without some operations.
+"$eolent" module add Tracker --entity Priority --plural Priorities --lookup --row Low --row Normal --row 'Urgent=Very urgent' --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
+"$eolent" entity add Ticket --plural Tickets --module Tracker --field name:string:required --field 'status:string:required:20:values=Open|InProgress|Closed:default=Open' --field priorityId:guid:required:ref=Priority --ui > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 "$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticketId:guid:required:ref=Ticket --field ticketNote:string:200 --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --field email:string:required --ui --delete --delete-permission Moderate > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 "$eolent" entity add Note --module Tracker --field text:string:required --field done:bool --ui --no-create > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 "$eolent" entity add Entry --plural Entries --module Tracker --field text:string:required --ui --no-update --delete > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
 "$eolent" entity add Label --module Tracker --field name:string:required --ui --no-create --no-update --delete > "$work/step.log" 2>&1 || { cat "$work/step.log"; exit 1; }
-for file in index.ts ticket.tsx ticket.messages.ts ticket.test.tsx comment.tsx comment.messages.ts comment.test.tsx ticket-picker.tsx; do
+for file in index.ts priority.tsx ticket.tsx ticket.messages.ts ticket.test.tsx comment.tsx comment.messages.ts comment.test.tsx ticket-picker.tsx; do
   test -f "web/src/modules/tracker/$file" || { echo "web/src/modules/tracker/$file was not generated."; exit 1; }
 done
+grep -q '"lookup": true' src/Tickets.Tracker/entities/Priority.json || { echo "The definition of Priority does not say it is a lookup."; exit 1; }
+grep -q '"values": \[' src/Tickets.Tracker/entities/Ticket.json || { echo "The definition of Ticket has no values for its status."; exit 1; }
+grep -q 'services.AddEolentTenantSeed<PrioritySeed>();' src/Tickets.Tracker/Tickets.Tracker.Api/TrackerModule.cs || { echo "The starting rows of Priority are not registered."; exit 1; }
 grep -q "trackerModule()" web/src/modules/index.ts || { echo "The Tracker module was not registered in web/src/modules/index.ts."; exit 1; }
 again=$("$eolent" entity add Comment --module Tracker --field qty:int --field text:string:required --field ticketId:guid:required:ref=Ticket --field ticketNote:string:200 --field price:decimal:precision=18,2 --field done:bool --field due:date --field at:datetime --field email:string:required --ui --delete --delete-permission Moderate --json) || { echo "The second entity add failed: $again"; exit 1; }
 echo "$again" | python3 -c 'import json,sys; steps=json.load(sys.stdin)["steps"]; changed=[s["target"] for s in steps if s["action"] in ("create","edit") and s["status"]=="done"]; sys.exit("The second entity add changed: "+", ".join(changed)) if changed else None'
 dotnet restore src/Tickets.Host >/dev/null
 dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2>&1 || { grep -E "error" "$work/host-build.log" | sort -u | head -20; echo "The host does not build."; exit 1; }
+# The module's own tests: its rules, its store, and the API tests of every entity (another tenant cannot read or change a row, a person without the permission is refused, a reference to another tenant's row is refused,
+# the lookup's starting rows and its order).
+dotnet test tests/Tickets.Tracker.Tests -c Release > "$work/module-tests.log" 2>&1 || { grep -E "error|\[FAIL\]|Assert" "$work/module-tests.log" | head -30; echo "The module's tests fail."; exit 1; }
+grep -E "Passed!" "$work/module-tests.log"
 
 # The template engine's conditions are lines of the source (//#if, #if, <!--#if-->): none may be left in what it generated, whichever file type's rules missed one.
 ! grep -rIlE --exclude-dir=node_modules -e '^[[:space:]]*//#(if|else|endif)' -e '^#(if|else|endif)([[:space:](]|$)' -e '<!--#' web | grep . >&2 || { echo "The generated web project has a template condition left in the files above."; exit 1; }
@@ -124,8 +134,8 @@ npm run typecheck
 # no colour codes in the output: on a CI runner vitest colours it and the count below would not be found
 NO_COLOR=1 FORCE_COLOR=0 npm test 2>&1 | tee "$work/web-test.txt" | tail -8
 # the sign-in of the own variant has five tests of its own
-expected=33; [[ "$auth" == own ]] && expected=38
-sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +$expected passed" || { echo "Expected $expected passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of five entities: two with every operation, the second with the two tests of the remove action; one without a create, one without an update, one with only a read and a remove; and the three tests of the section of the comments on the ticket's page and the two of the ticket's name in the comments' list (a link, or the id for a person who cannot read tickets), which @eolent/web writes from definitions of version 2)."; exit 1; }
+expected=40; [[ "$auth" == own ]] && expected=45
+sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +$expected passed" || { echo "Expected $expected passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of six entities: the Priority lookup; two with every operation, the second with the two tests of the remove action; one without a create, one without an update, one with only a read and a remove; and the three tests of the section of the comments on the ticket's page and the two each of a reference's name in the tickets' and the comments' lists (a link, or the id for a person who cannot read the referred entity), which @eolent/web writes from definitions of version 2)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."
 

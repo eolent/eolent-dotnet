@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The browser proof of the web project of an application (docs/plans/entity-add-ui.md, GL1d). LOCAL USE AND CI ONLY.
 # It runs the generated application (host with a PostgreSQL, signing in at the reference identity provider of deploy/reference-idp) and its web project (the Vite dev server, which proxies /api to the host),
-# gives the tenant Acme a read-only role and a user with it, and has Playwright sign in as a browser would: the administrator creates a ticket and finds it again after a reload, then creates a comment by choosing a ticket in the picker (the detail names the ticket); the read-only user sees the
+# gives the tenant Acme a read-only role and a user with it, and has Playwright sign in as a browser would: the administrator creates a ticket (a status of fixed values, a priority from the lookup's starting rows) and finds it again after a reload, then creates a comment by choosing a ticket in the picker (the detail names the ticket); the read-only user sees the
 # ticket and has no create button; a person who signs in with a wrong password stays out.
 # Usage: build/web-browser/run.sh <application folder>   (the application of build/check-web-template.sh: web/ installed and synced, the host built in Release; the reference provider up and bootstrapped; Docker)
 # Optional:
@@ -92,7 +92,7 @@ need "$code" 200 "The administrator of Acme cannot sign in to the host"
 grep -q 'Tracker.Tickets.Create' "$work/body" || { echo "The administrator does not hold Tracker.Tickets.Create: $(cat "$work/body")" >&2; exit 1; }
 need "$(call "$admin" POST /api/v1/roles '{"name":"Ticket reader","description":"Reads tickets, creates none"}')" 201 "The role was not created"
 role="$(jq -r .id "$work/body")"
-need "$(call "$admin" POST "/api/v1/roles/$role/grants" '{"permissions":["Tracker.Tickets.Read"]}')" 200 "The role was not given Tracker.Tickets.Read"
+need "$(call "$admin" POST "/api/v1/roles/$role/grants" '{"permissions":["Tracker.Tickets.Read","Tracker.Priorities.Read"]}')" 200 "The role was not given Tracker.Tickets.Read and Tracker.Priorities.Read (the ticket's priority is a select of the Priority lookup)"
 status="$(call "$admin" POST /api/v1/users "{\"email\":\"user@acme.test\",\"displayName\":\"Acme reader\",\"roleIds\":[\"$role\"]}")"
 need "$status" 201 "The reader was not invited"
 
