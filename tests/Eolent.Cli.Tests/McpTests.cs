@@ -109,7 +109,7 @@ public sealed class McpTests : IDisposable
 
             Assert.Equal(File.ReadAllText(approved), text);
             Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
-            Assert.Equal(13, tools.Count);
+            Assert.Equal(14, tools.Count);
             Assert.All(tools.Where(static t => t.Name is "list_modules" or "get_manifest" or "list_operations" or "get_module_guide" or "search_docs" or "read_doc"), static t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint));
         }
         finally

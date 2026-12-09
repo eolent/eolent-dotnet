@@ -52,6 +52,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             --delete-permission <Name> gates the operation, the manifest row and the button by <Module>.<Plural>.<Name> (for example Moderate) instead of Delete.
             --no-create / --no-update leave out the native create (POST) or update (PATCH) of an entity whose rows are made or changed by something else (an account made by registration, a comment that is never edited): the endpoint, its permission and manifest row,
             and with --ui the create form and the menu entry, or the edit form of the detail (a read-only view). The service still has CreateAsync and UpdateAsync, for the application's own code.
+        eolent client add <Module> <Service> [--base-address <https url>] [--auth none|key] [--header <name>] [--prefix <Prefix>]
         eolent job add <Module> <Name> [--tenancy perTenant|host|boundTenant] [--cron "<minute hour day month weekday>" [--time-zone <IANA zone>] [--calendar <name>]] [--no-run-permission] [--prefix <Prefix>]
             Adds a background job to a module (spec/jobs.md): its class in the Application layer (<Name> without dots + Job, implementing IJob), its registration and its manifest entry, with the run permission
             <Module>.Jobs.Run (<Module>.HostJobs.Run for a host job) that lets a person start it, unless --no-run-permission. <Name> is PascalCase segments, the module prefix added (Cnb.Load gives <Module>.Cnb.Load).
@@ -109,6 +110,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             "new" => await NewAsync(session, args).ConfigureAwait(false),
             "module add" => await ModuleAddAsync(session, args).ConfigureAwait(false),
             "entity add" => await EntityAddAsync(session, args).ConfigureAwait(false),
+            "client add" => ClientAdd(session, args),
             "job add" => JobAdd(session, args),
             "web add" => await WebAddAsync(session, args).ConfigureAwait(false),
             "web sync" => await WebSyncAsync(session, args).ConfigureAwait(false),
@@ -447,16 +449,18 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (lookup && (givenFields.Count > 0 || created))
         {
             var moduleClass = Path.Combine(projectFolder, prefix + "." + module + ".Api", module + "Module.cs");
-            if (File.Exists(moduleClass) || session.DryRun)
+            if (File.Exists(moduleClass))
             {
-                if (File.Exists(moduleClass))
-                {
-                    session.Edit(moduleClass, "the starting rows of " + entity, code => ModuleWiring.AddTenantSeed(code, entity));
-                }
-                else
-                {
-                    session.Record(new ReportStep("edit", moduleClass, "planned", "the starting rows of " + entity));
-                }
+                session.Edit(moduleClass, "the starting rows of " + entity, code => ModuleWiring.AddTenantSeed(code, entity));
+            }
+            else if (session.DryRun)
+            {
+                session.Record(new ReportStep("edit", moduleClass, "planned", "the starting rows of " + entity));
+            }
+            else
+            {
+                // Without the registration the seed never runs, so the report says what to add.
+                session.Skip("edit", moduleClass, $"no module class to register the starting rows of {entity} in: add services.AddEolentTenantSeed<{entity}Seed>(); (using Eolent.Kernel.Tenants) to the module's ConfigureServices by hand");
             }
         }
 

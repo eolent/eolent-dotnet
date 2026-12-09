@@ -60,6 +60,12 @@ for project in Acme.Billing Acme.Orders Acme.Billing.Domain Acme.Billing.Contrac
   grep -q "$project.csproj" Acme.slnx || { echo "$project is not in Acme.slnx"; exit 1; }
 done
 
+# A typed client of an outside service with an API key (docs/integrations.md): its files, registration, settings, the Eolent.Kernel.Http reference and a test; it is built and tested with the rest below.
+"$eolent" client add Orders Cnb --base-address https://api.cnb.example.com/v1/ --auth key --header X-Cnb-Key >/dev/null || { echo "eolent client add failed."; exit 1; }
+again=$("$eolent" client add Orders Cnb --base-address https://api.cnb.example.com/v1/ --auth key --header X-Cnb-Key --json) || { echo "The second client add failed: $again"; exit 1; }
+if echo "$again" | grep -q '"status": "done"'; then echo "The second client add changed something."; exit 1; fi
+test -f tests/Acme.Orders.Tests/CnbClientTests.cs || { echo "client add wrote no test."; exit 1; }
+
 echo "2. The module is wired into the host (by eolent module add)."
 grep -qE '^[[:space:]]*modules\.AddModule\(new BillingModule\(\)\);' src/Acme.Host/Program.cs || { echo "The host was not wired."; exit 1; }
 grep -qE '^[[:space:]]*app\.MapEolentBilling\(\);' src/Acme.Host/Program.cs || { echo "The endpoints were not mapped."; exit 1; }

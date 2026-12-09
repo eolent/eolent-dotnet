@@ -223,6 +223,14 @@ public sealed class CliTests : IDisposable
         Assert.Equal(2, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--row", "Low"));
         Assert.Contains("--row gives a lookup its starting rows: give --lookup too", _output.ToString(), StringComparison.Ordinal);
         Assert.Empty(_runner.Commands);
+
+        // A module class that is not there (the fake template writes none) is reported with the line to add, never passed over in silence.
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--plural", "Priorities", "--lookup", "--json"));
+        using var real = JsonDocument.Parse(_output.ToString());
+        var seedStep = Assert.Single(real.RootElement.GetProperty("steps").EnumerateArray(), static s => s.GetProperty("target").GetString()!.EndsWith("TrackerModule.cs", StringComparison.Ordinal));
+        Assert.Equal("skipped", seedStep.GetProperty("status").GetString());
+        Assert.Contains("services.AddEolentTenantSeed<PrioritySeed>();", seedStep.GetProperty("detail").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
