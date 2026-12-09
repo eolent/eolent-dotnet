@@ -70,12 +70,13 @@ if [ -n "$tarballs" ]; then
   # The web project against the kit's tarballs (the kit is not on npm yet), its lock file for `npm ci`, and the typed client from the host's description.
   mkdir web/kit && cp "$tarballs"/eolent-*.tgz web/kit/
   (cd web
-    for package in api-client audit core identity shell tenants ui; do
-      [[ "$auth" == oidc || "$package" != identity ]] || continue
-      file="$(ls kit/eolent-"$package"-*.tgz | head -n 1)"
+    # Every @eolent package the generated project depends on, from the tarballs; one without a tarball stops the check.
+    for package in $(jq -r '.dependencies | keys[] | select(startswith("@eolent/")) | sub("^@eolent/"; "")' package.json); do
+      file="$(ls kit/eolent-"$package"-*.tgz 2>/dev/null | head -n 1 || true)"
+      [[ -n "$file" ]] || { echo "The web project depends on @eolent/$package, and there is no tarball of it."; exit 1; }
       npm pkg set "dependencies.@eolent/$package=file:./$file" >/dev/null
     done
-    npm install --no-audit --no-fund >/dev/null 2>&1)
+    npm install --no-audit --no-fund >/dev/null 2>&1) || { echo "The web project's dependencies did not install from the kit's tarballs (see the line above)."; exit 1; }
   dotnet build src/Tickets.Host --no-restore -c Release >/dev/null 2>&1 || { echo "The host does not build."; exit 1; }
   "$work/tools/eolent" web sync > "$work/sync.log" 2>&1 || { cat "$work/sync.log"; echo "eolent web sync failed."; exit 1; }
 fi

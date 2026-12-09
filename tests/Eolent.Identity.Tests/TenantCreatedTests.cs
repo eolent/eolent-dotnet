@@ -53,9 +53,20 @@ public sealed class TenantCreatedTests : IDisposable
         Assert.Equal("boss@gamma.example", email);
         Assert.True(administrator);
 
-        // The address was taken out of the tenants module when the identity module had used it.
-        await using var after = _host.Services.CreateAsyncScope();
-        Assert.Null(await after.ServiceProvider.GetRequiredService<ITenantAdministratorHandover>().FindAsync(id, CancellationToken.None));
+        // The address is taken out of the tenants module once the identity module has used it: a step of its own after the invitation, so the test waits for it (on a busy machine the
+        // invitation can be seen before the address is gone).
+        string? left = "not read";
+        for (var attempt = 0; attempt < 100 && left is not null; attempt++)
+        {
+            await using var after = _host.Services.CreateAsyncScope();
+            left = await after.ServiceProvider.GetRequiredService<ITenantAdministratorHandover>().FindAsync(id, CancellationToken.None);
+            if (left is not null)
+            {
+                await Task.Delay(50);
+            }
+        }
+
+        Assert.Null(left);
     }
 
     [Fact]

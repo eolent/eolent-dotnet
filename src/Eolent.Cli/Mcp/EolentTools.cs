@@ -102,6 +102,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             McpServerTool.Create(AddModule, Options("add_module", idempotent: true)),
             McpServerTool.Create(AddEntity, Options("add_entity", idempotent: true)),
             McpServerTool.Create(AddJob, Options("add_job", idempotent: true)),
+            McpServerTool.Create(AddClient, Options("add_client", idempotent: true)),
             McpServerTool.Create(AddWebProject, Options("add_web_project", idempotent: true)),
             McpServerTool.Create(SyncWebClient, Options("sync_web_client", idempotent: true)),
             McpServerTool.Create(AddMigration, Options("add_migration", idempotent: true)),
@@ -324,6 +325,24 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             words.Add("--no-run-permission");
         }
 
+        return RunCliAsync(words, dryRun, cancellationToken);
+    }
+
+    [Description("Adds a typed client of an outside service to a module (docs/integrations.md): its interface in the Application layer, its implementation in the Infrastructure layer, its registration with timeouts, safe retries and a circuit breaker, the setting of its base address (and with auth key a secret setting for its API key) and a test against recorded answers. The calls are then written in the client.")]
+    private Task<CallToolResult> AddClient(
+        [Description("The module to add the client to.")] string module,
+        [Description("The outside service: one PascalCase word, for example Cnb.")] string service,
+        [Description("The default base address of the service, an absolute https address; the setting <Module>.<Service>.BaseAddress changes it per deployment or tenant.")] string? baseAddress = null,
+        [Description("none, or key: an API key in the secret setting <Module>.<Service>.ApiKey, sent in a header.")] string auth = "none",
+        [Description("The header the API key is sent in (with auth key); X-Api-Key when omitted.")] string? header = null,
+        [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
+        [Description("List the steps without doing them.")] bool dryRun = false,
+        CancellationToken cancellationToken = default)
+    {
+        var words = new List<string> { "client", "add", module, service, "--auth", auth };
+        words.AddRange(Opt("base-address", baseAddress));
+        words.AddRange(Opt("header", header));
+        words.AddRange(Opt("prefix", prefix));
         return RunCliAsync(words, dryRun, cancellationToken);
     }
 
