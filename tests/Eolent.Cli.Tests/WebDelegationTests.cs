@@ -87,14 +87,14 @@ public sealed class WebDelegationTests : IDisposable
     {
         // The WorkItem of eolent-react's golden test (packages/web/src/golden.test.ts): the definition @eolent/web was held to against this command line's screens of 0.2.0-alpha.4.
         var (fields, problem) = EntityDefinition.ParseFields(
-            ["title:string:required:120", "estimate:int", "cost:decimal", "done:bool:required", "due:date", "closedAt:datetime", "ticketId:guid:ref=Ticket", "notes:string:500", "email:string"]);
+            ["title:string:required:120", "estimate:int", "cost:decimal", "done:bool:required", "due:date", "closedAt:datetime", "ticketId:guid:required:ref=Ticket", "notes:string:500", "email:string", "status:string:required:20:values=Open|InProgress|Closed:default=Open"]);
         Assert.Null(problem);
         var entity = new EntityDefinition("WorkItem", "WorkItems", fields, Delete: true);
-        var targets = new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal) { ["TicketId"] = new("Ticket", "tickets", "ticketId", "name") };
+        var targets = new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal) { ["TicketId"] = new("Ticket", "Tickets", "tickets", "ticketId", "name") };
         var written = JsonNode.Parse(WebDefinition.Text("Tracker", entity, targets));
         var expected = JsonNode.Parse("""
             {
-              "definitionVersion": 1, "module": "Tracker", "entity": "WorkItem", "plural": "WorkItems",
+              "definitionVersion": 2, "module": "Tracker", "entity": "WorkItem", "plural": "WorkItems",
               "apiPath": "workitems", "idParam": "workitemId", "operationPrefix": "trackerWorkItems",
               "fields": [
                 { "name": "title", "type": "string", "required": true, "length": 120 },
@@ -103,12 +103,13 @@ public sealed class WebDelegationTests : IDisposable
                 { "name": "done", "type": "bool", "required": true },
                 { "name": "due", "type": "date", "required": false },
                 { "name": "closedAt", "type": "datetime", "required": false },
-                { "name": "ticketId", "type": "guid", "required": false, "reference": "Ticket" },
+                { "name": "ticketId", "type": "guid", "required": true, "reference": "Ticket" },
                 { "name": "notes", "type": "string", "required": false, "length": 500 },
-                { "name": "email", "type": "string", "required": false, "length": 100 }
+                { "name": "email", "type": "string", "required": false, "length": 100 },
+                { "name": "status", "type": "string", "required": true, "length": 20, "values": ["Open", "InProgress", "Closed"], "default": "Open" }
               ],
               "create": true, "update": true, "delete": true, "deletePermission": "Delete",
-              "references": { "ticketId": { "entity": "Ticket", "apiPath": "tickets", "idParam": "ticketId", "display": "name" } }
+              "references": { "ticketId": { "entity": "Ticket", "apiPath": "tickets", "idParam": "ticketId", "display": "name", "plural": "Tickets" } }
             }
             """);
         Assert.True(JsonNode.DeepEquals(expected, written), written!.ToJsonString());
@@ -265,6 +266,44 @@ public sealed class WebDelegationTests : IDisposable
         Assert.Equal("clients", target.GetProperty("apiPath").GetString());
         Assert.Equal("customerId", target.GetProperty("idParam").GetString());
         Assert.Equal("code", target.GetProperty("display").GetString());
+        Assert.Equal("Clients", target.GetProperty("plural").GetString());
+        Assert.Equal(2, definition.RootElement.GetProperty("definitionVersion").GetInt32());
+    }
+
+    [Fact]
+    public async Task An_application_of_a_release_before_version_2_gets_a_definition_of_version_1_and_values_with_ui_are_refused()
+    {
+        MakeWebProject();
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>0.2.0-alpha.6</EolentVersion></PropertyGroup></Project>");
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "state:string:values=Active|Closed"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--ui"));
+        using (var order = JsonDocument.Parse(File.ReadAllText(Definition("Order"))))
+        {
+            Assert.Equal(1, order.RootElement.GetProperty("definitionVersion").GetInt32());
+            Assert.False(order.RootElement.GetProperty("references").GetProperty("customerId").TryGetProperty("plural", out _));
+        }
+
+        using (var customer = JsonDocument.Parse(File.ReadAllText(Definition("Customer"))))
+        {
+            Assert.False(customer.RootElement.GetProperty("fields")[1].TryGetProperty("values", out _));
+        }
+
+        Assert.Equal(2, await RunAsync("entity", "add", "Supplier", "--module", "Billing", "--field", "name:string:required", "--field", "state:string:values=Active|Closed", "--ui"));
+        Assert.Contains("need 0.2.0-alpha.7 or later", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, WebDefinition.VersionFor("0.2.0-alpha.6"));
+        Assert.Equal(2, WebDefinition.VersionFor("0.2.0-alpha.7"));
+        Assert.Equal(2, WebDefinition.VersionFor("0.2.0"));
+    }
+
+    [Fact]
+    public async Task A_target_s_display_is_its_first_free_text_field_not_a_field_of_fixed_values()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "state:string:required:values=Active|Closed", "--field", "name:string"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--ui"));
+        using var definition = JsonDocument.Parse(File.ReadAllText(Definition("Order")));
+        Assert.Equal("name", definition.RootElement.GetProperty("references").GetProperty("customerId").GetProperty("display").GetString());
+        Assert.True(definition.RootElement.GetProperty("fields")[1].GetProperty("required").GetBoolean());
     }
 
     [Fact]

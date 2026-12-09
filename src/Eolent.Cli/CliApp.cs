@@ -39,12 +39,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             EOLENT_WEB_PACKAGE names a packed @eolent/web to run instead.
         eolent web sync [--host <Host.csproj>]
             Has the host write its OpenAPI description (the host runs with --openapi and exits), then @eolent/web copies it to web/openapi/v1.json and generates the typed client from it. Needs npm install in web/.
-        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity]]... [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
+        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project.
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity]]... [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
+            values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is an entity with a reference.
             Every entity gets its definition for the web project, src/<Prefix>.<Module>/entities/<Entity>.json. --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>)
             from that definition, with @eolent/web, and registers them; it needs the web project (eolent web add) and writes files only: run `eolent web sync` and the web project's tests afterwards.
             --delete also writes the delete operation: DELETE /api/v1/<plural>/{id} with If-Match, the <Module>.<Plural>.Delete permission, the service's DeleteAsync and the store's Remove, with their tests. With --ui the detail of the entity also gets a Remove button (a question first, If-Match, a stale notice) shown to a person who holds that permission.
@@ -372,6 +373,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             {
                 return webProblem;
             }
+        }
+
+        // A field of fixed values needs screens that read definitions of version 2: an application of an older release would get a text box for it.
+        if (web is not null && fields.FirstOrDefault(static f => f.Values is not null) is { } coded && WebDefinition.VersionFor(WebTool.ApplicationVersion(root)) < 2)
+        {
+            return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
         }
 
         // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.

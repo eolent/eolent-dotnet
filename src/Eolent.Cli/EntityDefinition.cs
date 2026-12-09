@@ -27,7 +27,9 @@ internal enum FieldType
 /// <param name="Precision">The number of digits of a decimal.</param>
 /// <param name="Scale">The number of digits after the decimal point.</param>
 /// <param name="Reference">The entity of the same module whose id this guid field holds (<c>ref=Ticket</c>), or null: the screens then offer a picker of that entity instead of a text box.</param>
-internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null)
+/// <param name="Values">The codes a string field takes (<c>values=Open|InProgress|Closed</c>), a fixed list the code relies on, or null for free text.</param>
+/// <param name="Default">The value a new row takes when the create does not name one (<c>default=Open</c>): one of <paramref name="Values"/>, or null.</param>
+internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null)
 {
     /// <summary>The name on the wire (camelCase).</summary>
     public string Wire => char.ToLowerInvariant(Name[0]) + Name[1..];
@@ -51,8 +53,8 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     /// <summary>The type of the property of the entity and of the response: required text and value types are not nullable.</summary>
     public string PropertyType => Required ? Clr : Clr + "?";
 
-    /// <summary>The type of the parameter of the create record: a value that is required is still nullable, so that a missing one is told apart from zero.</summary>
-    public string CreateType => Type == FieldType.String ? PropertyType : Clr + "?";
+    /// <summary>The type of the parameter of the create record: a value that is required is still nullable, so that a missing one is told apart from zero; a text with a default is nullable, so that a missing one takes the default.</summary>
+    public string CreateType => Type == FieldType.String && Default is null ? PropertyType : Clr + "?";
 
     /// <summary>The type of the property of the change: every one is nullable (an absent property leaves the field alone).</summary>
     public string ChangeType => Clr + "?";
@@ -60,6 +62,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     /// <summary>A literal of a valid value, for the generated tests.</summary>
     public string Sample => Type switch
     {
+        FieldType.String when Values is not null => "\"" + Values[0] + "\"",
         FieldType.String => "\"Sample\"",
         FieldType.Int => "1",
         FieldType.Long => "1L",
@@ -73,6 +76,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     /// <summary>A literal of another valid value.</summary>
     public string OtherSample => Type switch
     {
+        FieldType.String when Values is not null => "\"" + Values[^1] + "\"",
         FieldType.String => "\"Other\"",
         FieldType.Int => "2",
         FieldType.Long => "2L",
@@ -92,8 +96,20 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9]*$")]
     private static partial Regex Identifier();
 
-    /// <summary>The field that names a row in lookups, searches and tests: the first required text field, or the first text field.</summary>
-    public EntityField Display => Fields.FirstOrDefault(static f => f.Type == FieldType.String && f.Required) ?? Fields.First(static f => f.Type == FieldType.String);
+    /// <summary>
+    /// The field that names a row in lookups, searches and tests: the first required text field, or the first text field; a field of fixed values (a status) only when there is no other, as
+    /// <c>@eolent/web</c> chooses it.
+    /// </summary>
+    public EntityField Display => DisplayOf(Fields);
+
+    /// <summary>The display field of a list of fields (see <see cref="Display"/>).</summary>
+    public static EntityField DisplayOf(IReadOnlyList<EntityField> fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        var free = fields.Where(static f => f.Type == FieldType.String && f.Values is null).ToList();
+        var text = free.Count > 0 ? free : [.. fields.Where(static f => f.Type == FieldType.String)];
+        return text.FirstOrDefault(static f => f.Required) ?? text[0];
+    }
 
     /// <summary>Reads the <c>--field</c> texts; the problem is the message for a command line that is wrong, or null.</summary>
     public static (IReadOnlyList<EntityField> Fields, string? Problem) ParseFields(IReadOnlyList<string> texts)
@@ -159,6 +175,8 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         int? length = null;
         (int, int)? precision = null;
         string? reference = null;
+        IReadOnlyList<string>? values = null;
+        string? defaultValue = null;
         foreach (var option in parts.Skip(2))
         {
             if (option.Equals("required", StringComparison.OrdinalIgnoreCase) && !required)
@@ -198,14 +216,46 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
 
                 reference = target;
             }
+            else if (values is null && option.StartsWith("values=", StringComparison.OrdinalIgnoreCase))
+            {
+                var codes = option["values=".Length..].Split('|');
+                if (type != FieldType.String || codes.Any(static c => !IsCode(c)))
+                {
+                    return (null, $"values=A|B|C is for a string field and lists codes (each one word starting with a capital letter, such as Open|InProgress|Closed); \"{name}\" has \"{option}\"");
+                }
+
+                if (codes.Distinct(StringComparer.Ordinal).Count() != codes.Length)
+                {
+                    return (null, $"a value of \"{name}\" is given twice (\"{option}\")");
+                }
+
+                values = codes;
+            }
+            else if (defaultValue is null && option.StartsWith("default=", StringComparison.OrdinalIgnoreCase))
+            {
+                defaultValue = option["default=".Length..];
+            }
             else
             {
-                return (null, $"the option \"{option}\" of \"{name}\" is not required, a length, precision=P,S or ref=Entity (each once)");
+                return (null, $"the option \"{option}\" of \"{name}\" is not required, a length, precision=P,S, ref=Entity, values=A|B|C or default=A (each once)");
             }
         }
 
-        return (new EntityField(name, type.Value, required, length ?? 100, precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference), null);
+        var field = new EntityField(name, type.Value, required, length ?? 100, precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue);
+        if (defaultValue is not null && (values is null || !values.Contains(defaultValue, StringComparer.Ordinal)))
+        {
+            return (null, $"default={defaultValue} of \"{name}\" is not one of its values; a default needs values=A|B|C and names one of them");
+        }
+
+        if (values?.FirstOrDefault(v => v.Length > field.Length) is { } tooLong)
+        {
+            return (null, $"the value {tooLong} of \"{name}\" is longer than the field ({field.Length.ToString(CultureInfo.InvariantCulture)} characters); give a longer length or a shorter code");
+        }
+
+        return (field, null);
     }
+
+    private static bool IsCode(string text) => text.Length > 0 && char.IsAsciiLetterUpper(text[0]) && text.All(char.IsAsciiLetterOrDigit);
 
     private const int MaxLength = 4000;
 

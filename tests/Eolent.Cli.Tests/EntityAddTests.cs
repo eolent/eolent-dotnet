@@ -88,6 +88,75 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public void Values_and_a_default_are_read_from_the_field_text()
+    {
+        var (fields, problem) = EntityDefinition.ParseFields(["title:string:required", "status:string:values=Open|InProgress|Closed:default=Open"]);
+        Assert.Null(problem);
+        Assert.Equal(["Open", "InProgress", "Closed"], fields[1].Values);
+        Assert.Equal("Open", fields[1].Default);
+        Assert.Equal("\"Open\"", fields[1].Sample);
+        Assert.Equal("\"Closed\"", fields[1].OtherSample);
+
+        // The display skips a field of fixed values while there is a free text field, as @eolent/web does.
+        var (first, _) = EntityDefinition.ParseFields(["status:string:required:values=Open|Closed", "title:string"]);
+        Assert.Equal("Title", EntityDefinition.DisplayOf(first).Name);
+    }
+
+    [Theory]
+    [InlineData("status:int:values=Open|Closed", "values=A|B|C is for a string field")]
+    [InlineData("status:string:values=open|Closed", "values=A|B|C is for a string field")]
+    [InlineData("status:string:values=Open||Closed", "values=A|B|C is for a string field")]
+    [InlineData("status:string:values=Open|Open", "is given twice")]
+    [InlineData("status:string:default=Open", "is not one of its values")]
+    [InlineData("status:string:values=Open|Closed:default=Pending", "is not one of its values")]
+    [InlineData("status:string:5:values=Open|InProgress", "is longer than the field")]
+    [InlineData("status:string:values=Open:values=Closed", "is not required, a length")]
+    public void Values_that_cannot_work_are_refused_with_the_reason(string text, string reason)
+    {
+        var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
+        Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_field_of_fixed_values_gets_its_codes_its_check_and_its_default_on_create()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "state:string:required:20:values=Active|Closed:default=Active", "--field", "kind:string:values=Person|Company"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var rules = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerRules.cs"));
+        Assert.Contains("public static readonly IReadOnlyList<string> StateValues = [\"Active\", \"Closed\"];", rules, StringComparison.Ordinal);
+        Assert.Contains("public const string StateDefault = \"Active\";", rules, StringComparison.Ordinal);
+        Assert.Contains("string? State", rules, StringComparison.Ordinal);
+        Assert.Contains("Must(static v => v is null || KindValues.Contains(v))", rules, StringComparison.Ordinal);
+        Assert.Contains("State = request.State ?? CreateCustomerValidator.StateDefault", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
+        var tests = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "CustomerServiceTests.cs"));
+        Assert.Contains("A_state_that_is_not_one_of_its_values_is_refused_at_its_pointer", tests, StringComparison.Ordinal);
+        Assert.Contains("A_new_customer_without_a_state_takes_the_default", tests, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_reference_field_is_a_list_filter_and_a_referred_row_must_exist_in_the_tenant()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--field", "payerId:guid:ref=Customer"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "OrderEndpoints.cs"));
+        Assert.Contains("Filterable = [new ListFilterSpec(\"customerId\", ListFilterType.Uuid), new ListFilterSpec(\"payerId\", ListFilterType.Uuid)],", endpoints, StringComparison.Ordinal);
+        Assert.Contains("var filter = new OrderFilter(Ids(request, \"customerId\"), Ids(request, \"payerId\"));", endpoints, StringComparison.Ordinal);
+        var service = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "OrderService.cs"));
+        Assert.Contains("ICustomerLookup customerLookup)", service, StringComparison.Ordinal);
+        Assert.Contains("if (request.CustomerId is { } customerId && await _customerLookup.GetAsync(customerId, cancellationToken).ConfigureAwait(false) is null)", service, StringComparison.Ordinal);
+        Assert.Contains("if (change.PayerId is { } payerId && await _customerLookup.GetAsync(payerId, cancellationToken).ConfigureAwait(false) is null)", service, StringComparison.Ordinal);
+        Assert.Contains("entity.HasIndex(static e => new { e.TenantId, e.CustomerId });", File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "OrderStore.cs")), StringComparison.Ordinal);
+        Assert.Contains("A_customerId_the_tenant_does_not_have_is_refused_at_its_pointer", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "OrderServiceTests.cs")), StringComparison.Ordinal);
+        Assert.Contains("A_filter_of_customerId_keeps_the_rows_that_hold_one_of_its_ids", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "OrderStoreTests.cs")), StringComparison.Ordinal);
+
+        // An entity that refers to nothing has no filter and no lookup.
+        var customer = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        Assert.DoesNotContain("Filterable", customer, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n\n\n", customer, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_number_on_a_field_that_is_not_text_is_still_told_it_is_not_a_length_there()
     {
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "qty:int:20"));

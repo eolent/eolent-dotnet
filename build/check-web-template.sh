@@ -124,8 +124,8 @@ npm run typecheck
 # no colour codes in the output: on a CI runner vitest colours it and the count below would not be found
 NO_COLOR=1 FORCE_COLOR=0 npm test 2>&1 | tee "$work/web-test.txt" | tail -8
 # the sign-in of the own variant has five tests of its own
-expected=28; [[ "$auth" == own ]] && expected=33
-sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +$expected passed" || { echo "Expected $expected passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of five entities: two with every operation, the second with the two tests of the remove action; one without a create, one without an update, one with only a read and a remove)."; exit 1; }
+expected=33; [[ "$auth" == own ]] && expected=38
+sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +$expected passed" || { echo "Expected $expected passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of five entities: two with every operation, the second with the two tests of the remove action; one without a create, one without an update, one with only a read and a remove; and the three tests of the section of the comments on the ticket's page and the two of the ticket's name in the comments' list (a link, or the id for a person who cannot read tickets), which @eolent/web writes from definitions of version 2)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."
 
