@@ -447,16 +447,18 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (lookup && (givenFields.Count > 0 || created))
         {
             var moduleClass = Path.Combine(projectFolder, prefix + "." + module + ".Api", module + "Module.cs");
-            if (File.Exists(moduleClass) || session.DryRun)
+            if (File.Exists(moduleClass))
             {
-                if (File.Exists(moduleClass))
-                {
-                    session.Edit(moduleClass, "the starting rows of " + entity, code => ModuleWiring.AddTenantSeed(code, entity));
-                }
-                else
-                {
-                    session.Record(new ReportStep("edit", moduleClass, "planned", "the starting rows of " + entity));
-                }
+                session.Edit(moduleClass, "the starting rows of " + entity, code => ModuleWiring.AddTenantSeed(code, entity));
+            }
+            else if (session.DryRun)
+            {
+                session.Record(new ReportStep("edit", moduleClass, "planned", "the starting rows of " + entity));
+            }
+            else
+            {
+                // Without the registration the seed never runs, so the report says what to add.
+                session.Skip("edit", moduleClass, $"no module class to register the starting rows of {entity} in: add services.AddEolentTenantSeed<{entity}Seed>(); (using Eolent.Kernel.Tenants) to the module's ConfigureServices by hand");
             }
         }
 

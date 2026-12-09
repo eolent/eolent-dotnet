@@ -450,6 +450,9 @@ internal static class EntityGenerator
 
             /// <summary>A page of the current tenant's rows in the lookup's order (sortOrder, then id), after <paramref name="after"/> when given.</summary>
             Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, CancellationToken cancellationToken);
+
+            /// <summary>Whether a row of the current tenant other than <paramref name="except"/> has the code.</summary>
+            Task<bool> CodeTakenAsync(string code, Guid? except, CancellationToken cancellationToken);
         @LookupEnd@
 
             /// <summary>How many rows of the current tenant pass the filter: the total of a list that was asked for it.</summary>
@@ -480,6 +483,7 @@ internal static class EntityGenerator
         }
 
         var info = entity.Display.Required ? "entity.@Display@" : "entity.@Display@ ?? string.Empty";
+        var commit = entity.Lookup ? "CommitCodeAsync" : "_unit.CommitAsync";
         return $$"""
             using System;
             using System.Collections.Generic;
@@ -523,10 +527,13 @@ internal static class EntityGenerator
                     ArgumentNullException.ThrowIfNull(request);
                     new Create@Entity@Validator().Validate(request).ThrowIfInvalid();
             {{ReferenceChecks(entity, "request")}}
+            @LookupBegin@
+                    await RefuseTakenCodeAsync(request.Code, null, cancellationToken).ConfigureAwait(false);
+            @LookupEnd@
                     var now = _time.GetUtcNow();
                     var entity = new @Entity@ { Id = _ids.NewId(), {{assign}}, CreatedAt = now, UpdatedAt = now };
                     _store.Add(entity);
-                    await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    await {{commit}}(cancellationToken).ConfigureAwait(false);
                     return entity;
                 }
 
@@ -541,6 +548,13 @@ internal static class EntityGenerator
                     ArgumentNullException.ThrowIfNull(change);
                     new Update@Entity@Validator().Validate(change).ThrowIfInvalid();
             {{ReferenceChecks(entity, "change")}}
+            @LookupBegin@
+                    if (change.Code is { } code && code != entity.Code)
+                    {
+                        await RefuseTakenCodeAsync(code, entity.Id, cancellationToken).ConfigureAwait(false);
+                    }
+
+            @LookupEnd@
             {{requiredClears.TrimEnd('\n')}}
                     var changed = false;
             {{changes.ToString().TrimEnd('\n')}}
@@ -550,8 +564,31 @@ internal static class EntityGenerator
                         entity.UpdatedAt = _time.GetUtcNow();
                     }
 
-                    await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    await {{commit}}(cancellationToken).ConfigureAwait(false);
                 }
+            @LookupBegin@
+
+                // A code is unique in the tenant: one that another row has is refused at its field, and a race the unique index decides is the same refusal.
+                private async Task RefuseTakenCodeAsync(string code, Guid? except, CancellationToken cancellationToken)
+                {
+                    if (await _store.CodeTakenAsync(code, except, cancellationToken).ConfigureAwait(false))
+                    {
+                        throw new EolentValidationException([ValidationItem.Invalid("/code")]);
+                    }
+                }
+
+                private async Task CommitCodeAsync(CancellationToken cancellationToken)
+                {
+                    try
+                    {
+                        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (UniqueViolationException)
+                    {
+                        throw new EolentValidationException([ValidationItem.Invalid("/code")]);
+                    }
+                }
+            @LookupEnd@
             @DeleteService@
 
                 /// <summary>How many rows of the current tenant pass the filter.</summary>
@@ -777,6 +814,12 @@ internal static class EntityGenerator
                         .ToListAsync(cancellationToken).ConfigureAwait(false);
                     return new @Entity@Page(rows.Take(limit).ToList(), rows.Count > limit);
                 }
+
+                /// <inheritdoc />
+                public Task<bool> CodeTakenAsync(string code, Guid? except, CancellationToken cancellationToken)
+                    => except is { } id
+                        ? _context.Set<@Entity@>().AnyAsync(e => e.Code == code && e.Id != id, cancellationToken)
+                        : _context.Set<@Entity@>().AnyAsync(e => e.Code == code, cancellationToken);
 
             @LookupEnd@
                 /// <inheritdoc />
@@ -1219,6 +1262,9 @@ internal static class EntityGenerator
 
                     public Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, CancellationToken cancellationToken)
                         => Task.FromResult(new @Entity@Page([.. Rows.OrderBy(static r => r.SortOrder).Take(limit)], Rows.Count > limit));
+
+                    public Task<bool> CodeTakenAsync(string code, Guid? except, CancellationToken cancellationToken)
+                        => Task.FromResult(Rows.Any(r => r.Code == code && r.Id != except));
             @LookupEnd@
 
                     public void Add(@Entity@ entity) => Rows.Add(entity);
@@ -1242,7 +1288,7 @@ internal static class EntityGenerator
                 }
             {{FakeLookups(entity).TrimEnd('\n')}}
 
-                private static Create@Entity@ Valid() => new({{sample}});
+                private static Create@Entity@ Valid() => {{(entity.Lookup ? "new Create@Entity@(" + sample + ") with { Code = \"C\" + Guid.NewGuid().ToString(\"N\")[..12] }" : "new(" + sample + ")")}};
 
                 private static (@Entity@Service Service, MemoryStore Store, CountingUnit Unit) Create()
                 {
@@ -1335,6 +1381,26 @@ internal static class EntityGenerator
                     Assert.Equal(@Entity@Seed.Rows.Select(static r => r.Code), rows.Select(static r => r.Code));
                     Assert.Equal(Enumerable.Range(1, @Entity@Seed.Rows.Count).Select(static i => i * 10), rows.Select(static r => r.SortOrder));
                     Assert.Equal(@Entity@Seed.Rows.Count == 0 ? 0 : 1, unit.Commits);
+                }
+
+                [Fact]
+                public async Task A_code_another_row_has_is_refused_at_its_field()
+                {
+                    var (service, store, unit) = Create();
+                    await service.CreateAsync(Valid() with { Code = "Taken" }, CancellationToken.None);
+                    var refused = await Assert.ThrowsAsync<EolentValidationException>(() => service.CreateAsync(Valid() with { Code = "Taken" }, CancellationToken.None));
+                    Assert.Contains(refused.Items, static i => i.Code == "Eolent.Validation.Invalid" && i.BodyPath == "/code");
+                    Assert.Single(store.Rows);
+
+                    var other = await service.CreateAsync(Valid() with { Code = "Other" }, CancellationToken.None);
+                    refused = await Assert.ThrowsAsync<EolentValidationException>(() => service.UpdateAsync(other, new Update@Entity@ { Code = "Taken" }, CancellationToken.None));
+                    Assert.Contains(refused.Items, static i => i.BodyPath == "/code");
+                    Assert.Equal("Other", other.Code);
+                    Assert.Equal(2, unit.Commits);
+
+                    // Its own code is no conflict.
+                    await service.UpdateAsync(other, new Update@Entity@ { Code = "Other" }, CancellationToken.None);
+                    Assert.Equal(3, unit.Commits);
                 }
             @LookupEnd@
 
