@@ -50,6 +50,9 @@ public sealed class TenantsModule : EolentModule
         services.Replace(ServiceDescriptor.Singleton<ITenantCacheInvalidator>(static provider => provider.GetRequiredService<TenantDirectory>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TenantsBootstrap>());
 
+        // A new tenant gets the starting data of the installed modules (ITenantSeed, AddEolentTenantSeed) from the event of its creation.
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<Eolent.Kernel.Outbox.IEventSubscriber, TenantSeedSubscriber>());
+
         // Other modules use this one only through its Contracts project (ADR 0009).
         services.TryAddScoped<ITenantLookup>(static provider => provider.GetRequiredService<TenantService>());
         services.TryAddScoped<ITenantAdministratorHandover>(static provider => provider.GetRequiredService<TenantService>());
