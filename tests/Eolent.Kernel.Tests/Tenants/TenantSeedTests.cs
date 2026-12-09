@@ -43,6 +43,13 @@ public sealed class TenantSeedTests
         }
     }
 
+    private sealed class BrokenSeed : ITenantSeed
+    {
+        public BrokenSeed() => throw new InvalidOperationException("a seed that cannot be built");
+
+        public Task SeedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     private sealed class Unreadable : IActiveTenantList
     {
         public Task<IReadOnlyList<Guid>> ListActiveAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("relation \"tenants_tenants\" does not exist");
@@ -84,6 +91,16 @@ public sealed class TenantSeedTests
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<TenantSeeder>().SeedAsync(TenantA, CancellationToken.None));
         Assert.Contains("a bad row", failure.Message, StringComparison.Ordinal);
         Assert.Equal(["failing", "first"], calls.Seen.Select(static c => c.Seed));
+    }
+
+    [Fact]
+    public async Task A_seed_that_cannot_be_built_does_not_stop_the_others()
+    {
+        var (services, calls) = Build(static s => s.AddEolentTenantSeed<BrokenSeed>().AddEolentTenantSeed<FirstSeed>());
+        await using var _ = services;
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<TenantSeeder>().SeedAsync(TenantA, CancellationToken.None));
+        Assert.Contains("cannot be built", failure.InnerException?.Message ?? failure.Message, StringComparison.Ordinal);
+        Assert.Equal(["first"], calls.Seen.Select(static c => c.Seed));
     }
 
     [Fact]
