@@ -23,6 +23,35 @@ public interface ITenantSeed
     Task SeedAsync(CancellationToken cancellationToken);
 }
 
+/// <summary>The types of the registered seeds, in the order they were registered: what <see cref="TenantSeeder"/> builds one by one.</summary>
+public sealed class TenantSeedRegistry
+{
+    private readonly List<Type> _types = [];
+
+    /// <summary>The seed types.</summary>
+    public IReadOnlyList<Type> Types
+    {
+        get
+        {
+            lock (_types)
+            {
+                return [.. _types];
+            }
+        }
+    }
+
+    internal void Add(Type type)
+    {
+        lock (_types)
+        {
+            if (!_types.Contains(type))
+            {
+                _types.Add(type);
+            }
+        }
+    }
+}
+
 /// <summary>
 /// Runs every registered <see cref="ITenantSeed"/> for one tenant: each in a scope of its own, with the tenant set and the system as the actor of what it saves. The tenants module calls it for a new
 /// tenant (from its <c>tenants.tenant.created</c> event, with the outbox's retries); <see cref="TenantSeedStartup"/> calls it for every tenant when the host starts.
@@ -30,32 +59,32 @@ public interface ITenantSeed
 public sealed class TenantSeeder
 {
     private readonly IServiceScopeFactory _scopes;
+    private readonly TenantSeedRegistry _registry;
 
     /// <summary>Creates the seeder.</summary>
-    public TenantSeeder(IServiceScopeFactory scopes)
+    public TenantSeeder(IServiceScopeFactory scopes, TenantSeedRegistry registry)
     {
         ArgumentNullException.ThrowIfNull(scopes);
+        ArgumentNullException.ThrowIfNull(registry);
         _scopes = scopes;
+        _registry = registry;
     }
 
     /// <summary>Runs every seed for <paramref name="tenantId"/>; the first failure is thrown after the others have run.</summary>
     public async Task SeedAsync(Guid tenantId, CancellationToken cancellationToken)
     {
-        int count;
-        await using (var probe = _scopes.CreateAsyncScope())
-        {
-            count = probe.ServiceProvider.GetServices<ITenantSeed>().Count();
-        }
-
         Exception? failure = null;
-        for (var i = 0; i < count; i++)
+        foreach (var type in _registry.Types)
         {
             try
             {
                 using var tenant = AmbientTenantContext.Use(tenantId);
                 using var actor = AmbientEventContext.Use(new EventContext(tenantId, ActorType.System, null) { ActorExtensions = new Dictionary<string, string> { ["x-component"] = "tenant-seed" } });
                 await using var scope = _scopes.CreateAsyncScope();
-                await scope.ServiceProvider.GetServices<ITenantSeed>().ElementAt(i).SeedAsync(cancellationToken).ConfigureAwait(false);
+
+                // Each seed is built on its own, so one whose constructor throws is a failure of that seed only.
+                var seed = (ITenantSeed)scope.ServiceProvider.GetRequiredService(type);
+                await seed.SeedAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -155,7 +184,15 @@ public static class TenantSeedServiceCollectionExtensions
         where TSeed : class, ITenantSeed
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.TryAddEnumerable(ServiceDescriptor.Scoped<ITenantSeed, TSeed>());
+        var registry = services.Select(static d => d.ImplementationInstance).OfType<TenantSeedRegistry>().FirstOrDefault();
+        if (registry is null)
+        {
+            registry = new TenantSeedRegistry();
+            services.AddSingleton(registry);
+        }
+
+        registry.Add(typeof(TSeed));
+        services.TryAddScoped<TSeed>();
         services.TryAddSingleton<TenantSeeder>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TenantSeedStartup>());
         return services;
