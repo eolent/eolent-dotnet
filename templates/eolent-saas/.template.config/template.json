@@ -69,7 +69,7 @@
       "type": "parameter",
       "datatype": "text",
       "description": "The version of the Eolent packages (they are released together).",
-      "defaultValue": "0.2.0-alpha.6",
+      "defaultValue": "0.2.0-alpha.7",
       "replaces": "EOLENT_VERSION"
     },
     "auth": {

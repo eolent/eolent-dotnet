@@ -168,32 +168,32 @@
       "eolent.jobs.api": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Jobs.Application": "[0.2.0-alpha.5, )",
-          "Eolent.Jobs.Infrastructure": "[0.2.0-alpha.5, )",
-          "Eolent.Kernel": "[0.2.0-alpha.5, )",
-          "Eolent.Kernel.AspNetCore": "[0.2.0-alpha.5, )"
+          "Eolent.Jobs.Application": "[0.2.0-alpha.7, )",
+          "Eolent.Jobs.Infrastructure": "[0.2.0-alpha.7, )",
+          "Eolent.Kernel": "[0.2.0-alpha.7, )",
+          "Eolent.Kernel.AspNetCore": "[0.2.0-alpha.7, )"
         }
       },
       "eolent.jobs.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Jobs.Domain": "[0.2.0-alpha.5, )",
-          "Eolent.Kernel": "[0.2.0-alpha.5, )",
-          "Eolent.Kernel.Validation": "[0.2.0-alpha.5, )"
+          "Eolent.Jobs.Domain": "[0.2.0-alpha.7, )",
+          "Eolent.Kernel": "[0.2.0-alpha.7, )",
+          "Eolent.Kernel.Validation": "[0.2.0-alpha.7, )"
         }
       },
       "eolent.jobs.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.5, )"
+          "Eolent.Kernel": "[0.2.0-alpha.7, )"
         }
       },
       "eolent.jobs.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Jobs.Application": "[0.2.0-alpha.5, )",
-          "Eolent.Jobs.Domain": "[0.2.0-alpha.5, )",
-          "Eolent.Kernel.Data": "[0.2.0-alpha.5, )"
+          "Eolent.Jobs.Application": "[0.2.0-alpha.7, )",
+          "Eolent.Jobs.Domain": "[0.2.0-alpha.7, )",
+          "Eolent.Kernel.Data": "[0.2.0-alpha.7, )"
         }
       },
       "eolent.kernel": {
@@ -211,14 +211,14 @@
       "eolent.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.5, )",
+          "Eolent.Kernel": "[0.2.0-alpha.7, )",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.15, )"
         }
       },
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.5, )",
+          "Eolent.Kernel": "[0.2.0-alpha.7, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
         }
@@ -226,7 +226,7 @@
       "eolent.kernel.validation": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.5, )",
+          "Eolent.Kernel": "[0.2.0-alpha.7, )",
           "FluentValidation": "[12.2.0, )"
         }
       },

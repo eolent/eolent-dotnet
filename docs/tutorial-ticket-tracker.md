@@ -192,7 +192,7 @@ The access response lists exactly what the user may do, which is what the web pr
 
 ### The kit
 
-The web project depends on the `@eolent/*` packages (the *kit*: seven of them, six for an application with its own tokens). They are on npm as `0.2.0-alpha.6`, so `npm install` in `web/` fetches them and there is nothing to build first (checked on a freshly generated web project: `npm install`, `eolent web sync`, `npm run build` and `npm test` pass).
+The web project depends on the `@eolent/*` packages (the *kit*: seven of them, six for an application with its own tokens). They are on npm as `0.2.0-alpha.7`, so `npm install` in `web/` fetches them and there is nothing to build first (checked on a freshly generated web project: `npm install`, `eolent web sync`, `npm run build` and `npm test` pass).
 
 If you built the packages from the sources instead (a change to the kit itself), build the tarballs from your clone of [`eolent/eolent-react`](https://github.com/eolent/eolent-react) with `pnpm install && pnpm check:packages` (`pnpm` 10, which `corepack enable` gives you, and Node.js 22.18 or later), put them in `web/kit/` and point each `@eolent/*` dependency at its tarball with a relative path (`file:./kit/<file>.tgz`): the web image of the deployment kit copies `kit/` before it installs, and an absolute path works on your machine only.
 
