@@ -87,6 +87,15 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void The_lookup_flag_does_not_swallow_the_word_after_it()
+    {
+        var args = new Args(["entity", "add", "--lookup", "Priority", "--row", "Low"]);
+        Assert.Equal(["entity", "add", "Priority"], args.Positional);
+        Assert.True(args.Flag("lookup"));
+        Assert.Equal(["Low"], args.GetAll("row"));
+    }
+
+    [Fact]
     public void Wiring_edits_the_template_host_and_is_idempotent()
     {
         var code = TemplateHost("Program.cs");
