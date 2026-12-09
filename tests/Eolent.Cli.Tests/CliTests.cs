@@ -169,9 +169,9 @@ public sealed class CliTests : IDisposable
         using var report = JsonDocument.Parse(_output.ToString());
         Assert.True(report.RootElement.GetProperty("dryRun").GetBoolean());
         Assert.All(report.RootElement.GetProperty("steps").EnumerateArray(), step => Assert.Equal("planned", step.GetProperty("status").GetString()));
-        // The module's three steps (create, reference, register), and the nine files of its first entity that the generator writes over the template's (so that its list searches like every later entity's).
-        // And the first entity's definition for the web project (docs/plans/web-delegation.md).
-        Assert.Equal(13, report.RootElement.GetProperty("steps").GetArrayLength());
+        // The module's three steps (create, reference, register), and the ten files of its first entity that the generator writes over the template's (so that its list searches like every later entity's).
+        // And the module's API test host and the first entity's definition for the web project (docs/plans/web-delegation.md).
+        Assert.Equal(15, report.RootElement.GetProperty("steps").GetArrayLength());
     }
 
     private string Billing(string path) => Path.Combine(_root, "src", "Acme.Billing", path.Replace('/', Path.DirectorySeparatorChar));
@@ -213,8 +213,8 @@ public sealed class CliTests : IDisposable
         Assert.False(Directory.Exists(Billing("Acme.Billing.Domain")));
         using var report = JsonDocument.Parse(_output.ToString());
         var steps = report.RootElement.GetProperty("steps").EnumerateArray().ToList();
-        Assert.Equal(1 + 9 + 1 + 2, steps.Count);
-        Assert.Equal(9, steps.Count(static s => s.GetProperty("action").GetString() == "replace"));
+        Assert.Equal(1 + 10 + 1 + 1 + 2, steps.Count);
+        Assert.Equal(10, steps.Count(static s => s.GetProperty("action").GetString() == "replace"));
         Assert.All(steps, static s => Assert.Equal("planned", s.GetProperty("status").GetString()));
         Assert.Contains(report.RootElement.GetProperty("next").EnumerateArray(), static n => n.GetString()!.StartsWith("dotnet test tests/Acme.Billing.Tests", StringComparison.Ordinal));
     }

@@ -338,7 +338,7 @@ public sealed class McpTests : IDisposable
             var dry = await client.CallToolAsync("add_module", arguments);
             Assert.False(dry.IsError);
             var report = Json(dry)!;
-            Assert.Equal(9, report["steps"]!.AsArray().Count(static s => s!["action"]!.GetValue<string>() == "replace"));
+            Assert.Equal(10, report["steps"]!.AsArray().Count(static s => s!["action"]!.GetValue<string>() == "replace"));
             var next = report["next"]!.AsArray().Select(static n => n!.GetValue<string>()).ToList();
             Assert.Contains(next, static n => n.StartsWith("eolent entity add", StringComparison.Ordinal) && n.EndsWith("[tool: add_entity]", StringComparison.Ordinal));
             Assert.Contains(next, static n => n.StartsWith("eolent migrations add AddAccounts", StringComparison.Ordinal) && n.EndsWith("[tool: add_migration]", StringComparison.Ordinal));

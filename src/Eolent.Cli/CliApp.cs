@@ -420,6 +420,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return null;
         }
 
+        if (givenFields.Count > 0 || created)
+        {
+            WriteApiTestSupport(session, root, projectFolder, prefix, module);
+        }
+
         // The first entity's definition for the web project (a first entity refers to nothing).
         if (givenFields.Count > 0 || created)
         {
