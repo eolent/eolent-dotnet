@@ -300,8 +300,13 @@ public sealed class McpTests : IDisposable
             Assert.Contains("PrioritySeed.cs", Text(lookup), StringComparison.Ordinal);
 
             // add_module takes the same lookup and rows, and refuses rows without lookup the same way.
-            var moduleLookup = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Tracker", ["entity"] = "Priority", ["plural"] = "Priorities", ["lookup"] = true, ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "Low" } }, ["dryRun"] = true });
+            var moduleLookup = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Tracker", ["prefix"] = "Acme", ["entity"] = "Priority", ["plural"] = "Priorities", ["lookup"] = true, ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "Low" } }, ["dryRun"] = true });
             Assert.DoesNotContain("leave out", Text(moduleLookup), StringComparison.Ordinal);
+            Assert.Contains("PrioritySeed.cs", Text(moduleLookup), StringComparison.Ordinal);
+
+            // An empty name is the same as none: the code's words name the row.
+            var emptyName = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Tracker", ["prefix"] = "Acme", ["entity"] = "Priority", ["plural"] = "Priorities", ["lookup"] = true, ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "VeryUrgent", ["name"] = "" } }, ["dryRun"] = true });
+            Assert.DoesNotContain("is not Code or Code=Name", Text(emptyName), StringComparison.Ordinal);
             var moduleRowsOnly = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Tracker", ["entity"] = "Priority", ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "Low" } } });
             Assert.True(moduleRowsOnly.IsError);
             Assert.Contains("set lookup to true too", Text(moduleRowsOnly), StringComparison.Ordinal);

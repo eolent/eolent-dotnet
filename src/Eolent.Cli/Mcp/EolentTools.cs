@@ -102,7 +102,7 @@ public sealed class RowInput
     public string? Name { get; init; }
 
     /// <summary>The <c>--row</c> text of the command line for this row.</summary>
-    internal string ToCommandLineText() => Name is null ? Code : Code + "=" + Name;
+    internal string ToCommandLineText() => string.IsNullOrWhiteSpace(Name) ? Code : Code + "=" + Name;
 }
 
 /// <summary>
