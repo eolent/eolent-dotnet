@@ -254,8 +254,6 @@ jobs:
         if: steps.token.outputs.available == 'true'
         with:
           repository: eolent/eolent-react
-          # The command line writes entity definitions of version 2, which @eolent/web reads from eolent/eolent-react#145 on: until it is merged the kit is packed from its branch, then from main again.
-          ref: feat/web-definition-v2
           token: ${{ secrets.EOLENT_REACT_READ_TOKEN }}
           persist-credentials: false
           path: eolent-react
