@@ -1,5 +1,66 @@
 [
   {
+    "name": "add_client",
+    "description": "Adds a typed client of an outside service to a module (docs/integrations.md): its interface in the Application layer, its implementation in the Infrastructure layer, its registration with timeouts, safe retries and a circuit breaker, the setting of its base address (and with auth key a secret setting for its API key) and a test against recorded answers. The calls are then written in the client.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "description": "The module to add the client to.",
+          "type": "string"
+        },
+        "service": {
+          "description": "The outside service: one PascalCase word, for example Cnb.",
+          "type": "string"
+        },
+        "baseAddress": {
+          "description": "The default base address of the service, an absolute https address; the setting \u003CModule\u003E.\u003CService\u003E.BaseAddress changes it per deployment or tenant.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "auth": {
+          "description": "none, or key: an API key in the secret setting \u003CModule\u003E.\u003CService\u003E.ApiKey, sent in a header.",
+          "type": "string",
+          "default": "none"
+        },
+        "header": {
+          "description": "The header the API key is sent in (with auth key); X-Api-Key when omitted.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "prefix": {
+          "description": "The prefix of the module\u0027s projects, when two modules share a name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "dryRun": {
+          "description": "List the steps without doing them.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "module",
+        "service"
+      ]
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
     "name": "add_entity",
     "description": "Adds an entity to an existing module: files in every layer, registration, endpoints, permissions and manifest; then runs the module\u0027s tests so the manifest gets its operations. Does not create a migration.",
     "inputSchema": {
