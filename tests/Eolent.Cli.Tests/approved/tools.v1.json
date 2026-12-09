@@ -129,7 +129,24 @@
                 ]
               },
               "reference": {
-                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field\u0027s screen offers a picker of it. Not for the first entity of add_module.",
+                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field\u0027s screen offers a picker of it. With required, a create must name a row of the tenant (there is no foreign key). Not for the first entity of add_module.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "values": {
+                "description": "For a string field: the codes it takes, a fixed list the code relies on (for example [\u0022Open\u0022, \u0022InProgress\u0022, \u0022Closed\u0022]), each PascalCase and no longer than the field\u0027s length (a code is never null, so unlike other lists here its items are plain strings; the PascalCase and length rules are checked by the tool, not by this schema, and a call that breaks one is refused with a validation error naming values); the --field form values=Open|InProgress|Closed. The server refuses any other value; the web form shows a select. A list a tenant manages is a lookup entity instead.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "default": {
+                "description": "With values: the value a create without the field starts at; it must be one of the values, and a call with a default without values, or with any other default, is refused with a validation error naming default (the schema cannot express this, so the server checks it); the --field form default=Open.",
                 "type": [
                   "string",
                   "null"
@@ -185,6 +202,38 @@
             "string",
             "null"
           ],
+          "default": null
+        },
+        "lookup": {
+          "description": "Make the entity a lookup, a list a tenant manages (a priority, a category): its fields are name, code and sortOrder, and a call with lookup that also gives fields is refused with a validation error naming fields (the default of fields does not apply to a lookup); its list sorts by sortOrder, a reference to it is a select of all its rows, and every tenant gets the starting rows.",
+          "type": "boolean",
+          "default": false
+        },
+        "rows": {
+          "description": "With lookup: the starting rows, in their order (sortOrder 10, 20, ...): each a PascalCase code and a name (the code\u0027s words when omitted); the --row Code=Name form. Without lookup true, a call with rows is refused with a validation error that names rows, and nothing is written.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "description": "The row\u0027s code, PascalCase; never null (a row without a code is refused).",
+                "type": "string"
+              },
+              "name": {
+                "description": "The row\u0027s name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
           "default": null
         },
         "dryRun": {
@@ -399,7 +448,24 @@
                 ]
               },
               "reference": {
-                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field\u0027s screen offers a picker of it. Not for the first entity of add_module.",
+                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field\u0027s screen offers a picker of it. With required, a create must name a row of the tenant (there is no foreign key). Not for the first entity of add_module.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "values": {
+                "description": "For a string field: the codes it takes, a fixed list the code relies on (for example [\u0022Open\u0022, \u0022InProgress\u0022, \u0022Closed\u0022]), each PascalCase and no longer than the field\u0027s length (a code is never null, so unlike other lists here its items are plain strings; the PascalCase and length rules are checked by the tool, not by this schema, and a call that breaks one is refused with a validation error naming values); the --field form values=Open|InProgress|Closed. The server refuses any other value; the web form shows a select. A list a tenant manages is a lookup entity instead.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "default": {
+                "description": "With values: the value a create without the field starts at; it must be one of the values, and a call with a default without values, or with any other default, is refused with a validation error naming default (the schema cannot express this, so the server checks it); the --field form default=Open.",
                 "type": [
                   "string",
                   "null"
@@ -417,6 +483,38 @@
           "description": "Also write the screens of the first entity into the web project with @eolent/web (needs web/ and Node.js 22.18 or later).",
           "type": "boolean",
           "default": false
+        },
+        "lookup": {
+          "description": "Make the entity a lookup, a list a tenant manages (a priority, a category): its fields are name, code and sortOrder, and a call with lookup that also gives fields is refused with a validation error naming fields (the default of fields does not apply to a lookup); its list sorts by sortOrder, a reference to it is a select of all its rows, and every tenant gets the starting rows.",
+          "type": "boolean",
+          "default": false
+        },
+        "rows": {
+          "description": "With lookup: the starting rows, in their order (sortOrder 10, 20, ...): each a PascalCase code and a name (the code\u0027s words when omitted); the --row Code=Name form. Without lookup true, a call with rows is refused with a validation error that names rows, and nothing is written.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "description": "The row\u0027s code, PascalCase; never null (a row without a code is refused).",
+                "type": "string"
+              },
+              "name": {
+                "description": "The row\u0027s name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "default": null
         },
         "dryRun": {
           "description": "List the steps without doing them.",
