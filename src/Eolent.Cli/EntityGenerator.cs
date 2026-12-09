@@ -230,7 +230,23 @@ internal static class EntityGenerator
 
             """));
 
-    private static string Literal(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+    // A C# string literal of any text: quotes and backslashes escaped, and control characters and line separators as \uXXXX, so a row's name cannot end the literal or the line.
+    private static string Literal(string text)
+    {
+        var literal = new StringBuilder("\"");
+        foreach (var c in text)
+        {
+            _ = c switch
+            {
+                '"' => literal.Append("\\\""),
+                '\\' => literal.Append("\\\\"),
+                _ when char.IsControl(c) || c is '\u2028' or '\u2029' or '\u0085' => literal.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:x4}"),
+                _ => literal.Append(c),
+            };
+        }
+
+        return literal.Append('"').ToString();
+    }
 
     private static string SeedFile(EntityDefinition entity)
     {
@@ -295,7 +311,14 @@ internal static class EntityGenerator
                         _store.Add(new @Entity@ { Id = _ids.NewId(), Code = row.Code, Name = row.Name, SortOrder = order, CreatedAt = now, UpdatedAt = now });
                     }
 
-                    await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (UniqueViolationException)
+                    {
+                        // Another run seeded the tenant at the same time (two instances starting, or a start and the tenant's event): its rows are there, which is what this run wanted.
+                    }
                 }
             }
 
