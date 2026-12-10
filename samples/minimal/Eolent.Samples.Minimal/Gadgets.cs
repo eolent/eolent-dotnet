@@ -297,7 +297,17 @@ namespace Eolent.Samples.Minimal
             var gadget = await FindAsync(db, gadgetId, context).ConfigureAwait(false);
             context.Request.CheckIfMatch(gadget);
 
-            var patch = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+            // An empty body is a JsonException that the problem-details middleware does not map (it has no body to blame): answer it as a malformed one.
+            JsonElement patch;
+            try
+            {
+                patch = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+            }
+            catch (JsonException)
+            {
+                throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+            }
+
             if (patch.ValueKind != JsonValueKind.Object)
             {
                 throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
