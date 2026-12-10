@@ -43,8 +43,10 @@
        Microsoft.Extensions.Http >= 3.1.0 (and so Logging, Configuration and Configuration.Binder 3.1.0, out of support
        since December 2022). Pinned packages also become dependencies of
        the packages this repository publishes, so an application gets these versions too. The old ones were also signed
-       with a timestamp whose certificate chain macOS distrusts, so a restore with NuGet's signature check on failed. -->
+       with a timestamp whose certificate chain macOS distrusts, so a restore with NuGet's signature check on failed. Microsoft.IdentityModel.Tokens asks for
+       Microsoft.Bcl.Cryptography 10.0.2, which has a known vulnerability (GHSA-jhxf-6qff-p2jg). -->
   <ItemGroup>
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.15" />
