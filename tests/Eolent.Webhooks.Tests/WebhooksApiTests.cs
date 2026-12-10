@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -16,6 +17,7 @@ using Eolent.Kernel.Events;
 using Eolent.Kernel.Http;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
 using Eolent.Webhooks.Api;
 using Eolent.Webhooks.Domain;
@@ -28,12 +30,13 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using StandardWebhooks;
 
 namespace Eolent.Webhooks.Tests;
 
 /// <summary>The subscriptions and deliveries of the webhooks module through the real pipeline (spec/events.md section 9), the fan-out from the outbox, and the signature checked by an existing Standard Webhooks library.</summary>
-public sealed class WebhooksApiTests : IAsyncLifetime
+public sealed class WebhooksApiTests : IAsyncLifetime, IDisposable
 {
     private static readonly Guid TenantA = Guid.Parse("aaaaaaaa-0000-4000-8000-0000000000a1");
     private static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-4000-8000-0000000000b2");
@@ -44,7 +47,27 @@ public sealed class WebhooksApiTests : IAsyncLifetime
     private static readonly string[] Orders = ["shop.order.*"];
     private readonly string _keys = Path.Combine(Path.GetTempPath(), "eolent-webhooks-keys-" + Guid.NewGuid().ToString("N"));
     private readonly string _database = Guid.NewGuid().ToString();
+    private readonly Capture _log = new();
     private IHost _host = null!;
+
+    private sealed class Capture : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Lines.Enqueue(formatter(state, exception) + " " + exception);
+
+        public void Dispose()
+        {
+        }
+    }
 
     private sealed class Json(string json, string name) : IEolentModule
     {
@@ -89,7 +112,7 @@ public sealed class WebhooksApiTests : IAsyncLifetime
             .UseTestServer()
             .ConfigureServices(services =>
             {
-                services.AddLogging();
+                services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(_log));
                 services.AddRouting();
                 services.AddEolent(b => b.AddModule(new WebhooksModule()).AddModule(new Json(AuditManifest, "audit")));
                 services.AddEolentTenancy();
@@ -132,6 +155,8 @@ public sealed class WebhooksApiTests : IAsyncLifetime
             }))
             .StartAsync();
     }
+
+    public void Dispose() => _log.Dispose();
 
     public async Task DisposeAsync()
     {
@@ -193,6 +218,33 @@ public sealed class WebhooksApiTests : IAsyncLifetime
         await using var scope = _host.Services.CreateAsyncScope();
         var row = await scope.ServiceProvider.GetRequiredService<TestContext>().Set<WebhookSubscription>().IgnoreQueryFilters().SingleAsync(s => s.Id == Guid.Parse(id!));
         Assert.DoesNotContain(secret["whsec_".Length..], row.Secret, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_secret_is_in_no_list_audit_entry_event_or_log_and_rotation_keeps_the_previous_one()
+    {
+        var created = Parse((await Subscribe()).Text);
+        var id = created.GetProperty("id").GetGuid();
+        var rotated = Parse((await Send(HttpMethod.Post, $"/api/v1/webhook-subscriptions/{id}/actions/rotate-secret", Admin)).Text);
+        string[] secrets = [created.GetProperty("secret").GetString()!, rotated.GetProperty("secret").GetString()!];
+        var list = (await Send(HttpMethod.Get, "/api/v1/webhook-subscriptions", Admin)).Text;
+
+        await using var scope = _host.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<TestContext>();
+        var row = await context.Set<WebhookSubscription>().IgnoreQueryFilters().SingleAsync(s => s.Id == id);
+        var records = scope.ServiceProvider.GetRequiredService<RecordSecret>();
+        Assert.Equal(secrets[1], records.Reveal(WebhookSecrets.Current(host: false), id, row.Secret));
+        Assert.Equal(secrets[0], records.Reveal(WebhookSecrets.Previous(host: false), id, row.PreviousSecret!));
+        Assert.Null(records.Reveal(WebhookSecrets.Previous(host: false), id, row.Secret));
+        var events = string.Join('\n', await context.Outbox.AsNoTracking().Select(static r => r.Json).ToListAsync());
+        Assert.Contains("redacted", events, StringComparison.Ordinal);
+        var logs = string.Join('\n', _log.Lines);
+        foreach (var text in secrets.Append(row.Secret).Append(row.PreviousSecret!).Select(static s => s.Replace("whsec_", string.Empty, StringComparison.Ordinal)))
+        {
+            Assert.DoesNotContain(text, list, StringComparison.Ordinal);
+            Assert.DoesNotContain(text, events, StringComparison.Ordinal);
+            Assert.DoesNotContain(text, logs, StringComparison.Ordinal);
+        }
     }
 
     [Theory]

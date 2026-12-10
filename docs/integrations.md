@@ -23,6 +23,8 @@ The client then has:
 
 ## 2. Credentials are secret settings
 
+A secret that belongs to a record (one per source, one per environment) is not a setting: it is a protected column, see [secrets](secrets.md).
+
 An API key, a password or a client secret of an outside service is a **secret setting**, never a constant, a configuration file of the repository or an environment variable of the application (ADR 0020; the deployment's own secrets, such as the database password, are the exception and stay in the environment):
 
 ```json

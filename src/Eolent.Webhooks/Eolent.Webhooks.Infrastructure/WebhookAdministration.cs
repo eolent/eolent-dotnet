@@ -50,19 +50,19 @@ public sealed class WebhookAdministration
     private readonly IUnitOfWork _unitOfWork;
     private readonly IIdGenerator _ids;
     private readonly TimeProvider _time;
-    private readonly ISecretProtector _protector;
+    private readonly RecordSecret _secrets;
     private readonly OutgoingAddressGuard _guard;
     private readonly WebhookOptions _options;
     private readonly ITenantContext _tenant;
 
     /// <summary>Creates the use cases.</summary>
-    public WebhookAdministration(EolentDbContext context, IUnitOfWork unitOfWork, IIdGenerator ids, TimeProvider time, ISecretProtector protector, OutgoingAddressGuard guard, WebhookOptions options, ITenantContext tenant)
+    public WebhookAdministration(EolentDbContext context, IUnitOfWork unitOfWork, IIdGenerator ids, TimeProvider time, RecordSecret secrets, OutgoingAddressGuard guard, WebhookOptions options, ITenantContext tenant)
     {
         _context = context;
         _unitOfWork = unitOfWork;
         _ids = ids;
         _time = time;
-        _protector = protector;
+        _secrets = secrets;
         _guard = guard;
         _options = options;
         _tenant = tenant;
@@ -93,7 +93,7 @@ public sealed class WebhookAdministration
             : new WebhookSubscription { Id = _ids.NewId(), CreatedAt = now };
         subscription.Url = checkedUrl;
         subscription.EventTypes = WebhookEventTypes.Write(types);
-        subscription.Secret = _protector.Protect(SecretPurposes.WebhookSubscription, secret);
+        subscription.Secret = _secrets.Protect(WebhookSecrets.Current(host), subscription.Id, secret);
         subscription.SecretSetAt = now;
         _context.Add(subscription);
         await _unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -143,9 +143,11 @@ public sealed class WebhookAdministration
         var subscription = await GetAsync(host, id, cancellationToken).ConfigureAwait(false);
         var secret = NewSecret();
         var now = _time.GetUtcNow();
-        subscription.PreviousSecret = subscription.Secret;
-        subscription.PreviousSecretUntil = now + _options.RotationOverlap;
-        subscription.Secret = _protector.Protect(SecretPurposes.WebhookSubscription, secret);
+        // Each column has its own purpose, so the old secret is protected again for the previous one. A secret that cannot be read cannot stay valid.
+        var previous = _secrets.Reveal(WebhookSecrets.Current(host), id, subscription.Secret);
+        subscription.PreviousSecret = previous is null ? null : _secrets.Protect(WebhookSecrets.Previous(host), id, previous);
+        subscription.PreviousSecretUntil = previous is null ? null : now + _options.RotationOverlap;
+        subscription.Secret = _secrets.Protect(WebhookSecrets.Current(host), id, secret);
         subscription.SecretSetAt = now;
         await _unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new SubscriptionWithSecret(subscription, secret);
