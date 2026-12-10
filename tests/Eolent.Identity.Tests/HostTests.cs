@@ -7,9 +7,12 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Identity.Application;
+using Eolent.Identity.Domain;
+using Eolent.Kernel.Data;
 using Eolent.Kernel.Tenants;
 using Eolent.Kernel.Testing;
 using Eolent.Tenants.Application;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Identity.Tests;
@@ -164,5 +167,49 @@ public sealed class HostTests : IDisposable
         Assert.Equal("boss@omega.example", user.Email);
         var adminRole = (await service.ListRolesAsync(10, null, CancellationToken.None)).Items.Single(static r => r.IsAdministrator);
         Assert.Contains(adminRole.Id, (await service.RoleIdsOfAsync([user.Id], CancellationToken.None))[user.Id]);
+    }
+
+    [Fact]
+    public async Task The_tenants_say_whether_they_have_an_administrator_and_only_their_own()
+    {
+        var admin = Operator("op-1");
+        var omega = await CreateTenantAsync("report-omega");
+        var sigma = await CreateTenantAsync("report-sigma");
+        Assert.Equal("none", await AdministratorAsync(admin, omega));
+
+        // An invitation of one tenant is not the other's.
+        await OkAsync(await admin.SendAsync(Request(HttpMethod.Post, $"/api/v1/tenants/{omega}/administrators", new { email = "boss@omega.example" })), HttpStatusCode.NoContent);
+        Assert.Equal("invited", await AdministratorAsync(admin, omega));
+        Assert.Equal("none", await AdministratorAsync(admin, sigma));
+
+        // The administrator can act once active, and cannot once disabled. The list says what the read of one says.
+        await SetStatusAsync(omega, PrincipalStatus.Active);
+        Assert.Equal("active", await AdministratorAsync(admin, omega));
+        var listed = (await OkAsync(await admin.GetAsync("/api/v1/tenants?limit=200"))).GetProperty("items").EnumerateArray()
+            .ToDictionary(static t => t.GetProperty("id").GetGuid(), static t => t.GetProperty("administrator").GetString());
+        Assert.Equal("active", listed[omega]);
+        Assert.Equal("none", listed[sigma]);
+
+        await SetStatusAsync(omega, PrincipalStatus.Disabled);
+        Assert.Equal("none", await AdministratorAsync(admin, omega));
+    }
+
+    private async Task<Guid> CreateTenantAsync(string slug)
+    {
+        await using var scope = _host.Services.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<TenantService>().CreateAsync(new CreateTenant(slug, slug), CancellationToken.None)).Id;
+    }
+
+    private async Task<string?> AdministratorAsync(HttpClient client, Guid tenantId)
+        => (await OkAsync(await client.GetAsync($"/api/v1/tenants/{tenantId}"))).GetProperty("administrator").GetString();
+
+    private async Task SetStatusAsync(Guid tenantId, PrincipalStatus status)
+    {
+        await using var scope = _host.Services.CreateAsyncScope();
+        using var tenant = AmbientTenantContext.Use(tenantId);
+        var context = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
+        var principal = await context.Set<Principal>().SingleAsync();
+        principal.Status = status;
+        await context.SaveChangesAsync();
     }
 }

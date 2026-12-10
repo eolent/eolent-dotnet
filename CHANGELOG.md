@@ -6,6 +6,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Added
 
+- **A tenant without an administrator is reported** (`spec/permissions.md` section 2): the tenant list and the read of one tenant carry `administrator` (`active`, `invited` or `none`) where the identity module is installed, so a host operator sees a tenant whose last administrator a group removal took. Another module that holds the roles implements `ITenantAdministratorReport`.
 - **Secrets of records** (hub ADR 0026, `spec/settings.md` section 2a; `docs/secrets.md`): `SecretPurposes.Record`, `SecretColumn`, `RecordSecret` and `AddEolentSecretColumn` for a secret per row of a module's data. The re-encryption jobs of the settings module now also rewrite registered columns.
 
 ### Changed
