@@ -204,9 +204,21 @@ namespace Eolent.Samples.Minimal
             return gadget ?? throw EolentException.NotFound();
         }
 
+        // An empty body is a JsonException the problem-details middleware does not map, and a literal null is no body either: both are malformed.
         private static async Task<T> ReadAsync<T>(HttpContext context)
-            => await context.Request.ReadFromJsonAsync<T>(context.RequestAborted).ConfigureAwait(false)
-                ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+        {
+            T? body;
+            try
+            {
+                body = await context.Request.ReadFromJsonAsync<T>(context.RequestAborted).ConfigureAwait(false);
+            }
+            catch (JsonException)
+            {
+                throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+            }
+
+            return body ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+        }
 
         private static async Task<IResult> CreateAsync(HttpContext context, SampleContext db, IUnitOfWork unit, IIdGenerator ids, TimeProvider time)
         {
