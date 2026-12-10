@@ -6,10 +6,12 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Added
 
+- **Allowed private networks for outgoing calls** (hub ADR 0025, `spec/events.md` section 9; `docs/integrations.md`). The operator lists, per client, the private networks a client that checks addresses may reach (`Eolent:OutgoingAddresses:Clients:<name>:AllowedNetworks`, or `EolentHttpClientOptions.AllowedNetworks`), instead of turning the check off. Loopback, link-local, unspecified, multicast and cloud metadata addresses stay refused, and `Webhooks.Delivery` takes no list. New: `OutgoingAddressGuard.ForClient` and `OutgoingClientAddressOptions`.
 - **Secrets of records** (hub ADR 0026, `spec/settings.md` section 2a; `docs/secrets.md`): `SecretPurposes.Record`, `SecretColumn`, `RecordSecret` and `AddEolentSecretColumn` for a secret per row of a module's data. The re-encryption jobs of the settings module now also rewrite registered columns.
 
 ### Changed
 
+- **A client that checks addresses no longer uses an HTTP proxy** (`HTTP_PROXY`, `HTTPS_PROXY`, the system's settings), webhook deliveries included: it needs a direct route to its targets. When a proxy is configured for a target, a warning names the client once. Clients without the check use the proxy as before.
 - **The webhook signing secrets are protected per row** instead of under one purpose. Existing rows are read as before and rewritten by the jobs `Settings.Secrets.Reencrypt` and `Settings.HostSecrets.Reencrypt`, so install the settings module and run the scheduler; the host warns at start-up while a row is still on the old purpose. A suspended tenant's rows are rewritten once it is active again. A later release removes the old purpose: do not upgrade to it while the warning appears.
 - Upgrade every instance together: an instance of the previous release cannot read a secret this one has written, so a delivery it makes of such a subscription fails and is retried.
 - `ISecretReencryption` has a new member, `ReencryptColumnsAsync`, and the constructors of `WebhookAdministration` and `EfSecretReencryption` changed.
