@@ -53,11 +53,12 @@ An outside system that the company runs itself (a source-code server, an ERP) of
 
 As environment variables the entries are `Eolent__OutgoingAddresses__Clients__Git.Server__AllowedNetworks__0`, `__1` and so on. The client needs `o.CheckAddresses = true`.
 
-- A private address is allowed only when the **resolved** address is inside one of the client's networks. A name with several addresses is allowed only when every one of them is public or allowed, and a call that needs the list is made to the first address of the answer only. Pinning and `https` outside Development stay.
+- A private address is allowed only when the **resolved** address is inside one of the client's networks. A name with several addresses is allowed only when every one of them is public or allowed, and a call that needs the list is made to the first address of the answer only: if that address cannot be reached, the call fails and no other one is tried (for example a private name that also has an IPv6 address on a network without IPv6, when the resolver gives that one first). Pinning and `https` outside Development stay.
 - Loopback, link-local (the cloud metadata address `169.254.169.254` and `fe80::/10`), unspecified and multicast addresses are refused whatever the list says; an IPv4-mapped IPv6 address is judged as its IPv4 address.
 - The host does not start, and the message names the entry or the client, when an entry is not a CIDR range, overlaps the addresses above, is not wholly inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` or `fc00::/7`, when a name is not a registered client, when that client does not check addresses, or when the name is `Webhooks.Delivery`: subscriber addresses are tenant data and keep the strict check.
 - Each client with a list is logged once at start-up, as a warning.
 - The list comes from the deployment's configuration. `EolentHttpClientOptions.AllowedNetworks` sets one in code, for fixed values only; never fill either from a setting, an entity, a request or a subscription.
+- **Never list a client whose targets a tenant sets.** The host refuses a list for `Webhooks.Delivery` by its name, but it cannot tell that about a client of your own.
 - **A broad range is broad.** `10.0.0.0/8` lets the client reach the whole company network, services that trust the network included; `100.64.0.0/10` and `fc00::/7` can also hold metadata services of some clouds. List the networks of the system and no more.
 
 A module that stores an operator's target for such a client checks it with `OutgoingAddressGuard.ForClient("Git.Server").CheckAsync(uri)`; the guard without `ForClient` allows no private address.

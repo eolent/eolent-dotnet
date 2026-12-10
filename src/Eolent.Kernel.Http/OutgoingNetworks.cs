@@ -10,7 +10,8 @@ namespace Eolent.Kernel.Http;
 /// <summary>The lists of private networks that clients may reach (hub ADR 0025): parsing and the rules an entry must keep.</summary>
 internal static class OutgoingNetworks
 {
-    // The delivery client of the webhooks module: its targets are tenant data, so it never gets a list (spec/events.md section 9).
+    // The delivery client of the webhooks module: its targets are tenant data, so it never gets a list (spec/events.md section 9). Only this name is known here: another client with targets that
+    // a tenant sets is not recognised, so whoever registers one must not give it a list (docs/integrations.md). Keep the name in step with the module.
     private const string WebhookDelivery = "Webhooks.Delivery";
 
     // Refused whatever a list says.
