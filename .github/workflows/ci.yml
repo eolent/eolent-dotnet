@@ -556,7 +556,7 @@ jobs:
       # because the host above still runs without the bench.
       - name: The bench's manifest and OpenAPI description
         run: |
-          PGPASSWORD=postgres psql -h localhost -U postgres -c "CREATE DATABASE eolent_bench"
+          PGPASSWORD=postgres psql -h localhost -U postgres -c "DROP DATABASE IF EXISTS eolent_bench" -c "CREATE DATABASE eolent_bench"
           EOLENT_SAMPLE_BENCH=1 dotnet run --no-build -c Release --project ${{ env.SAMPLE }} -- --manifests=check
           EOLENT_SAMPLE_BENCH=1 \
           EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_bench" \

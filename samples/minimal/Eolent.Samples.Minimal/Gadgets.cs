@@ -433,6 +433,8 @@ namespace Eolent.Samples.Minimal
         {
             var gadget = await FindAsync(db, gadgetId, context).ConfigureAwait(false);
             var request = await ReadAsync<CreateGadgetLink>(context).ConfigureAwait(false);
+            // A field left out is the default of its type: say it is missing rather than judge a value nobody sent.
+            Require((request.WidgetId == Guid.Empty, "/widgetId"), (request.ValidFrom == default, "/validFrom"));
             var widget = await db.Widgets.AsNoTracking().SingleOrDefaultAsync(w => w.Id == request.WidgetId, context.RequestAborted).ConfigureAwait(false)
                 ?? throw new EolentValidationException([new ValidationItem("Gadgets.Link.WidgetNotFound", "/widgetId")]);
             CheckPeriod(request.ValidFrom, request.ValidTo);
@@ -453,6 +455,15 @@ namespace Eolent.Samples.Minimal
             return Results.Created($"/api/v1/gadget-links/{link.Id}", Show(link, widget.Name));
         }
 
+        private static void Require(params (bool Missing, string Pointer)[] fields)
+        {
+            var problems = fields.Where(static f => f.Missing).Select(static f => new ValidationItem("Eolent.Validation.Required", f.Pointer)).ToList();
+            if (problems.Count > 0)
+            {
+                throw new EolentValidationException(problems);
+            }
+        }
+
         private static void CheckPeriod(DateOnly from, DateOnly? to)
         {
             if (to is { } last && last < from)
@@ -467,6 +478,7 @@ namespace Eolent.Samples.Minimal
                 ?? throw EolentException.NotFound();
             context.Request.CheckIfMatch(link);
             var request = await ReadAsync<EndGadgetLink>(context).ConfigureAwait(false);
+            Require((request.ValidTo == default, "/validTo"));
             CheckPeriod(link.ValidFrom, request.ValidTo);
             link.ValidTo = request.ValidTo;
             link.UpdatedAt = time.GetUtcNow();
