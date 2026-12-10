@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="modules\widgets.module.json" LogicalName="modules/widgets.module.json" />
+    <EmbeddedResource Include="modules\gadgets.module.json" LogicalName="modules/gadgets.module.json" />
     <EmbeddedResource Include="i18n\**\*.json" LogicalName="i18n/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
