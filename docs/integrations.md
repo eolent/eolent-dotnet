@@ -35,7 +35,35 @@ The module reads it with `ISettings.GetAsync<string>(name)` in the tenant contex
 
 ## 3. Addresses a tenant or an operator can set
 
-When the target of a call comes from data a tenant or an operator controls (a webhook URL, a callback address, a partner's endpoint), set `o.CheckAddresses = true`. Every connection then goes through the `OutgoingAddressGuard`: the host is resolved, and the call is refused (`OutgoingAddressRefusedException`) when any of its addresses is private, loopback, link-local, unspecified, shared or multicast (IPv4 and IPv6, IPv4-mapped IPv6 included). The connection is made to the address that passed, so a second, different DNS answer cannot reach an internal service. `https` is required outside Development. Check an address when it is stored too, with `OutgoingAddressGuard.CheckAsync(uri)`, so a person sees the refusal as a `400` and not as a failing delivery later.
+When the target of a call comes from data a tenant or an operator controls (a webhook URL, a callback address, a partner's endpoint), set `o.CheckAddresses = true`. Every connection then goes through the `OutgoingAddressGuard`: the host is resolved, and the call is refused (`OutgoingAddressRefusedException`) when any of its addresses is private, loopback, link-local, unspecified, shared or multicast (IPv4 and IPv6, IPv4-mapped IPv6 included), unless the operator listed its private network for that client (below). The connection is made to the address that passed, so a second, different DNS answer cannot reach an internal service. `https` is required outside Development. Such a client **never uses an HTTP proxy** (`HTTP_PROXY`, `HTTPS_PROXY`, the system's settings), because a proxy resolves the name itself: it needs a direct route to its targets, webhook receivers included. When a proxy is configured for a target, a warning names the client once. Clients without the check use the proxy as usual. Check an address when it is stored too, with `OutgoingAddressGuard.CheckAsync(uri)`, so a person sees the refusal as a `400` and not as a failing delivery later.
+
+### A system on a private network
+
+An outside system that the company runs itself (a source-code server, an ERP) often has a private address, which the check refuses. Do not turn the check off for it: that also drops the pinning, the `https` requirement and the refusal of the cloud metadata address. Instead the operator lists the networks that one client may reach (hub ADR 0025), by the name the client was registered under:
+
+```json
+{
+  "Eolent": {
+    "OutgoingAddresses": {
+      "Clients": {
+        "Git.Server": { "AllowedNetworks": [ "10.20.0.0/16", "fd00:1234::/48" ] }
+      }
+    }
+  }
+}
+```
+
+As environment variables the entries are `Eolent__OutgoingAddresses__Clients__Git.Server__AllowedNetworks__0`, `__1` and so on. The client needs `o.CheckAddresses = true`.
+
+- A private address is allowed only when the **resolved** address is inside one of the client's networks. A name with several addresses is allowed only when every one of them is public or allowed, and a call that needs the list is made to the first address of the answer only: if that address cannot be reached, the call fails and no other one is tried (for example a private name that also has an IPv6 address on a network without IPv6, when the resolver gives that one first). Pinning and `https` outside Development stay.
+- Loopback, link-local (the cloud metadata address `169.254.169.254` and `fe80::/10`), unspecified and multicast addresses are refused whatever the list says, and so are the cloud metadata addresses `169.254.169.254`, `fd00:ec2::254`, `100.100.100.200` and `192.0.0.192`, although a listed range may cover them; an IPv4-mapped IPv6 address is judged as its IPv4 address.
+- The host does not start, and the message names the entry or the client, when an entry is not a CIDR range, overlaps the addresses above, is not wholly inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` or `fc00::/7`, when a name is not a registered client, when that client does not check addresses, or when the name is `Webhooks.Delivery`: subscriber addresses are tenant data and keep the strict check.
+- Each client with a list is logged once at start-up, as a warning.
+- The list comes from the deployment's configuration. `EolentHttpClientOptions.AllowedNetworks` sets one in code, for fixed values only; never fill either from a setting, an entity, a request or a subscription.
+- **Never list a client whose targets a tenant sets.** The host refuses a list for `Webhooks.Delivery` by its name, but it cannot tell that about a client of your own.
+- **A broad range is broad.** `10.0.0.0/8` lets the client reach the whole company network, services that trust the network included; a cloud can have other internal services in `100.64.0.0/10` and `fc00::/7` than the metadata addresses above. List the networks of the system and no more.
+
+A module that stores an operator's target for such a client checks it with `OutgoingAddressGuard.ForClient("Git.Server").CheckAsync(uri)`; the guard without `ForClient` allows no private address.
 
 A test deployment may exempt named targets (`Eolent:OutgoingAddresses:Exempt`, `host:port` items, with `services.AddEolentOutgoingAddresses(configuration)`); a Production host refuses to start with one.
 
