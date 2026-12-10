@@ -223,7 +223,8 @@ public sealed class OutgoingAddressTests
     public async Task A_list_is_one_clients_only_and_is_logged_once_as_a_warning()
     {
         var logs = new ListLoggerProvider();
-        await using var provider = ListedHost(Networks("Partner.Hooks", "10.20.0.0/16", "10.20.0.0/16"), logs: logs);
+        // The same network twice in configuration and once more in code: it is listed once.
+        await using var provider = ListedHost(Networks("Partner.Hooks", "10.20.0.0/16", "10.20.0.0/16"), static o => o.AllowedNetworks.Add("10.20.0.0/16"), logs: logs);
 
         await Start(provider);
 
