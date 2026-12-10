@@ -115,6 +115,7 @@ public sealed class ProblemDetailsPipelineTests
                     endpoints.MapGet("/api/v1/orders/many", (HttpContext _) => throw new EolentValidationException([.. Enumerable.Range(0, 150).Select(i => new ValidationItem("Eolent.Validation.Invalid", "/items/" + i))]));
                     endpoints.MapPost("/api/v1/orders", (HttpContext _) => Results.Ok());
                     endpoints.MapGet("/api/v1/orders/denied", (HttpContext _) => Results.StatusCode(StatusCodes.Status403Forbidden));
+                    endpoints.MapPost("/api/v1/orders/numbers", async (HttpContext context) => Results.Ok((await context.Request.ReadFromJsonAsync<int[]>())!.Length));
                     endpoints.MapPost("/api/v1/orders/json", async (HttpContext context) =>
                     {
                         using var document = await JsonDocument.ParseAsync(context.Request.Body);
@@ -298,6 +299,18 @@ public sealed class ProblemDetailsPipelineTests
 
         AssertProblem(response, body, 400, "Eolent.Validation");
         Assert.Equal("Eolent.Validation.Malformed", body.GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task A_wrong_typed_item_of_an_array_body_is_invalid_at_its_index()
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Post, "/api/v1/orders/numbers", content: "[1, \"x\"]");
+
+        AssertProblem(response, body, 400, "Eolent.Validation");
+        var item = body.GetProperty("errors")[0];
+        Assert.Equal(("Eolent.Validation.Invalid", "/1"), (item.GetProperty("code").GetString(), item.GetProperty("pointer").GetString()));
     }
 
     [Fact]

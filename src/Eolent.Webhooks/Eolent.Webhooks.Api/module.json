@@ -41,7 +41,11 @@
     {
       "name": "WebhookSubscription",
       "tenancy": "tenantScoped",
-      "auditing": true
+      "auditing": true,
+      "sensitiveProperties": [
+        "secret",
+        "previousSecret"
+      ]
     },
     {
       "name": "WebhookDelivery",
@@ -51,7 +55,11 @@
     {
       "name": "HostWebhookSubscription",
       "tenancy": "none",
-      "auditing": true
+      "auditing": true,
+      "sensitiveProperties": [
+        "secret",
+        "previousSecret"
+      ]
     },
     {
       "name": "HostWebhookDelivery",

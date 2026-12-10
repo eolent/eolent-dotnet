@@ -4,6 +4,15 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Added
+
+- **Secrets of records** (hub ADR 0026, `spec/settings.md` section 2a; `docs/secrets.md`): `SecretPurposes.Record`, `SecretColumn`, `RecordSecret` and `AddEolentSecretColumn` for a secret per row of a module's data. The re-encryption jobs of the settings module now also rewrite registered columns.
+
+### Changed
+
+- **The webhook signing secrets are protected per row** instead of under one purpose. Existing rows are read as before and rewritten by the jobs `Settings.Secrets.Reencrypt` and `Settings.HostSecrets.Reencrypt`, so install the settings module and run the scheduler; the host warns at start-up while a row is still on the old purpose. A suspended tenant's rows are rewritten once it is active again. A later release removes the old purpose: do not upgrade to it while the warning appears.
+- Upgrade every instance together: an instance of the previous release cannot read a secret this one has written, so a delivery it makes of such a subscription fails and is retried.
+- `ISecretReencryption` has a new member, `ReencryptColumnsAsync`, and the constructors of `WebhookAdministration` and `EfSecretReencryption` changed.
 - **Changed: a body value of the wrong type is `Eolent.Validation.Invalid` with a pointer** (`/roleIds/0` for `"roleIds": [""]`), not `Eolent.Validation.Malformed` without one. `Malformed` stays for a body that cannot be parsed.
 - **Changed: an unknown role id in an invitation** is reported at its place (`/roleIds/<index>`), one item for each, not once at `/roleIds`.
 

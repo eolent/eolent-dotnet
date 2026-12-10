@@ -92,10 +92,10 @@ public sealed partial class ProblemDetailsMiddleware
             ? new ValidationItem("Eolent.Validation.Invalid", pointer)
             : new ValidationItem("Eolent.Validation.Malformed");
 
-    // "$.lines[2].price" is "/lines/2/price"; the root, and a path with a quoted name, give no pointer.
+    // "$.lines[2].price" is "/lines/2/price" and "$[0]" is "/0"; the root, and a path with a quoted name, give no pointer.
     private static string? Pointer(string? path)
-        => path is { Length: > 2 } && path.StartsWith("$.", StringComparison.Ordinal) && !path.Contains('\'', StringComparison.Ordinal)
-            ? "/" + path[2..].Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal).Replace('.', '/').Replace('[', '/').Replace("]", "", StringComparison.Ordinal)
+        => path is ['$', '.' or '[', _, ..] && !path.Contains('\'', StringComparison.Ordinal)
+            ? path[1..].Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal).Replace('.', '/').Replace('[', '/').Replace("]", "", StringComparison.Ordinal)
             : null;
 
     // The route template (`/api/v1/print/{token}`), never the path of the request: a path can hold a credential (a print link) or an identifier, and the trace id is the handle for the rest.

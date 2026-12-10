@@ -7,7 +7,7 @@ The settings module stores the values of the settings that installed modules dec
 - `SettingValue` (tenant-scoped, table `eolent_setting_values`): a tenant's value, or a user's within a tenant (`UserId`, the nil UUID for the tenant's own value, so the unique key `(TenantId, Name, UserId)` holds no NULL).
 - `HostSettingValue` (`tenancy` none, table `eolent_host_setting_values`): the deployment's values (the global level).
 - `EfSettingStore`, the `ISettingStore` of the kernel's `ISettings` (it replaces the in-memory one when the module is installed). A write is saved at once through the unit of work of the scope, together with its audit entry.
-- The jobs `Settings.Secrets.Reencrypt` (per tenant) and `Settings.HostSecrets.Reencrypt` (host): they write values protected with an older key of the key ring again with the current key. They run where the host runs the scheduler.
+- The jobs `Settings.Secrets.Reencrypt` (per tenant) and `Settings.HostSecrets.Reencrypt` (host): they write values protected with an older key of the key ring again with the current key, and then the secret columns that modules registered (`SecretColumn`, `docs/secrets.md`; a module without this module installed has no re-encryption). They run where the host runs the scheduler.
 
 ## Rules
 
