@@ -429,6 +429,66 @@ public sealed class OutgoingAddressTests
         Assert.Equal(1, Volatile.Read(ref accepted));
     }
 
+    // A proxy for one port only, so that tests running at the same time are not sent through it.
+    private sealed class PortProxy(int port) : IWebProxy
+    {
+        public ICredentials? Credentials { get; set; }
+
+        public Uri? GetProxy(Uri destination) => destination.Port == port ? new Uri("http://127.0.0.1:1/") : null;
+
+        public bool IsBypassed(Uri host) => host.Port != port;
+    }
+
+    [Fact]
+    public async Task A_checked_client_connects_directly_although_a_proxy_is_configured_and_says_so_once()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                using var socket = await listener.AcceptSocketAsync();
+                await socket.ReceiveAsync(new byte[4096], SocketFlags.None);
+                await socket.SendAsync(Encoding.ASCII.GetBytes("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"), SocketFlags.None);
+            }
+        });
+        var logs = new ListLoggerProvider();
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.AddProvider(logs));
+        services.AddSingleton<IHostEnvironment>(new EolentHttpClientTests.Environment("Testing"));
+        services.AddEolentOutgoingAddresses(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Eolent:OutgoingAddresses:Exempt:0"] = $"127.0.0.1:{port}",
+            ["Eolent:OutgoingAddresses:AllowHttp"] = "true",
+        }).Build());
+        services.AddEolentHttpClient<EolentHttpClientTests.IRates, EolentHttpClientTests.Rates>("Partner.Hooks", static o =>
+        {
+            o.CheckAddresses = true;
+            o.MaxRetries = 0;
+        });
+
+        var before = HttpClient.DefaultProxy;
+        HttpClient.DefaultProxy = new PortProxy(port);
+        try
+        {
+            await using var provider = services.BuildServiceProvider();
+            var http = provider.GetRequiredService<EolentHttpClientTests.IRates>().Http;
+            for (var call = 0; call < 2; call++)
+            {
+                using var response = await http.GetAsync(new Uri($"http://127.0.0.1:{port}/hooks"));
+                Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            }
+        }
+        finally
+        {
+            HttpClient.DefaultProxy = before;
+        }
+
+        Assert.Contains("does not use the configured HTTP proxy", Assert.Single(logs.Warnings), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task The_hosts_configuration_is_read_when_none_is_given_so_an_exemption_is_never_missed()
     {

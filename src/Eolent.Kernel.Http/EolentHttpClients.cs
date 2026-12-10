@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Net.Http;
@@ -62,7 +63,8 @@ public sealed class EolentHttpClientOptions
 
     /// <summary>
     /// For a client whose target a tenant or an operator can set: every connection goes through the <see cref="OutgoingAddressGuard"/> (no internal addresses, the checked address is the
-    /// one connected to, <c>https</c> outside Development) and redirects are never followed.
+    /// one connected to, <c>https</c> outside Development) and redirects are never followed. Such a client never uses an HTTP proxy, since a proxy would resolve the name itself; when one is
+    /// configured for a target it calls, a warning says so once.
     /// </summary>
     public bool CheckAddresses { get; set; }
 
@@ -158,10 +160,13 @@ public static class EolentHttpClientServiceCollectionExtensions
             builder.ConfigurePrimaryHttpMessageHandler(provider => new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
+
+                // Through a proxy the callback would check the proxy's address, and the proxy would resolve the target again.
+                UseProxy = false,
                 ConnectCallback = provider.GetRequiredService<OutgoingAddressGuard>().ForClient(name).ConnectAsync,
                 PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             });
-            builder.AddHttpMessageHandler(provider => new SchemeCheckHandler(provider.GetRequiredService<OutgoingAddressGuard>().ForClient(name)));
+            builder.AddHttpMessageHandler(provider => new SchemeCheckHandler(provider.GetRequiredService<OutgoingAddressGuard>().ForClient(name), provider.GetRequiredService<IgnoredProxyWarning>(), name));
         }
         else
         {
@@ -231,6 +236,7 @@ public static class EolentHttpClientServiceCollectionExtensions
 
         services.TryAddSingleton<IHostAddressResolver, DnsHostAddressResolver>();
         services.TryAddSingleton<OutgoingAddressGuard>();
+        services.TryAddSingleton<IgnoredProxyWarning>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, OutgoingAddressStartupCheck>());
         return services;
     }
@@ -297,13 +303,40 @@ internal sealed partial class OutgoingAddressStartupCheck(IOptions<OutgoingAddre
 }
 
 /// <summary>Refuses an <c>http</c> target outside Development before any connection is made (the guard checks the addresses at connection time).</summary>
-internal sealed class SchemeCheckHandler(OutgoingAddressGuard guard) : DelegatingHandler
+internal sealed class SchemeCheckHandler(OutgoingAddressGuard guard, IgnoredProxyWarning proxy, string client) : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var check = await guard.CheckAsync(request.RequestUri!, cancellationToken).ConfigureAwait(false);
-        return check.Allowed ? await base.SendAsync(request, cancellationToken).ConfigureAwait(false) : throw new OutgoingAddressRefusedException(check.Reason!);
+        if (!check.Allowed)
+        {
+            throw new OutgoingAddressRefusedException(check.Reason!);
+        }
+
+        proxy.Check(client, request.RequestUri!);
+        return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
     }
+}
+
+/// <summary>
+/// Says once per client that the proxy of the process (<c>HTTP_PROXY</c>, <c>HTTPS_PROXY</c>, the system's settings) applies to a target but is not used, so an operator who expects it sees why
+/// the call does not arrive. The proxy's address is not logged: it can hold a password.
+/// </summary>
+internal sealed partial class IgnoredProxyWarning(ILoggerFactory? loggers = null)
+{
+    private readonly ConcurrentDictionary<string, bool> _warned = new(StringComparer.Ordinal);
+
+    public void Check(string client, Uri target)
+    {
+        var proxy = HttpClient.DefaultProxy;
+        if (loggers is not null && !proxy.IsBypassed(target) && proxy.GetProxy(target) is { } via && via != target && _warned.TryAdd(client, true))
+        {
+            LogIgnored(loggers.CreateLogger("Eolent.Http"), client);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Outgoing client {Client} checks addresses, so it connects directly and does not use the configured HTTP proxy")]
+    private static partial void LogIgnored(ILogger logger, string client);
 }
 
 /// <summary>Puts the base address of a setting in front of the request's relative path, read in the tenant context of the call.</summary>
