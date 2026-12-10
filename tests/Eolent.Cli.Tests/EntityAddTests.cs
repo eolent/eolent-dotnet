@@ -117,6 +117,49 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains(reason, problem, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("apiKeyValue:secret", "must have a name that ends in")]
+    [InlineData("apiPassword:secret:100", "takes no option but required")]
+    [InlineData("apiPassword:secret:default=x", "takes no option but required")]
+    [InlineData("accessToken:secret:ref=Customer", "takes no option but required")]
+    public void A_secret_that_cannot_work_is_refused_with_the_reason(string text, string reason)
+    {
+        var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
+        Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_secret_is_not_the_display_field_and_no_other_field_may_be_called_like_its_IsSet()
+    {
+        var (fields, problem) = EntityDefinition.ParseFields(["password:secret:required", "title:string"]);
+        Assert.Null(problem);
+        Assert.Equal("Title", EntityDefinition.DisplayOf(fields).Name);
+        var (_, clash) = EntityDefinition.ParseFields(["title:string", "token:secret", "tokenIsSet:bool"]);
+        Assert.Contains("TokenIsSet, which is also a field", clash, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_secret_field_gets_a_protected_column_and_is_never_returned()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "apiPassword:secret:required"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var columns = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerSecrets.cs"));
+        Assert.Contains("new(\"billing\", \"Customer\", \"ApiPassword\", \"billing_customers\", \"Id\", true)", columns, StringComparison.Ordinal);
+        var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        Assert.Contains("bool ApiPasswordIsSet", endpoints, StringComparison.Ordinal);
+        Assert.DoesNotContain("string ApiPassword,", endpoints, StringComparison.Ordinal);
+        Assert.Contains("_secrets.Protect(CustomerSecrets.ApiPassword, id, request.ApiPassword)", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
+        Assert.Contains("services.AddEolentSecretColumn(CustomerSecrets.ApiPassword);", File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "BillingModule.cs")), StringComparison.Ordinal);
+        Assert.Contains("\"sensitiveProperties\"", File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "module.json")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_screens_of_an_entity_with_a_secret_are_refused()
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "apiPassword:secret", "--ui"));
+        Assert.Contains("no write-only input", _output.ToString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_field_of_fixed_values_gets_its_codes_its_check_and_its_default_on_create()
     {

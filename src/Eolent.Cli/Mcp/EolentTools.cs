@@ -21,7 +21,7 @@ public sealed class FieldInput
     public required string Name { get; init; }
 
     /// <summary>The type.</summary>
-    [Description("One of string, int, long, decimal, bool, date, datetime, guid, secret. A secret is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, ignoring case, it takes no option but required, and ui is refused.")]
+    [Description("One of string, int, long, decimal, bool, date, datetime, guid, secret. A secret is a value of the record that is written and never read (hub spec/settings.md section 2a): its name ends in Password, Secret, Token, ApiKey or PrivateKey, ignoring case (or is one of these), it takes no other field option but required, it is not for a lookup entity, and with ui the call is refused; the tool checks these and refuses the call before anything is written.")]
     public required string Type { get; init; }
 
     /// <summary>Whether a value is required.</summary>
