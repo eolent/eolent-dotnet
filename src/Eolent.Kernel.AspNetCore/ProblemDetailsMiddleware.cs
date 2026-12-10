@@ -67,12 +67,13 @@ public sealed partial class ProblemDetailsMiddleware
 
                 return ProblemSpec.From(known);
             case BadHttpRequestException bad when bad.StatusCode == StatusCodes.Status400BadRequest:
-                // A body that is not valid JSON is Malformed; any other binding failure (a query parameter, a header, a route value) is an invalid value.
-                return new ProblemSpec("Eolent.Validation", 400, null, [new ValidationItem(bad.InnerException is JsonException ? "Eolent.Validation.Malformed" : "Eolent.Validation.Invalid")]);
+                // A body that is not valid JSON is Malformed, and a value of it that cannot be read as its type is invalid at its own place; any other binding failure (a query
+                // parameter, a header, a route value) is an invalid value.
+                return new ProblemSpec("Eolent.Validation", 400, null, [bad.InnerException is JsonException json ? UnreadableBody(json) : new ValidationItem("Eolent.Validation.Invalid")]);
             case JsonException when HasBody(context.Request):
                 // A JSON failure while a request body is being read is the caller's malformed body. Without a request body the server parsed JSON of its own
                 // (stored or upstream data): that is a server fault and falls through to the 500 below.
-                return new ProblemSpec("Eolent.Validation", 400, null, [new ValidationItem("Eolent.Validation.Malformed")]);
+                return new ProblemSpec("Eolent.Validation", 400, null, [UnreadableBody((JsonException)exception)]);
             case BadHttpRequestException bad:
                 return ProblemSpec.ForStatus(bad.StatusCode);
             case IOException io when io.InnerException is BadHttpRequestException inner:
@@ -83,6 +84,19 @@ public sealed partial class ProblemDetailsMiddleware
                 return new ProblemSpec("Eolent.Internal", 500);
         }
     }
+
+    // System.Text.Json reports a value that does not convert with an inner exception of the conversion (or none) and the path to it ("$.roleIds[1]"); a syntax error carries a
+    // JsonException of the reader.
+    private static ValidationItem UnreadableBody(JsonException exception)
+        => exception.InnerException is FormatException or InvalidOperationException && Pointer(exception.Path) is { } pointer
+            ? new ValidationItem("Eolent.Validation.Invalid", pointer)
+            : new ValidationItem("Eolent.Validation.Malformed");
+
+    // "$.lines[2].price" is "/lines/2/price"; the root, and a path with a quoted name, give no pointer.
+    private static string? Pointer(string? path)
+        => path is { Length: > 2 } && path.StartsWith("$.", StringComparison.Ordinal) && !path.Contains('\'', StringComparison.Ordinal)
+            ? "/" + path[2..].Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal).Replace('.', '/').Replace('[', '/').Replace("]", "", StringComparison.Ordinal)
+            : null;
 
     // The route template (`/api/v1/print/{token}`), never the path of the request: a path can hold a credential (a print link) or an identifier, and the trace id is the handle for the rest.
     private static string LoggedPath(HttpContext context)

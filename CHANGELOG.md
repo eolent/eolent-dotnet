@@ -2,6 +2,11 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
+## Unreleased
+
+- **Changed: a body value of the wrong type is `Eolent.Validation.Invalid` with a pointer** (`/roleIds/0` for `"roleIds": [""]`), not `Eolent.Validation.Malformed` without one. `Malformed` stays for a body that cannot be parsed.
+- **Changed: an unknown role id in an invitation** is reported at its place (`/roleIds/<index>`), one item for each, not once at `/roleIds`.
+
 ## 0.2.0-alpha.7 (background jobs, settings with secrets, outgoing calls and webhooks; the single-tenant template)
 
 The integration pieces of the kernel (hub ADRs 0019 to 0021): background jobs with schedules and working-day calendars, tenant and host settings with secrets, a convention for outgoing HTTP calls, outgoing webhooks and a helper for incoming ones, each with its generator command. Four new packages: `Eolent.Jobs`, `Eolent.Settings` and `Eolent.Webhooks` (modules) and `Eolent.Kernel.Http` (outgoing calls, so Polly reaches only applications that call out). The application template makes a single deployment by default, and the conformance suite runs in both tenancy modes (hub ADR 0017, steps S3 to S5). Released together with `@eolent/*` `0.2.0-alpha.7`, which brings the jobs, settings and webhooks screens and registers them in the web project. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
