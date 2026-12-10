@@ -4,6 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Fixed
+
+- **A webhook delivery whose current signing secret cannot be read now fails**, with the message to rotate the secret, also while the previous secret is still valid. Before, it went out signed with the previous one only, which the receiver may already have dropped.
+
 ### Added
 
 - **A tenant without an administrator is reported** (`spec/permissions.md` section 2): the tenant list and the read of one tenant carry `administrator` (`active`, `invited` or `none`) where the identity module is installed, so a host operator sees a tenant whose last administrator a group removal took. Another module that holds the roles implements `ITenantAdministratorReport`.

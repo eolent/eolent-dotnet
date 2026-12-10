@@ -209,7 +209,8 @@ public sealed partial class WebhookDispatcher(IServiceScopeFactory scopes, Webho
                 secrets.Add(current);
             }
 
-            if (subscription.PreviousSecret is { } previous && subscription.PreviousSecretUntil > now && records.Reveal(WebhookSecrets.Previous(tenant is null), subscription.Id, previous) is { } old)
+            // The previous secret signs only next to the current one: the receiver was given the current one, so a request without it would be refused and nothing would say why.
+            if (secrets.Count > 0 && subscription.PreviousSecret is { } previous && subscription.PreviousSecretUntil > now && records.Reveal(WebhookSecrets.Previous(tenant is null), subscription.Id, previous) is { } old)
             {
                 secrets.Add(old);
             }
