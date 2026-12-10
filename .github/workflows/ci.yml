@@ -552,6 +552,20 @@ jobs:
         run: |
           set -a; . "$RUNNER_TEMP/tokens.env"; set +a
           EOLENT_BASE_URL=http://localhost:8080 node samples/minimal/check-paging.mjs
+      # The test bench of the frontend kit (the gadgets module, EOLENT_SAMPLE_BENCH): its manifest and its own golden file. A database of its own, because the sample creates its tables once, and a port of its own,
+      # because the host above still runs without the bench.
+      - name: The bench's manifest and OpenAPI description
+        run: |
+          PGPASSWORD=postgres psql -h localhost -U postgres -c "CREATE DATABASE eolent_bench"
+          EOLENT_SAMPLE_BENCH=1 dotnet run --no-build -c Release --project ${{ env.SAMPLE }} -- --manifests=check
+          EOLENT_SAMPLE_BENCH=1 \
+          EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_bench" \
+          ASPNETCORE_URLS=http://localhost:8082 \
+          nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/sample-bench.log" 2>&1 &
+          ready=0
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://localhost:8082/openapi/v1.json && ready=1 && break; sleep 1; done
+          [ "$ready" = 1 ] || { cat "$RUNNER_TEMP/sample-bench.log"; exit 1; }
+          EOLENT_BASE_URL=http://localhost:8082 node samples/minimal/openapi-golden.mjs check bench
       # The external grants category (hub ADR 0016): the sample again, with EOLENT_SAMPLE_PERMISSION_SERVICE, takes its grants from the hub's permission service, which the suite controls. Only that category runs:
       # with grants from the source, the other categories' principals hold what the source says.
       - name: External grants category

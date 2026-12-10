@@ -41,10 +41,18 @@ internal static class Development
     /// What each fixture principal may do (spec/permissions.md): the users of the tenants hold the widgets and the audit log, the limited user nothing, the agent only reads widgets. The tenant principals are registered
     /// in the identity module by its development seed (<see cref="IdentitySettings"/>); a host principal is not registered there, so its grants stay here: it may switch tenants only when its name says so.
     /// </summary>
-    public static InMemoryGrantStore HostGrants()
+    public static InMemoryGrantStore HostGrants(bool bench)
     {
         var store = new InMemoryGrantStore();
-        store.Set(ConformanceFixture.HostSwitch.Subject, null, false, "Tenants.Tenants", "Tenants.Tenants.Switch", "Widgets.Widgets", "Widgets.Widgets.Read", "Audit.AuditLogs", "Audit.AuditLogs.Read");
+        string[] switching = ["Tenants.Tenants", "Tenants.Tenants.Switch", "Widgets.Widgets", "Widgets.Widgets.Read", "Audit.AuditLogs", "Audit.AuditLogs.Read"];
+
+        // The bench: what the tenants screens of the kit need, as the ERP sample's host operator holds it.
+        if (bench)
+        {
+            switching = [.. switching, "Tenants.Tenants.Read", "Tenants.Tenants.Create", "Tenants.Tenants.Update", "Tenants.Tenants.Suspend", "Identity.TenantAdministrators", "Identity.TenantAdministrators.Invite"];
+        }
+
+        store.Set(ConformanceFixture.HostSwitch.Subject, null, false, switching);
         store.Set(ConformanceFixture.Host.Subject, null, false, "Jobs.HostRuns.Read", "Widgets.HostJobs.Run", "Settings.HostSettings.Read", "Settings.HostSettings.Manage", "Webhooks.HostSubscriptions.Manage");
         return store;
     }
@@ -62,13 +70,14 @@ internal static class Development
     /// tenant administrator. With <paramref name="permissionService"/> (the external grants run, <c>EOLENT_SAMPLE_PERMISSION_SERVICE</c>) the grants come from the hub's conformance permission service at that
     /// address, and tenant A's user is the tenant administrator: administrators stay the identity module's, so it may call the role operations the suite expects 409 from.
     /// </summary>
-    public static IReadOnlyDictionary<string, string?> IdentitySettings(string? permissionService)
+    public static IReadOnlyDictionary<string, string?> IdentitySettings(string? permissionService, bool bench)
     {
         var external = !string.IsNullOrEmpty(permissionService);
         string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage"];
         var settings = new Dictionary<string, string?>(IdentitySeedSettings.Build(
-            (ConformanceFixture.UserA, "user@alpha.example", external, everything),
-            (ConformanceFixture.UserB, "user@beta.example", false, everything),
+            // On the bench the users of the tenants are administrators: they hold the users, roles and gadgets screens too.
+            (ConformanceFixture.UserA, "user@alpha.example", external || bench, everything),
+            (ConformanceFixture.UserB, "user@beta.example", bench, everything),
             (ConformanceFixture.UserALimited, "limited@alpha.example", false, []),
             (ConformanceFixture.AgentA, "agent@alpha.example", false, ["Widgets.Widgets.Read"]),
             (HandMember, "hand-member@alpha.example", false, ["Widgets.Widgets.Read"])), StringComparer.Ordinal)
