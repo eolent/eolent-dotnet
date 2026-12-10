@@ -17,7 +17,7 @@ Eolent is built to be read and extended by people and by coding agents alike: ev
 
 ## Try it
 
-You need the .NET SDK named in [global.json](https://github.com/eolent/eolent-dotnet/blob/main/global.json) (10.0), and Docker for the local database and identity provider. For the web project (`--web`) you also need Node.js 22 or later; the kit (`@eolent/*`) installs from npm, and Node.js 22.18 or later is needed only to build the kit from its sources.
+You need the .NET SDK named in [global.json](https://github.com/eolent/eolent-dotnet/blob/main/global.json) (10.0), and Docker for the local database and identity provider. **.NET 11 is not supported yet**; we plan to support it in Q1 2027. For the web project (`--web`) you also need Node.js 22 or later; the kit (`@eolent/*`) installs from npm, and Node.js 22.18 or later is needed only to build the kit from its sources.
 
 ```bash
 dotnet new install Eolent.Templates@0.2.0-alpha.7
