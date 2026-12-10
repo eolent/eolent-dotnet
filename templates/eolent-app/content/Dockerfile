@@ -21,9 +21,12 @@ WORKDIR /app
 # Npgsql loads the Kerberos library when it connects (an Alpine image does not have it, and the host would fail at its first database call).
 RUN apk add --no-cache krb5-libs
 COPY --from=build /out .
+# PGGSSENCMODE=disable: by default Npgsql first asks for Kerberos (GSSAPI) encryption of the connection, and on this image that call crashes the process now and then (exit code 139, at the first database call).
+# The connection is encrypted by TLS as the connection string says (SSL Mode). Set the variable to prefer only where the database asks for Kerberos encryption, on an image whose GSSAPI works.
 ENV ASPNETCORE_ENVIRONMENT=Production \
     ASPNETCORE_URLS=http://+:8080 \
-    DOTNET_gcServer=0
+    DOTNET_gcServer=0 \
+    PGGSSENCMODE=disable
 # The Data Protection key ring (Eolent:DataProtection:KeysPath): a named volume mounted here takes the folder's owner when it is first created, so the unprivileged user can write its keys.
 RUN mkdir /keys && chown "$APP_UID" /keys
 USER $APP_UID
