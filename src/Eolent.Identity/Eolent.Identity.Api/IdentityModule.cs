@@ -6,6 +6,7 @@ using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Outbox;
+using Eolent.Tenants.Contracts;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -33,6 +34,8 @@ public sealed class IdentityModule : EolentModule
         services.TryAddScoped<IIdentityStore, EfIdentityStore>();
         services.TryAddScoped<IdentityService>();
         services.TryAddScoped<IHostStore, EfHostStore>();
+        // The tenants module's host reads say whether a tenant has an administrator (it is an optional dependency: a single deployment has no such reads).
+        services.TryAddScoped<ITenantAdministratorReport, EfTenantAdministratorReport>();
         services.TryAddScoped<HostService>();
 
         // Other modules use this one only through its Contracts project (ADR 0009).

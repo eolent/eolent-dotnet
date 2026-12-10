@@ -40,6 +40,29 @@ public interface ITenantAdministratorHandover
     Task CompleteAsync(Guid tenantId, CancellationToken cancellationToken);
 }
 
+/// <summary>Whether somebody holds a tenant's administrator role (hub spec/permissions.md, section 2).</summary>
+public enum TenantAdministratorState
+{
+    /// <summary>Nobody who is active or invited holds it: a host operator has to invite one.</summary>
+    None,
+
+    /// <summary>No active user holds it, and an invited one does.</summary>
+    Invited,
+
+    /// <summary>At least one active user holds it.</summary>
+    Active,
+}
+
+/// <summary>
+/// What the host operations that read tenants report about their administrators, answered by the module that holds the roles. It reads across tenants, so only a host operation may ask it, and it
+/// returns no principal. A host without such a module registers none, and the tenants then say nothing about it.
+/// </summary>
+public interface ITenantAdministratorReport
+{
+    /// <summary>The state of each of these tenants (at most <see cref="ITenantLookup.MaxItems"/>) at the time of the call; every id asked about is in the answer.</summary>
+    Task<IReadOnlyDictionary<Guid, TenantAdministratorState>> GetAsync(IReadOnlyCollection<Guid> tenantIds, CancellationToken cancellationToken);
+}
+
 /// <summary>The names and the data of the events of the module (no personal data: ids, slugs and names).</summary>
 public static class TenantEvents
 {
