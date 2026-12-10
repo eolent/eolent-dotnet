@@ -316,7 +316,10 @@ namespace Eolent.Samples.Minimal
             var renamed = false;
             if (patch.TryGetProperty("name", out var name))
             {
-                var text = name.ValueKind == JsonValueKind.String ? name.GetString()! : string.Empty;
+                // A null name cannot clear it (it is Required, checked below); anything that is not a string is malformed.
+                var text = name.ValueKind == JsonValueKind.String ? name.GetString()!
+                    : name.ValueKind == JsonValueKind.Null ? string.Empty
+                    : throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed", "/name")]);
                 renamed = text != gadget.Name;
                 gadget.Name = text;
             }
