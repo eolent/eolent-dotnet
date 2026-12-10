@@ -106,7 +106,7 @@ public sealed class IdentityService : IPrincipalLookup
         // The permissions of the roles that exist are checked before an unknown role id is reported, so that the refusal does not depend on an unknown id named beside a role the caller may not give.
         // This does not hide whether a role exists (a caller who may list roles sees them, and a single id gives 403 or 400 by whether the role exists); it only fixes which answer comes first.
         var roles = new List<Role>();
-        var unknown = false;
+        var unknown = new HashSet<Guid>();
         foreach (var roleId in (request.RoleIds ?? []).Distinct())
         {
             if (await _store.GetRoleAsync(roleId, cancellationToken).ConfigureAwait(false) is { } found)
@@ -115,14 +115,16 @@ public sealed class IdentityService : IPrincipalLookup
             }
             else
             {
-                unknown = true;
+                unknown.Add(roleId);
             }
         }
 
         await RequireHeldAsync(await PermissionsToGiveAsync(roles, cancellationToken).ConfigureAwait(false), null, cancellationToken).ConfigureAwait(false);
-        if (unknown)
+        if (unknown.Count > 0)
         {
-            throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "roleIds")]);
+            throw new EolentValidationException([.. request.RoleIds!.Select(static (id, index) => (Id: id, Index: index))
+                .Where(named => unknown.Contains(named.Id))
+                .Select(static named => new ValidationItem("Eolent.Validation.UnknownValue", $"/roleIds/{named.Index.ToString(CultureInfo.InvariantCulture)}"))]);
         }
 
         var now = _time.GetUtcNow();

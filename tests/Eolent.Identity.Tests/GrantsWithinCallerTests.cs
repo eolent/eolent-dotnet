@@ -195,6 +195,25 @@ public sealed class GrantsWithinCallerTests : IDisposable
         Assert.Equal("Eolent.Validation.UnknownValue", (await IdentityHost.ReadAsync(invalid)).GetProperty("errors")[0].GetProperty("code").GetString());
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("not-a-guid")]
+    [InlineData(null)]
+    public async Task A_role_id_that_names_no_role_is_a_validation_error_at_its_place_in_the_list(string? bad)
+    {
+        var admin = _host.Client(IdentityHost.Admin);
+        var role = await RoleAsync(admin, "Readers", "Identity.Users.Read");
+
+        foreach (var id in new[] { bad, Guid.NewGuid().ToString() })
+        {
+            var refused = await admin.SendAsync(Request(HttpMethod.Post, "/api/v1/users", new { email = "probe@alpha.example", roleIds = new[] { role, id } }));
+            var body = await IdentityHost.ReadAsync(refused);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Equal("Eolent.Validation", body.GetProperty("code").GetString());
+            Assert.Equal("/roleIds/1", body.GetProperty("errors")[0].GetProperty("pointer").GetString());
+        }
+    }
+
     [Fact]
     public async Task Only_a_caller_who_holds_every_tenant_permission_gives_or_takes_the_administrator_role()
     {
