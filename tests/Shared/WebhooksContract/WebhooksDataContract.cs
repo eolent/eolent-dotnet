@@ -337,6 +337,30 @@ public abstract class WebhooksDataContract
     }
 
     [Fact]
+    public async Task An_unreadable_current_secret_fails_the_delivery_although_the_previous_one_is_still_valid()
+    {
+        await using var receiver = await Receiver.StartAsync();
+        var database = Guid.NewGuid().ToString();
+        await using var host = Instance(database, receiver.Port, TimeProvider.System, Path.Combine(Path.GetTempPath(), "eolent-webhooks-contract-" + database));
+        var created = await SubscribeAsync(host, receiver.Url("ok", "h"));
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var scope = host.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<WebhookAdministration>().RotateAsync(false, created.Subscription.Id, CancellationToken.None);
+            var context = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
+            var row = await context.Set<WebhookSubscription>().IgnoreQueryFilters().SingleAsync(s => s.Id == created.Subscription.Id);
+            row.Secret = "damaged";
+            await context.SaveChangesAsync();
+        }
+
+        await PublishAsync(host, "order-7");
+        await host.GetRequiredService<WebhookDispatcher>().RunOnceAsync(CancellationToken.None);
+
+        Assert.Empty(receiver.Requests);
+        Assert.Contains("cannot be decrypted", Assert.Single(await DeliveriesAsync(host)).LastError!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_slow_receiver_holds_up_only_its_own_subscription()
     {
         await using var receiver = await Receiver.StartAsync();
