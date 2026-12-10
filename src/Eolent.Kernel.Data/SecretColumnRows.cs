@@ -199,7 +199,8 @@ public sealed partial class SecretColumnRows
 
 /// <summary>
 /// Warns at start-up while any registered secret column still holds values on a legacy purpose: a release that removes the legacy fallback must not be installed while it does. It never stops the
-/// host; a database that cannot be read yet is logged and skipped.
+/// host; a database that cannot be read yet is logged and skipped. It runs in the background and decrypts every row of each column that has a legacy purpose, because only decrypting tells which purpose a
+/// value is on; the cost ends when the column's legacy purposes are removed.
 /// </summary>
 public sealed partial class LegacySecretCheck(IServiceScopeFactory scopes, IEnumerable<SecretColumn> columns, ILogger<LegacySecretCheck> logger) : BackgroundService
 {

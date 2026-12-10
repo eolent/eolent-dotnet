@@ -68,6 +68,8 @@ The key ring is the single point of failure: back it up with the database (see t
 
 Give the column the purposes it was written under, as `LegacyPurposes`. Values are read under the record purpose first and then under each of those; the jobs rewrite what only a legacy purpose reads, and the host warns at start-up while any row (of any tenant) is on one. While a legacy purpose exists, a legacy text copied between rows still decrypts. Remove it in a later release, and only after the warning is gone everywhere; the release notes must say so, because a row still on it then is unreadable. A suspended tenant's rows are rewritten only after it is active again.
 
+The check costs something: while a column lists a legacy purpose, every start of every instance reads and decrypts all its rows, in the background and in pages of 200, also when none is left on it (only decrypting tells which purpose a value is on). Removing the legacy purpose ends it.
+
 ### Tests to have
 
 Round trip; a text copied to another row does not decrypt; re-encryption after a key change; the value absent from the list, the audit entry, the events and the log.
