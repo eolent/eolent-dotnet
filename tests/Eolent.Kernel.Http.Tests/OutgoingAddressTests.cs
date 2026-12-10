@@ -133,6 +133,38 @@ public sealed class OutgoingAddressTests
         Assert.DoesNotContain(address, check.Reason ?? string.Empty, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("169.254.169.254")]
+    [InlineData("::ffff:169.254.169.254")]
+    [InlineData("fd00:ec2::254")]
+    [InlineData("100.100.100.200")]
+    [InlineData("::ffff:100.100.100.200")]
+    [InlineData("192.0.0.192")]
+    public async Task A_metadata_address_is_refused_although_a_whole_class_is_listed(string address)
+    {
+        var guard = Listed([address], "fc00::/7", "100.64.0.0/10", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16");
+
+        var check = await guard.CheckAsync(new Uri("https://git.example.test/"), CancellationToken.None);
+
+        Assert.False(check.Allowed);
+        Assert.Contains("whatever AllowedNetworks says", check.Reason!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("https://[fd00:ec2::254]/latest/meta-data")]
+    [InlineData("https://100.100.100.200/latest/meta-data")]
+    [InlineData("https://192.0.0.192/opc/v1/instance")]
+    public async Task A_client_with_whole_classes_listed_refuses_a_request_to_a_metadata_address(string target)
+    {
+        await using var provider = ListedHost(Networks("Partner.Hooks", "fc00::/7", "100.64.0.0/10"));
+        await Start(provider);
+
+        var error = await Assert.ThrowsAsync<OutgoingAddressRefusedException>(
+            () => provider.GetRequiredService<EolentHttpClientTests.IRates>().Http.GetAsync(new Uri(target)));
+
+        Assert.Contains("whatever AllowedNetworks says", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Without_a_list_a_private_address_stays_refused()
     {

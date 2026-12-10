@@ -21,6 +21,12 @@ internal static class OutgoingNetworks
         IPNetwork.Parse("::/128"), IPNetwork.Parse("::1/128"), IPNetwork.Parse("fe80::/10"), IPNetwork.Parse("ff00::/8"),
     ];
 
+    // Cloud metadata addresses, refused whatever a list says although some lie inside a private class (hub ADR 0025). An entry that covers one is accepted; the address itself is never allowed.
+    private static readonly IPNetwork[] Metadata =
+    [
+        IPNetwork.Parse("169.254.169.254/32"), IPNetwork.Parse("fd00:ec2::254/128"), IPNetwork.Parse("100.100.100.200/32"), IPNetwork.Parse("192.0.0.192/32"),
+    ];
+
     // The only classes a list may name addresses of.
     private static readonly IPNetwork[] Private =
     [
@@ -30,7 +36,7 @@ internal static class OutgoingNetworks
     public static bool IsFloor(IPAddress address)
     {
         var judged = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
-        return Floor.Any(network => network.Contains(judged));
+        return Floor.Any(network => network.Contains(judged)) || Metadata.Any(network => network.Contains(judged));
     }
 
     /// <summary>The networks of every client that has a list, by client name.</summary>

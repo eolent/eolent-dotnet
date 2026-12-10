@@ -95,7 +95,7 @@ public sealed class OutgoingAddressRefusedException : HttpRequestException
 /// rebinding) cannot reach an internal address. Redirects are not followed by the clients that use it.
 /// <para>
 /// A client whose operator lists private networks for it (<see cref="OutgoingAddressOptions.Clients"/>, hub ADR 0025) may reach addresses inside them: <see cref="ForClient"/> gives its guard. Loopback,
-/// link-local, unspecified and multicast addresses stay refused whatever a list says. The guard that is not asked for a client allows no private address.
+/// link-local, unspecified, multicast and cloud metadata addresses stay refused whatever a list says. The guard that is not asked for a client allows no private address.
 /// </para>
 /// </summary>
 public sealed class OutgoingAddressGuard
@@ -280,7 +280,7 @@ public sealed class OutgoingAddressGuard
             return new OutgoingAddressCheck(true, null, addresses);
         }
 
-        // Every address must be public or inside a listed network: one that is neither refuses the whole answer. No listed network can hold a floor address (OutgoingNetworks).
+        // Every address must be public or inside a listed network: one that is neither refuses the whole answer. A floor address is never allowed, listed or not.
         if (addresses.All(a => !IsInternal(a) || IsAllowed(a)))
         {
             // An answer that needs the list is pinned to its first address (spec/events.md section 9).
@@ -293,13 +293,13 @@ public sealed class OutgoingAddressGuard
         }
 
         return addresses.Any(OutgoingNetworks.IsFloor)
-            ? OutgoingAddressCheck.Refuse("The address resolves to a loopback, link-local, unspecified or multicast address, which is refused whatever AllowedNetworks says.")
+            ? OutgoingAddressCheck.Refuse("The address resolves to a loopback, link-local, unspecified, multicast or cloud metadata address, which is refused whatever AllowedNetworks says.")
             : OutgoingAddressCheck.Refuse($"The address resolves to an internal address that is not in AllowedNetworks of the client \"{_client}\".");
     }
 
     private bool IsAllowed(IPAddress address)
     {
         var judged = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
-        return _allowed.Any(network => network.Contains(judged));
+        return !OutgoingNetworks.IsFloor(judged) && _allowed.Any(network => network.Contains(judged));
     }
 }
