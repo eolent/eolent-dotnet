@@ -10,15 +10,18 @@ using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Tenants;
 using Eolent.Tenants.Application;
+using Eolent.Tenants.Contracts;
 using Eolent.Tenants.Domain;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Tenants.Api;
 
 /// <summary>A tenant as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4); <c>version</c> is the concurrency token (section 7), also sent as the <c>ETag</c>.</summary>
-public sealed record TenantResponse(Guid Id, string Slug, string Name, string Status, DateTimeOffset? SuspendedAt, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+public sealed record TenantResponse(Guid Id, string Slug, string Name, string Status, DateTimeOffset? SuspendedAt, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Administrator = null);
 
 /// <summary>The envelope of a list (spec/api-conventions.md section 5).</summary>
 public sealed record TenantListResponse(IReadOnlyList<TenantResponse> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
@@ -96,7 +99,8 @@ public static class TenantEndpoints
     {
         var tenant = await service.GetRequiredAsync(ParseId(tenantId), context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(tenant);
-        return Results.Ok(Show(tenant));
+        var states = await AdministratorsAsync(context, [tenant.Id]).ConfigureAwait(false);
+        return Results.Ok(Show(tenant) with { Administrator = Name(states, tenant.Id) });
     }
 
     private static async Task<IResult> UpdateAsync(string tenantId, HttpContext context, TenantService service)
@@ -177,8 +181,21 @@ public static class TenantEndpoints
             next = codec.Encode(CursorPurpose, request, [last.CreatedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture), last.Id.ToString()]);
         }
 
-        return Results.Json(new TenantListResponse([.. page.Items.Select(Show)], next, total));
+        var administrators = await AdministratorsAsync(context, [.. page.Items.Select(static t => t.Id)]).ConfigureAwait(false);
+        return Results.Json(new TenantListResponse([.. page.Items.Select(t => Show(t) with { Administrator = Name(administrators, t.Id) })], next, total));
     }
+
+    // Only the two reads report it. A host without the module that holds the roles says nothing.
+    private static async Task<IReadOnlyDictionary<Guid, TenantAdministratorState>?> AdministratorsAsync(HttpContext context, IReadOnlyCollection<Guid> ids)
+        => context.RequestServices.GetService<ITenantAdministratorReport>() is { } report ? await report.GetAsync(ids, context.RequestAborted).ConfigureAwait(false) : null;
+
+    private static string? Name(IReadOnlyDictionary<Guid, TenantAdministratorState>? states, Guid tenantId) => states?[tenantId] switch
+    {
+        TenantAdministratorState.Active => "active",
+        TenantAdministratorState.Invited => "invited",
+        TenantAdministratorState.None => "none",
+        _ => null,
+    };
 
     private static string? Text(JsonElement patch, string name)
         => patch.TryGetProperty(name, out var value) ? (value.ValueKind == JsonValueKind.String ? value.GetString() : string.Empty) : null;

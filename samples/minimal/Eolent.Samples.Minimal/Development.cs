@@ -53,7 +53,7 @@ internal static class Development
         }
 
         store.Set(ConformanceFixture.HostSwitch.Subject, null, false, switching);
-        store.Set(ConformanceFixture.Host.Subject, null, false, "Jobs.HostRuns.Read", "Widgets.HostJobs.Run", "Settings.HostSettings.Read", "Settings.HostSettings.Manage", "Webhooks.HostSubscriptions.Manage");
+        store.Set(ConformanceFixture.Host.Subject, null, false, "Jobs.HostRuns.Read", "Widgets.HostJobs.Run", "Settings.HostSettings.Read", "Settings.HostSettings.Manage", "Webhooks.HostSubscriptions.Manage", "Tenants.Tenants.Read");
         return store;
     }
 
@@ -73,7 +73,7 @@ internal static class Development
     public static IReadOnlyDictionary<string, string?> IdentitySettings(string? permissionService, bool bench)
     {
         var external = !string.IsNullOrEmpty(permissionService);
-        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage"];
+        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Identity.Users.Invite", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage"];
         var settings = new Dictionary<string, string?>(IdentitySeedSettings.Build(
             // On the bench the users of the tenants are administrators: they hold the users, roles and gadgets screens too.
             (ConformanceFixture.UserA, "user@alpha.example", external || bench, everything),
