@@ -56,6 +56,7 @@ The Eolent packages come from nuget.org and the web kit from npm, so the build n
 | Variable | What to put | Where it comes from |
 |---|---|---|
 | `SITE_ADDRESS` | the domain, for example `app.example.com`; `:80` is plain http, for a test | your DNS |
+| `WEB_CONNECT_ORIGINS` | optional, for the web project: the https origins of outside services that its screens call from the browser, space-separated, no wildcard and no path (`https://maps.example.com`); added to `connect-src` of the Content-Security-Policy. The web image refuses to start on a value that is not an origin. Empty: the screens call this site only | you |
 | `POSTGRES_PASSWORD` | a long random password, **hexadecimal only** (`openssl rand -hex 24`): it goes into a connection string | you |
 <!--#if (AuthOwn)-->
 | `TOKENS_SIGNINGKEY` | at least 32 random bytes (`openssl rand -base64 48`): the host signs and checks its tokens with it; changing it signs everybody out; the host does not start with a missing or short key | you |

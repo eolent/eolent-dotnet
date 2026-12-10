@@ -148,6 +148,12 @@ published="$(compose ps --format '{{.Service}} {{.Publishers}}' | awk '$1=="post
 # And in the file itself, whatever address a port would be bound to: none of the three declares ports.
 compose config --format json | jq -e '[.services.postgres, .services.migrate, .services.host] | all(has("ports") | not)' >/dev/null || { echo "compose.yaml declares ports for postgres, migrate or host."; exit 1; }
 
+# the web service passes WEB_CONNECT_ORIGINS on (empty unless set), so an operator's .env reaches the image (hub ADR 0022)
+web_service=web; [[ "$auth" == own ]] || web_service=caddy
+origins() { COMPOSE_PROFILES=web compose config --format json | jq -r --arg s "$web_service" '.services[$s].environment.WEB_CONNECT_ORIGINS // empty'; }
+[ "$(WEB_CONNECT_ORIGINS="https://maps.example.com" origins)" = "https://maps.example.com" ] || { echo "The $web_service service does not pass WEB_CONNECT_ORIGINS on."; exit 1; }
+[ -z "$(origins)" ] || { echo "WEB_CONNECT_ORIGINS is not empty when it is not set."; exit 1; }
+
 if [ -n "$tarballs" ]; then
   echo "4. Caddy serves the web project and proxies the API."
   base="http://localhost:$httpport"
