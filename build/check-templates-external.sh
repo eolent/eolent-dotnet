@@ -142,7 +142,7 @@ for tenancy in single multi; do
     (( root_size <= 22528 )) || { echo "The AGENTS.md of the $tenancy/$auth application is over 22 KiB: move reference parts to docs/agents/."; exit 1; }
     (( module_size <= 8192 )) || { echo "The AGENTS.md of a generated module is over 8 KiB."; exit 1; }
     (( root_size + module_size <= 30720 )) || { echo "The AGENTS.md of the $tenancy/$auth application and a module's are over 30 KiB together."; exit 1; }
-    for doc in $(grep -o 'docs/agents/[a-z-]*\.md' "$app/AGENTS.md" "$app/llms.txt" | cut -d: -f2 | sort -u); do
+    for doc in $(grep -oh 'docs/agents/[a-z-]*\.md' "$app/AGENTS.md" "$app/llms.txt" "$app/DEPLOYMENT.md" "$app"/docs/agents/*.md | sort -u); do
       test -f "$app/$doc" || { echo "The $tenancy/$auth application names $doc, which it does not have."; exit 1; }
     done
     if grep -q '#if\|#endif' "$app/llms.txt" "$app/AGENTS.md" "$app"/docs/agents/*.md; then echo "A template condition was left in the guides of the $tenancy/$auth application."; exit 1; fi
