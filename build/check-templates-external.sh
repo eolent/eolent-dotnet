@@ -137,6 +137,7 @@ for tenancy in single multi; do
     "$eolent" new "$app" --tenancy "$tenancy" --auth "$auth" >/dev/null
     cp Acme/nuget.config "$app/"
     # Codex reads at most 32 KiB of AGENTS.md files together (the root's and the folder's own): the root stays within 22 KiB, a module's within 8 KiB, both within 30 KiB (docs/plans/agents-md-size.md).
+    # The module is measured once, on Acme's Billing: eolent-module has no --tenancy or --auth option, so its guide is the same in every combination (the plan's budget section).
     root_size=$(wc -c < "$app/AGENTS.md"); module_size=$(wc -c < Acme/src/Acme.Billing/AGENTS.md)
     echo "   AGENTS.md of the $tenancy/$auth application: $root_size bytes; with a module's ($module_size bytes): $((root_size + module_size))."
     (( root_size <= 22528 )) || { echo "The AGENTS.md of the $tenancy/$auth application is over 22 KiB: move reference parts to docs/agents/."; exit 1; }
