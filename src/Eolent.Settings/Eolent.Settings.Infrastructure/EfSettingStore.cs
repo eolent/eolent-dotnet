@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -15,6 +16,8 @@ using Eolent.Kernel.Tenants;
 using Eolent.Settings.Application;
 using Eolent.Settings.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Eolent.Settings.Infrastructure;
 
@@ -198,15 +201,44 @@ public sealed class EfSecretReencryption : ISecretReencryption
     private readonly EolentDbContext _context;
     private readonly IModuleCatalog _modules;
     private readonly ISecretProtector? _protector;
+    private readonly IReadOnlyList<SecretColumn> _columns;
+    private readonly RecordSecret? _records;
+    private readonly ILogger<SecretColumnRows>? _logger;
 
     /// <summary>Creates the service.</summary>
-    public EfSecretReencryption(EolentDbContext context, IModuleCatalog modules, ISecretProtector? protector = null)
+    public EfSecretReencryption(EolentDbContext context, IModuleCatalog modules, ISecretProtector? protector = null, IEnumerable<SecretColumn>? columns = null, RecordSecret? records = null, ILogger<SecretColumnRows>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(modules);
         _context = context;
         _modules = modules;
         _protector = protector;
+        _columns = [.. columns ?? []];
+        _records = records;
+        _logger = logger;
+    }
+
+    /// <inheritdoc />
+    public async Task<ReencryptionResult> ReencryptColumnsAsync(bool host, int batchSize, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
+        var columns = _columns.Where(c => c.TenantScoped != host).ToList();
+        if (columns.Count == 0 || _records is null)
+        {
+            return new ReencryptionResult(0, 0, false);
+        }
+
+        var rows = new SecretColumnRows(_context, _records, _logger ?? NullLogger<SecretColumnRows>.Instance);
+        var rewritten = 0;
+        var unreadable = 0;
+        foreach (var column in columns)
+        {
+            var result = await rows.ReencryptAsync(column, batchSize, cancellationToken).ConfigureAwait(false);
+            rewritten += result.Rewritten;
+            unreadable += result.Unreadable;
+        }
+
+        return new ReencryptionResult(rewritten, unreadable, false);
     }
 
     /// <inheritdoc />

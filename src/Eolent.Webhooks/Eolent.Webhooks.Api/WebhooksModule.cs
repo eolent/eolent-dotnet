@@ -44,7 +44,12 @@ public sealed class WebhooksModule : EolentModule
         services.TryAddSingleton(_options);
 
         // The signing secrets of the subscriptions are stored protected: a Production host keeps its key ring (AddEolentDataProtection refuses to start otherwise).
-        services.AddSingleton(new SecretStorage("webhooks"));
+        // Registering the columns also marks the module as one that stores secrets, and lets the re-encryption jobs of the settings module reach them.
+        foreach (var column in WebhookSecrets.All)
+        {
+            services.AddEolentSecretColumn(column);
+        }
+
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, WebhooksModel>());
         services.TryAddScoped<WebhookAdministration>();
         services.TryAddScoped<IWebhookDeliveryPruner, EfWebhookDeliveryPruner>();

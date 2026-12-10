@@ -36,6 +36,8 @@ public static class EolentDataServiceCollectionExtensions
         services.TryAddSingleton<IOutboxWriter, EfOutboxWriter<TContext>>();
         // The database is one of the things GET /health/ready asks about.
         services.TryAddEnumerable(ServiceDescriptor.Scoped<Eolent.Kernel.Health.IReadinessCheck, DatabaseReadinessCheck<TContext>>());
+        // Warns at start-up while a registered secret column holds values on a legacy purpose; without columns it does nothing.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, LegacySecretCheck>());
         return services;
     }
 }

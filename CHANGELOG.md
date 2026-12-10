@@ -2,6 +2,18 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
+## Unreleased
+
+### Added
+
+- **Secrets of records** (hub ADR 0026, `spec/settings.md` section 2a; `docs/secrets.md`): `SecretPurposes.Record`, `SecretColumn`, `RecordSecret` and `AddEolentSecretColumn` for a secret per row of a module's data. The re-encryption jobs of the settings module now also rewrite registered columns.
+
+### Changed
+
+- **The webhook signing secrets are protected per row** instead of under one purpose. Existing rows are read as before and rewritten by the jobs `Settings.Secrets.Reencrypt` and `Settings.HostSecrets.Reencrypt`, so install the settings module and run the scheduler; the host warns at start-up while a row is still on the old purpose. A suspended tenant's rows are rewritten once it is active again. A later release removes the old purpose: do not upgrade to it while the warning appears.
+- Upgrade every instance together: an instance of the previous release cannot read a secret this one has written, so a delivery it makes of such a subscription fails and is retried.
+- `ISecretReencryption` has a new member, `ReencryptColumnsAsync`, and the constructors of `WebhookAdministration` and `EfSecretReencryption` changed.
+
 ## 0.2.0-alpha.7 (background jobs, settings with secrets, outgoing calls and webhooks; the single-tenant template)
 
 The integration pieces of the kernel (hub ADRs 0019 to 0021): background jobs with schedules and working-day calendars, tenant and host settings with secrets, a convention for outgoing HTTP calls, outgoing webhooks and a helper for incoming ones, each with its generator command. Four new packages: `Eolent.Jobs`, `Eolent.Settings` and `Eolent.Webhooks` (modules) and `Eolent.Kernel.Http` (outgoing calls, so Polly reaches only applications that call out). The application template makes a single deployment by default, and the conformance suite runs in both tenancy modes (hub ADR 0017, steps S3 to S5). Released together with `@eolent/*` `0.2.0-alpha.7`, which brings the jobs, settings and webhooks screens and registers them in the web project. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.

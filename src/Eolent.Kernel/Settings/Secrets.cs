@@ -36,6 +36,21 @@ public static class SecretPurposes
         return "Setting:" + name;
     }
 
-    /// <summary>The purpose of the signing secrets of webhook subscriptions.</summary>
+    /// <summary>
+    /// The purpose of a secret that belongs to a record (spec/settings.md section 2a, ADR 0026): it names the module, the entity, the property and the record's id, so a value written for one row
+    /// does not decrypt for another row or another property.
+    /// </summary>
+    public static string Record(string module, string entity, string property, Guid id)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(module);
+        ArgumentException.ThrowIfNullOrEmpty(entity);
+        ArgumentException.ThrowIfNullOrEmpty(property);
+        return $"Record:{module}.{entity}.{property}:{id:D}";
+    }
+
+    /// <summary>
+    /// The one purpose every webhook subscription secret was protected for before ADR 0026. It is only read, as a legacy purpose, until the re-encryption job has rewritten every row under
+    /// <see cref="Record"/>.
+    /// </summary>
     public const string WebhookSubscription = "Webhooks.Subscription";
 }

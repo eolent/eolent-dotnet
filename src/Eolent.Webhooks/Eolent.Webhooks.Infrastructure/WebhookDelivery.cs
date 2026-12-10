@@ -202,14 +202,14 @@ public sealed partial class WebhookDispatcher(IServiceScopeFactory scopes, Webho
                 return;
             }
 
-            var protector = services.GetRequiredService<ISecretProtector>();
+            var records = services.GetRequiredService<RecordSecret>();
             var secrets = new List<string>();
-            if (protector.TryUnprotect(SecretPurposes.WebhookSubscription, subscription.Secret, out var current, out _))
+            if (records.Reveal(WebhookSecrets.Current(tenant is null), subscription.Id, subscription.Secret) is { } current)
             {
                 secrets.Add(current);
             }
 
-            if (subscription.PreviousSecret is { } previous && subscription.PreviousSecretUntil > now && protector.TryUnprotect(SecretPurposes.WebhookSubscription, previous, out var old, out _))
+            if (subscription.PreviousSecret is { } previous && subscription.PreviousSecretUntil > now && records.Reveal(WebhookSecrets.Previous(tenant is null), subscription.Id, previous) is { } old)
             {
                 secrets.Add(old);
             }

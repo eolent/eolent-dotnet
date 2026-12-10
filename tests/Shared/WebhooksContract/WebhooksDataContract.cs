@@ -11,6 +11,7 @@ using Eolent.Kernel.Data;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Http;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
 using Eolent.Shared.Testing;
 using Eolent.Webhooks.Api;
@@ -116,6 +117,19 @@ public abstract class WebhooksDataContract
         public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
 
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private sealed class Warnings : ILogger<LegacySecretCheck>
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Lines.Enqueue(formatter(state, exception));
     }
 
     private sealed class WebhooksContractContext(DbContextOptions<WebhooksContractContext> options, ITenantContext tenant, IEnumerable<IModuleModel> models)
@@ -255,6 +269,66 @@ public abstract class WebhooksDataContract
 
         Assert.Equal(2, receiver.Requests.Count);
         Assert.Single(receiver.Requests.Select(static r => r.Headers["webhook-id"].ToString()).Distinct());
+    }
+
+    [Fact]
+    public async Task Secrets_written_under_the_old_purpose_are_moved_to_the_record_purpose()
+    {
+        await using var receiver = await Receiver.StartAsync();
+        var database = Guid.NewGuid().ToString();
+        await using var host = Instance(database, receiver.Port, TimeProvider.System, Path.Combine(Path.GetTempPath(), "eolent-webhooks-contract-" + database));
+        var first = await SubscribeAsync(host, receiver.Url("ok", "f"));
+        var second = await SubscribeAsync(host, receiver.Url("ok", "g"));
+        receiver.Secrets["f"] = first.Secret;
+        receiver.Secrets["g"] = second.Secret;
+        var protector = host.GetRequiredService<ISecretProtector>();
+        var column = WebhookSecrets.Current(host: false);
+
+        // As the release before wrote them: one purpose for every row.
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var scope = host.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
+            foreach (var row in await context.Set<WebhookSubscription>().IgnoreQueryFilters().ToListAsync())
+            {
+                row.Secret = protector.Protect(SecretPurposes.WebhookSubscription, row.Id == first.Subscription.Id ? first.Secret : second.Secret);
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        var warnings = new Warnings();
+        var startup = new LegacySecretCheck(host.GetRequiredService<IServiceScopeFactory>(), host.GetServices<SecretColumn>(), warnings);
+        await startup.CheckAsync(CancellationToken.None);
+        Assert.Contains(warnings.Lines, static l => l.StartsWith("2 values of the secret webhooks.WebhookSubscription.Secret are still on a legacy purpose", StringComparison.Ordinal));
+
+        // Read through the fallback until the rows are rewritten.
+        await PublishAsync(host, "order-6");
+        await host.GetRequiredService<WebhookDispatcher>().RunOnceAsync(CancellationToken.None);
+        Assert.Equal(["f", "g"], receiver.Verified.Order());
+
+        await using var check = host.CreateAsyncScope();
+        var rows = ActivatorUtilities.CreateInstance<SecretColumnRows>(check.ServiceProvider);
+        Assert.Equal(new SecretColumnCount(2, 0), await rows.CountLegacyAsync(column, 1, CancellationToken.None));
+        var versions = await check.ServiceProvider.GetRequiredService<EolentDbContext>().Set<WebhookSubscription>().IgnoreQueryFilters().AsNoTracking().ToDictionaryAsync(static s => s.Id, static s => s.Version);
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            Assert.Equal(new SecretColumnResult(2, 0), await rows.ReencryptAsync(column, 1, CancellationToken.None));
+            Assert.Equal(new SecretColumnResult(0, 0), await rows.ReencryptAsync(column, 1, CancellationToken.None));
+        }
+
+        Assert.Equal(new SecretColumnCount(0, 0), await rows.CountLegacyAsync(column, 1, CancellationToken.None));
+        var after = await check.ServiceProvider.GetRequiredService<EolentDbContext>().Set<WebhookSubscription>().IgnoreQueryFilters().AsNoTracking().ToListAsync();
+        Assert.All(after, s => Assert.Equal(versions[s.Id], s.Version));
+        var secrets = check.ServiceProvider.GetRequiredService<RecordSecret>();
+        var one = after.Single(s => s.Id == first.Subscription.Id);
+        var two = after.Single(s => s.Id == second.Subscription.Id);
+        Assert.Equal(first.Secret, secrets.Reveal(column, one.Id, one.Secret));
+        // A protected text copied to another row cannot be read there.
+        Assert.Null(secrets.Reveal(column, two.Id, one.Secret));
+        warnings.Lines.Clear();
+        await startup.CheckAsync(CancellationToken.None);
+        Assert.Empty(warnings.Lines);
     }
 
     [Fact]

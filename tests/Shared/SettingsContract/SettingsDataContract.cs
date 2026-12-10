@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
@@ -31,6 +32,8 @@ public abstract class SettingsDataContract
     private const string Theme = "Probe.Look.Theme";
     private const string PageSize = "Probe.Lists.PageSize";
     private const string Limit = "Probe.Orders.Limit";
+    private const string LegacyPurpose = "Probe.Legacy";
+    private static readonly SecretColumn ProbeColumn = new("probe", "ProbeRecord", "Password", "probe_records", "Id", true, [LegacyPurpose]);
     private static readonly Guid TenantA = Guid.Parse("aaaaaaaa-0000-4000-8000-0000000000a1");
     private static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-4000-8000-0000000000b2");
 
@@ -110,6 +113,61 @@ public abstract class SettingsDataContract
         }
     }
 
+    [Fact]
+    public async Task Registered_secret_columns_are_written_again_after_the_settings()
+    {
+        var protector = new VersionedProtector();
+        await using var host = Instance(Guid.NewGuid().ToString(), protector);
+        var mine = new[] { Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7() };
+        var legacy = Guid.CreateVersion7();
+        var theirs = Guid.CreateVersion7();
+        var damaged = Guid.CreateVersion7();
+        await AddRecordsAsync(host, TenantA, [.. mine.Select(id => (id, protector.Protect(ProbeColumn.PurposeFor(id), "value-" + id)))]);
+        await AddRecordsAsync(host, TenantA, [(legacy, protector.Protect(LegacyPurpose, "old-value")), (damaged, protector.Protect("Elsewhere", "x"))]);
+        await AddRecordsAsync(host, TenantB, [(theirs, protector.Protect(ProbeColumn.PurposeFor(theirs), "theirs"))]);
+        protector.Version = 2;
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var scope = host.CreateAsyncScope();
+            var service = scope.ServiceProvider.GetRequiredService<ISecretReencryption>();
+            // A batch of two pages through all five rows of the tenant: four rewritten, one that no purpose reads.
+            Assert.Equal(new ReencryptionResult(4, 1, false), await service.ReencryptColumnsAsync(host: false, 2, CancellationToken.None));
+            Assert.Equal(new ReencryptionResult(0, 1, false), await service.ReencryptColumnsAsync(host: false, 2, CancellationToken.None));
+            Assert.Equal(new ReencryptionResult(0, 0, false), await service.ReencryptColumnsAsync(host: true, 2, CancellationToken.None));
+        }
+
+        var rows = await RecordsAsync(host);
+        Assert.All(rows.Where(r => mine.Contains(r.Id) || r.Id == legacy), r => Assert.StartsWith("v2:" + ProbeColumn.PurposeFor(r.Id) + ":", r.Password, StringComparison.Ordinal));
+        // The other tenant's row waits for its own run, and what nothing reads is left as it was.
+        Assert.StartsWith("v1:", rows.Single(r => r.Id == theirs).Password, StringComparison.Ordinal);
+        Assert.StartsWith("v1:Elsewhere:", rows.Single(r => r.Id == damaged).Password, StringComparison.Ordinal);
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var scope = host.CreateAsyncScope();
+            var job = new ReencryptSecretsJob(scope.ServiceProvider.GetRequiredService<ISecretReencryption>());
+            await job.RunAsync(new JobContext(ReencryptSecretsJob.TenantJob, Guid.CreateVersion7(), TenantB, DateTimeOffset.UtcNow, JobTrigger.Schedule, 1, 1), CancellationToken.None);
+        }
+
+        Assert.StartsWith("v2:", (await RecordsAsync(host)).Single(r => r.Id == theirs).Password, StringComparison.Ordinal);
+    }
+
+    private static async Task AddRecordsAsync(ServiceProvider host, Guid tenant, IReadOnlyList<(Guid Id, string Password)> records)
+    {
+        using var ambient = AmbientTenantContext.Use(tenant);
+        await using var scope = host.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
+        context.AddRange(records.Select(static r => new ProbeRecord { Id = r.Id, Password = r.Password }));
+        await context.SaveChangesAsync();
+    }
+
+    private static async Task<List<ProbeRecord>> RecordsAsync(ServiceProvider host)
+    {
+        await using var scope = host.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<EolentDbContext>().Set<ProbeRecord>().IgnoreQueryFilters().AsNoTracking().ToListAsync();
+    }
+
     private static async Task SetAsync(ServiceProvider host, string name, SettingLevel level, object value, SettingContext context)
     {
         using var ambient = AmbientTenantContext.Use(context.TenantId);
@@ -125,6 +183,8 @@ public abstract class SettingsDataContract
         services.AddEolentTenancy();
         services.AddEolentData<SettingsContractContext>((_, o) => UseProvider(o, database));
         services.AddEolentSettings();
+        services.AddSingleton<IModuleModel, ProbeModel>();
+        services.AddEolentSecretColumn(ProbeColumn);
         services.AddEolentDataProtection(new EolentDataProtectionOptions { ApplicationName = "settings-contract", KeysPath = Path.Combine(Path.GetTempPath(), "eolent-settings-contract-" + database) });
         if (protector is not null)
         {
@@ -132,6 +192,27 @@ public abstract class SettingsDataContract
         }
 
         return services.BuildServiceProvider();
+    }
+
+    /// <summary>A module's table with a secret column, for the registry; the database fixtures add <see cref="ProbeModel"/> to the schema.</summary>
+    public sealed class ProbeRecord : ITenantScoped
+    {
+        public Guid Id { get; set; }
+
+        public Guid TenantId { get; set; }
+
+        public string Password { get; set; } = string.Empty;
+    }
+
+    /// <summary>Maps <see cref="ProbeRecord"/>.</summary>
+    public sealed class ProbeModel : IModuleModel
+    {
+        /// <inheritdoc />
+        public void Configure(ModelBuilder modelBuilder) => modelBuilder.Entity<ProbeRecord>(static e =>
+        {
+            e.ToTable("probe_records");
+            e.HasKey(static r => r.Id);
+        });
     }
 
     private sealed class SettingsContractContext(DbContextOptions<SettingsContractContext> options, ITenantContext tenant, IEnumerable<IModuleModel> models)
