@@ -302,6 +302,10 @@ public abstract class WebhooksDataContract
         await startup.CheckAsync(CancellationToken.None);
         Assert.Contains(warnings.Lines, static l => l.StartsWith("2 values of the secret webhooks.WebhookSubscription.Secret are still on a legacy purpose", StringComparison.Ordinal));
 
+        // While the legacy purpose is read, a legacy text is accepted in any column of any row: all of them had that purpose. A record text is not (below).
+        var shared = protector.Protect(SecretPurposes.WebhookSubscription, first.Secret);
+        Assert.Equal(first.Secret, host.GetRequiredService<RecordSecret>().Reveal(WebhookSecrets.Previous(host: false), first.Subscription.Id, shared));
+
         // Read through the fallback until the rows are rewritten.
         await PublishAsync(host, "order-6");
         await host.GetRequiredService<WebhookDispatcher>().RunOnceAsync(CancellationToken.None);
@@ -326,6 +330,7 @@ public abstract class WebhooksDataContract
         Assert.Equal(first.Secret, secrets.Reveal(column, one.Id, one.Secret));
         // A protected text copied to another row cannot be read there.
         Assert.Null(secrets.Reveal(column, two.Id, one.Secret));
+        Assert.Null(secrets.Reveal(WebhookSecrets.Previous(host: false), one.Id, one.Secret));
         warnings.Lines.Clear();
         await startup.CheckAsync(CancellationToken.None);
         Assert.Empty(warnings.Lines);

@@ -14,6 +14,7 @@ using Eolent.Kernel.Tenants;
 using Eolent.Settings.Api;
 using Eolent.Settings.Application;
 using Eolent.Settings.Domain;
+using Eolent.Settings.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -151,6 +152,27 @@ public abstract class SettingsDataContract
         }
 
         Assert.StartsWith("v2:", (await RecordsAsync(host)).Single(r => r.Id == theirs).Password, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_column_that_cannot_be_walked_does_not_keep_the_others_on_their_old_key()
+    {
+        var protector = new VersionedProtector();
+        await using var host = Instance(Guid.NewGuid().ToString(), protector);
+        var id = Guid.CreateVersion7();
+        await AddRecordsAsync(host, TenantA, [(id, protector.Protect(ProbeColumn.PurposeFor(id), "value"))]);
+        protector.Version = 2;
+
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        await using var scope = host.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var wrong = ProbeColumn with { Entity = "Missing", Table = "no_such_table" };
+        var reencryption = new EfSecretReencryption(services.GetRequiredService<EolentDbContext>(), services.GetRequiredService<IModuleCatalog>(), protector, [wrong, ProbeColumn], services.GetRequiredService<RecordSecret>());
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => reencryption.ReencryptColumnsAsync(host: false, 100, CancellationToken.None));
+
+        Assert.Contains("probe.Missing.Password", failure.Message, StringComparison.Ordinal);
+        Assert.StartsWith("v2:", (await RecordsAsync(host)).Single(r => r.Id == id).Password, StringComparison.Ordinal);
     }
 
     private static async Task AddRecordsAsync(ServiceProvider host, Guid tenant, IReadOnlyList<(Guid Id, string Password)> records)

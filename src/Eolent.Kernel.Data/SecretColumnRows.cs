@@ -186,6 +186,7 @@ public sealed partial class SecretColumnRows
             return false;
         }
 
+        // SaveChanges writes everything the context tracks. The caller is a job with a scope of its own, which tracks nothing else.
         var entry = _context.Entry(tracked);
         entry.Property(property).CurrentValue = replacement;
         await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);

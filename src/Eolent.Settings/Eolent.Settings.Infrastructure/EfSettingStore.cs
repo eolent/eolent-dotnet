@@ -231,11 +231,28 @@ public sealed class EfSecretReencryption : ISecretReencryption
         var rows = new SecretColumnRows(_context, _records, _logger ?? NullLogger<SecretColumnRows>.Instance);
         var rewritten = 0;
         var unreadable = 0;
+        var failed = new List<(SecretColumn Column, Exception Exception)>();
         foreach (var column in columns)
         {
-            var result = await rows.ReencryptAsync(column, batchSize, cancellationToken).ConfigureAwait(false);
-            rewritten += result.Rewritten;
-            unreadable += result.Unreadable;
+            try
+            {
+                var result = await rows.ReencryptAsync(column, batchSize, cancellationToken).ConfigureAwait(false);
+                rewritten += result.Rewritten;
+                unreadable += result.Unreadable;
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // One column that cannot be walked (a registration that disagrees with the model, a table that is missing) must not keep the others on their old key; the run still fails below.
+                failed.Add((column, exception));
+                _context.ChangeTracker.Clear();
+            }
+        }
+
+        if (failed.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "Secret columns could not be re-encrypted: " + string.Join(", ", failed.Select(static f => $"{f.Column.Module}.{f.Column.Entity}.{f.Column.Property}")) + ".",
+                new AggregateException(failed.Select(static f => f.Exception)));
         }
 
         return new ReencryptionResult(rewritten, unreadable, false);

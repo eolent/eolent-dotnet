@@ -18,6 +18,7 @@ public interface ISecretReencryption
     /// Re-encrypts the secret columns that modules registered (spec/settings.md section 2a): of the current tenant (<paramref name="host"/> false) or the host's (true). It goes over every row, at most
     /// <paramref name="batchSize"/> at a time, rewriting those on an old key or a legacy purpose, so <see cref="ReencryptionResult.More"/> is always false. A value that cannot be decrypted is left,
     /// counted and logged without its text.
+    /// A column that cannot be walked does not stop the others: they are processed first, then an <see cref="InvalidOperationException"/> names the failed ones, so the job's run fails.
     /// </summary>
     Task<ReencryptionResult> ReencryptColumnsAsync(bool host, int batchSize, CancellationToken cancellationToken);
 }

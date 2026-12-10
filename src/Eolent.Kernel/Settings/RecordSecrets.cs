@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -110,8 +111,13 @@ public static class RecordSecretServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(column);
-        services.AddSingleton(new SecretStorage(column.Module));
-        services.AddSingleton(column);
+        // A column registered twice (the same table and property) is walked once.
+        if (!services.Any(d => d.ServiceType == typeof(SecretColumn) && d.ImplementationInstance is SecretColumn known && known.Table == column.Table && known.Property == column.Property))
+        {
+            services.AddSingleton(new SecretStorage(column.Module));
+            services.AddSingleton(column);
+        }
+
         services.TryAddSingleton<RecordSecret>();
         return services;
     }

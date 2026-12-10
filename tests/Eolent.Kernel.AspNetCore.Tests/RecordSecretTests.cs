@@ -77,6 +77,16 @@ public sealed class RecordSecretTests : IDisposable
     public void Registering_a_column_marks_the_module_as_one_that_stores_secrets()
         => Assert.Contains(_host.GetServices<SecretStorage>(), static s => s.Module == "shop");
 
+    [Fact]
+    public void A_column_registered_twice_is_kept_once()
+    {
+        var services = new ServiceCollection();
+        services.AddEolentSecretColumn(Password);
+        services.AddEolentSecretColumn(Password with { LegacyPurposes = null });
+
+        Assert.Single(services, static d => d.ServiceType == typeof(SecretColumn));
+    }
+
     public void Dispose()
     {
         _host.Dispose();
