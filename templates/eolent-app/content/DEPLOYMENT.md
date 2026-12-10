@@ -18,9 +18,9 @@ This is the reference deployment: **one machine with Docker**, PostgreSQL, the h
 - **A signing key** for the host's tokens: at least 32 random bytes (`openssl rand -base64 48`), kept in `.env` and nowhere else. The application's login (which accounts exist, how a password is checked) is the application's own.
 <!--#else-->
 <!--#if (Single)-->
-- **An identity provider** of yours (ZITADEL, Keycloak, Entra ID, ...). It is not part of this setup: the reference provider of `deploy/reference-idp` in the Eolent repository is for local use only. What the application needs from it is in "Sign in in production" of [AGENTS.md](AGENTS.md): JWT access tokens, `email` and `email_verified`, the audience of your API, a public client for the web project (authorization code with PKCE, `offline_access`) with the redirect URI `https://<your domain>/callback` and the post-logout redirect URI `https://<your domain>`.
+- **An identity provider** of yours (ZITADEL, Keycloak, Entra ID, ...). It is not part of this setup: the reference provider of `deploy/reference-idp` in the Eolent repository is for local use only. What the application needs from it is in "Sign in in production" of [docs/agents/sign-in.md](docs/agents/sign-in.md): JWT access tokens, `email` and `email_verified`, the audience of your API, a public client for the web project (authorization code with PKCE, `offline_access`) with the redirect URI `https://<your domain>/callback` and the post-logout redirect URI `https://<your domain>`.
 <!--#else-->
-- **An identity provider** of yours (ZITADEL, Keycloak, Entra ID, ...). It is not part of this setup: the reference provider of `deploy/reference-idp` in the Eolent repository is for local use only. What the application needs from it is in "Sign in in production" of [AGENTS.md](AGENTS.md): JWT access tokens, a `tenant_id` claim for a user of a tenant, `email` and `email_verified`, the audience of your API, a public client for the web project (authorization code with PKCE, `offline_access`) with the redirect URI `https://<your domain>/callback` and the post-logout redirect URI `https://<your domain>`.
+- **An identity provider** of yours (ZITADEL, Keycloak, Entra ID, ...). It is not part of this setup: the reference provider of `deploy/reference-idp` in the Eolent repository is for local use only. What the application needs from it is in "Sign in in production" of [docs/agents/sign-in.md](docs/agents/sign-in.md): JWT access tokens, a `tenant_id` claim for a user of a tenant, `email` and `email_verified`, the audience of your API, a public client for the web project (authorization code with PKCE, `offline_access`) with the redirect URI `https://<your domain>/callback` and the post-logout redirect URI `https://<your domain>`.
 <!--#endif-->
 <!--#endif-->
 - **On your own machine**, once, before the first deployment: the first database migration.
@@ -219,7 +219,7 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 - [ ] Only ports 80 and 443 (tcp, and udp 443 for HTTP/3) are open at the firewall; the database and the host are not published (they are not, in `compose.yaml`).
 <!--#if (AuthOwn)-->
 <!--#else-->
-- [ ] The refresh token's lifetime and rotation are set at your provider as "Sign in in production" in AGENTS.md says.
+- [ ] The refresh token's lifetime and rotation are set at your provider as "Sign in in production" in docs/agents/sign-in.md says.
 <!--#endif-->
 - [ ] A backup ran, **the drill said PASS**, and a copy is somewhere else.
 - [ ] You know who gets the log line when a backup or the drill fails.

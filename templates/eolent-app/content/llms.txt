@@ -5,4 +5,9 @@
 ## Docs
 
 - [AGENTS.md](AGENTS.md): layout, how to add a module, the architecture rules, what to replace before production
+#if (!AuthOwn)
+- [docs/agents/sign-in.md](docs/agents/sign-in.md): sign in in production and the known gotchas with identity providers
+- [docs/agents/own-tokens.md](docs/agents/own-tokens.md): how to change this application to tokens its host issues itself
+#endif
+- [docs/agents/packages.md](docs/agents/packages.md): lock files, packages you build yourself, the licence list
 - [Eolent](https://github.com/eolent/eolent): specification, architecture decisions, product requirements and data designs
