@@ -31,6 +31,13 @@
             "src/AppPrefix.Host/OwnGrantStore.cs",
             "deploy/Caddyfile"
           ]
+        },
+        {
+          "condition": "(AuthOwn)",
+          "exclude": [
+            "docs/agents/own-tokens.md",
+            "docs/agents/sign-in.md"
+          ]
         }
       ]
     }
@@ -146,6 +153,29 @@
       ]
     },
     "**/*.sh": {
+      "operations": [
+        {
+          "type": "conditional",
+          "configuration": {
+            "if": [
+              "#if"
+            ],
+            "else": [
+              "#else"
+            ],
+            "elseif": [
+              "#elseif"
+            ],
+            "endif": [
+              "#endif"
+            ],
+            "trim": "true",
+            "wholeLine": "true"
+          }
+        }
+      ]
+    },
+    "**/llms.txt": {
       "operations": [
         {
           "type": "conditional",
