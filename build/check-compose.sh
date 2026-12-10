@@ -149,6 +149,7 @@ published="$(compose ps --format '{{.Service}} {{.Publishers}}' | awk '$1=="post
 compose config --format json | jq -e '[.services.postgres, .services.migrate, .services.host] | all(has("ports") | not)' >/dev/null || { echo "compose.yaml declares ports for postgres, migrate or host."; exit 1; }
 
 # the web service passes WEB_CONNECT_ORIGINS on (empty unless set), so an operator's .env reaches the image (hub ADR 0022)
+# One service is rendered per variant (web with own tokens, caddy with an identity provider), so the check reads the one this run generated.
 web_service=web; [[ "$auth" == own ]] || web_service=caddy
 origins() { COMPOSE_PROFILES=web compose config --format json | jq -r --arg s "$web_service" '.services[$s].environment.WEB_CONNECT_ORIGINS // empty'; }
 [ "$(WEB_CONNECT_ORIGINS="https://maps.example.com" origins)" = "https://maps.example.com" ] || { echo "The $web_service service does not pass WEB_CONNECT_ORIGINS on."; exit 1; }
