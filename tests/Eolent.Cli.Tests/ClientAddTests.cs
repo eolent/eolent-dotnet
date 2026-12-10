@@ -136,6 +136,32 @@ public sealed class ClientAddTests : IDisposable
     }
 
     [Fact]
+    public async Task Central_package_management_without_an_Eolent_package_is_refused_before_anything_is_written()
+    {
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project>\n  <ItemGroup>\n    <PackageVersion Include=\"Other.Package\" Version=\"1.0.0\" />\n  </ItemGroup>\n</Project>\n");
+
+        Assert.Equal(1, await RunAsync("client", "add", "Rates", "Cnb"));
+
+        Assert.False(File.Exists(Module("Acme.Rates.Application/ICnbClient.cs")));
+        Assert.False(File.Exists(Module("Acme.Rates.Infrastructure/CnbClient.cs")));
+        Assert.DoesNotContain("Eolent.Kernel.Http", File.ReadAllText(Module("Acme.Rates.Infrastructure/Acme.Rates.Infrastructure.csproj")), StringComparison.Ordinal);
+        Assert.Contains("names no Eolent package", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_project_without_an_ItemGroup_is_refused_before_anything_is_written()
+    {
+        File.WriteAllText(Module("Acme.Rates.Api/Acme.Rates.Api.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\">\n</Project>\n");
+
+        Assert.Equal(1, await RunAsync("client", "add", "Rates", "Cnb"));
+
+        Assert.False(File.Exists(Module("Acme.Rates.Infrastructure/CnbClient.cs")));
+        Assert.DoesNotContain("Eolent.Kernel.Http", File.ReadAllText(Module("Acme.Rates.Infrastructure/Acme.Rates.Infrastructure.csproj")), StringComparison.Ordinal);
+        Assert.DoesNotContain("Eolent.Kernel.Http", File.ReadAllText(Path.Combine(_root, "Directory.Packages.props")), StringComparison.Ordinal);
+        Assert.Contains("no ItemGroup", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_setting_of_the_same_name_with_another_definition_stops_the_command_before_anything_is_written()
     {
         var manifest = Module("Acme.Rates.Api/module.json");

@@ -97,6 +97,34 @@ public sealed partial class CliApp
             return null;
         }
 
+        // Every edit that follows is tried on the current text first, so a file it cannot change stops the command before anything is written.
+        System.Collections.Generic.List<string> projects = [Path.Combine(moduleFolder, $"{ns}.Infrastructure", $"{ns}.Infrastructure.csproj"), Path.Combine(moduleFolder, $"{ns}.Api", $"{ns}.Api.csproj")];
+        var preChecks = projects.Select(project => (project, (Func<string, string>)(xml => AddKernelHttpReference(xml, external)))).ToList();
+        if (external)
+        {
+            preChecks.Add((props, AddKernelHttpVersion));
+        }
+
+        preChecks.Add((moduleClass, code => AddClientRegistration(code, ns, service)));
+        foreach (var (path, edit) in preChecks)
+        {
+            if (!File.Exists(path))
+            {
+                session.Fail($"{path} does not exist: this does not look like a module made from the eolent-module template.");
+                return null;
+            }
+
+            try
+            {
+                _ = edit(File.ReadAllText(path));
+            }
+            catch (InvalidOperationException exception)
+            {
+                session.Fail(path + ": " + exception.Message);
+                return null;
+            }
+        }
+
         WriteOnce(session, Path.Combine(application, $"I{service}Client.cs"), ClientInterfaceCode(ns, request));
         WriteOnce(session, Path.Combine(infrastructure, $"{service}Client.cs"), ClientCode(ns, request));
         var testFile = Path.Combine(tests, $"{service}ClientTests.cs");
@@ -110,9 +138,8 @@ public sealed partial class CliApp
             session.Next.Add($"write a test of {service}Client against recorded answers (docs/integrations.md): the module has no test project at {tests}");
         }
 
-        foreach (var layer in new[] { "Infrastructure", "Api" })
+        foreach (var project in projects)
         {
-            var project = Path.Combine(moduleFolder, $"{ns}.{layer}", $"{ns}.{layer}.csproj");
             session.Edit(project, "reference Eolent.Kernel.Http", xml => AddKernelHttpReference(xml, external));
         }
 
