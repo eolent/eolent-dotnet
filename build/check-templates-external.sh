@@ -60,6 +60,12 @@ for project in Acme.Billing Acme.Orders Acme.Billing.Domain Acme.Billing.Contrac
   grep -q "$project.csproj" Acme.slnx || { echo "$project is not in Acme.slnx"; exit 1; }
 done
 
+# A typed client of an outside service with an API key (docs/integrations.md): its files, registration, settings, the Eolent.Kernel.Http reference and a test; it is built and tested with the rest below.
+"$eolent" client add Orders Cnb --base-address https://api.cnb.example.com/v1/ --auth key --header X-Cnb-Key >/dev/null || { echo "eolent client add failed."; exit 1; }
+again=$("$eolent" client add Orders Cnb --base-address https://api.cnb.example.com/v1/ --auth key --header X-Cnb-Key --json) || { echo "The second client add failed: $again"; exit 1; }
+if echo "$again" | grep -q '"status": "done"'; then echo "The second client add changed something."; exit 1; fi
+test -f tests/Acme.Orders.Tests/CnbClientTests.cs || { echo "client add wrote no test."; exit 1; }
+
 echo "2. The module is wired into the host (by eolent module add)."
 grep -qE '^[[:space:]]*modules\.AddModule\(new BillingModule\(\)\);' src/Acme.Host/Program.cs || { echo "The host was not wired."; exit 1; }
 grep -qE '^[[:space:]]*app\.MapEolentBilling\(\);' src/Acme.Host/Program.cs || { echo "The endpoints were not mapped."; exit 1; }
@@ -92,7 +98,7 @@ dotnet format style Acme.slnx --no-restore --verify-no-changes || { echo "The ge
 # One test project at a time (-m:1): in parallel, the summary lines of two projects can interleave and lose an assembly name, and the checks below read those names.
 tests=$(dotnet test Acme.slnx --no-build -c Release -m:1 2>&1) || { echo "$tests"; exit 1; }
 echo "$tests" | grep -E "Passed!|Failed"
-echo "$tests" | grep -qE "Passed!.* Passed: +14,.*Acme.Billing.Tests" || { echo "Expected 14 module tests (the first entity is written by the generator, which adds the test of the list search)."; exit 1; }
+echo "$tests" | grep -qE "Passed!.* Passed: +16,.*Acme.Billing.Tests" || { echo "Expected 16 module tests (the first entity is written by the generator, which adds the test of the list search and the two API tests: another tenant cannot read or change a row, a person without the permission is refused)."; exit 1; }
 echo "$tests" | grep -qE "Passed!.*Acme.Orders.Tests" || { echo "The module with fields did not pass its tests."; exit 1; }
 echo "$tests" | grep -qE "Passed!.* Passed: +6,.*Acme.Architecture.Tests" || { echo "Expected 6 architecture tests."; exit 1; }
 

@@ -73,11 +73,33 @@ internal static class ManifestChecks
 
         foreach (var feature in manifest.Features)
         {
+            if (feature.ValueType == ManifestValueType.Secret)
+            {
+                problems.Add($"feature \"{feature.Name}\" has the valueType \"secret\", which only a setting may have");
+                continue;
+            }
+
             CheckDefault(problems, "feature", feature.Name, feature.ValueType, feature.Default);
         }
 
         foreach (var setting in manifest.Settings)
         {
+            if (setting.ValueType == ManifestValueType.Secret)
+            {
+                // spec/settings.md section 2: a secret is set by an operator, never per user, and has no default that a manifest would publish.
+                if (setting.Default is not null)
+                {
+                    problems.Add($"setting \"{setting.Name}\" is a secret and must not have a default");
+                }
+
+                if (setting.Scope == SettingScope.User)
+                {
+                    problems.Add($"setting \"{setting.Name}\" is a secret and must have the scope \"global\" or \"tenant\", not \"user\"");
+                }
+
+                continue;
+            }
+
             CheckDefault(problems, "setting", setting.Name, setting.ValueType, setting.Default);
         }
 

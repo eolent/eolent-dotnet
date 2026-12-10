@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Settings.Application</RootNamespace>
+    <Description>Use cases of the Settings module.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <ProjectReference Include="..\Eolent.Settings.Domain\Eolent.Settings.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Webhooks.Api</RootNamespace>
+    <Description>The Webhooks module: its manifest, its registration and its operations.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel.Http\Eolent.Kernel.Http.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="module.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Webhooks.Application\Eolent.Webhooks.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Webhooks.Infrastructure\Eolent.Webhooks.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

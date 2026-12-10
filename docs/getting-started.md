@@ -2,7 +2,7 @@
 
 From an empty folder to an application that runs, that you can sign in to, and that answers for its tenant. About 20 minutes, most of it waiting for downloads (as an example only, not an expected duration: in one run, by one agent on one machine and network with a cold cache, about 3 minutes for `dotnet pack`, up to 5 for the first restore and about 2 for `npm install` in the web project. During the first restore nuget.org may time out on some packages and NuGet retries them, which shows as warnings; a restore that ends with an error or a missing-package message is **not** complete: run it again until it exits with 0: `echo $?` right after the command; the commands here hide the output, so the exit code is what tells). The [tutorial](tutorial-ticket-tracker.md) continues where this page ends.
 
-> **Status: alpha.** The packages are on nuget.org and the web kit is on npm, as `0.2.0-alpha.6`. To use them, do the three commands at the end of step 2 and skip the rest of that step and the feed file in step 3. Every command here is run by [`build/check-tutorial.sh`](../build/check-tutorial.sh) in CI, except the blocks that say **Documented only**; those say why. CI builds the packages from a clone of this repository into a local feed (step 2), so the sources are what is proved; installing from nuget.org and npm was checked by hand on the published `0.1.0-alpha.1` (the templates, the tool, `eolent new Tickets --web`, the build and the tests of both projects, `npm install` of the web project).
+> **Status: alpha.** The packages are on nuget.org and the web kit is on npm, as `0.2.0-alpha.7`. To use them, do the three commands at the end of step 2 and skip the rest of that step and the feed file in step 3. Every command here is run by [`build/check-tutorial.sh`](../build/check-tutorial.sh) in CI, except the blocks that say **Documented only**; those say why. CI builds the packages from a clone of this repository into a local feed (step 2), so the sources are what is proved; installing from nuget.org and npm was checked by hand on the published `0.1.0-alpha.1` (the templates, the tool, `eolent new Tickets --web`, the build and the tests of both projects, `npm install` of the web project).
 
 What you get at the end: a .NET host with the kernel and the identity, tenants and audit modules; a PostgreSQL database with its first migration; and a local identity provider ([ZITADEL](https://zitadel.com), the *reference provider*) that signs people in and puts the tenant into their tokens.
 
@@ -73,7 +73,7 @@ eolent new <Name> [--eolentVersion <version>] [--tenancy single|multi] [--here] 
 From nuget.org, the whole step is these three commands (documented only: CI uses the feed above). Only prerelease versions exist, so `--prerelease` is what lets the tool install:
 
 ```bash documented
-dotnet new install Eolent.Templates@0.2.0-alpha.6
+dotnet new install Eolent.Templates@0.2.0-alpha.7
 dotnet tool install --global Eolent.Cli --prerelease
 dotnet tool install --global dotnet-ef
 ```
@@ -86,7 +86,7 @@ eolent new Tickets --tenancy multi --web > /dev/null
 cd Tickets
 ```
 
-`--tenancy multi` makes a platform for many tenants, with the tenants module and host operators, which this guide and the tutorial use (they create a second tenant). Without it the application is a **single deployment** (hub ADR 0017): one organisation, one built-in tenant, no tenants module and no host operators, the right choice when one company runs the application; its `AGENTS.md` says how to run it. `--web` also creates the web project, with `@eolent/web` run through npx (it needs Node.js 22.18 or later; leave `--web` out for an API-only application; `eolent web add` adds it later). Everything is in `Tickets/`: a solution, a host, a test project for the architecture rules, a `Dockerfile` and the `deploy/` folder (see the [deployment guide](../templates/eolent-app/content/DEPLOYMENT.md) the application carries), and `AGENTS.md`, which tells a coding agent (or you) the layout and the rules. The layout:
+`--tenancy multi` makes a platform for many tenants, with the tenants module and host operators, which this guide and the tutorial use (they create a second tenant). Without it the application is a **single deployment** (hub ADR 0017): one organisation, one built-in tenant, no tenants module and no host operators, the right choice when one company runs the application; [An application of one organisation](single-deployment.md) makes one, signs in and runs the conformance suite against it. `--web` also creates the web project, with `@eolent/web` run through npx (it needs Node.js 22.18 or later; leave `--web` out for an API-only application; `eolent web add` adds it later). Everything is in `Tickets/`: a solution, a host, a test project for the architecture rules, a `Dockerfile` and the `deploy/` folder (see the [deployment guide](../templates/eolent-app/content/DEPLOYMENT.md) the application carries), and `AGENTS.md`, which tells a coding agent (or you) the layout and the rules. The layout:
 
 ```
 Tickets/

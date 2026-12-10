@@ -167,15 +167,16 @@ To go back to the previous code, check out the previous tag (`git checkout <prev
 Run these in `deploy/` (with `bash`, because the files may not be executable after generation).
 
 ```bash
-bash backup.sh                      # deploy/backups/app-<time>.dump, .counts (the manifest) and .sha256; 14 days kept
+bash backup.sh                      # deploy/backups/app-<time>.dump, .counts (the manifest) and .sha256; deploy/key-backups/app-<time>.keys.tar (the key ring); 14 days kept
 bash restore-drill.sh               # restores the newest dump into a scratch database: PASS or FAIL
 ```
 
 - **`backup.sh`** takes a consistent dump while the application runs: the dump and the row counts of the manifest come from one snapshot. `--to <folder>` and `--keep <days>` change the folder and the retention; the time stamp in the file name orders the dumps.
+- **The key ring is half of the backup.** Secrets that the application stores (secret settings, webhook signing secrets) are encrypted with the Data Protection keys on the volume `keys` (`Eolent:DataProtection:KeysPath`), which is kept apart from the database on purpose: a dump alone does not reveal them. `backup.sh` copies the key ring at each backup into **a folder of its own**, `deploy/key-backups` (`--keys-to`), never next to the dumps; the drill FAILs without the copy, and `restore.sh` adds it back to the volume before the host starts (keys already there stay; `--keys-from` names another folder) and refuses a dump without its copy unless you say `--without-keys` (a dump from before the key ring was backed up). Copy the two folders off the machine to **different places with different access**: whoever holds a dump and its key ring can read the secrets. To make the key copies harmless on their own, set `Eolent:DataProtection:CertificatePath` (and `CertificatePassword`) so the key files are encrypted with a certificate that you keep in a third place. **A dump without its key ring restores every row but no secret**: the operators would have to set each secret again. Never delete a key from the volume by hand.
 <!--#if (Single)-->
-- **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest. **A backup that was never restored is a hope: run the drill after every backup.**
+- **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest and the key ring is there. **A backup that was never restored is a hope: run the drill after every backup.**
 <!--#else-->
-- **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest and a tenant exists. **A backup that was never restored is a hope: run the drill after every backup.**
+- **`restore-drill.sh`** is the proof. It restores into a scratch database next to the live one (the live data is never touched) and says PASS only when the checksum, the restore, the latest migration and the row count of every table match the manifest, the key ring is there and a tenant exists. **A backup that was never restored is a hope: run the drill after every backup.**
 <!--#endif-->
 - **Schedule them.** For example, in `/etc/cron.d/app-backup` (a backup every night and the drill right after). Both write to a log, and the `||` part prints one line **only when something failed**, which is the one thing cron mails (to the address in `MAILTO`, if the machine can send mail) or you see in a monitoring of cron's output:
 
@@ -185,7 +186,7 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
   ```
 
   Without a mailer, watch the log yourself (`grep FAIL /var/log/app-backup.log`) or have your monitoring read the exit status of that command. A failure nobody is told about is no better than no backup.
-- **Copy them off the machine.** A backup on the machine that fails is gone with it. Copy `deploy/backups` somewhere else after the backup, for example `rsync -a deploy/backups/ backup-host:/srv/app-backups/` or `rclone copy deploy/backups remote:app-backups`. The dumps hold all your tenants' data: encrypt them in transit and at rest (for example `age` or your storage's own encryption), and limit who can read the folder.
+- **Copy them off the machine.** A backup on the machine that fails is gone with it. Copy `deploy/backups` somewhere else after the backup, for example `rsync -a deploy/backups/ backup-host:/srv/app-backups/` or `rclone copy deploy/backups remote:app-backups`. Copy `deploy/key-backups` too, **to another place than the dumps**. The dumps hold all your tenants' data: encrypt them in transit and at rest (for example `age` or your storage's own encryption), and limit who can read the folder.
 - **Point-in-time recovery** (WAL archiving) is not part of this kit. If losing a day of data is too much, add it at the PostgreSQL level (pgBackRest or WAL-G) and keep these dumps as the simple second line.
 - **Recovering** (a lost disk, a bad change, a new machine): install the stack as in steps 2 to 4 on the new machine, copy a dump with its `.counts` and `.sha256` there, then
 
@@ -220,6 +221,34 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 - [ ] A backup ran, **the drill said PASS**, and a copy is somewhere else.
 - [ ] You know who gets the log line when a backup or the drill fails.
 
+<!--#if (Single)-->
+## From one organisation to many tenants (single to multi)
+
+This application is a single deployment: all of its data belongs to the built-in tenant (`Eolent:Tenancy:BuiltInTenantId` in `appsettings.json`). It can become a multi deployment later, keeping that data, because every tenant-scoped row already carries the built-in tenant's id. The move is one change of configuration and one restart. **The other direction, from multi to single, is not supported.**
+
+1. **Before anything else, the sign-in.** In a multi deployment a token without a `tenant_id` claim belongs to a host principal, not to a user. So the users of the built-in tenant need the claim in their tokens before the switch, with the built-in tenant's id as its value.
+<!--#if (AuthOwn)-->
+   Your login must issue `IOwnTokenIssuer.Issue(accountId, <the built-in tenant's id>)` instead of `null`.
+<!--#else-->
+   Your identity provider needs a claim action or token enrichment for it.
+<!--#endif-->
+2. **Stop the application.**
+3. **Make one change to the code and the configuration:**
+   - add the tenants module: the package `Eolent.Tenants`, `modules.AddModule(new TenantsModule())`, `app.MapEolentTenants()` and `builder.Services.AddEolentPermissionTenantSwitch()`;
+   - in `Eolent:Tenancy`, set `Mode` to `Multi` and remove `BuiltInTenantId` and `BuiltInTenantName`;
+<!--#if (!AuthOwn)-->
+   - remove `Identity:Bootstrap:TenantAdministrators` (`ADMINISTRATOR_EMAIL`): a multi host refuses it;
+<!--#endif-->
+   - set the first-tenant bootstrap to the built-in tenant: `Tenants:Bootstrap:Enabled` `true`, `Id` = the former `BuiltInTenantId`, a `Slug` and a `Name`, and `RequireAdministrator` `false`. The administrators the tenant has stay administrators.
+4. **Migrate.** Add and apply the migration that creates the tenants module's tables: `eolent migrations add AddTenants`, then the `migrate` service as in an upgrade.
+5. **Start the application.** The bootstrap creates the built-in tenant as an ordinary tenant with the same id. Nobody is invited again, and the existing users, roles and invitations stay as they are.
+<!--#if (!AuthOwn)-->
+6. **Register a host operator** (`Identity:Bootstrap:HostOperators`) to create further tenants through the API.
+<!--#endif-->
+
+The integration test `SingleToMultiTests` of eolent-dotnet checks the heart of steps 3 and 5. It writes in single, then a multi host with the tenants module and that bootstrap reads the same data, on one in-memory database. Steps 1, 2, 4 and 6 are yours: the claim at the sign-in, the stop, the migration (which `eolent migrations add` makes from the model, as for any module) and the host operator.
+
+<!--#endif-->
 ## When something is wrong
 
 | What you see | Likely cause |

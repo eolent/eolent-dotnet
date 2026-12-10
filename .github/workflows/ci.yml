@@ -132,20 +132,35 @@ jobs:
         run: |
           dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Order --module Probe --prefix Eolent --plural Orders --json \
             --field title:string:required --field note:string:300 --field qty:int:required --field big:long --field amount:decimal:precision=18,2 \
-            --field paid:bool --field day:date --field at:datetime --field ref:guid | tee entity-add.json
+            --field paid:bool --field day:date --field at:datetime --field ref:guid \
+            --field 'status:string:required:20:values=Open|InProgress|Closed:default=Open' --field 'size:string:values=Small|Large' | tee entity-add.json
           grep -q '"ok": true' entity-add.json
           grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 8
           dotnet build -c Release
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
-      # The delete option (issue #112): a third entity with DELETE, its permission, the service and store methods and their tests; the manifest gets the five operations of it.
+      # The delete option (issue #112): a third entity with DELETE, its permission, the service and store methods and their tests; the manifest gets the five operations of it. It has a required reference to Order:
+      # a list filter of it and the check that the referred order exists in the tenant, with their tests.
       - name: Add an entity with the delete operation and test the module
         run: |
           dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Note --module Probe --prefix Eolent --plural Notes --json \
-            --field title:string:required --field body:string:300 --delete | tee entity-delete.json
+            --field title:string:required --field body:string:300 --field orderId:guid:required:ref=Order --delete | tee entity-delete.json
           grep -q '"ok": true' entity-delete.json
           grep -q '"operationId": "probeNotesDelete"' src/Eolent.Probe/Eolent.Probe.Api/module.json
           grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 13
+          dotnet build -c Release
+          dotnet test tests/Eolent.Probe.Tests --no-build -c Release
+          dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
+      # A lookup (plan SQ2): name, code and sortOrder, a list sorted by sortOrder, starting rows for every tenant (the kernel's ITenantSeed), and a required reference to it.
+      - name: Add a lookup and an entity that refers to it, and test the module
+        run: |
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Priority --module Probe --prefix Eolent --plural Priorities --json \
+            --lookup --row Low --row Normal --row 'Urgent=Very urgent' | tee entity-lookup.json
+          grep -q '"ok": true' entity-lookup.json
+          grep -q 'services.AddEolentTenantSeed<PrioritySeed>();' src/Eolent.Probe/Eolent.Probe.Api/ProbeModule.cs
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Errand --module Probe --prefix Eolent --plural Errands --json \
+            --field title:string:required --field priorityId:guid:required:ref=Priority | tee entity-ref-lookup.json
+          grep -q '"ok": true' entity-ref-lookup.json
           dotnet build -c Release
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
@@ -382,8 +397,8 @@ jobs:
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore -c Release
       - run: build/check-reference-idp-e2e.sh
-      # The documents (docs/getting-started.md, docs/tutorial-ticket-tracker.md) are run as written (plan GL5, build/check-tutorial.sh): a command in them either runs here and prints what the text shows, or the text says it is documented only.
-      # It creates the organisation Initech in this same stack (the e2e check created Globex).
+      # The documents (docs/getting-started.md, docs/tutorial-ticket-tracker.md, docs/single-deployment.md) are run as written (plan GL5, build/check-tutorial.sh): a command in them either runs here and prints what the text shows, or the text says it is documented only.
+      # It creates the organisations Initech and Contoso in this same stack (the e2e check created Globex), and runs the conformance suite against a multi and a single application.
       # The tutorial's conformance part runs the hub's suite: the hub at the commit of build/hub-ref.txt, and Node.js.
       - name: The commit of the hub that this version documents
         id: hubref
@@ -464,7 +479,7 @@ jobs:
     name: conformance (sample)
     runs-on: ubuntu-latest
     env:
-      HUB_REF: 68d9e86b67144fd1b58879a1861525484edabc40
+      HUB_REF: 799d78f9b3e75ab7d49499337c626439143330c6
       SAMPLE: samples/minimal/Eolent.Samples.Minimal
     services:
       postgres:
@@ -496,6 +511,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # The secret of the incoming webhook (category incomingWebhooks): new for each run, given to the sample (which writes it into tenant A's secret setting) and to the suite (which signs with it).
+      - name: A signing secret for the incoming webhook
+        run: echo "EOLENT_INCOMING_WEBHOOK_SECRET=whsec_$(openssl rand -base64 24)" >> "$GITHUB_ENV"
+      # The suite's webhook receiver (category webhooks): the sample delivers to it, and the suite reads what arrived. The sample exempts its address from the check of private targets
+      # (Eolent:OutgoingAddresses:Exempt, a test deployment only).
+      - name: Start the webhook receiver
+        run: |
+          nohup node hub/conformance/webhook-receiver/server.mjs --port 8098 > "$RUNNER_TEMP/receiver.log" 2>&1 &
+          echo "EOLENT_WEBHOOK_RECEIVER_URL=http://127.0.0.1:8098" >> "$GITHUB_ENV"
+          echo "Eolent__OutgoingAddresses__Exempt__0=127.0.0.1:8098" >> "$GITHUB_ENV"
+          for i in $(seq 1 20); do curl -s -o /dev/null http://127.0.0.1:8098/received/ping && exit 0; sleep 0.5; done
+          echo "The webhook receiver did not start"; cat "$RUNNER_TEMP/receiver.log"; exit 1
       - name: Start the sample host
         run: |
           EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample" \

@@ -28,28 +28,31 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         eolent new <Name> [--eolentVersion <version>] [--tenancy single|multi] [--here] [--web]
             Creates an application from the eolent-app template (needs: dotnet new install Eolent.Templates) in a new folder <Name>; --here makes it in the current folder instead (which must be empty apart from hidden files such as .git; a hidden file that the template also writes, such as .gitignore, stops the command, because the template never overwrites; the name still names the projects);
             --web (give it last) also creates its web project, with @eolent/web (see web add).
-            [--auth oidc|own] chooses how people sign in: --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
+            [--auth oidc|own|proxy] chooses how people sign in: --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
             and a deployment kit that asks for TOKENS_SIGNINGKEY instead of the identity provider's settings. The default, oidc, signs people in at an external identity provider. With --web the web project signs in with a password form
-            over the application's own login (a login endpoint is yours to write).
+            over the application's own login (a login endpoint is yours to write). --auth proxy makes the host of oidc, whose Authentication:Authority is the issuer of your proxy in front of the application (it signs people in and adds
+            the token), and with --web a web project that signs in at that proxy and holds no token (hub guide "Using your company's sign-in and permission services").
             [--tenancy single|multi] chooses the deployment mode (hub ADR 0017): single (the template's default) is one organisation's application, with one built-in tenant, no tenants module and no host operators; multi is a platform
             for many tenants, with the tenants module, tenant resolution and host operators.
-        eolent web add [--eolentVersion <version>]
-            Creates the web project (web/) of an existing application. The web commands and --ui run @eolent/web of the application's Eolent version (0.2.0-alpha.5 or later) through npx: they need Node.js 22.18 or newer;
+        eolent web add [--eolentVersion <version>] [--auth oidc|proxy]
+            Creates the web project (web/) of an existing application: with the password form when the host issues its own tokens, else signing in at the identity provider (oidc, the default) or at your proxy (--auth proxy). The web commands and --ui run @eolent/web of the application's Eolent version (0.2.0-alpha.5 or later) through npx: they need Node.js 22.18 or newer;
             EOLENT_WEB_PACKAGE names a packed @eolent/web to run instead.
         eolent web sync [--host <Host.csproj>]
             Has the host write its OpenAPI description (the host runs with --openapi and exits), then @eolent/web copies it to web/openapi/v1.json and generates the typed client from it. Needs npm install in web/.
-        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity]]... [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
+        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project.
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity]]... [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
+            values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is a lookup: --lookup makes an entity with the fields name, code and sortOrder, a list that sorts by sortOrder and starting rows (--row Low --row 'Urgent=Very urgent', sortOrder 10, 20, ...) that the module adds to every tenant, and a ref= to it is a select of all its rows.
             Every entity gets its definition for the web project, src/<Prefix>.<Module>/entities/<Entity>.json. --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>)
             from that definition, with @eolent/web, and registers them; it needs the web project (eolent web add) and writes files only: run `eolent web sync` and the web project's tests afterwards.
             --delete also writes the delete operation: DELETE /api/v1/<plural>/{id} with If-Match, the <Module>.<Plural>.Delete permission, the service's DeleteAsync and the store's Remove, with their tests. With --ui the detail of the entity also gets a Remove button (a question first, If-Match, a stale notice) shown to a person who holds that permission.
             --delete-permission <Name> gates the operation, the manifest row and the button by <Module>.<Plural>.<Name> (for example Moderate) instead of Delete.
             --no-create / --no-update leave out the native create (POST) or update (PATCH) of an entity whose rows are made or changed by something else (an account made by registration, a comment that is never edited): the endpoint, its permission and manifest row,
             and with --ui the create form and the menu entry, or the edit form of the detail (a read-only view). The service still has CreateAsync and UpdateAsync, for the application's own code.
+        eolent client add <Module> <Service> [--base-address <https url>] [--auth none|key] [--header <name>] [--prefix <Prefix>]
         eolent job add <Module> <Name> [--tenancy perTenant|host|boundTenant] [--cron "<minute hour day month weekday>" [--time-zone <IANA zone>] [--calendar <name>]] [--no-run-permission] [--prefix <Prefix>]
             Adds a background job to a module (spec/jobs.md): its class in the Application layer (<Name> without dots + Job, implementing IJob), its registration and its manifest entry, with the run permission
             <Module>.Jobs.Run (<Module>.HostJobs.Run for a host job) that lets a person start it, unless --no-run-permission. <Name> is PascalCase segments, the module prefix added (Cnb.Load gives <Module>.Cnb.Load).
@@ -107,6 +110,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             "new" => await NewAsync(session, args).ConfigureAwait(false),
             "module add" => await ModuleAddAsync(session, args).ConfigureAwait(false),
             "entity add" => await EntityAddAsync(session, args).ConfigureAwait(false),
+            "client add" => ClientAdd(session, args),
             "job add" => JobAdd(session, args),
             "web add" => await WebAddAsync(session, args).ConfigureAwait(false),
             "web sync" => await WebSyncAsync(session, args).ConfigureAwait(false),
@@ -175,9 +179,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         }
 
         var auth = args.Get("auth") ?? "oidc";
-        if (auth is not ("oidc" or "own"))
+        if (auth is not ("oidc" or "own" or "proxy"))
         {
-            return "--auth is oidc (sign people in at an identity provider, the default) or own (the host issues its own tokens)";
+            return "--auth is oidc (sign people in at an identity provider, the default), own (the host issues its own tokens) or proxy (your proxy in front of the application signs people in and adds the token)";
         }
 
         var tenancy = args.Get("tenancy");
@@ -195,6 +199,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         // --here makes the application in the working directory, which must hold nothing but hidden files (.git, .gitignore of a new repository); the name still names the projects.
         var here = args.Flag("here");
         var folder = here ? session.WorkingDirectory : Path.Combine(session.WorkingDirectory, name);
+        // Behind a proxy the web project needs an @eolent/web that has the variant: checked before the application is created, so the command does not stop at the web step.
+        if (auth == "proxy" && args.Flag("web") && !session.DryRun && WebTool.ProxyProblem(args.Get("eolentVersion") ?? WebTool.CliVersion) is { } proxyProblem)
+        {
+            session.Fail(proxyProblem);
+            return null;
+        }
+
         // --web runs @eolent/web through npx: an old or missing Node stops the command before the application is created.
         if (args.Flag("web") && !session.DryRun && await WebTool.ProblemAsync(session, session.WorkingDirectory, args.Get("eolentVersion") ?? WebTool.CliVersion).ConfigureAwait(false) is { } nodeProblem)
         {
@@ -256,16 +267,33 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             session.Fail(webVersionProblem + "; then run `eolent web add` in the application");
         }
 
-        if (!session.Failed && args.Flag("web") && await AddWebProjectAsync(session, folder, name, webVersion, auth == "own").ConfigureAwait(false))
+        // The template wrote the application's version, which may not be the one checked above: behind a proxy it must have the variant too.
+        if (!session.Failed && auth == "proxy" && args.Flag("web") && !session.DryRun && WebTool.ProxyProblem(webVersion) is { } writtenProxyProblem)
+        {
+            session.Fail(writtenProxyProblem + "; then run `eolent web add --auth proxy` in the application");
+        }
+
+        if (!session.Failed && args.Flag("web") && await AddWebProjectAsync(session, folder, name, webVersion, auth).ConfigureAwait(false))
         {
             // The next steps are said only once the web project exists.
             var webFolder = here ? "web" : name + "/web";
-            session.Next.Add(auth == "own" ? "cd " + webFolder + " && npm install" : "cd " + webFolder + " && npm install && cp .env.example .env.local   (the settings of your identity provider; for the reference provider the web-env.sh of its folder writes the file: see deploy/reference-idp/README.md of the eolent-dotnet clone)");
+            session.Next.Add(auth switch
+            {
+                "own" => "cd " + webFolder + " && npm install",
+                "proxy" => "cd " + webFolder + " && npm install   (the proxy's login and logout pages are /login and /logout; .env.example says how to change them)",
+                _ => "cd " + webFolder + " && npm install && cp .env.example .env.local   (the settings of your identity provider; for the reference provider the web-env.sh of its folder writes the file: see deploy/reference-idp/README.md of the eolent-dotnet clone)",
+            });
             session.Next.Add("eolent web sync");
             if (auth == "own")
             {
                 session.Next.Add("write the login (POST /api/v1/login) and the access endpoint (app.MapEolentAccess) of your host; COMPOSE_PROFILES=web in deploy/.env serves the web project");
             }
+        }
+
+        // Behind a proxy the host verifies the proxy's tokens, with or without a web project.
+        if (!session.Failed && auth == "proxy")
+        {
+            session.Next.Add("set Authentication:Authority and Authentication:Audience of the host to your proxy's issuer and audience, and put the proxy in front of the host (and the web project) (the hub's guide \"Using your company's sign-in and permission services\")");
         }
 
         if (session.Failed)
@@ -283,7 +311,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
     private static async Task<string?> ModuleAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web"], 3);
+        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row"], 3);
         if (problem is not null)
         {
             return problem;
@@ -302,12 +330,32 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return "--plural starts with a capital letter (letters and digits only)";
         }
 
-        var givenFields = args.GetAll("field");
-        var (fields, fieldProblem) = EntityDefinition.ParseFields(givenFields);
+        // A lookup as the first entity (a list a tenant manages, which the module's later entities refer to): its fields are fixed, so they count as given.
+        var lookup = args.Flag("lookup");
+        if (lookup && args.GetAll("field").Count > 0)
+        {
+            return "a lookup has the fields name, code and sortOrder: leave out --field (a list with fields of its own is an ordinary entity)";
+        }
+
+        if (!lookup && args.GetAll("row").Count > 0)
+        {
+            return "--row gives a lookup its starting rows: give --lookup too";
+        }
+
+        var (rows, rowProblem) = EntityDefinition.ParseRows(args.GetAll("row"));
+        if (rowProblem is not null)
+        {
+            return rowProblem;
+        }
+
+        IReadOnlyList<string> givenFields = lookup ? ["lookup"] : args.GetAll("field");
+        var (fields, fieldProblem) = lookup ? (EntityDefinition.LookupFields, null) : EntityDefinition.ParseFields(givenFields);
         if (fieldProblem is not null)
         {
             return fieldProblem;
         }
+
+        var first = new EntityDefinition(entity, plural, fields, Lookup: lookup, Rows: lookup ? rows : null);
 
         if (fields.Any(f => string.Equals(f.Name, entity, StringComparison.OrdinalIgnoreCase)))
         {
@@ -347,6 +395,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             }
         }
 
+        // A field of fixed values needs screens that read definitions of version 2: an application of an older release would get a text box for it.
+        if (web is not null && fields.FirstOrDefault(static f => f.Values is not null) is { } coded && WebDefinition.VersionFor(WebTool.ApplicationVersion(root)) < 2)
+        {
+            return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
+        }
+
         // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
         if (web is not null && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
         {
@@ -381,15 +435,39 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
         // The template gives its first entity the one field name and a list without search. The generator of `entity add` writes the entity it was given (the one field name when none is given) over the files the template has just written, so
         // that the first entity is the same as every later one: its list searches (a picker of it works) and its fields are the ones asked for. For a module that exists, they must already be so when fields are given.
-        if ((givenFields.Count > 0 || created) && !WriteFirstEntity(session, projectFolder, prefix, module, new EntityDefinition(entity, plural, fields), created))
+        if ((givenFields.Count > 0 || created) && !WriteFirstEntity(session, projectFolder, prefix, module, first, created))
         {
             return null;
+        }
+
+        if (givenFields.Count > 0 || created)
+        {
+            WriteApiTestSupport(session, root, projectFolder, prefix, module);
+        }
+
+        // A lookup's starting rows: the template's module class registers its first entity, and the seed is added to it.
+        if (lookup && (givenFields.Count > 0 || created))
+        {
+            var moduleClass = Path.Combine(projectFolder, prefix + "." + module + ".Api", module + "Module.cs");
+            if (File.Exists(moduleClass))
+            {
+                session.Edit(moduleClass, "the starting rows of " + entity, code => ModuleWiring.AddTenantSeed(code, entity));
+            }
+            else if (session.DryRun)
+            {
+                session.Record(new ReportStep("edit", moduleClass, "planned", "the starting rows of " + entity));
+            }
+            else
+            {
+                // Without the registration the seed never runs, so the report says what to add.
+                session.Skip("edit", moduleClass, $"no module class to register the starting rows of {entity} in: add services.AddEolentTenantSeed<{entity}Seed>(); (using Eolent.Kernel.Tenants) to the module's ConfigureServices by hand");
+            }
         }
 
         // The first entity's definition for the web project (a first entity refers to nothing).
         if (givenFields.Count > 0 || created)
         {
-            WriteDefinition(session, projectFolder, module, new EntityDefinition(entity, plural, fields), new Dictionary<string, ReferenceTarget>());
+            WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
         }
 
         if (host is null)
@@ -420,7 +498,6 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             }
             else
             {
-                var first = new EntityDefinition(entity, plural, fields);
                 // Written above when the module was created or fields were given; here only for a module that exists and keeps its default first entity.
                 if (givenFields.Count == 0 && !created)
                 {

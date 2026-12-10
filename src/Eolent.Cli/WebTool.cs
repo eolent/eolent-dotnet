@@ -66,6 +66,9 @@ internal static partial class WebTool
     /// <summary>The first Eolent release that published <c>@eolent/web</c>.</summary>
     internal const string FirstWebVersion = "0.2.0-alpha.5";
 
+    /// <summary>The first @eolent/web that writes a web project behind a proxy (<c>add --auth proxy</c>).</summary>
+    internal const string FirstProxyWebVersion = "0.2.0-alpha.7";
+
     /// <summary>
     /// What stops a web command before anything is written: an application older than <see cref="FirstWebVersion"/> (no <c>@eolent/web</c> of its version exists) unless
     /// <c>EOLENT_WEB_PACKAGE</c> names a package, then a missing or old Node.js. Null when it can run.
@@ -97,7 +100,19 @@ internal static partial class WebTool
     }
 
     /// <summary>Whether <paramref name="version"/> (SemVer, a prerelease <c>-alpha.N</c> or none) comes before <see cref="FirstWebVersion"/>; a version that cannot be read is not judged.</summary>
-    internal static bool IsOlderThanFirstWebVersion(string version)
+    internal static bool IsOlderThanFirstWebVersion(string version) => IsOlder(version, FirstWebVersion);
+
+    /// <summary>
+    /// Why the web project cannot be written behind a proxy with @eolent/web of <paramref name="version"/>: an @eolent/web older than <see cref="FirstProxyWebVersion"/>, with no <c>EOLENT_WEB_PACKAGE</c>; null when it can.
+    /// Asked before anything is written, so a command never stops half-way at the web step.
+    /// </summary>
+    internal static string? ProxyProblem(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstProxyWebVersion)
+            ? $"--auth proxy needs @eolent/web {FirstProxyWebVersion} or later, and the application's Eolent version is {version}: raise EolentVersion in Directory.Packages.props (with eolent new, --eolentVersion), or set EOLENT_WEB_PACKAGE to an @eolent/web package that has it"
+            : null;
+
+    /// <summary>Whether <paramref name="version"/> comes before <paramref name="threshold"/> (SemVer, a prerelease <c>-alpha.N</c>, <c>-beta.N</c>, <c>-rc.N</c> or none); a version that cannot be read is not judged.</summary>
+    internal static bool IsOlder(string version, string threshold)
     {
         static (int[] Core, int Pre)? Parse(string text)
         {
@@ -122,7 +137,7 @@ internal static partial class WebTool
                 : null;
         }
 
-        if (Parse(version) is not { } given || Parse(FirstWebVersion) is not { } first)
+        if (Parse(version) is not { } given || Parse(threshold) is not { } first)
         {
             return false;
         }

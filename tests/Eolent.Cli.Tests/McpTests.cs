@@ -109,7 +109,7 @@ public sealed class McpTests : IDisposable
 
             Assert.Equal(File.ReadAllText(approved), text);
             Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
-            Assert.Equal(13, tools.Count);
+            Assert.Equal(14, tools.Count);
             Assert.All(tools.Where(static t => t.Name is "list_modules" or "get_manifest" or "list_operations" or "get_module_guide" or "search_docs" or "read_doc"), static t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint));
         }
         finally
@@ -235,6 +235,9 @@ public sealed class McpTests : IDisposable
     {
         Assert.Equal("ticketId:guid:required:ref=Ticket", new FieldInput { Name = "ticketId", Type = "guid", Required = true, Reference = "Ticket" }.ToCommandLineText());
         Assert.Equal("name:string:required:len=50", new FieldInput { Name = "name", Type = "string", Required = true, Length = 50 }.ToCommandLineText());
+        Assert.Equal("status:string:len=20:values=Open|InProgress|Closed:default=Open", new FieldInput { Name = "status", Type = "string", Length = 20, Values = ["Open", "InProgress", "Closed"], Default = "Open" }.ToCommandLineText());
+        Assert.Equal("Urgent=Very urgent", new RowInput { Code = "Urgent", Name = "Very urgent" }.ToCommandLineText());
+        Assert.Equal("Low", new RowInput { Code = "Low" }.ToCommandLineText());
     }
 
     [Fact]
@@ -278,6 +281,53 @@ public sealed class McpTests : IDisposable
                 Assert.Contains("has a ':' in its name, type or reference", Text(refused), StringComparison.Ordinal);
             }
 
+            // A value or a default with a separator, or an empty list of values, is refused the same way.
+            foreach (var (key, value) in new (string, object)[] { ("values", new[] { "Open|Closed" }), ("values", new[] { "Open:len=5" }), ("values", Array.Empty<string>()), ("default", "Open:required") })
+            {
+                var field = new Dictionary<string, object?> { ["name"] = "status", ["type"] = "string", [key] = value };
+                var refused = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { field }, ["dryRun"] = true });
+                Assert.True(refused.IsError);
+                Assert.Contains("are not codes", Text(refused), StringComparison.Ordinal);
+            }
+
+            // Values arrive as values= on the command line: the dry run plans the entity.
+            var withValues = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "status", ["type"] = "string", ["required"] = true, ["values"] = new List<string> { "Open", "Closed" }, ["default"] = "Open" } }, ["dryRun"] = true });
+            Assert.False(withValues.IsError, Text(withValues));
+
+            // A lookup with its starting rows arrives as --lookup --row: the dry run plans it.
+            var lookup = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["plural"] = "Priorities", ["lookup"] = true, ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "Low" }, new Dictionary<string, object?> { ["code"] = "Urgent", ["name"] = "Very urgent" } }, ["dryRun"] = true });
+            Assert.False(lookup.IsError, Text(lookup));
+            Assert.Contains("PrioritySeed.cs", Text(lookup), StringComparison.Ordinal);
+
+            // add_module takes the same lookup and rows, and refuses rows without lookup the same way.
+            var moduleLookup = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Tracker", ["prefix"] = "Acme", ["entity"] = "Priority", ["plural"] = "Priorities", ["lookup"] = true, ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "Low" } }, ["dryRun"] = true });
+            Assert.DoesNotContain("leave out", Text(moduleLookup), StringComparison.Ordinal);
+            Assert.Contains("PrioritySeed.cs", Text(moduleLookup), StringComparison.Ordinal);
+
+            // An empty name is the same as none: the code's words name the row.
+            var emptyName = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Tracker", ["prefix"] = "Acme", ["entity"] = "Priority", ["plural"] = "Priorities", ["lookup"] = true, ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "VeryUrgent", ["name"] = "" } }, ["dryRun"] = true });
+            Assert.DoesNotContain("is not Code or Code=Name", Text(emptyName), StringComparison.Ordinal);
+            var moduleRowsOnly = await client.CallToolAsync("add_module", new Dictionary<string, object?> { ["name"] = "Tracker", ["entity"] = "Priority", ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "Low" } } });
+            Assert.True(moduleRowsOnly.IsError);
+            Assert.Contains("set lookup to true too", Text(moduleRowsOnly), StringComparison.Ordinal);
+            var codeless = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["lookup"] = true, ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "" } } });
+            Assert.True(codeless.IsError);
+            Assert.Contains("a row of rows has no code", Text(codeless), StringComparison.Ordinal);
+
+            // A lookup with fields is refused, naming the fields; a default that is not one of the values is refused by the command line, naming the default.
+            var lookupWithFields = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["lookup"] = true, ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "name", ["type"] = "string" } } });
+            Assert.True(lookupWithFields.IsError);
+            Assert.Contains("leave out fields", Text(lookupWithFields), StringComparison.Ordinal);
+            var badDefault = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = "status", ["type"] = "string", ["values"] = new List<string> { "Open", "Closed" }, ["default"] = "Pending" } }, ["dryRun"] = true });
+            Assert.True(badDefault.IsError);
+            Assert.Contains("default=Pending of", Text(badDefault), StringComparison.Ordinal);
+            Assert.Contains("is not one of its values", Text(badDefault), StringComparison.Ordinal);
+
+            // Rows without lookup are refused, naming the rows, and nothing is written.
+            var rowsOnly = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Priority", ["module"] = "Billing", ["plural"] = "Priorities", ["rows"] = new object[] { new Dictionary<string, object?> { ["code"] = "Low" } } });
+            Assert.True(rowsOnly.IsError);
+            Assert.Contains("rows gives a lookup its starting rows: set lookup to true too", Text(rowsOnly), StringComparison.Ordinal);
+
             // A field without a name or a type is refused the same way, not with an exception.
             var nameless = await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Note", ["module"] = "Billing", ["fields"] = new object[] { new Dictionary<string, object?> { ["name"] = null, ["type"] = "guid" } }, ["dryRun"] = true });
             Assert.True(nameless.IsError);
@@ -298,15 +348,17 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
-    public async Task New_application_makes_the_multi_application_its_description_names_until_the_contract_has_tenancy()
+    public async Task New_application_passes_the_tenancy_only_when_it_is_given()
     {
-        // The pinned contract has no tenancy for new_application yet and describes the eolent-saas template (multi): the tool keeps that promise until S4 moves the pin (docs/plans/single-mode-tenancy.md).
         var (client, stop) = await ConnectAsync();
         try
         {
-            var result = await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Shop" });
-            Assert.False(result.IsError, Text(result));
-            Assert.Equal("dotnet new eolent-app -n Shop --tenancy multi", Assert.Single(_runner.Commands));
+            Assert.False((await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Shop", ["tenancy"] = "multi" })).IsError);
+            Assert.False((await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Desk" })).IsError);
+            Assert.Equal(["dotnet new eolent-app -n Shop --tenancy multi", "dotnet new eolent-app -n Desk"], _runner.Commands);
+            var refused = await client.CallToolAsync("new_application", new Dictionary<string, object?> { ["name"] = "Other", ["tenancy"] = "shared", ["dryRun"] = true });
+            Assert.True(refused.IsError);
+            Assert.Contains("--tenancy is single", Text(refused), StringComparison.Ordinal);
         }
         finally
         {
@@ -336,7 +388,7 @@ public sealed class McpTests : IDisposable
             var dry = await client.CallToolAsync("add_module", arguments);
             Assert.False(dry.IsError);
             var report = Json(dry)!;
-            Assert.Equal(9, report["steps"]!.AsArray().Count(static s => s!["action"]!.GetValue<string>() == "replace"));
+            Assert.Equal(10, report["steps"]!.AsArray().Count(static s => s!["action"]!.GetValue<string>() == "replace"));
             var next = report["next"]!.AsArray().Select(static n => n!.GetValue<string>()).ToList();
             Assert.Contains(next, static n => n.StartsWith("eolent entity add", StringComparison.Ordinal) && n.EndsWith("[tool: add_entity]", StringComparison.Ordinal));
             Assert.Contains(next, static n => n.StartsWith("eolent migrations add AddAccounts", StringComparison.Ordinal) && n.EndsWith("[tool: add_migration]", StringComparison.Ordinal));

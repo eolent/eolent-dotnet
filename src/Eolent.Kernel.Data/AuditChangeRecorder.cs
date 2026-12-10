@@ -45,7 +45,7 @@ public sealed class AuditChangeRecorder
     {
         ArgumentNullException.ThrowIfNull(tracker);
         var events = new List<EventEnvelope>();
-        foreach (var entry in tracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToList())
+        foreach (var entry in tracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted && e.Entity is not IAuditedByModule).ToList())
         {
             if (Find(entry.Metadata.ClrType) is not var (module, entity) || !entity.Auditing)
             {

@@ -126,17 +126,69 @@
     },
     "setting": {
       "type": "object",
-      "required": ["name", "valueType"],
+      "required": [
+        "name",
+        "valueType"
+      ],
+      "if": {
+        "properties": {
+          "valueType": {
+            "const": "secret"
+          }
+        },
+        "required": [
+          "valueType"
+        ]
+      },
+      "then": {
+        "description": "A secret setting has no default and is never set per user (spec/settings.md, section 2).",
+        "properties": {
+          "default": false,
+          "scope": {
+            "enum": [
+              "global",
+              "tenant"
+            ]
+          }
+        }
+      },
       "additionalProperties": false,
       "properties": {
-        "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)+$" },
-        "displayName": { "type": "string" },
-        "description": { "type": "string" },
-        "valueType": { "enum": ["boolean", "integer", "number", "string"] },
-        "default": { "type": ["boolean", "integer", "number", "string"] },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)+$"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "valueType": {
+          "description": "secret: a string that is stored encrypted and never returned by the API (ADR 0020).",
+          "enum": [
+            "boolean",
+            "integer",
+            "number",
+            "string",
+            "secret"
+          ]
+        },
+        "default": {
+          "type": [
+            "boolean",
+            "integer",
+            "number",
+            "string"
+          ]
+        },
         "scope": {
           "description": "Level at which the setting can be overridden.",
-          "enum": ["global", "tenant", "user"],
+          "enum": [
+            "global",
+            "tenant",
+            "user"
+          ],
           "default": "global"
         }
       }

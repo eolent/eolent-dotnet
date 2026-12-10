@@ -20,6 +20,7 @@ using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -42,9 +43,15 @@ public sealed class IdentityHost : IAsyncDisposable
     public static readonly Guid OtherAdmin = Guid.Parse("b0000000-0000-4000-8000-0000000000aa");
 
     private readonly WebApplication _app;
+    private readonly Type _context;
     private readonly TestTokenIssuer _issuer = new();
 
     private sealed class Context(DbContextOptions<Context> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
+        : EolentDbContext(options, tenant, catalog, models);
+
+    // A single deployment has no tenants module, so its model has no Tenant: EF builds the model once per context type and keeps it for the process, so the two kinds of host need two types, or
+    // whichever host is built first decides the model of the other ("Cannot create a DbSet for 'Tenant'").
+    private sealed class SingleContext(DbContextOptions<SingleContext> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
         : EolentDbContext(options, tenant, catalog, models);
 
     private sealed class Directory : ITenantDirectory
@@ -60,7 +67,12 @@ public sealed class IdentityHost : IAsyncDisposable
     /// Starts the host. With <paramref name="singleTenant"/> it is a single deployment (hub ADR 0017) whose built-in tenant is tenant A: no tenants module (an optional dependency of identity, hub ADR 0023), no
     /// tenant B, and its seed has tenant A's principals only.
     /// </summary>
-    public IdentityHost(Action<IDictionary<string, string?>>? configure = null, string environment = "Development", Action<IServiceCollection>? services = null, bool singleTenant = false)
+    /// <param name="configure">Changes to the settings.</param>
+    /// <param name="environment">The environment of the host.</param>
+    /// <param name="services">Changes to the services.</param>
+    /// <param name="singleTenant">A single deployment.</param>
+    /// <param name="store">A database that outlives the host (the move from single to multi, plan S5): the in-memory database of this name in this root, or a new one when null.</param>
+    public IdentityHost(Action<IDictionary<string, string?>>? configure = null, string environment = "Development", Action<IServiceCollection>? services = null, bool singleTenant = false, (InMemoryDatabaseRoot Root, string Name)? store = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
@@ -126,8 +138,17 @@ public sealed class IdentityHost : IAsyncDisposable
         builder.Services.AddSingleton<ISettingStore, InMemorySettingStore>();
         builder.Services.AddEolentSettings();
         builder.Services.AddEolentListQueries();
-        var database = Guid.NewGuid().ToString();
-        builder.Services.AddEolentData<Context>((_, options) => options.UseInMemoryDatabase(database));
+        var (root, database) = store ?? (new InMemoryDatabaseRoot(), Guid.NewGuid().ToString());
+        _context = singleTenant ? typeof(SingleContext) : typeof(Context);
+        if (singleTenant)
+        {
+            builder.Services.AddEolentData<SingleContext>((_, options) => options.UseInMemoryDatabase(database, root));
+        }
+        else
+        {
+            builder.Services.AddEolentData<Context>((_, options) => options.UseInMemoryDatabase(database, root));
+        }
+
         builder.Services.AddEolentOutbox();
         builder.Services.AddEolentAudit();
         builder.Services.AddEolentTestAuthentication(_issuer);
@@ -152,6 +173,29 @@ public sealed class IdentityHost : IAsyncDisposable
     public List<string> Errors { get; } = [];
 
     public IServiceProvider Services => _app.Services;
+
+    /// <summary>
+    /// Waits until the outbox holds a message of <paramref name="type"/> and has delivered every message (at most 10 seconds), and fails when one is dead: what the subscribers of that event did is
+    /// then done. Naming the event keeps an empty outbox from passing.
+    /// </summary>
+    public async Task WaitForOutboxAsync(string type)
+    {
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            await using var scope = _app.Services.CreateAsyncScope();
+            var context = (EolentDbContext)scope.ServiceProvider.GetRequiredService(_context);
+            var rows = await context.Outbox.AsNoTracking().ToListAsync();
+            Assert.DoesNotContain(rows, static r => r.Dead);
+            if (rows.Exists(r => r.Type == type) && rows.TrueForAll(static r => r.DeliveredAt is not null))
+            {
+                return;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.Fail($"The outbox did not hold and deliver a {type} message within 10 seconds.");
+    }
 
     private sealed class Capture(List<string> errors) : ILoggerProvider
     {

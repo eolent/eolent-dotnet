@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "delete-permission", "no-create", "no-update"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "delete-permission", "no-create", "no-update", "lookup", "row"], 3);
         if (problem is not null)
         {
             return problem;
@@ -34,7 +34,24 @@ public sealed partial class CliApp
             return "--delete-permission is one word starting with a capital letter (letters and digits only) that is not Read, Create or Update, for example Moderate";
         }
 
-        var (fields, fieldProblem) = EntityDefinition.ParseFields(args.GetAll("field"));
+        var lookup = args.Flag("lookup");
+        if (lookup && args.GetAll("field").Count > 0)
+        {
+            return "a lookup has the fields name, code and sortOrder: leave out --field (a list with fields of its own is an ordinary entity)";
+        }
+
+        if (!lookup && args.GetAll("row").Count > 0)
+        {
+            return "--row gives a lookup its starting rows: give --lookup too";
+        }
+
+        var (rows, rowProblem) = EntityDefinition.ParseRows(args.GetAll("row"));
+        if (rowProblem is not null)
+        {
+            return rowProblem;
+        }
+
+        var (fields, fieldProblem) = lookup ? (EntityDefinition.LookupFields, null) : EntityDefinition.ParseFields(args.GetAll("field"));
         if (fieldProblem is not null)
         {
             return fieldProblem;
@@ -79,7 +96,7 @@ public sealed partial class CliApp
             return null;
         }
 
-        var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"));
+        var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null);
         // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
         IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
         if (fields.Any(static f => f.Reference is not null))
@@ -117,6 +134,12 @@ public sealed partial class CliApp
             }
         }
 
+        // A field of fixed values needs screens that read definitions of version 2: an application of an older release would get a text box for it.
+        if (web is not null && fields.FirstOrDefault(static f => f.Values is not null) is { } coded && WebDefinition.VersionFor(WebTool.ApplicationVersion(root)) < 2)
+        {
+            return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
+        }
+
         // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
         if (web is not null && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
         {
@@ -139,7 +162,8 @@ public sealed partial class CliApp
             session.WriteFile(path, text);
         }
 
-        session.Edit(moduleClass, "register " + name, code => ModuleWiring.AddRegistration(code, name));
+        WriteApiTestSupport(session, root, moduleFolder, prefix, module);
+        session.Edit(moduleClass, "register " + name, code => ModuleWiring.AddRegistration(code, name, lookup));
         session.Edit(endpoints, "map the operations of " + name, code => ModuleWiring.AddEndpointMapping(code, name, module));
         session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update));
         if (session.Failed)
@@ -181,6 +205,42 @@ public sealed partial class CliApp
         return null;
     }
 
+    /// <summary>
+    /// What the API tests of the module's entities need: the module's test host (written when it is missing, never replaced: an application adds what its handlers need to it), the test references of
+    /// its test project and, in an application, their versions in <c>Directory.Packages.props</c>.
+    /// </summary>
+    internal static void WriteApiTestSupport(Session session, string root, string moduleFolder, string prefix, string module)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var (relative, text) = ApiTestGenerator.HostFile(prefix, module);
+        var host = Path.GetFullPath(Path.Combine(moduleFolder, relative));
+        if (File.Exists(host))
+        {
+            session.Skip("create", host, "the module's test host exists and is kept");
+        }
+        else
+        {
+            session.WriteFile(host, text);
+        }
+
+        var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
+        var tests = Path.Combine(root, "tests", prefix + "." + module + ".Tests", prefix + "." + module + ".Tests.csproj");
+        if (File.Exists(tests) && File.ReadAllText(tests).Contains("<ItemGroup>", StringComparison.Ordinal))
+        {
+            session.Edit(tests, "the references of the API tests", text => ModuleWiring.AddApiTestReferences(text, inRepository));
+        }
+        else if (File.Exists(tests))
+        {
+            session.Skip("edit", tests, "no item group to add the references of the API tests to: reference Microsoft.AspNetCore.TestHost and Eolent.Kernel.Testing by hand");
+        }
+
+        var props = Path.Combine(root, "Directory.Packages.props");
+        if (!inRepository && File.Exists(props) && File.ReadAllText(props).Contains("<PackageVersion ", StringComparison.Ordinal))
+        {
+            session.Edit(props, "the versions of the test packages", ModuleWiring.AddTestPackageVersions);
+        }
+    }
+
     /// <summary>The web project folder for <c>--ui</c>, or the problem (a command line that cannot work: exit 2) with the one-line fix.</summary>
     internal static string? WebProject(string root, string workingDirectory, string? given, out string? problem)
     {
@@ -198,7 +258,9 @@ public sealed partial class CliApp
     internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets)
     {
         var path = WebDefinition.PathOf(moduleFolder, entity.Name);
-        var text = WebDefinition.Text(module, entity, targets);
+        // The module's folder is src/<Prefix>.<Module> under the application's root.
+        var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(moduleFolder))) ?? moduleFolder;
+        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)));
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");

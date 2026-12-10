@@ -33,10 +33,15 @@ services:
     restart: "no"
     environment:
       APP_CONNECTION: Host=postgres;Username=app;Password=${POSTGRES_PASSWORD};Database=app
+      # The key ring that encrypts secrets (secret settings, webhook secrets) and list cursors: kept on the volume `keys`, backed up with the database by backup.sh.
+      Eolent__DataProtection__ApplicationName: eolent-app-slug
+      Eolent__DataProtection__KeysPath: /keys
       #if (AuthOwn)
       # --migrate runs the host's start-up, and a host with its own tokens checks its signing key there (it does not start without a good one): the same secret as the host's.
       Tokens__SigningKey: ${TOKENS_SIGNINGKEY:?set TOKENS_SIGNINGKEY in .env}
       #endif
+    volumes:
+      - keys:/keys
     depends_on:
       postgres:
         condition: service_healthy
@@ -46,6 +51,9 @@ services:
     restart: unless-stopped
     environment:
       APP_CONNECTION: Host=postgres;Username=app;Password=${POSTGRES_PASSWORD};Database=app
+      # The key ring that encrypts secrets (secret settings, webhook secrets) and list cursors: kept on the volume `keys`, backed up with the database by backup.sh.
+      Eolent__DataProtection__ApplicationName: eolent-app-slug
+      Eolent__DataProtection__KeysPath: /keys
       #if (AuthOwn)
       # The key the host signs and checks its tokens with: at least 32 bytes, random, a secret of this deployment (the host does not start without it).
       Tokens__SigningKey: ${TOKENS_SIGNINGKEY:?set TOKENS_SIGNINGKEY in .env}
@@ -74,6 +82,8 @@ services:
       Outbox__RetainDelivered: ${OUTBOX_RETAIN_DELIVERED:-7.00:00:00}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-}
+    volumes:
+      - keys:/keys
     depends_on:
       postgres:
         condition: service_healthy
@@ -156,5 +166,6 @@ services:
 
 volumes:
   postgres-data:
+  keys:
   caddy-data:
   caddy-config:

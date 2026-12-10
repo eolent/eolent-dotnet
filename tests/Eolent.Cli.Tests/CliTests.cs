@@ -87,6 +87,15 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void The_lookup_flag_does_not_swallow_the_word_after_it()
+    {
+        var args = new Args(["entity", "add", "--lookup", "Priority", "--row", "Low"]);
+        Assert.Equal(["entity", "add", "Priority"], args.Positional);
+        Assert.True(args.Flag("lookup"));
+        Assert.Equal(["Low"], args.GetAll("row"));
+    }
+
+    [Fact]
     public void Wiring_edits_the_template_host_and_is_idempotent()
     {
         var code = TemplateHost("Program.cs");
@@ -169,9 +178,9 @@ public sealed class CliTests : IDisposable
         using var report = JsonDocument.Parse(_output.ToString());
         Assert.True(report.RootElement.GetProperty("dryRun").GetBoolean());
         Assert.All(report.RootElement.GetProperty("steps").EnumerateArray(), step => Assert.Equal("planned", step.GetProperty("status").GetString()));
-        // The module's three steps (create, reference, register), and the nine files of its first entity that the generator writes over the template's (so that its list searches like every later entity's).
-        // And the first entity's definition for the web project (docs/plans/web-delegation.md).
-        Assert.Equal(13, report.RootElement.GetProperty("steps").GetArrayLength());
+        // The module's three steps (create, reference, register), and the ten files of its first entity that the generator writes over the template's (so that its list searches like every later entity's).
+        // And the module's API test host and the first entity's definition for the web project (docs/plans/web-delegation.md).
+        Assert.Equal(15, report.RootElement.GetProperty("steps").GetArrayLength());
     }
 
     private string Billing(string path) => Path.Combine(_root, "src", "Acme.Billing", path.Replace('/', Path.DirectorySeparatorChar));
@@ -205,6 +214,45 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Module_add_with_a_lookup_plans_its_seed_and_its_registration()
+    {
+        MakeApplication();
+        Assert.Equal(0, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--plural", "Priorities", "--lookup", "--row", "Low", "--row", "Urgent=Very urgent", "--dry-run", "--json"));
+        using var report = JsonDocument.Parse(_output.ToString());
+        var targets = report.RootElement.GetProperty("steps").EnumerateArray().Select(static s => s.GetProperty("target").GetString()!).ToList();
+        Assert.Contains(targets, static t => t.EndsWith("PrioritySeed.cs", StringComparison.Ordinal));
+        Assert.Contains(report.RootElement.GetProperty("steps").EnumerateArray(), static s => s.GetProperty("target").GetString()!.EndsWith("TrackerModule.cs", StringComparison.Ordinal) && s.GetProperty("action").GetString() == "edit");
+
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--lookup", "--field", "name:string"));
+        Assert.Contains("leave out --field", _output.ToString(), StringComparison.Ordinal);
+
+        // Rows without --lookup are refused before anything runs or is written.
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(2, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--row", "Low"));
+        Assert.Contains("--row gives a lookup its starting rows: give --lookup too", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+
+        // A module class that is not there (the fake template writes none) is reported with the line to add, never passed over in silence.
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync("module", "add", "Tracker", "--entity", "Priority", "--plural", "Priorities", "--lookup", "--json"));
+        using var real = JsonDocument.Parse(_output.ToString());
+        var seedStep = Assert.Single(real.RootElement.GetProperty("steps").EnumerateArray(), static s => s.GetProperty("target").GetString()!.EndsWith("TrackerModule.cs", StringComparison.Ordinal));
+        Assert.Equal("skipped", seedStep.GetProperty("status").GetString());
+        Assert.Contains("services.AddEolentTenantSeed<PrioritySeed>();", seedStep.GetProperty("detail").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_seed_of_a_lookup_is_registered_once_with_the_using_it_needs()
+    {
+        const string code = "using System;\nusing Eolent.Kernel.Modules;\n\npublic sealed class TrackerModule : EolentModule\n{\n    public override void ConfigureServices(IServiceCollection services)\n    {\n        services.TryAddScoped<PriorityService>();\n    }\n}\n";
+        var once = ModuleWiring.AddTenantSeed(code, "Priority");
+        Assert.Contains("using Eolent.Kernel.Tenants;\n", once, StringComparison.Ordinal);
+        Assert.Contains("        services.AddEolentTenantSeed<PrioritySeed>();\n    }\n}", once, StringComparison.Ordinal);
+        Assert.Equal(once, ModuleWiring.AddTenantSeed(once, "Priority"));
+    }
+
+    [Fact]
     public async Task Module_add_with_fields_in_a_dry_run_plans_the_replacement_and_writes_nothing()
     {
         MakeApplication();
@@ -213,8 +261,8 @@ public sealed class CliTests : IDisposable
         Assert.False(Directory.Exists(Billing("Acme.Billing.Domain")));
         using var report = JsonDocument.Parse(_output.ToString());
         var steps = report.RootElement.GetProperty("steps").EnumerateArray().ToList();
-        Assert.Equal(1 + 9 + 1 + 2, steps.Count);
-        Assert.Equal(9, steps.Count(static s => s.GetProperty("action").GetString() == "replace"));
+        Assert.Equal(1 + 10 + 1 + 1 + 2, steps.Count);
+        Assert.Equal(10, steps.Count(static s => s.GetProperty("action").GetString() == "replace"));
         Assert.All(steps, static s => Assert.Equal("planned", s.GetProperty("status").GetString()));
         Assert.Contains(report.RootElement.GetProperty("next").EnumerateArray(), static n => n.GetString()!.StartsWith("dotnet test tests/Acme.Billing.Tests", StringComparison.Ordinal));
     }
@@ -514,6 +562,60 @@ public sealed class CliTests : IDisposable
         Assert.Contains("eolent web sync", said, StringComparison.Ordinal);
         Assert.Contains("POST /api/v1/login", said, StringComparison.Ordinal);
         Assert.DoesNotContain(".env.local", said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task New_with_auth_proxy_and_web_makes_the_host_of_oidc_and_a_web_project_behind_the_proxy()
+    {
+        Assert.Equal(0, await RunAsync("new", "Acme", "--auth", "proxy", "--eolentVersion", "0.2.0-alpha.7", "--web"));
+        Assert.Equal([Node, "dotnet new eolent-app -n Acme --eolentVersion 0.2.0-alpha.7", WebAdd("proxy", "0.2.0-alpha.7")], _runner.Commands);
+        var said = _output.ToString();
+        Assert.Contains("Authentication:Authority", said, StringComparison.Ordinal);
+        Assert.Contains("/login", said, StringComparison.Ordinal);
+        Assert.DoesNotContain(".env.local", said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Web_add_with_auth_proxy_writes_the_web_project_behind_the_proxy_and_refuses_another_value()
+    {
+        MakeApplication();
+        Assert.Equal(2, await RunAsync("web", "add", "--auth", "own"));
+        Assert.Empty(_runner.Commands);
+        Assert.Equal(0, await RunAsync("web", "add", "--auth", "proxy", "--eolentVersion", "0.2.0-alpha.7"));
+        Assert.Equal([Node, WebAdd("proxy", "0.2.0-alpha.7")], _runner.Commands);
+    }
+
+    [Fact]
+    public async Task Auth_proxy_with_a_web_tool_that_has_no_proxy_variant_is_refused_before_anything_is_written()
+    {
+        Assert.Equal(1, await RunAsync("new", "Acme", "--auth", "proxy", "--eolentVersion", "0.2.0-alpha.6", "--web"));
+        Assert.Empty(_runner.Commands);
+        Assert.Contains("0.2.0-alpha.7", _output.ToString(), StringComparison.Ordinal);
+        MakeApplication();
+        Assert.Equal(1, await RunAsync("web", "add", "--auth", "proxy", "--eolentVersion", "0.2.0-alpha.6"));
+        Assert.Empty(_runner.Commands);
+        // Without --web the host is the one of oidc and needs no @eolent/web.
+        Assert.Equal(0, await RunAsync("new", "Other", "--auth", "proxy", "--eolentVersion", "0.2.0-alpha.6"));
+    }
+
+    [Fact]
+    public async Task Web_add_with_an_auth_in_a_host_that_issues_its_own_tokens_is_refused()
+    {
+        MakeApplication();
+        var host = Path.Combine(_root, "src", "Acme.Host");
+        Directory.CreateDirectory(host);
+        File.WriteAllText(Path.Combine(host, "Program.cs"), "builder.AddEolentOwnTokens(options => options.Issuer = \"Acme\");\n");
+        Assert.Equal(1, await RunAsync("web", "add", "--auth", "proxy"));
+        Assert.Equal(1, await RunAsync("web", "add", "--auth", "oidc"));
+        Assert.DoesNotContain(_runner.Commands, static c => c.Contains("eolent-web add", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task New_with_auth_proxy_and_no_web_project_still_says_the_host_needs_the_proxy_s_issuer()
+    {
+        Assert.Equal(0, await RunAsync("new", "Acme", "--auth", "proxy"));
+        Assert.Equal("dotnet new eolent-app -n Acme", Assert.Single(_runner.Commands));
+        Assert.Contains("Authentication:Authority", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

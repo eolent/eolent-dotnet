@@ -16,13 +16,16 @@
     <PackageVersion Include="Eolent.Kernel.AspNetCore" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Kernel.Data" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Kernel.Data.PostgreSql" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Kernel.Testing" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Kernel.Validation" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Localization" Version="$(EolentVersion)" />
+    <PackageVersion Include="Eolent.Settings" Version="$(EolentVersion)" />
     <PackageVersion Include="Eolent.Tenants" Version="$(EolentVersion)" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.15" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.15" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
@@ -37,8 +40,10 @@
 
   <!-- Transitive pins: packages the application does not reference itself, held at a supported version instead of the
        old floor a dependency asks for (Microsoft.EntityFrameworkCore.Design brings System.CodeDom 6.0.0, out of support
-       since November 2024; the JSON Schema validator of the Eolent packages asks for Microsoft.Extensions.Http 3.1.0). Raise them with the other Microsoft packages. -->
+       since November 2024; the JSON Schema validator of the Eolent packages asks for Microsoft.Extensions.Http 3.1.0). Raise them with the other Microsoft packages.
+       Microsoft.Bcl.Cryptography: the version the token libraries ask for has a known vulnerability (GHSA-jhxf-6qff-p2jg). -->
   <ItemGroup>
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.15" />

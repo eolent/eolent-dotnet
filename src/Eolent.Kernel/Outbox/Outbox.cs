@@ -144,7 +144,14 @@ public interface IOutboxStore
     Task<int> PruneDeliveredAsync(DateTimeOffset deliveredBefore, int batchSize, CancellationToken cancellationToken) => Task.FromResult(0);
 }
 
-/// <summary>Handles delivered events of the types it names. Delivery is at least once, so a subscriber must be idempotent: detect a repeat by <c>source</c> and <c>id</c>.</summary>
+/// <summary>Names used by <see cref="IEventSubscriber.EventTypes"/>.</summary>
+public static class OutboxSubscriptions
+{
+    /// <summary>A subscriber that names this gets every event, whatever its type: the webhook sink, which matches each event against its subscriptions itself.</summary>
+    public const string AllTypes = "*";
+}
+
+/// <summary>Handles delivered events of the types it names (or of every type, <see cref="OutboxSubscriptions.AllTypes"/>). Delivery is at least once, so a subscriber must be idempotent: detect a repeat by <c>source</c> and <c>id</c>.</summary>
 public interface IEventSubscriber
 {
     /// <summary>The event types handled.</summary>
