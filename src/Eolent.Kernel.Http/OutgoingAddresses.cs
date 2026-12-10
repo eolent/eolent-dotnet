@@ -20,8 +20,26 @@ public sealed class OutgoingAddressOptions
     /// </summary>
     public IList<string> Exempt { get; } = [];
 
+    /// <summary>
+    /// What single clients of <c>AddEolentHttpClient</c> may reach, by the client's name (configuration <c>Eolent:OutgoingAddresses:Clients:&lt;name&gt;</c>). The deployment's operator fills it,
+    /// never a setting or data of a request (hub ADR 0025).
+    /// </summary>
+    public IDictionary<string, OutgoingClientAddressOptions> Clients { get; } = new Dictionary<string, OutgoingClientAddressOptions>(StringComparer.OrdinalIgnoreCase);
+
+    // The clients that AddEolentHttpClient registered, with whether each one checks its addresses.
+    internal Dictionary<string, bool> RegisteredClients { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Whether <c>http</c> targets are allowed. Default: only in Development; elsewhere a target must use <c>https</c>.</summary>
     public bool? AllowHttp { get; set; }
+}
+
+/// <summary>What one client may reach beyond public addresses.</summary>
+public sealed class OutgoingClientAddressOptions
+{
+    /// <summary>
+    /// Private networks the client may reach, as CIDR ranges such as <c>10.20.0.0/16</c> or <c>fd00:1234::/48</c>, each wholly inside RFC 1918, <c>fc00::/7</c> or <c>100.64.0.0/10</c>.
+    /// </summary>
+    public IList<string> AllowedNetworks { get; } = [];
 }
 
 /// <summary>Resolves a host name to its addresses; replaceable in tests.</summary>
@@ -75,12 +93,19 @@ public sealed class OutgoingAddressRefusedException : HttpRequestException
 /// loopback, link-local, unspecified, shared (100.64.0.0/10) or multicast, IPv4 and IPv6, IPv4-mapped IPv6 included; <c>https</c> is required outside Development. <see cref="ConnectAsync"/> is the
 /// <c>ConnectCallback</c> of a <see cref="SocketsHttpHandler"/>: it checks again at connection time and connects to the address that passed, so a name that resolves differently the second time (DNS
 /// rebinding) cannot reach an internal address. Redirects are not followed by the clients that use it.
+/// <para>
+/// A client whose operator lists private networks for it (<see cref="OutgoingAddressOptions.Clients"/>, hub ADR 0025) may reach addresses inside them: <see cref="ForClient"/> gives its guard. Loopback,
+/// link-local, unspecified and multicast addresses stay refused whatever a list says. The guard that is not asked for a client allows no private address.
+/// </para>
 /// </summary>
 public sealed class OutgoingAddressGuard
 {
     private readonly IHostAddressResolver _resolver;
     private readonly HashSet<string> _exempt;
     private readonly bool _allowHttp;
+    private readonly IReadOnlyDictionary<string, IReadOnlyList<IPNetwork>> _lists;
+    private readonly IReadOnlyList<IPNetwork> _allowed = [];
+    private readonly string? _client;
 
     /// <summary>Creates the guard.</summary>
     public OutgoingAddressGuard(IOptions<OutgoingAddressOptions> options, IHostEnvironment environment, IHostAddressResolver resolver)
@@ -91,9 +116,33 @@ public sealed class OutgoingAddressGuard
         _resolver = resolver;
         _exempt = new HashSet<string>(options.Value.Exempt.Select(static e => e.Trim().ToLowerInvariant()), StringComparer.Ordinal);
         _allowHttp = options.Value.AllowHttp ?? environment.IsDevelopment();
+        _lists = OutgoingNetworks.Parse(options.Value);
     }
 
-    /// <summary>Checks <paramref name="target"/> before it is stored or called: an absolute <c>http</c> or <c>https</c> address whose host resolves only to public addresses.</summary>
+    private OutgoingAddressGuard(OutgoingAddressGuard guard, string client, IReadOnlyList<IPNetwork> allowed)
+    {
+        _resolver = guard._resolver;
+        _exempt = guard._exempt;
+        _allowHttp = guard._allowHttp;
+        _lists = guard._lists;
+        _client = client;
+        _allowed = allowed;
+    }
+
+    /// <summary>
+    /// The guard of the client <paramref name="name"/>: it also allows the private networks that are listed for the client. For a client without a list it is this guard. Use it to check an
+    /// operator's target before it is stored for that client; never for an address that a tenant sets.
+    /// </summary>
+    public OutgoingAddressGuard ForClient(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        return _lists.TryGetValue(name, out var allowed) ? new OutgoingAddressGuard(this, name, allowed) : this;
+    }
+
+    /// <summary>
+    /// Checks <paramref name="target"/> before it is stored or called: an absolute <c>http</c> or <c>https</c> address whose host resolves only to public addresses and, for the guard of a client
+    /// with a list, addresses inside the listed networks.
+    /// </summary>
     public async Task<OutgoingAddressCheck> CheckAsync(Uri target, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -226,8 +275,31 @@ public sealed class OutgoingAddressGuard
             return new OutgoingAddressCheck(true, null, addresses);
         }
 
-        return addresses.Any(IsInternal)
-            ? OutgoingAddressCheck.Refuse("The address resolves to a private, loopback, link-local or otherwise internal address.")
-            : new OutgoingAddressCheck(true, null, addresses);
+        if (!addresses.Any(IsInternal))
+        {
+            return new OutgoingAddressCheck(true, null, addresses);
+        }
+
+        // Every address must be public or inside a listed network: one that is neither refuses the whole answer. No listed network can hold a floor address (OutgoingNetworks).
+        if (addresses.All(a => !IsInternal(a) || IsAllowed(a)))
+        {
+            // An answer that needs the list is pinned to its first address (spec/events.md section 9).
+            return new OutgoingAddressCheck(true, null, [addresses[0]]);
+        }
+
+        if (_client is null)
+        {
+            return OutgoingAddressCheck.Refuse("The address resolves to a private, loopback, link-local or otherwise internal address.");
+        }
+
+        return addresses.Any(OutgoingNetworks.IsFloor)
+            ? OutgoingAddressCheck.Refuse("The address resolves to a loopback, link-local, unspecified or multicast address, which is refused whatever AllowedNetworks says.")
+            : OutgoingAddressCheck.Refuse($"The address resolves to an internal address that is not in AllowedNetworks of the client \"{_client}\".");
+    }
+
+    private bool IsAllowed(IPAddress address)
+    {
+        var judged = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        return _allowed.Any(network => network.Contains(judged));
     }
 }

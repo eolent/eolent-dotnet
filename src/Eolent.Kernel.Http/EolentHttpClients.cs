@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Net.Http;
 using System.Threading;
@@ -64,6 +65,13 @@ public sealed class EolentHttpClientOptions
     /// one connected to, <c>https</c> outside Development) and redirects are never followed.
     /// </summary>
     public bool CheckAddresses { get; set; }
+
+    /// <summary>
+    /// Private networks this client may reach although <see cref="CheckAddresses"/> refuses internal addresses (hub ADR 0025), as CIDR ranges; added to those of configuration
+    /// <c>Eolent:OutgoingAddresses:Clients:&lt;name&gt;:AllowedNetworks</c>. Which networks a deployment has is the operator's knowledge, so prefer configuration. In code, set only fixed values,
+    /// never one from a setting, an entity or a request. Needs <see cref="CheckAddresses"/>; the host does not start with an entry that is not allowed.
+    /// </summary>
+    public IList<string> AllowedNetworks { get; } = [];
 }
 
 /// <summary>Marks requests for the clients of <see cref="EolentHttpClientServiceCollectionExtensions.AddEolentHttpClient{TClient, TImplementation}"/>.</summary>
@@ -111,6 +119,22 @@ public static class EolentHttpClientServiceCollectionExtensions
         configure?.Invoke(options);
         Validate(name, options);
         services.AddEolentOutgoingAddresses();
+        services.Configure<OutgoingAddressOptions>(addresses =>
+        {
+            addresses.RegisteredClients[name] = options.CheckAddresses;
+            if (options.AllowedNetworks.Count > 0)
+            {
+                if (!addresses.Clients.TryGetValue(name, out var listed))
+                {
+                    addresses.Clients[name] = listed = new OutgoingClientAddressOptions();
+                }
+
+                foreach (var network in options.AllowedNetworks)
+                {
+                    listed.AllowedNetworks.Add(network);
+                }
+            }
+        });
 
         var builder = services.AddHttpClient<TClient, TImplementation>(name, client =>
         {
@@ -134,10 +158,10 @@ public static class EolentHttpClientServiceCollectionExtensions
             builder.ConfigurePrimaryHttpMessageHandler(provider => new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
-                ConnectCallback = provider.GetRequiredService<OutgoingAddressGuard>().ConnectAsync,
+                ConnectCallback = provider.GetRequiredService<OutgoingAddressGuard>().ForClient(name).ConnectAsync,
                 PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             });
-            builder.AddHttpMessageHandler(provider => new SchemeCheckHandler(provider.GetRequiredService<OutgoingAddressGuard>()));
+            builder.AddHttpMessageHandler(provider => new SchemeCheckHandler(provider.GetRequiredService<OutgoingAddressGuard>().ForClient(name)));
         }
         else
         {
@@ -183,8 +207,8 @@ public static class EolentHttpClientServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Registers the <see cref="OutgoingAddressGuard"/> with the settings of <paramref name="configuration"/> (section <c>Eolent:OutgoingAddresses</c>: <c>Exempt</c>, <c>AllowHttp</c>), and the
-    /// start-up check that refuses an exemption in Production. <c>AddEolentHttpClient</c> registers the guard with no exemption when this is not called.
+    /// Registers the <see cref="OutgoingAddressGuard"/> with the settings of <paramref name="configuration"/> (section <c>Eolent:OutgoingAddresses</c>: <c>Exempt</c>, <c>AllowHttp</c>,
+    /// <c>Clients:&lt;name&gt;:AllowedNetworks</c>), and the start-up check that refuses an exemption in Production and a list of networks that is not allowed. <c>AddEolentHttpClient</c> registers the guard with no exemption when this is not called.
     /// </summary>
     public static IServiceCollection AddEolentOutgoingAddresses(this IServiceCollection services, IConfiguration? configuration = null)
     {
@@ -230,8 +254,11 @@ public static class EolentHttpClientServiceCollectionExtensions
     }
 }
 
-/// <summary>Stops a Production host that exempts addresses from the check of outgoing addresses (spec/events.md section 9: a production deployment must not configure one).</summary>
-internal sealed class OutgoingAddressStartupCheck(IOptions<OutgoingAddressOptions> options, IHostEnvironment environment) : IHostedService
+/// <summary>
+/// Stops a Production host that exempts addresses from the check of outgoing addresses (spec/events.md section 9: a production deployment must not configure one), and any host whose lists of
+/// private networks are not allowed (hub ADR 0025); logs each client that has a list.
+/// </summary>
+internal sealed partial class OutgoingAddressStartupCheck(IOptions<OutgoingAddressOptions> options, IHostEnvironment environment, ILoggerFactory? loggers = null) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -240,8 +267,31 @@ internal sealed class OutgoingAddressStartupCheck(IOptions<OutgoingAddressOption
             throw new InvalidOperationException("Eolent:OutgoingAddresses:Exempt is for tests and development: a Production host does not start with an exempted address.");
         }
 
+        var lists = OutgoingNetworks.Parse(options.Value);
+        var logger = loggers?.CreateLogger("Eolent.Http");
+        foreach (var (client, networks) in lists)
+        {
+            if (!options.Value.RegisteredClients.TryGetValue(client, out var checksAddresses))
+            {
+                throw new InvalidOperationException($"Eolent:OutgoingAddresses:Clients names \"{client}\" with AllowedNetworks, but no client of that name is registered with AddEolentHttpClient.");
+            }
+
+            if (!checksAddresses)
+            {
+                throw new InvalidOperationException($"The client \"{client}\" has AllowedNetworks but does not check addresses: set CheckAddresses, or remove the list.");
+            }
+
+            if (logger is not null)
+            {
+                LogAllowedNetworks(logger, client, string.Join(", ", networks));
+            }
+        }
+
         return Task.CompletedTask;
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Outgoing client {Client} may reach the private networks {Networks}")]
+    private static partial void LogAllowedNetworks(ILogger logger, string client, string networks);
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
