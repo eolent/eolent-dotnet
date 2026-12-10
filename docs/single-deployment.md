@@ -164,7 +164,7 @@ EOLENT_BASE_URL="$BASE" EOLENT_FIXTURES="$WORK/fixtures-single.json" EOLENT_AUDI
 ℹ pass 36
 ℹ fail 0
 ℹ cancelled 0
-ℹ skipped 21
+ℹ skipped 22
 ```
 
 36 tests passed and none failed. These categories do not run, and the suite says why:
