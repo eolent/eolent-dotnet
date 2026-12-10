@@ -22,7 +22,8 @@ WORKDIR /app
 RUN apk add --no-cache krb5-libs
 COPY --from=build /out .
 # PGGSSENCMODE=disable: by default Npgsql first asks for Kerberos (GSSAPI) encryption of the connection, and on this image that call crashes the process now and then (exit code 139, at the first database call).
-# The connection is encrypted by TLS as the connection string says (SSL Mode). Set the variable to prefer only where the database asks for Kerberos encryption, on an image whose GSSAPI works.
+# TLS is not affected: that is the connection string's SSL Mode. compose.yaml sets none, so Npgsql's default applies (TLS only if the database offers it).
+# Set the variable to prefer only where the database asks for Kerberos encryption, on an image whose GSSAPI works.
 ENV ASPNETCORE_ENVIRONMENT=Production \
     ASPNETCORE_URLS=http://+:8080 \
     DOTNET_gcServer=0 \
