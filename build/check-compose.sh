@@ -152,8 +152,15 @@ compose config --format json | jq -e '[.services.postgres, .services.migrate, .s
 # One service is rendered per variant (web with own tokens, caddy with an identity provider), so the check reads the one this run generated.
 web_service=web; [[ "$auth" == own ]] || web_service=caddy
 origins() { COMPOSE_PROFILES=web compose config --format json | jq -r --arg s "$web_service" '.services[$s].environment.WEB_CONNECT_ORIGINS // empty'; }
-[ "$(WEB_CONNECT_ORIGINS="https://maps.example.com" origins)" = "https://maps.example.com" ] || { echo "The $web_service service does not pass WEB_CONNECT_ORIGINS on."; exit 1; }
-[ -z "$(origins)" ] || { echo "WEB_CONNECT_ORIGINS is not empty when it is not set."; exit 1; }
+unset_value="$(origins)" || { echo "compose config failed."; exit 1; }
+[ -z "$unset_value" ] || { echo "WEB_CONNECT_ORIGINS is not empty when it is not set."; exit 1; }
+# set in the shell, and set in the operator's .env file (the line is removed again)
+set_value="$(WEB_CONNECT_ORIGINS="https://maps.example.com" origins)" || { echo "compose config failed."; exit 1; }
+[ "$set_value" = "https://maps.example.com" ] || { echo "The $web_service service does not pass WEB_CONNECT_ORIGINS on (shell)."; exit 1; }
+echo "WEB_CONNECT_ORIGINS=https://files.example.com" >> "$work/Tickets/deploy/.env"
+env_value="$(origins)" || { echo "compose config failed."; exit 1; }
+sed -i.bak '/^WEB_CONNECT_ORIGINS=/d' "$work/Tickets/deploy/.env" && rm -f "$work/Tickets/deploy/.env.bak"
+[ "$env_value" = "https://files.example.com" ] || { echo "The $web_service service does not pass WEB_CONNECT_ORIGINS on (.env)."; exit 1; }
 
 if [ -n "$tarballs" ]; then
   echo "4. Caddy serves the web project and proxies the API."
