@@ -24,6 +24,7 @@ internal static class EntityGenerator
             ($"{ns}.Application/{entity.Name}Rules.cs", Fill(RulesFile(entity))),
             ($"{ns}.Application/{entity.Name}Store.cs", Fill(StoreInterfaceFile(entity))),
             ($"{ns}.Application/{entity.Name}Service.cs", Fill(ServiceFile(entity))),
+            .. (entity.Secrets.Count > 0 ? [($"{ns}.Application/{entity.Name}Secrets.cs", Fill(SecretsFile(entity)))] : Array.Empty<(string, string)>()),
             .. (entity.Lookup ? [($"{ns}.Application/{entity.Name}Seed.cs", Fill(SeedFile(entity)))] : Array.Empty<(string, string)>()),
             ($"{ns}.Contracts/{entity.Name}Lookup.cs", Fill(LookupFile)),
             ($"{ns}.Infrastructure/{entity.Name}Store.cs", Fill(InfrastructureFile(entity))),
@@ -75,7 +76,7 @@ internal static class EntityGenerator
 
     private static string DomainFile(EntityDefinition entity)
     {
-        var props = Lines(entity.Fields, static f => $"/// <summary>The {f.Wire}.</summary>\n    public {f.PropertyType} {f.Name} {{ get; set; }}{(f is { Type: FieldType.String, Required: true } ? " = string.Empty;" : string.Empty)}\n", "    ", "\n");
+        var props = Lines(entity.Fields, static f => $"/// <summary>{(f.IsSecret ? $"The protected text of the {f.Wire}; only RecordSecret reads it" : $"The {f.Wire}")}.</summary>\n    public {f.PropertyType} {f.Name} {{ get; set; }}{(f is { IsText: true, Required: true } ? " = string.Empty;" : string.Empty)}\n", "    ", "\n");
         return $$"""
             using System;
             using Eolent.Kernel.Audit;
@@ -325,6 +326,23 @@ internal static class EntityGenerator
             """;
     }
 
+    private static string SecretsFile(EntityDefinition entity)
+    {
+        var columns = string.Join("\n\n", entity.Secrets.Select(static f => $"    /// <summary>The column of the {f.Wire}.</summary>\n    public static readonly SecretColumn {f.Name} = new(\"@modulekey@\", \"@Entity@\", \"{f.Name}\", \"@modulekey@_@plural@\", \"Id\", true);"));
+        return $$"""
+            using Eolent.Kernel.Settings;
+
+            namespace @Ns@.Application;
+
+            /// <summary>The secret columns of the @Entity@ (hub spec/settings.md section 2a): written and never read back by the API, protected under the purpose of their row.</summary>
+            public static class @Entity@Secrets
+            {
+            {{columns}}
+            }
+
+            """;
+    }
+
     private static string DecimalMax(EntityField f) => "1" + new string('0', f.Precision - f.Scale) + "m";
 
     private static string RulesFile(EntityDefinition entity)
@@ -334,6 +352,7 @@ internal static class EntityGenerator
         var changeProps = Lines(entity.Fields, static f => $"/// <summary>The new {f.Wire}, or null to leave it alone (to clear it, send null: it is then in <see cref=\"Cleared\"/>).</summary>\n    public {f.ChangeType} {f.Name} {{ get; init; }}\n", "    ");
         var consts = Lines(entity.Fields.Where(static f => f.Type == FieldType.String), static f => $"/// <summary>The longest {f.Wire}.</summary>\n    public const int {f.Name}Length = {f.Length.ToString(CultureInfo.InvariantCulture)};\n{ValueConsts(f)}", "    ")
             + (entity.Fields.Any(static f => f.Type == FieldType.Decimal) ? "\n" : string.Empty) + Lines(entity.Fields.Where(static f => f.Type == FieldType.Decimal), static f => $"/// <summary>The decimal {f.Wire} is below this (the column has {f.Precision.ToString(CultureInfo.InvariantCulture)} digits, {f.Scale.ToString(CultureInfo.InvariantCulture)} after the point).</summary>\n    public const decimal {f.Name}Max = {DecimalMax(f)};\n", "    ");
+        consts += Lines(entity.Secrets, static f => $"/// <summary>The longest {f.Wire}.</summary>\n    public const int {f.Name}Length = 4000;\n", "    ");
         var create = new StringBuilder();
         var update = new StringBuilder();
         foreach (var f in entity.Fields)
@@ -350,6 +369,13 @@ internal static class EntityGenerator
                     // An empty text is a missing value only where NotEmpty already says so; elsewhere it is not one of the codes.
                     create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).Must(static v => {(f.Required && f.Default is null ? "string.IsNullOrEmpty(v)" : "v is null")} || {f.Name}Values.Contains(v));\n");
                     update.Append(CultureInfo.InvariantCulture, $"        When(static e => e.{f.Name} is not null, () => RuleFor(static e => e.{f.Name}!).Must(static v => Create@Entity@Validator.{f.Name}Values.Contains(v)));\n");
+                    break;
+                case FieldType.Secret:
+                    // An empty text is never a secret: a required one must be there, an optional one that is given must not be empty.
+                    create.Append(f.Required
+                        ? $"        RuleFor(static e => e.{f.Name}).NotEmpty().MaximumLength({f.Name}Length);\n"
+                        : $"        When(static e => e.{f.Name} is not null, () => RuleFor(static e => e.{f.Name}!).NotEmpty().MaximumLength({f.Name}Length));\n");
+                    update.Append(CultureInfo.InvariantCulture, $"        When(static e => e.{f.Name} is not null, () => RuleFor(static e => e.{f.Name}!).NotEmpty().MaximumLength(Create@Entity@Validator.{f.Name}Length));\n");
                     break;
                 case FieldType.String:
                     create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}){(f.Required ? ".NotEmpty()" : string.Empty)}.MaximumLength({f.Name}Length);\n");
@@ -389,7 +415,7 @@ internal static class EntityGenerator
 
             /// <summary>What a client sends to create one @Entity@.</summary>
             {{paramDocs.TrimEnd('\n')}}
-            public sealed record Create@Entity@({{createParams}});
+            public sealed record Create@Entity@({{createParams}}){{(entity.Secrets.Count == 0 ? ";" : "\n{\n    /// <summary>Only the name of the type: a record would print its values, and one of them is a secret.</summary>\n    public override string ToString() => nameof(Create@Entity@);\n}")}}
 
             /// <summary>What a client sends to change one @Entity@: a JSON Merge Patch, so an absent property is left alone.</summary>
             public sealed class Update@Entity@
@@ -492,12 +518,18 @@ internal static class EntityGenerator
     {
         var assign = string.Join(", ", entity.Fields.Select(static f => f.Default is not null
             ? $"{f.Name} = request.{f.Name} ?? Create@Entity@Validator.{f.Name}Default"
-            : $"{f.Name} = request.{f.Name}{(f.Required && f.IsValue ? "!.Value" : string.Empty)}"));
+            : f.IsSecret
+                ? f.Required
+                    ? $"{f.Name} = _secrets.Protect(@Entity@Secrets.{f.Name}, id, request.{f.Name})"
+                    : $"{f.Name} = request.{f.Name} is {{ }} new{f.Name} ? _secrets.Protect(@Entity@Secrets.{f.Name}, id, new{f.Name}) : null"
+                : $"{f.Name} = request.{f.Name}{(f.Required && f.IsValue ? "!.Value" : string.Empty)}"));
         var requiredClears = Lines(entity.Fields.Where(static f => f.Required), static f => $"if (change.Cleared.Contains(\"{f.Wire}\"))\n        {{\n            throw new EolentValidationException([ValidationItem.Required(\"/{f.Wire}\")]);\n        }}\n", "        ");
         var changes = new StringBuilder();
         foreach (var f in entity.Fields)
         {
-            var value = f.IsValue && f.Required ? $"change.{f.Name}.Value" : $"change.{f.Name}";
+            var value = f.IsValue && f.Required ? $"change.{f.Name}.Value"
+                : f.IsSecret ? $"_secrets.Protect(@Entity@Secrets.{f.Name}, entity.Id, change.{f.Name})"
+                : $"change.{f.Name}";
             changes.Append(CultureInfo.InvariantCulture, $"        if (change.{f.Name} is not null)\n        {{\n            entity.{f.Name} = {value};\n            changed = true;\n        }}\n\n");
             if (!f.Required)
             {
@@ -516,7 +548,7 @@ internal static class EntityGenerator
             using Eolent.Kernel.Errors;
             using Eolent.Kernel.Identifiers;
             using Eolent.Kernel.Persistence;
-            using Eolent.Kernel.Validation;
+            {{(entity.Secrets.Count > 0 ? "using Eolent.Kernel.Settings;\n" : string.Empty)}}using Eolent.Kernel.Validation;
             using @Ns@.Contracts;
             using @Ns@.Domain;
 
@@ -529,9 +561,9 @@ internal static class EntityGenerator
                 private readonly IUnitOfWork _unit;
                 private readonly IIdGenerator _ids;
                 private readonly TimeProvider _time;
-            {{LookupFields(entity)}}
+            {{(entity.Secrets.Count > 0 ? "    private readonly RecordSecret _secrets;\n" : string.Empty)}}{{LookupFields(entity)}}
                 /// <summary>Creates the service.</summary>
-                public @Entity@Service(I@Entity@Store store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time{{LookupParams(entity)}})
+                public @Entity@Service(I@Entity@Store store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time{{LookupParams(entity)}}{{(entity.Secrets.Count > 0 ? ", RecordSecret secrets" : string.Empty)}})
                 {
                     ArgumentNullException.ThrowIfNull(store);
                     ArgumentNullException.ThrowIfNull(unit);
@@ -541,7 +573,7 @@ internal static class EntityGenerator
                     _unit = unit;
                     _ids = ids;
                     _time = time;
-            {{LookupAssigns(entity)}}
+            {{(entity.Secrets.Count > 0 ? "        ArgumentNullException.ThrowIfNull(secrets);\n        _secrets = secrets;\n" : string.Empty)}}{{LookupAssigns(entity)}}
                 }
 
                 /// <summary>Creates a @Entity@.</summary>
@@ -554,7 +586,7 @@ internal static class EntityGenerator
                     await RefuseTakenCodeAsync(request.Code, null, cancellationToken).ConfigureAwait(false);
             @LookupEnd@
                     var now = _time.GetUtcNow();
-                    var entity = new @Entity@ { Id = _ids.NewId(), {{assign}}, CreatedAt = now, UpdatedAt = now };
+            {{(entity.Secrets.Count > 0 ? "        var id = _ids.NewId();\n" : string.Empty)}}        var entity = new @Entity@ { Id = {{(entity.Secrets.Count > 0 ? "id" : "_ids.NewId()")}}, {{assign}}, CreatedAt = now, UpdatedAt = now };
                     _store.Add(entity);
                     await {{commit}}(cancellationToken).ConfigureAwait(false);
                     return entity;
@@ -718,7 +750,7 @@ internal static class EntityGenerator
                 props.Append(CultureInfo.InvariantCulture, $".HasPrecision({f.Precision.ToString(CultureInfo.InvariantCulture)}, {f.Scale.ToString(CultureInfo.InvariantCulture)})");
             }
 
-            if (f.Required && f.Type == FieldType.String)
+            if (f.Required && f.IsText)
             {
                 props.Append(".IsRequired()");
             }
@@ -870,9 +902,9 @@ internal static class EntityGenerator
 
     private static string EndpointsFile(EntityDefinition entity)
     {
-        var responseParams = string.Join(", ", entity.Fields.Select(static f => $"{f.PropertyType} {f.Name}"));
-        var show = string.Join(", ", entity.Fields.Select(static f => $"entity.{f.Name}"));
-        var reads = string.Join(",\n", entity.Fields.Select(static f => f.Type == FieldType.String
+        var responseParams = string.Join(", ", entity.Fields.Select(static f => f.IsSecret ? $"bool {f.Name}IsSet" : $"{f.PropertyType} {f.Name}"));
+        var show = string.Join(", ", entity.Fields.Select(static f => f.IsSecret ? $"!string.IsNullOrEmpty(entity.{f.Name})" : $"entity.{f.Name}"));
+        var reads = string.Join(",\n", entity.Fields.Select(static f => f.IsText
             ? $"            {f.Name} = ReadText(patch, \"{f.Wire}\", cleared)"
             : $"            {f.Name} = ReadValue<{f.Clr}>(patch, \"{f.Wire}\", cleared)"));
         return $$"""
@@ -1256,7 +1288,7 @@ internal static class EntityGenerator
             using Eolent.Kernel.Errors;
             using Eolent.Kernel.Identifiers;
             using Eolent.Kernel.Persistence;
-            using @Ns@.Application;
+            {{(entity.Secrets.Count > 0 ? "using Eolent.Kernel.Settings;\nusing Microsoft.Extensions.Logging.Abstractions;\n" : string.Empty)}}using @Ns@.Application;
             using @Ns@.Contracts;
             using @Ns@.Domain;
 
@@ -1310,6 +1342,7 @@ internal static class EntityGenerator
                     public Guid NewId() => Guid.CreateVersion7();
                 }
             {{FakeLookups(entity).TrimEnd('\n')}}
+            {{SecretTestSupport(entity).TrimEnd('\n')}}
 
                 private static Create@Entity@ Valid() => {{(entity.Lookup ? "new Create@Entity@(" + sample + ") with { Code = \"C\" + Guid.NewGuid().ToString(\"N\")[..12] }" : "new(" + sample + ")")}};
 
@@ -1317,7 +1350,7 @@ internal static class EntityGenerator
                 {
                     var store = new MemoryStore();
                     var unit = new CountingUnit();
-                    return (new @Entity@Service(store, unit, new Ids(), TimeProvider.System{{FakeLookupArgs(entity)}}), store, unit);
+                    return (new @Entity@Service(store, unit, new Ids(), TimeProvider.System{{FakeLookupArgs(entity)}}{{(entity.Secrets.Count > 0 ? ", Secrets()" : string.Empty)}}), store, unit);
                 }
 
                 [Fact]
@@ -1330,6 +1363,7 @@ internal static class EntityGenerator
                 }
 
             {{invalid.TrimEnd('\n')}}
+            {{SecretServiceTests(entity).TrimEnd('\n')}}
 
                 [Fact]
                 public async Task A_change_without_a_property_leaves_the_@entity@_alone()
@@ -1440,6 +1474,53 @@ internal static class EntityGenerator
 
             """;
     }
+
+    // The helper the use cases need, over a protector that keeps the purpose in front of the value: a test then sees under which purpose a value was written.
+    private static string SecretTestSupport(EntityDefinition entity)
+        => entity.Secrets.Count == 0
+            ? string.Empty
+            : """
+
+                private sealed class PurposeProtector : ISecretProtector
+                {
+                    public string Protect(string purpose, string value) => purpose + "|" + new string([.. value.Reverse()]);
+
+                    public bool TryUnprotect(string purpose, string protectedValue, out string value, out bool needsReencryption)
+                    {
+                        needsReencryption = false;
+                        var readable = protectedValue.StartsWith(purpose + "|", StringComparison.Ordinal);
+                        value = readable ? new string([.. protectedValue[(purpose.Length + 1)..].Reverse()]) : string.Empty;
+                        return readable;
+                    }
+                }
+
+                private static RecordSecret Secrets() => new(new PurposeProtector(), NullLogger<RecordSecret>.Instance);
+
+            """;
+
+    private static string SecretServiceTests(EntityDefinition entity)
+        => string.Concat(entity.Secrets.Select(f => $$"""
+
+                [Fact]
+                public async Task The_{{f.Wire}}_is_stored_protected_for_its_row_and_an_absent_one_leaves_it_alone()
+                {
+                    var (service, store, unit) = Create();
+                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
+                    var stored = created.{{f.Name}}!;
+                    Assert.DoesNotContain({{f.Sample}}, stored, StringComparison.Ordinal);
+                    Assert.Equal({{f.Sample}}, Secrets().Reveal(@Entity@Secrets.{{f.Name}}, created.Id, stored));
+                    Assert.Null(Secrets().Reveal(@Entity@Secrets.{{f.Name}}, Guid.NewGuid(), stored));
+                    await service.UpdateAsync(created, new Update@Entity@(), CancellationToken.None);
+                    Assert.Equal(stored, created.{{f.Name}});
+                    await service.UpdateAsync(created, new Update@Entity@ { {{f.Name}} = {{f.OtherSample}} }, CancellationToken.None);
+                    Assert.Equal({{f.OtherSample}}, Secrets().Reveal(@Entity@Secrets.{{f.Name}}, created.Id, created.{{f.Name}}!));
+                    await Assert.ThrowsAsync<EolentValidationException>(() => service.UpdateAsync(created, new Update@Entity@ { {{f.Name}} = string.Empty }, CancellationToken.None));
+                    await Assert.ThrowsAsync<EolentValidationException>(() => service.CreateAsync(Valid() with { {{f.Name}} = string.Empty }, CancellationToken.None));
+                    Assert.Single(store.Rows);
+                    Assert.Equal(3, unit.Commits);
+                }
+
+            """));
 
     private static string StoreTestsFile(EntityDefinition entity) => $$"""
         using System;

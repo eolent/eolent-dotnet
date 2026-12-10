@@ -21,7 +21,7 @@ public sealed class FieldInput
     public required string Name { get; init; }
 
     /// <summary>The type.</summary>
-    [Description("One of string, int, long, decimal, bool, date, datetime, guid.")]
+    [Description("One of string, int, long, decimal, bool, date, datetime, guid, secret. A secret is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, ignoring case, it takes no option but required, and ui is refused.")]
     public required string Type { get; init; }
 
     /// <summary>Whether a value is required.</summary>

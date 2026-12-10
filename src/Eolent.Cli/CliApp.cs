@@ -43,7 +43,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project.
         eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
-            Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid
+            Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
             values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is a lookup: --lookup makes an entity with the fields name, code and sortOrder, a list that sorts by sortOrder and starting rows (--row Low --row 'Urgent=Very urgent', sortOrder 10, 20, ...) that the module adds to every tenant, and a ref= to it is a select of all its rows.
             Every entity gets its definition for the web project, src/<Prefix>.<Module>/entities/<Entity>.json. --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>)
@@ -385,6 +385,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return "the host project " + host + " does not exist; name it with --host or run the command in the application.";
         }
 
+        if (args.Flag("ui") && fields.Any(static f => f.IsSecret))
+        {
+            return SecretUiProblem;
+        }
+
         string? web = null;
         if (args.Flag("ui"))
         {
@@ -442,7 +447,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
         if (givenFields.Count > 0 || created)
         {
-            WriteApiTestSupport(session, root, projectFolder, prefix, module);
+            WriteApiTestSupport(session, root, projectFolder, prefix, module, first);
+            var api = Path.Combine(projectFolder, prefix + "." + module + ".Api");
+            AddSecrets(session, Path.Combine(api, module + "Module.cs"), Path.Combine(api, "module.json"), first);
         }
 
         // A lookup's starting rows: the template's module class registers its first entity, and the seed is added to it.

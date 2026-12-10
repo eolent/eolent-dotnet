@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -69,6 +70,79 @@ internal static class ModuleWiring
         }
 
         return code.Insert(end, "\n\n        // The starting rows of every tenant (ITenantSeed of the kernel).\n        " + line);
+    }
+
+    /// <summary>
+    /// Registers the secret columns of an entity at the end of the module's <c>ConfigureServices</c> (<c>services.AddEolentSecretColumn(...)</c>), with the using of the kernel's settings namespace; a
+    /// column that is registered is left alone.
+    /// </summary>
+    public static string AddSecretColumns(string code, string entity, IReadOnlyList<string> properties)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        ArgumentNullException.ThrowIfNull(properties);
+        var lines = properties.Select(p => $"services.AddEolentSecretColumn({entity}Secrets.{p});").Where(l => !code.Contains(l, StringComparison.Ordinal)).ToList();
+        if (lines.Count == 0)
+        {
+            return code;
+        }
+
+        if (!code.Contains("using Eolent.Kernel.Settings;", StringComparison.Ordinal))
+        {
+            var at = code.IndexOf("using Eolent.Kernel.Modules;", StringComparison.Ordinal);
+            if (at >= 0)
+            {
+                code = code.Insert(code.IndexOf('\n', at) + 1, "using Eolent.Kernel.Settings;\n");
+            }
+        }
+
+        var end = code.LastIndexOf("\n    }\n", StringComparison.Ordinal);
+        if (end < 0 || !code.Contains("ConfigureServices(IServiceCollection services)", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"this does not look like the module class of the template; add {string.Join(' ', lines)} to its ConfigureServices by hand");
+        }
+
+        return code.Insert(end, "\n\n        // Secrets of records: the re-encryption jobs walk these columns, and the host keeps its key ring.\n        " + string.Join("\n        ", lines));
+    }
+
+    /// <summary>Lists the secrets of an entity in its <c>sensitiveProperties</c> in the manifest, so that the audit log redacts them.</summary>
+    public static string AddSensitiveProperties(string json, string entity, IReadOnlyList<string> properties)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        ArgumentNullException.ThrowIfNull(properties);
+        var manifest = JsonNode.Parse(json) as JsonObject ?? throw new InvalidOperationException("module.json is not a JSON object.");
+        var node = (manifest["entities"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(e => e["name"]?.GetValue<string>() == entity)
+            ?? throw new InvalidOperationException($"module.json has no entity {entity}; list {string.Join(", ", properties)} in its sensitiveProperties by hand");
+        var listed = node["sensitiveProperties"] as JsonArray ?? [];
+        var missing = properties.Where(p => !listed.Any(n => n?.GetValue<string>() == p)).ToList();
+        if (missing.Count == 0)
+        {
+            return json;
+        }
+
+        foreach (var property in missing)
+        {
+            listed.Add(JsonValue.Create(property));
+        }
+
+        node["sensitiveProperties"] ??= listed;
+        var text = manifest.ToJsonString(ManifestJson);
+        return json.EndsWith('\n') ? text + "\n" : text;
+    }
+
+    /// <summary>Gives the module's test host a key ring, which an entity with a secret needs; a host that has one is left alone.</summary>
+    public static string AddTestKeyRing(string code)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        if (code.Contains("AddEolentDataProtection", StringComparison.Ordinal))
+        {
+            return code;
+        }
+
+        const string Line = "builder.Services.AddEolentDataProtection(new EolentDataProtectionOptions { KeysPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), \"eolent-api-tests-keys\") });";
+        var at = code.IndexOf("builder.Services.AddEolentTestAuthentication(", StringComparison.Ordinal);
+        return at < 0
+            ? throw new InvalidOperationException("this does not look like the module's test host; add to its services by hand: " + Line)
+            : code.Insert(at, Line + "\n        ");
     }
 
     /// <summary>Adds <c>endpoints.Map{Entity}Operations();</c> before the return of <c>MapEolent{Module}</c>.</summary>

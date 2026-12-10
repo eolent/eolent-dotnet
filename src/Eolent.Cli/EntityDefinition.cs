@@ -17,6 +17,8 @@ internal enum FieldType
     Date,
     DateTime,
     Guid,
+    /// <summary>A secret of the record: written, never read back (hub spec/settings.md section 2a).</summary>
+    Secret,
 }
 
 /// <summary>One field of a generated entity, as <c>--field name:type[:option]...</c> describes it.</summary>
@@ -37,7 +39,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     /// <summary>The C# type without a question mark.</summary>
     public string Clr => Type switch
     {
-        FieldType.String => "string",
+        FieldType.String or FieldType.Secret => "string",
         FieldType.Int => "int",
         FieldType.Long => "long",
         FieldType.Decimal => "decimal",
@@ -48,13 +50,19 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     };
 
     /// <summary>Whether the type is a value type (so that "no value" needs a nullable type).</summary>
-    public bool IsValue => Type != FieldType.String;
+    public bool IsValue => !IsText;
+
+    /// <summary>Whether the property of the entity is a text: a string, or the protected text of a secret.</summary>
+    public bool IsText => Type is FieldType.String or FieldType.Secret;
+
+    /// <summary>Whether the field is a secret of the record.</summary>
+    public bool IsSecret => Type == FieldType.Secret;
 
     /// <summary>The type of the property of the entity and of the response: required text and value types are not nullable.</summary>
     public string PropertyType => Required ? Clr : Clr + "?";
 
     /// <summary>The type of the parameter of the create record: a value that is required is still nullable, so that a missing one is told apart from zero; a text with a default is nullable, so that a missing one takes the default.</summary>
-    public string CreateType => Type == FieldType.String && Default is null ? PropertyType : Clr + "?";
+    public string CreateType => IsText && Default is null ? PropertyType : Clr + "?";
 
     /// <summary>The type of the property of the change: every one is nullable (an absent property leaves the field alone).</summary>
     public string ChangeType => Clr + "?";
@@ -64,6 +72,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     {
         FieldType.String when Values is not null => "\"" + Values[0] + "\"",
         FieldType.String => "\"Sample\"",
+        FieldType.Secret => "\"sample-secret-1\"",
         FieldType.Int => "1",
         FieldType.Long => "1L",
         FieldType.Decimal => "1.5m",
@@ -78,6 +87,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     {
         FieldType.String when Values is not null => "\"" + Values[^1] + "\"",
         FieldType.String => "\"Other\"",
+        FieldType.Secret => "\"sample-secret-2\"",
         FieldType.Int => "2",
         FieldType.Long => "2L",
         FieldType.Decimal => "2.5m",
@@ -138,6 +148,11 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
 
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "Id", "TenantId", "CreatedAt", "UpdatedAt", "Version", "Cleared" };
 
+    private static readonly string[] SecretSuffixes = ["Password", "Secret", "Token", "ApiKey", "PrivateKey"];
+
+    /// <summary>The secrets of the entity, in the order of its fields.</summary>
+    public IReadOnlyList<EntityField> Secrets => [.. Fields.Where(static f => f.IsSecret)];
+
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9]*$")]
     private static partial Regex Identifier();
 
@@ -182,6 +197,12 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             fields.Add(field);
         }
 
+        // A secret shows as <name>IsSet in the API, so no other field may have that name.
+        if (fields.FirstOrDefault(s => s.IsSecret && fields.Any(f => string.Equals(f.Name, s.Name + "IsSet", StringComparison.OrdinalIgnoreCase))) is { } shown)
+        {
+            return ([], $"the secret \"{shown.Name}\" shows as {shown.Name}IsSet, which is also a field; choose another name");
+        }
+
         return fields.Any(static f => f.Type == FieldType.String) ? (fields, null) : ([], "give at least one text field (string): the first one names a row in lookups and searches");
     }
 
@@ -209,11 +230,25 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             "DATE" => FieldType.Date,
             "DATETIME" => FieldType.DateTime,
             "GUID" => FieldType.Guid,
+            "SECRET" => FieldType.Secret,
             _ => null,
         };
         if (type is null)
         {
-            return (null, $"the type \"{parts[1]}\" of \"{name}\" is not one of string, int, long, decimal, bool, date, datetime, guid");
+            return (null, $"the type \"{parts[1]}\" of \"{name}\" is not one of string, int, long, decimal, bool, date, datetime, guid, secret");
+        }
+
+        if (type == FieldType.Secret)
+        {
+            if (!SecretSuffixes.Any(s => name.EndsWith(s, StringComparison.OrdinalIgnoreCase)))
+            {
+                return (null, $"the secret \"{name}\" must have a name that ends in {string.Join(", ", SecretSuffixes)}, so that the audit log redacts it");
+            }
+
+            if (parts.Skip(2).Any(static o => !o.Equals("required", StringComparison.OrdinalIgnoreCase)))
+            {
+                return (null, $"a secret takes no option but required; \"{name}\" has \"{string.Join(':', parts.Skip(2))}\"");
+            }
         }
 
         var required = false;

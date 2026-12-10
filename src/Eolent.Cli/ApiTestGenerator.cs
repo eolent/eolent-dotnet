@@ -215,7 +215,32 @@ internal static class ApiTestGenerator
 
             """
             : string.Empty;
-        var usings = (entity.Update ? "using System.Net.Http;\n" : string.Empty) + "using System.Threading.Tasks;\n" + (targets.Count > 0 || !entity.Create || entity.Lookup ? "using @Ns@.Domain;\n" : string.Empty);
+        // A secret never comes back, and the row holds something else than what was sent.
+        var secrets = entity.Secrets;
+        var secretTest = entity.Create && secrets.Count > 0
+            ? $$"""
+
+                [Fact]
+                public async Task A_secret_of_a_@entity@_is_stored_protected_and_never_returned()
+                {
+                    await using var host = new @Module@ApiHost();
+                    var tenant = @Module@ApiHost.TenantA;
+            {{referred}}        using var client = host.Client(@Module@ApiHost.AdminA, tenant);
+                    using var response = await client.PostAsync(new Uri("/api/v1/@plural@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?> { {{Body(null)}} }));
+                    Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                    var created = await response.Content.ReadAsStringAsync();
+                    var shown = await @Module@ApiHost.ReadAsync(response);
+                    using var list = await client.GetAsync(new Uri("/api/v1/@plural@", UriKind.Relative));
+                    var listed = await list.Content.ReadAsStringAsync();
+            {{string.Concat(secrets.Select(static f => $"        Assert.True(shown.GetProperty(\"{f.Wire}IsSet\").GetBoolean());\n        Assert.False(shown.TryGetProperty(\"{f.Wire}\", out _));\n        Assert.DoesNotContain({f.Sample}, created, StringComparison.Ordinal);\n        Assert.DoesNotContain({f.Sample}, listed, StringComparison.Ordinal);\n"))}}        await host.InTenantAsync(tenant, context =>
+                    {
+                        var row = context.Set<@Entity@>().Single();
+            {{string.Concat(secrets.Select(static f => $"            Assert.DoesNotContain({f.Sample}, row.{f.Name}, StringComparison.Ordinal);\n"))}}        });
+                }
+
+            """
+            : string.Empty;
+        var usings = (secretTest.Length > 0 ? "using System.Linq;\n" : string.Empty) + (entity.Update ? "using System.Net.Http;\n" : string.Empty) + "using System.Threading.Tasks;\n" + (targets.Count > 0 || !entity.Create || entity.Lookup || entity.Secrets.Count > 0 ? "using @Ns@.Domain;\n" : string.Empty);
         return $$"""
             using System;
             {{(entity.Create || entity.Update ? "using System.Collections.Generic;\n" : string.Empty)}}using System.Net;
@@ -280,6 +305,7 @@ internal static class ApiTestGenerator
             @CreateEnd@
                 }
             {{foreignTest.TrimEnd('\n')}}
+            {{secretTest.TrimEnd('\n')}}
             @LookupBegin@
 
                 [Fact]

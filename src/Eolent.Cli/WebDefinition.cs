@@ -181,6 +181,7 @@ internal static class WebDefinition
         FieldType.Date => "date",
         FieldType.DateTime => "datetime",
         FieldType.Guid => "guid",
+        FieldType.Secret => "secret",
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, "a field type the definition has no name for"),
     };
 }
