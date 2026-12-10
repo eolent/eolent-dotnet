@@ -45,6 +45,8 @@ dotnet restore
 
 It creates `src/AppPrefix.Billing/` and `tests/AppPrefix.Billing.Tests/` and adds them to the solution. Then: reference `AppPrefix.Billing` from `src/AppPrefix.Host`, add `using AppPrefix.Billing.Api;`, `modules.AddModule(new BillingModule());` and `app.MapEolentBilling();` to `Program.cs` where it says so, and read the module's own `AGENTS.md`. Commit the `packages.lock.json` files that the restore creates.
 
+Keep a module's `AGENTS.md` within 8 KiB and this file within 22 KiB: some agents (OpenAI Codex) read at most 32 KiB of `AGENTS.md` files together and silently drop the rest. Longer reference parts go into `docs/` beside the guide, named from it and listed in its `llms.txt`.
+
 Write the PRD and the ERD of a module before its code (the hub's `docs/prd/` and `docs/erd/` show how) and name tests after the PRD requirement they check.
 
 ## Health, logs and telemetry
