@@ -148,7 +148,7 @@ for tenancy in single multi; do
     for doc in $(grep -oh 'docs/agents/[a-z-]*\.md' "$app/AGENTS.md" "$app/llms.txt" "$app/DEPLOYMENT.md" "$app"/docs/agents/*.md | sort -u); do
       test -f "$app/$doc" || { echo "The $tenancy/$auth application names $doc, which it does not have."; exit 1; }
     done
-    # A Markdown link resolves from the folder of the file that holds it: a text moved from the root to docs/agents/ keeps links that only worked at the root.
+    # A Markdown link resolves from the folder of the file that holds it: a text moved from the root to docs/agents/ keeps links that only worked at the root. Links with a title or a space in the target are not looked at.
     python3 - "$app" <<'PY4' || { echo "The $tenancy/$auth application has a Markdown link that does not resolve."; exit 1; }
 import os, re, sys
 root = sys.argv[1]
