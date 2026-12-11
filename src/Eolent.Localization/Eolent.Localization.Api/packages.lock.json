@@ -78,7 +78,7 @@
         "type": "Project",
         "dependencies": {
           "Cronos": "[0.13.0, )",
-          "LateApexEarlySpeed.Json.Schema": "[5.0.0, )",
+          "LateApexEarlySpeed.Json.Schema": "[5.0.1, )",
           "MessageFormat": "[8.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[11.0.0, )",
           "Microsoft.Extensions.Logging.Abstractions": "[11.0.0, )",
@@ -89,7 +89,7 @@
         "type": "Project",
         "dependencies": {
           "Eolent.Kernel": "[0.2.0-alpha.7, )",
-          "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.15, )"
+          "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.16, )"
         }
       },
       "eolent.localization.application": {
@@ -110,9 +110,9 @@
       },
       "LateApexEarlySpeed.Json.Schema": {
         "type": "CentralTransitive",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "2nGTQPRj91gLzJ156/H7BEAdW+YCsPdxhMSyKX3dgMnBUG7w+yLksX6yjEjODBdtKtlXun1gijboC8oiS2VbZA==",
+        "requested": "[5.0.1, )",
+        "resolved": "5.0.1",
+        "contentHash": "EkDjmLLfZZWEwTnrRk+nP0n2J1wPhu2e/2LooCeR+GJpQLY1ZYcviiBo+B530Ndiiy01rLvkvWfpuvYHWU0mSA==",
         "dependencies": {
           "LateApexEarlySpeed.Nullability.Generic": "1.0.4"
         }
@@ -125,9 +125,9 @@
       },
       "Microsoft.AspNetCore.Authentication.JwtBearer": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
-        "resolved": "10.0.15",
-        "contentHash": "Y8VbPrQuABpTkMrqO/K2URdfqBBheri/YDcB+sO530arpqsy7vsd/go/YfEP8XaRkACWPQV2gPxedl7dnxp0zg==",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "eN8Y/Vybokgsl0kP1EwfknaAqyb/0AH2W9bJmk1jrhxh1z+q0iTi7vV/qMJOZFKU+YqaaVhpLFw7pEaGja0jGQ==",
         "dependencies": {
           "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.19.2"
         }
