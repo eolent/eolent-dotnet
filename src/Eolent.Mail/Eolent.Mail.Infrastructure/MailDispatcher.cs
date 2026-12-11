@@ -70,27 +70,27 @@ public sealed partial class MailDispatcher(IServiceScopeFactory scopes, MailOpti
     private async Task AttemptAsync(MailMessageRow message, CancellationToken cancellationToken)
     {
         var tenant = message.TenantKey == Guid.Empty ? (Guid?)null : message.TenantKey;
+
+        // Step 1: send. Whatever goes wrong here, the message was not accepted by the relay, so it is a temporary failure and the one rule below decides what happens next.
+        MailSendResult result;
+        try
+        {
+            result = await SendAsync(message, tenant, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The type only: an exception's text may hold an address.
+            LogAttemptFailed(exception.GetType().Name, message.Id);
+            result = MailSendResult.Temporary(MailFailure.RelayUnavailable);
+        }
+
+        // Step 2: record the outcome with one rule for every path: an accepted message is recorded as sent and never rescheduled; a permanent failure, or the last attempt, ends it as failed;
+        // anything else waits for the next attempt. A failure of the database here leaves the message held: it is taken over when the hold expires (the same Message-Id lets the relay see a repeat).
+        var attempts = message.Attempts + 1;
         try
         {
             await using var scope = scopes.CreateAsyncScope();
             var services = scope.ServiceProvider;
-            MailSendResult result;
-            using (AmbientTenantContext.Use(tenant))
-            {
-                var resolved = await services.GetRequiredService<MailSettingsResolver>().ResolveAsync(tenant, cancellationToken).ConfigureAwait(false);
-                if (resolved.Mail is not { } settings)
-                {
-                    result = MailSendResult.Permanently(resolved.Failure ?? MailFailure.NotConfigured);
-                }
-                else
-                {
-                    var to = JsonSerializer.Deserialize<List<string>>(message.RecipientsJson ?? "[]") ?? [];
-                    var mail = new OutgoingMail(MessageIds.For(message.TenantKey, message.Key, settings.FromAddress), settings.FromAddress, settings.FromName, to, message.Subject ?? string.Empty, message.Text ?? string.Empty, message.Html, message.ReplyTo);
-                    result = await services.GetRequiredService<IMailTransport>().SendAsync(mail, settings.Smtp, cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            var attempts = message.Attempts + 1;
             if (result.Sent)
             {
                 await EndAsync(services, message, tenant, MailStatus.Sent, null, cancellationToken).ConfigureAwait(false);
@@ -106,18 +106,24 @@ public sealed partial class MailDispatcher(IServiceScopeFactory scopes, MailOpti
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            // The type only: an exception's text may hold an address.
             LogAttemptFailed(exception.GetType().Name, message.Id);
-            try
-            {
-                await using var scope = scopes.CreateAsyncScope();
-                await RetryLaterAsync(scope.ServiceProvider.GetRequiredService<EolentDbContext>(), message, MailFailure.RelayUnavailable, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
-            {
-                // The hold expires and a later round takes the message over.
-            }
         }
+    }
+
+    private async Task<MailSendResult> SendAsync(MailMessageRow message, Guid? tenant, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        using var ambient = AmbientTenantContext.Use(tenant);
+        var resolved = await services.GetRequiredService<MailSettingsResolver>().ResolveAsync(tenant, cancellationToken).ConfigureAwait(false);
+        if (resolved.Mail is not { } settings)
+        {
+            return MailSendResult.Permanently(resolved.Failure ?? MailFailure.NotConfigured);
+        }
+
+        var to = JsonSerializer.Deserialize<List<string>>(message.RecipientsJson ?? "[]") ?? [];
+        var mail = new OutgoingMail(MessageIds.For(message.TenantKey, message.Key, settings.FromAddress), settings.FromAddress, settings.FromName, to, message.Subject ?? string.Empty, message.Text ?? string.Empty, message.Html, message.ReplyTo);
+        return await services.GetRequiredService<IMailTransport>().SendAsync(mail, settings.Smtp, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task RetryLaterAsync(EolentDbContext context, MailMessageRow message, string reason, CancellationToken cancellationToken)
