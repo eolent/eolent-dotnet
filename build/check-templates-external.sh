@@ -181,6 +181,8 @@ echo "9. A freshly generated application passes every check its own AGENTS.md li
 web_ok=yes
 if [[ -z "${EOLENT_WEB_PACKAGE:-}" ]]; then
   if ! command -v npm >/dev/null || ! npm view "@eolent/web@$version" version >/dev/null 2>&1; then
+    # A local run without network may skip the variants; CI may not, or the guard would pass without the variants it is for.
+    [[ -z "${CI:-}" ]] || { echo "@eolent/web@$version is not on npm (and EOLENT_WEB_PACKAGE is not set), so the --web variants cannot be checked in CI."; exit 1; }
     web_ok=no
     echo "   NOTE: @eolent/web@$version is not on npm (and EOLENT_WEB_PACKAGE is not set), so the variants with --web are not checked."
   fi
