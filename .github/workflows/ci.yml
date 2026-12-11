@@ -477,10 +477,19 @@ jobs:
           echo "Eolent__OutgoingAddresses__Exempt__0=127.0.0.1:8098" >> "$GITHUB_ENV"
           for i in $(seq 1 20); do curl -s -o /dev/null http://127.0.0.1:8098/received/ping && exit 0; sleep 0.5; done
           echo "The webhook receiver did not start"; cat "$RUNNER_TEMP/receiver.log"; exit 1
+      # The suite's mail catcher (category mail): the sample's mail module sends to its SMTP port (the relay address is exempted like the receiver's), and the suite reads what arrived over HTTP.
+      - name: Start the mail catcher
+        run: |
+          nohup node hub/conformance/mail-catcher/server.mjs --smtp-port 8025 --http-port 8097 > "$RUNNER_TEMP/catcher.log" 2>&1 &
+          echo "EOLENT_MAIL_CATCHER_URL=http://127.0.0.1:8097" >> "$GITHUB_ENV"
+          echo "Eolent__OutgoingAddresses__Exempt__1=127.0.0.1:8025" >> "$GITHUB_ENV"
+          for i in $(seq 1 20); do curl -s -o /dev/null http://127.0.0.1:8097/received && exit 0; sleep 0.5; done
+          echo "The mail catcher did not start"; cat "$RUNNER_TEMP/catcher.log"; exit 1
       - name: Start the sample host
         run: |
           EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample" \
           EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/tokens.env" \
+          EOLENT_MAIL_SMTP_PORT=8025 \
           EOLENT_GROUP_TOKENS_PORT=8091 \
           ASPNETCORE_URLS=http://localhost:8080 \
           nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/sample.log" 2>&1 &

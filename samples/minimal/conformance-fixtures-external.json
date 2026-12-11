@@ -73,8 +73,13 @@
   "deployment": {
     "fixedTenant": false,
     "capabilities": [
-      "externalGrants"
+      "externalGrants",
+      "mail"
     ],
     "culture": "cs"
+  },
+  "mail": {
+    "path": "/conformance/mail",
+    "from": "noreply@example.test"
   }
 }
