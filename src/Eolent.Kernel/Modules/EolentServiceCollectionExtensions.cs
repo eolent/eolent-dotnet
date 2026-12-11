@@ -59,6 +59,7 @@ public static class EolentServiceCollectionExtensions
         services.TryAddSingleton<EventEnvelopeFactory>();
         services.TryAddScoped<DomainEventDispatcher>();
         services.TryAddScoped<IOutbox, OutboxCollector>();
+        services.TryAddSingleton<Mail.IMailSender, Mail.UnavailableMailSender>();
         foreach (var module in ordered)
         {
             module.ConfigureServices(services);
