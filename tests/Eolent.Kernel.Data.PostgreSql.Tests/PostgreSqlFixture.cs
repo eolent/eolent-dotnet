@@ -29,7 +29,7 @@ public sealed class PostgreSqlFixture : IAsyncLifetime, IAsyncDisposable
     {
         var builder = new DbContextOptionsBuilder<BillingContext>();
         builder.UseEolentPostgreSql(connectionString);
-        using var context = new BillingContext(builder.Options, new AmbientTenantContext(), null, [new Eolent.Audit.Infrastructure.AuditModel(), new Eolent.Tenants.Infrastructure.TenantsModel(), new Eolent.Identity.Infrastructure.IdentityModel(), new Eolent.Jobs.Infrastructure.JobsModel(), new Eolent.Settings.Infrastructure.SettingsModel(), new Eolent.Settings.DataContract.SettingsDataContract.ProbeModel(), new Eolent.Webhooks.Infrastructure.WebhooksModel()]);
+        using var context = new BillingContext(builder.Options, new AmbientTenantContext(), null, [new Eolent.Audit.Infrastructure.AuditModel(), new Eolent.Tenants.Infrastructure.TenantsModel(), new Eolent.Identity.Infrastructure.IdentityModel(), new Eolent.Jobs.Infrastructure.JobsModel(), new Eolent.Settings.Infrastructure.SettingsModel(), new Eolent.Settings.DataContract.SettingsDataContract.ProbeModel(), new Eolent.Webhooks.Infrastructure.WebhooksModel(), new Eolent.Mail.Infrastructure.MailModel()]);
         context.Database.EnsureCreated();
     }
 }

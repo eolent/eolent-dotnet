@@ -197,3 +197,11 @@ public sealed class SqlServerWebhooksTests(SqlServerFixture fixture) : Eolent.We
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
+
+/// <summary>Mail on a real SqlServer: queued in the unit of work, one send per claim, retries, an ended message keeps no address.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerMailTests(SqlServerFixture fixture) : Eolent.Mail.DataContract.MailDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}

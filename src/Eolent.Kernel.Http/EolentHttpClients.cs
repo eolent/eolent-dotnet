@@ -106,6 +106,19 @@ public static class EolentHttpClientServiceCollectionExtensions
     internal static readonly Uri Placeholder = new("http://base-address-from-setting.invalid/");
 
     /// <summary>
+    /// Registers an outgoing client that is not an HTTP client (the mail module's SMTP relay, ADR 0027) under <paramref name="name"/>, so that <c>Eolent:OutgoingAddresses:Clients:&lt;name&gt;:AllowedNetworks</c>
+    /// may name it and <see cref="OutgoingAddressGuard.ForClient"/> finds its list. The code that connects checks every address with that guard itself.
+    /// </summary>
+    public static IServiceCollection AddEolentOutgoingClient(this IServiceCollection services, string name)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        services.AddEolentOutgoingAddresses();
+        services.Configure<OutgoingAddressOptions>(addresses => addresses.RegisteredClients[name] = true);
+        return services;
+    }
+
+    /// <summary>
     /// Adds a typed client <typeparamref name="TClient"/> under <paramref name="name"/> (a name of the client in logs and metrics, such as <c>Rates.Cnb</c>): the resilience pipeline of
     /// <see cref="EolentHttpClientOptions"/> (a total timeout, retries of safe calls, a circuit breaker, a timeout per attempt), one structured log line per attempt with no headers, no query and no
     /// body, the base address from a setting, and with <see cref="EolentHttpClientOptions.CheckAddresses"/> the check of the target address. The span of each call comes from the HTTP client

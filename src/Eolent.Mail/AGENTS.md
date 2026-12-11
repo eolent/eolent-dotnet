@@ -1,0 +1,10 @@
+# The mail module (`Eolent.Mail`)
+
+Sends the e-mail that other modules queue (hub ADR 0027, `spec/mail.md`). Other modules never open SMTP: they inject `Eolent.Kernel.Mail.IMailSender` and call `QueueAsync(new MailMessage(key, to, subject, text, html?, replyTo?), ct)` inside the unit of work that causes the mail, then commit. The message exists only if that commit succeeds.
+
+- **The key** (`MailMessage.Key`) makes the message idempotent: the same key in the same tenant (or the host, when there is no tenant) queues nothing a second time for at least 7 days (`MailOptions.Retention`, default 30). Put the thing that makes the mail a separate message into it (`order-17:confirmation`), and no personal data: it is stored and shown in events.
+- **Install** with `builder.AddModule(new MailModule())` next to `AddEolentData`, `AddEolentSettings()`, `AddEolentDataProtection(...)`, `AddEolentOutgoingAddresses(...)` and the jobs; migrations create `eolent_mail_messages`. The module has no endpoints.
+- **Operator settings**: `Mail.Smtp.Host` (empty means off: queued messages fail as `not-configured`), `Port`, `Security` (`starttls`, or `none` in Development only), `User`, `Password` (secret), `Mail.Sender.Address/Name` and `Mail.Sender.TenantDomains`. A relay on a private network needs `Eolent:OutgoingAddresses:Clients:mail:AllowedNetworks`.
+- **Layout**: `Application` has the options, the settings rules (`MailSettingsResolver`), `MessageIds` and the transport interface; `Infrastructure` has the table, `EfMailSender`, `MailDispatcher` and `MailKitTransport` (the only code that opens a connection); `Api` has `MailModule` and the manifest.
+- **Never** put an address, subject or body into a log line, event, audit entry or exception message; `MailKitTransport` returns reason codes only.
+- **Tests**: `tests/Eolent.Mail.Tests` (rules), `tests/Shared/MailContract` (queue, rollback, retries, pruning on PostgreSQL and SQL Server with a fake transport). The SMTP side is the hub's conformance suite against a mail catcher.

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Mail</RootNamespace>
+    <Description>The Eolent Mail module: install this package and add MailModule.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Mail.Api\Eolent.Mail.Api.csproj" />
+    <ProjectReference Include="..\Eolent.Mail.Application\Eolent.Mail.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Mail.Domain\Eolent.Mail.Domain.csproj" />
+    <ProjectReference Include="..\Eolent.Mail.Infrastructure\Eolent.Mail.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

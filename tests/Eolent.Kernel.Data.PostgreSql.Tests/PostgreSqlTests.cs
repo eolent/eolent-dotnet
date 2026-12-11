@@ -377,3 +377,11 @@ public sealed class PostgreSqlWebhooksTests(PostgreSqlFixture fixture) : Eolent.
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
+
+/// <summary>Mail on a real PostgreSql: queued in the unit of work, one send per claim, retries, an ended message keeps no address.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlMailTests(PostgreSqlFixture fixture) : Eolent.Mail.DataContract.MailDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}

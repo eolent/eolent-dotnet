@@ -6,7 +6,9 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Added
 
-- **The mail sender contract of the kernel** (hub ADR 0027, `spec/mail.md`): `IMailSender.QueueAsync(MailMessage, ct)` in `Eolent.Kernel.Mail`, the message rules (`MailMessage.Validate`, `MailLimits`) and `UnavailableMailSender`, which `AddEolent` registers so an application without the mail module queues nothing and still refuses an invalid message. The module that queues and sends is the next change.
+- **The mail sender contract of the kernel** (hub ADR 0027, `spec/mail.md`): `IMailSender.QueueAsync(MailMessage, ct)` in `Eolent.Kernel.Mail`, the message rules (`MailMessage.Validate`, `MailLimits`) and `UnavailableMailSender`, which `AddEolent` registers so an application without the mail module queues nothing and still refuses an invalid message. 
+
+- **The mail module** (`Eolent.Mail`, hub ADR 0027, `spec/mail.md`): replaces the kernel's `IMailSender` with one that queues the message in the caller's unit of work (nothing is sent if it rolls back, a key queues once per tenant), and a dispatcher that sends after the commit through the operator's SMTP relay with STARTTLS (MailKit 5.1.0, MIT, behind `IMailTransport`), with a doubling backoff, `mail.message.sent`/`failed` events that never hold an address, and the host job `Mail.Messages.Prune`. Settings `Mail.Smtp.*` and `Mail.Sender.*` (a tenant's own sender applies only in a domain of `Mail.Sender.TenantDomains`). The relay is the outgoing client `mail` (`AddEolentOutgoingClient` in `Eolent.Kernel.Http` registers a client that is not HTTP). Add `new MailModule()` to `AddEolent`; the table comes with your migrations.
 
 ### Fixed
 
