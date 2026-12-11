@@ -258,7 +258,7 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
         ArgumentNullException.ThrowIfNull(ids);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(ids.Count, IPrincipalLookup.MaxItems);
         var found = await _store.GetPrincipalsAsync(ids, cancellationToken).ConfigureAwait(false);
-        return [.. found.Where(static p => p.Status == PrincipalStatus.Active && p.Kind == PrincipalKinds.User).Select(static p => new PrincipalContact(p.Id, p.Email, p.DisplayName))];
+        return [.. found.Where(static p => p.Status == PrincipalStatus.Active && p.Kind == PrincipalKinds.User).Select(static p => new PrincipalContact(p.Id, p.Email.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase) ? null : p.Email, p.DisplayName))];
     }
 
     // ----- roles

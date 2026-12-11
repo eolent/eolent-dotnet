@@ -25,9 +25,9 @@ public interface IPrincipalLookup
 
 /// <summary>How to reach a principal of the current tenant: what a module needs to send it a message.</summary>
 /// <param name="Id">The Eolent principal id.</param>
-/// <param name="Email">The e-mail address, lower case. Personal data: pass it to the mail sender and nowhere else, never into a log, event or audit entry.</param>
+/// <param name="Email">The e-mail address, lower case, or null when the person has no real one (an address that sign-in made up for a person without a verified address ends in <c>.invalid</c> and is not given out). Personal data: pass it to the mail sender and nowhere else, never into a log, event or audit entry.</param>
 /// <param name="DisplayName">The display name, or null.</param>
-public sealed record PrincipalContact(Guid Id, string Email, string? DisplayName);
+public sealed record PrincipalContact(Guid Id, string? Email, string? DisplayName);
 
 /// <summary>
 /// The questions about who holds a role and how to reach a person, for modules that route work to people (approvals). It returns only what the current tenant owns and only active users: an invited
@@ -41,7 +41,7 @@ public interface IPrincipalDirectory
     /// <summary>The ids of the active users that hold the role named <paramref name="roleName"/> (compared without regard to case), at most <see cref="MaxHolders"/>, ordered by id; empty when the tenant has no such role.</summary>
     Task<IReadOnlyList<Guid>> GetRoleHolderIdsAsync(string roleName, CancellationToken cancellationToken);
 
-    /// <summary>The contacts of the active users with these ids (at most <see cref="IPrincipalLookup.MaxItems"/>); an unknown, invited or disabled id is left out.</summary>
+    /// <summary>The contacts of the active users with these ids (at most <see cref="IPrincipalLookup.MaxItems"/>); an unknown, invited or disabled id is left out. Throws <see cref="ArgumentOutOfRangeException"/> for more ids than that.</summary>
     Task<IReadOnlyList<PrincipalContact>> GetContactsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 }
 

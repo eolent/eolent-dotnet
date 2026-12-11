@@ -285,10 +285,17 @@ public abstract class IdentityDataContract
 
         var holders = await service.GetRoleHolderIdsAsync(name.ToUpperInvariant(), CancellationToken.None);
 
-        Assert.Equal(new[] { first, third }.Order(), holders);
+        // The order is the database's (stable between calls), not .NET's Guid order: compare as sets.
+        Assert.Equal(new[] { first, third }.ToHashSet(), holders.ToHashSet());
         Assert.Empty(await service.GetRoleHolderIdsAsync("No such role", CancellationToken.None));
         var contacts = await service.GetContactsAsync([first, second, Guid.NewGuid()], CancellationToken.None);
         Assert.Equal("first@x.example", Assert.Single(contacts).Email);
+
+        // A made-up address of a person who signed in without a verified one is not given out; the person is still a contact.
+        var made = Guid.CreateVersion7();
+        await service.SeedAsync(made, "abc123@issuer.invalid", true, [], CancellationToken.None);
+        var placeholder = Assert.Single(await service.GetContactsAsync([made], CancellationToken.None));
+        Assert.Null(placeholder.Email);
     }
 
     [Fact]
