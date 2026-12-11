@@ -699,7 +699,7 @@
           "default": null
         },
         "here": {
-          "description": "Make the application in the server\u0027s root folder itself instead of a new folder named after it (the root must be empty apart from hidden files such as .git; the name still names the projects).",
+          "description": "Make the application in the server\u0027s root folder itself instead of a new folder named after it (the root may hold hidden files such as .git and the files of a repository, README, LICENSE and the like, which are not changed, and nothing else; the name still names the projects).",
           "type": "boolean",
           "default": false
         },

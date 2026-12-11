@@ -26,7 +26,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
     private const string Usage = """
         eolent new <Name> [--eolentVersion <version>] [--tenancy single|multi] [--here] [--web]
-            Creates an application from the eolent-app template (needs: dotnet new install Eolent.Templates) in a new folder <Name>; --here makes it in the current folder instead (which must be empty apart from hidden files such as .git; a hidden file that the template also writes, such as .gitignore, stops the command, because the template never overwrites; the name still names the projects);
+            Creates an application from the eolent-app template (needs: dotnet new install Eolent.Templates) in a new folder <Name>; --here makes it in the current folder instead (which may hold hidden files such as .git and the files of a repository: README*, LICENSE*, LICENCE*, COPYING*, NOTICE*, CODE_OF_CONDUCT.md, CONTRIBUTING.md and SECURITY.md, and nothing else; none of them is changed, and an existing README.md is kept instead of the application's own; any other file that the template also writes, such as .gitignore, stops the command, because the template never overwrites; the name still names the projects);
             --web (give it last) also creates its web project, with @eolent/web (see web add).
             [--auth oidc|own|proxy] chooses how people sign in: --auth own makes a host that issues and checks its own tokens (HS256, Tokens:SigningKey; AddEolentOwnTokens) for the accounts of the application: no identity provider, no identity module, a grant store of your own, a development token (--mint-token),
             and a deployment kit that asks for TOKENS_SIGNINGKEY instead of the identity provider's settings. The default, oidc, signs people in at an external identity provider. With --web the web project signs in with a password form
@@ -213,6 +213,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return null;
         }
 
+        var keepReadme = false;
         if (here || Directory.Exists(folder))
         {
             if (File.Exists(Path.Combine(folder, name + ".slnx")))
@@ -227,14 +228,20 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
                 return null;
             }
 
-            var other = Directory.Exists(folder)
-                ? Directory.EnumerateFileSystemEntries(folder).Select(static e => Path.GetFileName(e)).Where(static n => !n.StartsWith('.')).Order(StringComparer.Ordinal).FirstOrDefault()
-                : null;
+            var entries = Directory.Exists(folder) ? Directory.EnumerateFileSystemEntries(folder).ToList() : [];
+            var other = entries
+                .Where(static e => !Path.GetFileName(e).StartsWith('.') && !IsRepositoryFile(e))
+                .Select(static e => Path.GetFileName(e))
+                .Order(StringComparer.Ordinal)
+                .FirstOrDefault();
             if (other is not null)
             {
-                session.Fail($"--here needs an empty folder (hidden files such as .git are allowed), and {folder} holds \"{other}\"; run the command in an empty folder, or leave out --here to make the application in a folder named {name}.");
+                session.Fail($"--here needs a folder that holds nothing but hidden files (such as .git) and the files of a repository (README, LICENSE, COPYING, NOTICE, CODE_OF_CONDUCT.md, CONTRIBUTING.md, SECURITY.md), and {folder} holds \"{other}\"; run the command in an empty folder, or leave out --here to make the application in a folder named {name}.");
                 return null;
             }
+
+            // The template also writes README.md: the one that is there stays as it is and the template's is left out.
+            keepReadme = entries.Any(static e => File.Exists(e) && string.Equals(Path.GetFileName(e), "README.md", StringComparison.OrdinalIgnoreCase));
         }
 
         var arguments = new List<string> { "new", "eolent-app", "-n", name };
@@ -259,7 +266,17 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             arguments.AddRange(["--tenancy", tenancy]);
         }
 
+        if (keepReadme)
+        {
+            arguments.AddRange(["--readme", "false"]);
+        }
+
         await session.RunAsync(session.WorkingDirectory, "dotnet", [.. arguments]).ConfigureAwait(false);
+        if (keepReadme && !session.Failed)
+        {
+            session.Skip("keep", Path.Combine(folder, "README.md"), "the folder has a README.md: it is not changed and the application's own is not written");
+        }
+
         // The template has now written the application's EolentVersion: the web step runs @eolent/web of that version, so it is checked again before anything is written in web/.
         var webVersion = args.Get("eolentVersion") ?? WebTool.ApplicationVersion(folder);
         if (!session.Failed && args.Flag("web") && !session.DryRun && WebTool.VersionProblem(webVersion) is { } webVersionProblem)
@@ -302,11 +319,27 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             if (here)
             {
                 // A hidden file of the folder that the template also writes (.gitignore, .editorconfig) is never overwritten: dotnet new stops and names it.
-                session.Hint("With --here, a hidden file that the template also writes (.gitignore, .editorconfig, .dockerignore, .mcp.json) is not overwritten and stops the command: move it away and merge it into the new one afterwards.");
+                session.Hint("With --here, a file that the template also writes (.gitignore, .editorconfig, .dockerignore, .mcp.json, and so on; only README.md is kept as it is) is not overwritten and stops the command: move it away and merge it into the new one afterwards.");
             }
         }
 
         return null;
+    }
+
+    private static readonly string[] RepositoryFilePrefixes = ["README", "LICENSE", "LICENCE", "COPYING", "NOTICE"];
+
+    private static readonly string[] RepositoryFileNames = ["CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "SECURITY.md"];
+
+    /// <summary>
+    /// A file that a repository has before it has code (<c>eolent new --here</c> allows these next to the hidden files): a README, a licence, a notice, the code of conduct, the contributing
+    /// guide and the security policy. Only a file counts, not a folder of that name. The command never changes one of them.
+    /// </summary>
+    private static bool IsRepositoryFile(string path)
+    {
+        var name = Path.GetFileName(path);
+        return File.Exists(path)
+            && (RepositoryFilePrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                || RepositoryFileNames.Any(known => string.Equals(name, known, StringComparison.OrdinalIgnoreCase)));
     }
 
     private static async Task<string?> ModuleAddAsync(Session session, Args args)
