@@ -65,6 +65,9 @@ public interface IIdentityStore
     /// <summary>The role with this lower-case name, tracked, or null.</summary>
     Task<Role?> FindRoleByNameAsync(string normalizedName, CancellationToken cancellationToken);
 
+    /// <summary>The ids of the active users that hold the role, ordered by id, at most <paramref name="max"/>.</summary>
+    Task<IReadOnlyList<Guid>> GetActiveHolderIdsAsync(Guid roleId, int max, CancellationToken cancellationToken);
+
     /// <summary>The built-in administrator role of the tenant, tracked, or null.</summary>
     Task<Role?> GetAdministratorRoleAsync(CancellationToken cancellationToken);
 

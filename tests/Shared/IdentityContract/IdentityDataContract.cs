@@ -268,6 +268,30 @@ public abstract class IdentityDataContract
     }
 
     [Fact]
+    public async Task The_directory_gives_the_active_holders_of_a_role_by_name_and_the_contacts_of_active_users_only()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        var first = Guid.CreateVersion7();
+        var second = Guid.CreateVersion7();
+        var third = Guid.CreateVersion7();
+        await using var scope = host.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
+        await service.SeedAsync(first, "first@x.example", true, [], CancellationToken.None);
+        await service.SeedAsync(second, "second@x.example", true, [], CancellationToken.None);
+        await service.SeedAsync(third, "third@x.example", true, [], CancellationToken.None);
+        await service.DisableAsync(second, CancellationToken.None);
+        var name = (await scope.ServiceProvider.GetRequiredService<IIdentityStore>().GetAdministratorRoleAsync(CancellationToken.None))!.Name;
+
+        var holders = await service.GetRoleHolderIdsAsync(name.ToUpperInvariant(), CancellationToken.None);
+
+        Assert.Equal(new[] { first, third }.Order(), holders);
+        Assert.Empty(await service.GetRoleHolderIdsAsync("No such role", CancellationToken.None));
+        var contacts = await service.GetContactsAsync([first, second, Guid.NewGuid()], CancellationToken.None);
+        Assert.Equal("first@x.example", Assert.Single(contacts).Email);
+    }
+
+    [Fact]
     public async Task Two_requests_that_take_two_different_administrators_away_at_the_same_time_leave_one()
     {
         using var host = Host(Guid.NewGuid().ToString());

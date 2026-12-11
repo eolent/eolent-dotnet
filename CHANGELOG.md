@@ -4,6 +4,11 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Added
+
+- **`IPrincipalDirectory` in `Eolent.Identity.Contracts`**: the active holders of a role by its name and the contacts (e-mail address, display name) of active users, for modules that route work to people. Additive; invited and disabled users are never returned.
+
+
 ### Fixed
 
 - **A new application passes the checks its own `AGENTS.md` lists** (#286). The `Program.cs` of the `eolent-app` template failed `dotnet format --verify-no-changes` (`IMPORTS`): the using of the identity module was out of order in every application with `--auth oidc`, and `using <Name>.Host;` sorted correctly only for names that sort before `Eolent`. The host's own namespace is now a global using in `GlobalUsings.cs`, so no name can put it in the wrong place. `build/check-templates-external.sh` now generates an application (single and multi, with and without `--web`) and runs the commands of its "Checks" section as they are written in the generated guide.

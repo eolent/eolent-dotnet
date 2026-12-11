@@ -17,7 +17,7 @@ using Eolent.Kernel.Validation;
 namespace Eolent.Identity.Application;
 
 /// <summary>The use cases of the identity module for users, roles, their permissions and their assignments. All of it happens in the current tenant.</summary>
-public sealed class IdentityService : IPrincipalLookup
+public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
 {
     /// <summary>The module code of an e-mail address that a user of the tenant already has.</summary>
     public const string EmailTaken = "Identity.Users.EmailTaken";
@@ -241,6 +241,24 @@ public sealed class IdentityService : IPrincipalLookup
         ArgumentOutOfRangeException.ThrowIfGreaterThan(ids.Count, IPrincipalLookup.MaxItems);
         var found = await _store.GetPrincipalsAsync(ids, cancellationToken).ConfigureAwait(false);
         return [.. found.Select(static p => new PrincipalSummary(p.Id, p.DisplayName))];
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>> GetRoleHolderIdsAsync(string roleName, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(roleName);
+        return await _store.FindRoleByNameAsync(Normalize(roleName), cancellationToken).ConfigureAwait(false) is { } role
+            ? await _store.GetActiveHolderIdsAsync(role.Id, IPrincipalDirectory.MaxHolders, cancellationToken).ConfigureAwait(false)
+            : [];
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<PrincipalContact>> GetContactsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(ids.Count, IPrincipalLookup.MaxItems);
+        var found = await _store.GetPrincipalsAsync(ids, cancellationToken).ConfigureAwait(false);
+        return [.. found.Where(static p => p.Status == PrincipalStatus.Active && p.Kind == PrincipalKinds.User).Select(static p => new PrincipalContact(p.Id, p.Email, p.DisplayName))];
     }
 
     // ----- roles
