@@ -191,7 +191,7 @@ while read -r method path; do
   case "$path" in /api/v1/localization/*) continue ;; esac
   [ "$code" = 401 ] || unexpected="$unexpected $method $path=$code"
 done < <(jq -r '.paths | to_entries[] | .key as $p | .value | to_entries[] | select(.key | test("^(get|post|put|patch|delete)$")) | "\(.key | ascii_upcase) \($p)"' "$work/openapi.json")
-[ "$operations" -eq 50 ] && ok "the description has $operations operations, the 50 of this host" || bad "the description has $operations operations, this host had 50 when the count was last set (42, and the 8 of the settings module): if an operation was added or removed on purpose, update the count here"
+[ "$operations" -eq 51 ] && ok "the description has $operations operations, the 51 of this host" || bad "the description has $operations operations, this host had 51 when the count was last set (42, the 8 of the settings module and the report of the mapping): if an operation was added or removed on purpose, update the count here"
 [ -z "$unexpected" ] && ok "no operation answers a call without a token with anything but 401" || bad "answered without a token:$unexpected"
 expect "$(call "" GET /health/live)" 200 "GET /health/live without a token"
 expect "$(call "" GET /health/ready)" 200 "GET /health/ready without a token"
