@@ -89,9 +89,9 @@ NUGET
 echo "3. Restore from the feed, build with warnings as errors, test."
 dotnet restore Acme.slnx >/dev/null
 dotnet build Acme.slnx --no-restore -c Release 2>&1 | grep -E "error|warn|Build succeeded" | sort -u | head -20
-# What the template and the generators write follows the application's .editorconfig, so a person's first `dotnet format` changes nothing but the order of the usings:
-# the templates put `using Eolent.*` before the application's own namespaces, which is alphabetical or not depending on the name chosen (Acme sorts before Eolent).
-# So the usings are sorted first (a style run with only the layout rule sorts them; `dotnet format whitespace` reports their order but does not fix it), then nothing may change.
+# What the template writes follows the application's .editorconfig (step 9 checks a fresh application with nothing sorted or fixed first), but the files of a module and a client that the generators add put `using Eolent.*` before
+# the application's own namespaces, which is the alphabetical order only for a name that sorts after Eolent (Acme does not): eolent-dotnet#290. So the usings are sorted first (a style run with only the layout rule sorts them;
+# `dotnet format whitespace` reports their order but does not fix it), then nothing may change.
 dotnet format style Acme.slnx --no-restore --diagnostics IDE0055 >/dev/null || { echo "Sorting the usings of the generated application failed (dotnet format style --diagnostics IDE0055)."; exit 1; }
 dotnet format whitespace Acme.slnx --verify-no-changes || { echo "The generated application is not laid out by its own .editorconfig (run dotnet format on it to see the differences)."; exit 1; }
 dotnet format style Acme.slnx --no-restore --verify-no-changes || { echo "The generated application breaks a code-style rule of its own .editorconfig (run dotnet format style on it to see where)."; exit 1; }
@@ -175,5 +175,35 @@ done
 # The former name is the multi application under another name, kept for one release.
 mkdir former && (cd former && dotnet new eolent-saas -n ModeMultiOidc >/dev/null)
 diff -r ModeMultiOidc former/ModeMultiOidc -x bin -x obj -x nuget.config -x 'packages.lock.json' >/dev/null || { echo "dotnet new eolent-saas does not give the multi application of eolent-app."; exit 1; }
+
+echo "9. A freshly generated application passes every check its own AGENTS.md lists (issue 286): the commands are read from the generated file, so the guide and this check cannot drift apart."
+# Single and multi, with and without the web project. The names sort after Eolent (Zeta) and before it (Acme above), because the order of usings that dotnet format wants depends on the name.
+web_ok=yes
+if [[ -z "${EOLENT_WEB_PACKAGE:-}" ]]; then
+  if ! command -v npm >/dev/null || ! npm view "@eolent/web@$version" version >/dev/null 2>&1; then
+    web_ok=no
+    echo "   NOTE: @eolent/web@$version is not on npm (and EOLENT_WEB_PACKAGE is not set), so the variants with --web are not checked."
+  fi
+fi
+for variant in "single no" "single yes" "multi no" "multi yes"; do
+  set -- $variant; tenancy="$1"; web="$2"
+  [[ "$web" == yes && "$web_ok" == no ]] && continue
+  app="Zeta$([[ "$tenancy" == single ]] && echo Single || echo Multi)$([[ "$web" == yes ]] && echo Web || echo Plain)"
+  "$eolent" new "$app" --tenancy "$tenancy" $([[ "$web" == yes ]] && echo --web) >/dev/null || { echo "eolent new $app failed."; exit 1; }
+  cp Acme/nuget.config "$app/"
+  [[ "$web" == no ]] || test -f "$app/web/package.json" || { echo "The web project of $app was not created."; exit 1; }
+  (
+    cd "$app"
+    dotnet restore "$app.slnx" >/dev/null || exit 1
+    # The lines of the bash block under "## Checks", with the application's name as the guide writes it.
+    checks=$(awk '/^## Checks/ { in_section = 1; next } in_section && /^```bash/ { in_block = 1; next } in_block && /^```/ { exit } in_block { print }' AGENTS.md)
+    [[ "$(grep -c . <<<"$checks")" -ge 4 ]] || { echo "The Checks of the $app guide are not four commands: $checks"; exit 1; }
+    while IFS= read -r line; do
+      [[ -n "$line" ]] || continue
+      echo "   $app: ${line%%#*}"
+      bash -c "$line" >"$work/$app.check.out" 2>&1 || { cat "$work/$app.check.out"; echo "A check that the AGENTS.md of the $tenancy application (web: $web) lists failed: ${line%%#*}"; exit 1; }
+    done <<<"$checks"
+  ) || exit 1
+done
 
 echo "The templates work for an application of your own."
