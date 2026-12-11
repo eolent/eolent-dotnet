@@ -94,7 +94,7 @@
       "eolent.kernel.validation": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.7, )",
+          "Eolent.Kernel": "[0.2.0-alpha.8, )",
           "FluentValidation": "[12.2.0, )"
         }
       },
@@ -104,7 +104,7 @@
       "eolent.tenants.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.7, )"
+          "Eolent.Kernel": "[0.2.0-alpha.8, )"
         }
       },
       "Cronos": {

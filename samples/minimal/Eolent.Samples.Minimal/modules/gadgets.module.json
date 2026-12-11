@@ -1,13 +1,13 @@
 {
   "manifestVersion": "0.2",
   "name": "gadgets",
-  "version": "0.2.0-alpha.7",
+  "version": "0.2.0-alpha.8",
   "displayName": "Gadgets",
   "description": "The test bench of the frontend kit: a gadget with a parent and dated links to widgets. Test only, loaded with EOLENT_SAMPLE_BENCH=1.",
   "dependencies": [
     {
       "name": "widgets",
-      "versionRange": ">=0.2.0-alpha.7"
+      "versionRange": ">=0.2.0-alpha.8"
     }
   ],
   "permissions": [

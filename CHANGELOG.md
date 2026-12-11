@@ -2,11 +2,20 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
-## Unreleased
+## 0.2.0-alpha.8 (security fix for Microsoft.Bcl.Cryptography; secrets of records, the secret field type, allowed private networks)
 
-### Fixed
+**Security: `0.2.0-alpha.7` locks `Microsoft.Bcl.Cryptography` at 10.0.2, which has the advisory GHSA-jhxf-6qff-p2jg (high).** This release pins `10.0.16` (the pin also reaches your application as a dependency of the packages), and the `packages.lock.json` files hold it. Upgrade from `0.2.0-alpha.7` for this reason alone, if for no other.
 
-- **A webhook delivery whose current signing secret cannot be read now fails**, with the message to rotate the secret, also while the previous secret is still valid. Before, it went out signed with the previous one only, which the receiver may already have dropped.
+Besides the fix, this release brings the secrets of records and the secret field type of the generators (hub ADR 0026), allowed private networks for outgoing calls (hub ADR 0025), the report of a tenant without an administrator, and fixes to the webhook secrets and the generated image. Released together with `@eolent/*` `0.2.0-alpha.8`. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.2.0-alpha.7`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.8`.
+- Restore, and commit the `packages.lock.json` files it rewrites (the Eolent versions change, and `Microsoft.Bcl.Cryptography` moves to 10.0.16).
+- If your outgoing traffic goes only through an HTTP proxy, allow the application direct egress to its targets before you upgrade (see Changed).
+- Install the settings module and run the scheduler so the webhook secrets are rewritten per row (see Changed); upgrade every instance together.
+- Add `PGGSSENCMODE=disable` to the `Dockerfile` or deployment of an application generated before this release (see Fixed).
+- A web project: raise the `@eolent/*` versions in `web/package.json` to `0.2.0-alpha.8`; then `npm install`.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.8`.
 
 ### Added
 
@@ -28,6 +37,8 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Fixed
 
+- **Microsoft.Bcl.Cryptography is pinned at 10.0.16** (GHSA-jhxf-6qff-p2jg, high; #262).
+- **A webhook delivery whose current signing secret cannot be read now fails**, with the message to rotate the secret, also while the previous secret is still valid. Before, it went out signed with the previous one only, which the receiver may already have dropped.
 - **A generated application's image no longer crashes now and then when it starts** (exit code 139). Npgsql asks for Kerberos (GSSAPI) encryption first, and in the crashes examined (Alpine image, arm64) that call segfaulted; the template's `Dockerfile` sets `PGGSSENCMODE=disable`. **An application generated before this release adds that variable to its own `Dockerfile` or deployment.**
 
 ## 0.2.0-alpha.7 (background jobs, settings with secrets, outgoing calls and webhooks; the single-tenant template)
