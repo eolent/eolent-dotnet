@@ -21,7 +21,7 @@ public sealed class FieldInput
     public required string Name { get; init; }
 
     /// <summary>The type.</summary>
-    [Description("One of string, int, long, decimal, bool, date, datetime, guid.")]
+    [Description("One of string, int, long, decimal, bool, date, datetime, guid, secret. A secret is a value of the record that is written and never read (hub spec/settings.md section 2a): its name ends in Password, Secret, Token, ApiKey or PrivateKey, ignoring case (or is one of these), it takes no other field option but required, it is not for a lookup entity, and with ui the call is refused; the tool checks these and refuses the call before anything is written.")]
     public required string Type { get; init; }
 
     /// <summary>Whether a value is required.</summary>
@@ -272,7 +272,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The first entity, singular.")] string entity,
         [Description("The plural of the entity.")] string? plural = null,
         [Description("The first part of the project names (default: that of the host).")] string? prefix = null,
-        [Description("The fields of the first entity, as for add_entity. The first text field names a row in lookups; omit for one required text field called name.")] FieldInput[]? fields = null,
+        [Description("The fields of the first entity, as for add_entity. The first string field names a row in lookups (a secret never does); omit for one required text field called name.")] FieldInput[]? fields = null,
         [Description("Also write the screens of the first entity into the web project with @eolent/web (needs web/ and Node.js 22.18 or later).")] bool ui = false,
         [Description("Make the entity a lookup, a list a tenant manages (a priority, a category): its fields are name, code and sortOrder, and a call with lookup that also gives fields is refused with a validation error naming fields (the default of fields does not apply to a lookup); its list sorts by sortOrder, a reference to it is a select of all its rows, and every tenant gets the starting rows.")] bool lookup = false,
         [Description("With lookup: the starting rows, in their order (sortOrder 10, 20, ...): each a PascalCase code and a name (the code's words when omitted); the --row Code=Name form. Without lookup true, a call with rows is refused with a validation error that names rows, and nothing is written.")] RowInput[]? rows = null,
@@ -315,7 +315,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
     private Task<CallToolResult> AddEntity(
         [Description("The entity name, singular, starting with a capital letter.")] string entity,
         [Description("The module to add it to.")] string module,
-        [Description("The fields. The first text field names a row in lookups; omit for one required text field called name.")] FieldInput[]? fields = null,
+        [Description("The fields. The first string field names a row in lookups (a secret never does); omit for one required text field called name.")] FieldInput[]? fields = null,
         [Description("The plural of the entity.")] string? plural = null,
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
         [Description("Also write the screens of the entity (list, create form, detail, texts, tests) into the web project and register them, with @eolent/web from the entity's definition; needs web/ and Node.js 22.18 or later. Run eolent web sync afterwards.")] bool ui = false,

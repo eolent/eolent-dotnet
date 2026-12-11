@@ -12,6 +12,8 @@ The contract is `spec/settings.md` sections 2 and 2a of the hub (ADRs 0020 and 0
 
 The webhooks module is the working example (`WebhookSecrets`, `WebhookAdministration`, `WebhookDispatcher`).
 
+For a new entity the command line writes all of the below: `--field apiPassword:secret[:required]` on `eolent entity add` and `module add`. The name ends in `Password`, `Secret`, `Token`, `ApiKey` or `PrivateKey`, and `--ui` is refused, because the web screens have no write-only input yet. The steps below are for an entity that exists.
+
 ### 1. The column
 
 A `string` property on the entity, with no length limit or one that fits the protected text, which is much longer than the secret (a 44 character secret becomes about 200 characters; allow `4/3 × (UTF-8 bytes + 100)` and round up). The key of the entity is a `Guid`. Give the property a name that ends in `Password`, `Secret`, `Token`, `ApiKey` or `PrivateKey`, **and** list it in the entity's `sensitiveProperties` in `module.json` (camelCase, as in the API):

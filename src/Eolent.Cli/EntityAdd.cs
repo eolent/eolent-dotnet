@@ -68,6 +68,11 @@ public sealed partial class CliApp
             return "no solution file found here or above; run the command inside an application (eolent new)";
         }
 
+        if (args.Flag("ui") && fields.Any(static f => f.IsSecret))
+        {
+            return SecretUiProblem;
+        }
+
         string? web = null;
         if (args.Flag("ui"))
         {
@@ -162,10 +167,11 @@ public sealed partial class CliApp
             session.WriteFile(path, text);
         }
 
-        WriteApiTestSupport(session, root, moduleFolder, prefix, module);
+        WriteApiTestSupport(session, root, moduleFolder, prefix, module, entity);
         session.Edit(moduleClass, "register " + name, code => ModuleWiring.AddRegistration(code, name, lookup));
         session.Edit(endpoints, "map the operations of " + name, code => ModuleWiring.AddEndpointMapping(code, name, module));
         session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update));
+        AddSecrets(session, moduleClass, manifest, entity);
         if (session.Failed)
         {
             return null;
@@ -209,7 +215,7 @@ public sealed partial class CliApp
     /// What the API tests of the module's entities need: the module's test host (written when it is missing, never replaced: an application adds what its handlers need to it), the test references of
     /// its test project and, in an application, their versions in <c>Directory.Packages.props</c>.
     /// </summary>
-    internal static void WriteApiTestSupport(Session session, string root, string moduleFolder, string prefix, string module)
+    internal static void WriteApiTestSupport(Session session, string root, string moduleFolder, string prefix, string module, EntityDefinition entity)
     {
         ArgumentNullException.ThrowIfNull(session);
         var (relative, text) = ApiTestGenerator.HostFile(prefix, module);
@@ -221,6 +227,19 @@ public sealed partial class CliApp
         else
         {
             session.WriteFile(host, text);
+        }
+
+        if (entity.Secrets.Count > 0)
+        {
+            // In a dry run a host that would be written is not there yet.
+            if (File.Exists(host))
+            {
+                session.Edit(host, "a key ring for the secrets", ModuleWiring.AddTestKeyRing);
+            }
+            else
+            {
+                session.Record(new ReportStep("edit", host, "planned", "a key ring for the secrets"));
+            }
         }
 
         var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
@@ -238,6 +257,31 @@ public sealed partial class CliApp
         if (!inRepository && File.Exists(props) && File.ReadAllText(props).Contains("<PackageVersion ", StringComparison.Ordinal))
         {
             session.Edit(props, "the versions of the test packages", ModuleWiring.AddTestPackageVersions);
+        }
+    }
+
+    /// <summary>Why <c>--ui</c> is refused for an entity with a secret.</summary>
+    internal const string SecretUiProblem = "the web screens have no write-only input yet, so --ui cannot write the screens of an entity with a secret field; leave out --ui";
+
+    /// <summary>Registers the secret columns of an entity in its module and lists them as sensitive in the manifest.</summary>
+    internal static void AddSecrets(Session session, string moduleClass, string manifest, EntityDefinition entity)
+    {
+        if (entity.Secrets.Count == 0)
+        {
+            return;
+        }
+
+        var properties = entity.Secrets.Select(static f => f.Name).ToList();
+        var wires = entity.Secrets.Select(static f => f.Wire).ToList();
+        if (File.Exists(moduleClass) && File.Exists(manifest))
+        {
+            session.Edit(moduleClass, "the secret columns of " + entity.Name, code => ModuleWiring.AddSecretColumns(code, entity.Name, properties));
+            session.Edit(manifest, "the secrets of " + entity.Name + " are sensitive", json => ModuleWiring.AddSensitiveProperties(json, entity.Name, wires));
+        }
+        else
+        {
+            session.Record(new ReportStep("edit", moduleClass, "planned", "the secret columns of " + entity.Name));
+            session.Record(new ReportStep("edit", manifest, "planned", "the secrets of " + entity.Name + " are sensitive"));
         }
     }
 
