@@ -31,13 +31,14 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
     private readonly IdentityOptions _options;
     private readonly PrincipalCache _cache;
     private readonly GroupRoleReconciler? _groupRoles;
+    private readonly IGroupMappingRecorder? _recorder;
     private readonly IHttpContextAccessor? _http;
     private readonly Guid? _builtInTenant;
 
     /// <summary>
     /// Creates the transformation. In a single deployment (<paramref name="tenancy"/>, hub ADR 0017) there are no host operators: a token without a tenant claim belongs to a user of the built-in tenant.
     /// </summary>
-    public IdentitySignInTransformation(IServiceScopeFactory scopes, IdentityOptions options, PrincipalCache cache, GroupRoleReconciler? groupRoles = null, IHttpContextAccessor? http = null, ITenancyMode? tenancy = null)
+    public IdentitySignInTransformation(IServiceScopeFactory scopes, IdentityOptions options, PrincipalCache cache, GroupRoleReconciler? groupRoles = null, IHttpContextAccessor? http = null, ITenancyMode? tenancy = null, IGroupMappingRecorder? recorder = null)
     {
         _builtInTenant = tenancy is { Mode: TenancyMode.SingleTenant } ? tenancy.BuiltInTenantId : null;
         ArgumentNullException.ThrowIfNull(scopes);
@@ -47,6 +48,7 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         _options = options;
         _cache = cache;
         _groupRoles = groupRoles;
+        _recorder = recorder;
         _http = http;
     }
 
@@ -69,6 +71,12 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
             if (groups.Refused)
             {
                 return With(principal, null, principal.FindFirst(names.Subject)?.Value);
+            }
+
+            // The report of the mapping counts what tokens carried: the groups, or the lack of the claim. Agents are never given roles from groups and are left out.
+            if (principal.FindFirst("principal_type")?.Value != "agent")
+            {
+                _recorder?.RecordToken(groups.Names);
             }
         }
 

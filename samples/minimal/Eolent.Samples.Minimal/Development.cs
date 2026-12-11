@@ -53,7 +53,7 @@ internal static class Development
         }
 
         store.Set(ConformanceFixture.HostSwitch.Subject, null, false, switching);
-        store.Set(ConformanceFixture.Host.Subject, null, false, "Jobs.HostRuns.Read", "Widgets.HostJobs.Run", "Settings.HostSettings.Read", "Settings.HostSettings.Manage", "Webhooks.HostSubscriptions.Manage", "Tenants.Tenants.Read");
+        store.Set(ConformanceFixture.Host.Subject, null, false, "Jobs.HostRuns.Read", "Widgets.HostJobs.Run", "Settings.HostSettings.Read", "Settings.HostSettings.Manage", "Webhooks.HostSubscriptions.Manage", "Tenants.Tenants.Read", "Identity.GroupMapping.Read");
         return store;
     }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Eolent.Identity.Application;
 using Eolent.Identity.Contracts;
 using Eolent.Identity.Infrastructure;
@@ -61,6 +62,16 @@ public sealed class IdentityModule : EolentModule
         services.TryAddScoped<GroupRoleService>();
         services.TryAddScoped<HostGroupRoleService>();
         services.TryAddSingleton<GroupRoleReconciler>();
+        // The report of the mapping: sightings are written by a background service, never on the request path.
+        if (!services.Any(static d => d.ServiceType == typeof(GroupMappingRecorder)))
+        {
+            services.AddSingleton<GroupMappingRecorder>();
+            services.AddSingleton<IGroupMappingRecorder>(static provider => provider.GetRequiredService<GroupMappingRecorder>());
+            services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(static provider => provider.GetRequiredService<GroupMappingRecorder>());
+        }
+
+        services.TryAddScoped<IGroupSightingStore, EfGroupSightingStore>();
+        services.TryAddScoped<GroupMappingReportService>();
         services.AddHttpContextAccessor();
         services.Replace(ServiceDescriptor.Transient<IClaimsTransformation, IdentitySignInTransformation>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, IdentityStartup>());

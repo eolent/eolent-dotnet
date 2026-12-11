@@ -2017,6 +2017,206 @@
         }
       }
     },
+    "/api/v1/group-mapping": {
+      "get": {
+        "operationId": "identityGroupMappingGet",
+        "tags": [
+          "identity"
+        ],
+        "summary": "What the mapping of groups to roles (and of the external source's permissions) matched over the last 90 days: when each mapped group was last carried by a token, the groups that tokens carried and no row maps, the tokens without the groups claim. It shows what tokens carried, never what exists at the company.",
+        "x-eolent-permission": "Identity.GroupMapping.Read",
+        "x-eolent-tenancy": "none",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the mapping of groups to roles (and of the external source's permissions) matched over the last 90 days: when each mapped group was last carried by a token, the groups that tokens carried and no row maps, the tokens without the groups claim. It shows what tokens carried, never what exists at the company.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "since": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "windowDays": {
+                      "type": "integer"
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "group": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "scope": {
+                            "type": "string"
+                          },
+                          "holders": {
+                            "type": "integer"
+                          },
+                          "tenantsWithoutRole": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "lastSeenAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "group",
+                          "role",
+                          "scope",
+                          "holders",
+                          "tenantsWithoutRole",
+                          "lastSeenAt"
+                        ]
+                      }
+                    },
+                    "unmappedGroups": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "tokens": {
+                            "type": "integer"
+                          },
+                          "lastSeenAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "tokens",
+                          "lastSeenAt"
+                        ]
+                      }
+                    },
+                    "unmappedTruncated": {
+                      "type": "boolean"
+                    },
+                    "tokensWithoutGroups": {
+                      "type": "object",
+                      "properties": {
+                        "claim": {
+                          "type": "string"
+                        },
+                        "count": {
+                          "type": "integer"
+                        },
+                        "lastSeenAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "claim",
+                        "count",
+                        "lastSeenAt"
+                      ]
+                    },
+                    "externalGrants": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "resource": {
+                            "type": "string"
+                          },
+                          "verb": {
+                            "type": "string"
+                          },
+                          "scope": {
+                            "type": "string"
+                          },
+                          "grants": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "answers": {
+                            "type": "integer"
+                          },
+                          "lastAllowedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "resource",
+                          "verb",
+                          "scope",
+                          "grants",
+                          "answers",
+                          "lastAllowedAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "since",
+                    "windowDays",
+                    "rows",
+                    "unmappedGroups",
+                    "unmappedTruncated",
+                    "tokensWithoutGroups",
+                    "externalGrants"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, the feature is off, or the tenant is suspended or does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/holidays": {
       "get": {
         "operationId": "jobsHolidaysList",

@@ -67,7 +67,8 @@
       "resource": "widgets",
       "verb": "create",
       "permission": "Widgets.Widgets.Create"
-    }
+    },
+    "reportPrincipal": "host"
   },
   "deployment": {
     "fixedTenant": false,

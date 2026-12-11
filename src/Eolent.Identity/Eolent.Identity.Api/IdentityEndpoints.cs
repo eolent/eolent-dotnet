@@ -63,6 +63,7 @@ public static class IdentityEndpoints
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         endpoints.MapHostOperations();
+        endpoints.MapGroupMapping();
 
         // GET /api/v1/me/access: what the caller may do in the current tenant (spec/permissions.md section 4); the tenants module served it until this module existed.
         endpoints.MapEolentAccess(Module);
