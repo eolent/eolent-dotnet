@@ -15,8 +15,8 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
     public string ConnectionString(string test) => _server.Database(test, connectionString =>
     {
         var options = new DbContextOptionsBuilder<AppContext>().UseEolentPostgreSql(connectionString).Options;
-        // AppContext derives from EolentDbContext; give it the model of every module the tests need, for example new PartiesModel().
-        using var context = new AppContext(options, new AmbientTenantContext(), null, [new PartiesModel(), new InvoicingModel()]);
+        // AppContext derives from EolentDbContext; give it the model of every module the tests need, for example new AuditModel().
+        using var context = new AppContext(options, new AmbientTenantContext(), null, [new AuditModel()]);
         context.Database.EnsureCreated();
     });
 }

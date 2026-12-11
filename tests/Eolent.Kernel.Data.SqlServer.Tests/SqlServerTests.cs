@@ -126,14 +126,6 @@ public sealed class SqlServerAuditStoreTests(SqlServerFixture fixture) : Eolent.
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
-/// <summary>What the database enforces for the Parties module on a real SQL Server: unique numbers, the one primary address, search.</summary>
-[Collection("sqlserver")]
-[Trait("Category", "Database")]
-public sealed class SqlServerPartiesTests(SqlServerFixture fixture) : Eolent.Parties.DataContract.PartiesDataContract
-{
-    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
-}
-
 /// <summary>What the database enforces for the identity module on a real SqlServer: the unique e-mail and role name per tenant, the binding to the identity provider, grants and assignments, the effective grants.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
@@ -146,14 +138,6 @@ public sealed class SqlServerIdentityTests(SqlServerFixture fixture) : Eolent.Id
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
 public sealed class SqlServerTenantsTests(SqlServerFixture fixture) : Eolent.Tenants.DataContract.TenantsDataContract
-{
-    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
-}
-
-/// <summary>What the database does for the Invoicing module on a real SQL Server: gap-free numbers from the platform's sequence, unique numbers, the shape of a confirmed invoice.</summary>
-[Collection("sqlserver")]
-[Trait("Category", "Database")]
-public sealed class SqlServerInvoicingTests(SqlServerFixture fixture) : Eolent.Invoicing.DataContract.InvoicingDataContract
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
