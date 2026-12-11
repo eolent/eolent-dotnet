@@ -1,7 +1,7 @@
 {
   "manifestVersion": "0.2",
   "name": "parties",
-  "version": "0.2.0-alpha.7",
+  "version": "0.2.0-alpha.8",
   "displayName": "Parties",
   "description": "Companies, people and who works where: the shared 'who is the customer, the supplier or the contact' concept that other modules point at by id (PRD docs/prd/parties.md in the hub).",
   "permissions": [

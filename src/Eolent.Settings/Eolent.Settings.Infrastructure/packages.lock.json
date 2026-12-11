@@ -124,7 +124,7 @@
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.7, )",
+          "Eolent.Kernel": "[0.2.0-alpha.8, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
         }
@@ -132,22 +132,22 @@
       "eolent.kernel.validation": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.7, )",
+          "Eolent.Kernel": "[0.2.0-alpha.8, )",
           "FluentValidation": "[12.2.0, )"
         }
       },
       "eolent.settings.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.7, )",
-          "Eolent.Kernel.Validation": "[0.2.0-alpha.7, )",
-          "Eolent.Settings.Domain": "[0.2.0-alpha.7, )"
+          "Eolent.Kernel": "[0.2.0-alpha.8, )",
+          "Eolent.Kernel.Validation": "[0.2.0-alpha.8, )",
+          "Eolent.Settings.Domain": "[0.2.0-alpha.8, )"
         }
       },
       "eolent.settings.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.7, )"
+          "Eolent.Kernel": "[0.2.0-alpha.8, )"
         }
       },
       "Cronos": {

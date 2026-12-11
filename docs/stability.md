@@ -73,7 +73,7 @@ Until 1.0 only the **latest** release is supported, and fixes go into it. From 1
 
 ## 8. Known limitations of the first alphas
 
-As of 2026-12-10, `0.2.0-alpha.7`. These are known, not hidden; the release notes of each alpha say which are gone (a step of [releasing](releasing.md), "To release").
+As of 2026-12-11, `0.2.0-alpha.8`. These are known, not hidden; the release notes of each alpha say which are gone (a step of [releasing](releasing.md), "To release").
 
 - **Conformance:** the hub's suite, as CI runs it (`build/check-tutorial.sh`, which runs both pages named here): against the [tutorial](tutorial-ticket-tracker.md)'s multi-tenant application 47 pass, 0 fail, 18 skipped; against a [single deployment](single-deployment.md) 36 pass, 0 fail, 21 skipped. The suite skips a test whose principal, capability or deployment the application does not have; both pages say which and why.
 - **A tenant's existence can be observed without a token:** an unauthenticated caller can learn whether a tenant slug or id exists. The specification accepts this ([`spec/tenancy.md`](https://github.com/eolent/eolent/blob/5e41132ab3b5bb0a4afaa913f70f2e8c89c99de2/spec/tenancy.md), section 5, at the commit of `build/hub-ref.txt`): slugs are public because they appear in host names, ids are unguessable UUIDs, and there is no guarantee that tenant existence is secret from anonymous callers.
