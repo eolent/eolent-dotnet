@@ -141,11 +141,30 @@ for tenancy in single multi; do
     root_size=$(wc -c < "$app/AGENTS.md"); module_size=$(wc -c < Acme/src/Acme.Billing/AGENTS.md)
     echo "   AGENTS.md of the $tenancy/$auth application: $root_size bytes; with a module's ($module_size bytes): $((root_size + module_size))."
     (( root_size <= 22528 )) || { echo "The AGENTS.md of the $tenancy/$auth application is over 22 KiB: move reference parts to docs/agents/."; exit 1; }
+    # The room an application has for its own rules (docs/plans/agents-md-size.md): the generated file stays 4 KiB under its limit, and its own text says so.
+    (( root_size <= 18432 )) || { echo "The AGENTS.md of the $tenancy/$auth application is $root_size bytes: over 18 KiB, which leaves the application less than 4 KiB of its 22 KiB. Move reference parts to docs/agents/."; exit 1; }
     (( module_size <= 8192 )) || { echo "The AGENTS.md of a generated module is over 8 KiB."; exit 1; }
     (( root_size + module_size <= 30720 )) || { echo "The AGENTS.md of the $tenancy/$auth application and a module's are over 30 KiB together."; exit 1; }
     for doc in $(grep -oh 'docs/agents/[a-z-]*\.md' "$app/AGENTS.md" "$app/llms.txt" "$app/DEPLOYMENT.md" "$app"/docs/agents/*.md | sort -u); do
       test -f "$app/$doc" || { echo "The $tenancy/$auth application names $doc, which it does not have."; exit 1; }
     done
+    # A Markdown link resolves from the folder of the file that holds it: a text moved from the root to docs/agents/ keeps links that only worked at the root. Links with a title or a space in the target are not looked at.
+    python3 - "$app" <<'PY4' || { echo "The $tenancy/$auth application has a Markdown link that does not resolve."; exit 1; }
+import os, re, sys
+root = sys.argv[1]
+files = [os.path.join(root, f) for f in ("AGENTS.md", "README.md", "DEPLOYMENT.md")]
+docs = os.path.join(root, "docs", "agents")
+files += [os.path.join(docs, f) for f in sorted(os.listdir(docs))]
+bad = []
+for path in files:
+    for target in re.findall(r"\]\(([^)\s]+)\)", open(path, encoding="utf-8").read()):
+        if re.match(r"^[a-z][a-z0-9+.-]*:", target) or target.startswith("#"):
+            continue
+        if not os.path.exists(os.path.normpath(os.path.join(os.path.dirname(path), target.split("#")[0]))):
+            bad.append(os.path.relpath(path, root) + " -> " + target)
+if bad:
+    sys.exit("\n".join(bad))
+PY4
     if grep -q '#if\|#endif' "$app/llms.txt" "$app/AGENTS.md" "$app"/docs/agents/*.md; then echo "A template condition was left in the guides of the $tenancy/$auth application."; exit 1; fi
     (cd "$app" && dotnet restore "$app.slnx" >/dev/null && dotnet build "$app.slnx" --no-restore -c Release >/dev/null) || { echo "The $tenancy/$auth application does not build."; exit 1; }
     (cd "$app" && ASPNETCORE_ENVIRONMENT=Development dotnet run --project "src/$app.Host" -c Release --no-build -- --manifests=check >/dev/null) || { echo "The manifests of the $tenancy/$auth application do not match its endpoints."; exit 1; }

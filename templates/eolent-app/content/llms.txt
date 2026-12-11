@@ -9,5 +9,8 @@
 - [docs/agents/sign-in.md](docs/agents/sign-in.md): sign in in production and the known gotchas with identity providers
 - [docs/agents/own-tokens.md](docs/agents/own-tokens.md): how to change this application to tokens its host issues itself
 #endif
+- [docs/agents/deployment.md](docs/agents/deployment.md): the deployment kit in detail: compose services, deploy/.env, COMPOSE_PROFILES, backup, restore and the restore drill
+- [docs/agents/web-project.md](docs/agents/web-project.md): the web project: sign-in session, generated screens and forms, platform screens, settings
+- [docs/agents/run-locally.md](docs/agents/run-locally.md): run the host locally: database, identity provider or development token, first sign-in
 - [docs/agents/packages.md](docs/agents/packages.md): lock files, packages you build yourself, the licence list
 - [Eolent](https://github.com/eolent/eolent): specification, architecture decisions, product requirements and data designs
