@@ -6,9 +6,8 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Added
 
-- **The mail sender contract of the kernel** (hub ADR 0027, `spec/mail.md`): `IMailSender.QueueAsync(MailMessage, ct)` in `Eolent.Kernel.Mail`, the message rules (`MailMessage.Validate`, `MailLimits`) and `UnavailableMailSender`, which `AddEolent` registers so an application without the mail module queues nothing and still refuses an invalid message.
-
 - **The mail module** (`Eolent.Mail`, hub ADR 0027, `spec/mail.md`): replaces the kernel's `IMailSender` with one that queues the message in the caller's unit of work (nothing is sent if it rolls back, a key queues once per tenant), and a dispatcher that sends after the commit through the operator's SMTP relay with STARTTLS (MailKit 5.1.0, MIT, behind `IMailTransport`), with a doubling backoff, `mail.message.sent`/`failed` events that never hold an address, and the host job `Mail.Messages.Prune`. Settings `Mail.Smtp.*` and `Mail.Sender.*` (a tenant's own sender applies only in a domain of `Mail.Sender.TenantDomains`). The relay is the outgoing client `mail` (`AddEolentOutgoingClient` in `Eolent.Kernel.Http` registers a client that is not HTTP). Add `new MailModule()` to `AddEolent`; the table comes with your migrations.
+
 - **`IPrincipalDirectory` in `Eolent.Identity.Contracts`**: the active holders of a role by its name and the contacts (e-mail address, display name) of active users, for modules that route work to people. Additive; invited and disabled users are never returned.
 
 - **The mail sender contract of the kernel** (hub ADR 0027, `spec/mail.md`): `IMailSender.QueueAsync(MailMessage, ct)` in `Eolent.Kernel.Mail`, the message rules (`MailMessage.Validate`, `MailLimits`) and `UnavailableMailSender`, which `AddEolent` registers so an application without the mail module queues nothing and still refuses an invalid message. The module that queues and sends is the next change.
@@ -16,6 +15,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 ### Fixed
 
 - **A new application passes the checks its own `AGENTS.md` lists** (#286). The `Program.cs` of the `eolent-app` template failed `dotnet format --verify-no-changes` (`IMPORTS`): the using of the identity module was out of order in every application with `--auth oidc`, and `using <Name>.Host;` sorted correctly only for names that sort before `Eolent`. The host's own namespace is now a global using in `GlobalUsings.cs`, so no name can put it in the wrong place. `build/check-templates-external.sh` now generates an application (single and multi, with and without `--web`) and runs the commands of its "Checks" section as they are written in the generated guide.
+
 - **`DEPLOYMENT.md` and `deploy/.env.example` of a generated application describe the `WEB_CONNECT_ORIGINS` check that ships** (#287): `scripts/start-web.sh` of the web image (`@eolent/web` `0.2.0-alpha.8` and later) refuses a value that is not an origin and exits 1; the documents said the check was not there yet. They also say that a `command:` that replaces the image's own command skips the check.
 
 ### Changed
