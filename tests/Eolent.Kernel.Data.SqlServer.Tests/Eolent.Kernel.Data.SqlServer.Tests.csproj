@@ -16,8 +16,6 @@
     <ProjectReference Include="..\..\src\Eolent.Kernel.Data.SqlServer\Eolent.Kernel.Data.SqlServer.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Kernel.Testing.Data.SqlServer\Eolent.Kernel.Testing.Data.SqlServer.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Audit\Eolent.Audit\Eolent.Audit.csproj" />
-    <ProjectReference Include="..\..\src\Eolent.Parties\Eolent.Parties\Eolent.Parties.csproj" />
-    <ProjectReference Include="..\..\src\Eolent.Invoicing\Eolent.Invoicing\Eolent.Invoicing.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Tenants\Eolent.Tenants\Eolent.Tenants.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Identity\Eolent.Identity\Eolent.Identity.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Jobs\Eolent.Jobs\Eolent.Jobs.csproj" />
@@ -28,8 +26,6 @@
   <ItemGroup>
     <Compile Include="..\Shared\DataContract\*.cs" LinkBase="Contract" />
     <Compile Include="..\Shared\AuditContract\*.cs" LinkBase="AuditContract" />
-    <Compile Include="..\Shared\PartiesContract\*.cs" LinkBase="PartiesContract" />
-    <Compile Include="..\Shared\InvoicingContract\*.cs" LinkBase="InvoicingContract" />
     <Compile Include="..\Shared\TenantsContract\*.cs" LinkBase="TenantsContract" />
     <Compile Include="..\Shared\IdentityContract\*.cs" LinkBase="IdentityContract" />
     <Compile Include="..\Shared\JobsContract\*.cs" LinkBase="JobsContract" />

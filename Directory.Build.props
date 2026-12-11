@@ -42,12 +42,6 @@
     <None Include="$(MSBuildThisFileDirectory)build/package-icon.png" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
 
-  <!-- Parties and Invoicing are add-on modules that move to their own repositories (eolent-parties-dotnet, eolent-invoicing-dotnet; hub ADR 0013). Their last version published from here is 0.1.0-alpha.1:
-       from now on this repository builds and tests them but packs none of them, so no version of these packages is ever published from two repositories. The condition is on the folder, so every layer project of the two modules is covered. -->
-  <PropertyGroup Condition="$(MSBuildProjectDirectory.StartsWith('$(MSBuildThisFileDirectory)src$([System.IO.Path]::DirectorySeparatorChar)Eolent.Parties$([System.IO.Path]::DirectorySeparatorChar)')) Or $(MSBuildProjectDirectory.StartsWith('$(MSBuildThisFileDirectory)src$([System.IO.Path]::DirectorySeparatorChar)Eolent.Invoicing$([System.IO.Path]::DirectorySeparatorChar)'))">
-    <IsPackable>false</IsPackable>
-  </PropertyGroup>
-
   <!-- Source projects are packages by default; test projects set IsPackable to false. -->
   <PropertyGroup Condition="$(MSBuildProjectDirectory.StartsWith('$(MSBuildThisFileDirectory)tests$([System.IO.Path]::DirectorySeparatorChar)'))">
     <IsPackable>false</IsPackable>
