@@ -8,6 +8,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 - **`IPrincipalDirectory` in `Eolent.Identity.Contracts`**: the active holders of a role by its name and the contacts (e-mail address, display name) of active users, for modules that route work to people. Additive; invited and disabled users are never returned.
 
+- **The mail sender contract of the kernel** (hub ADR 0027, `spec/mail.md`): `IMailSender.QueueAsync(MailMessage, ct)` in `Eolent.Kernel.Mail`, the message rules (`MailMessage.Validate`, `MailLimits`) and `UnavailableMailSender`, which `AddEolent` registers so an application without the mail module queues nothing and still refuses an invalid message. The module that queues and sends is the next change.
 
 ### Fixed
 
