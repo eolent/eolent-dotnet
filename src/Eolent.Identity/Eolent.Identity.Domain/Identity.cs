@@ -186,6 +186,48 @@ public sealed class GroupRoleRecord : ITenantScoped
     public long IssuedAt { get; set; }
 }
 
+/// <summary>The kinds of <see cref="GroupSighting"/>.</summary>
+public static class GroupSightingKinds
+{
+    /// <summary>A group name that a token carried; <see cref="GroupSighting.Name"/> is the name.</summary>
+    public const string Group = "group";
+
+    /// <summary>Tokens without the groups claim; the name is empty.</summary>
+    public const string NoClaim = "noclaim";
+
+    /// <summary>A mapping row of the external grant source; the name is <c>scope</c>, <c>resource</c> and <c>verb</c> joined by a line feed, <see cref="GroupSighting.Tokens"/> counts the answers and <see cref="GroupSighting.LastSeenAt"/> is when the source last allowed it.</summary>
+    public const string External = "external";
+
+    /// <summary>The time the recording began; the name is empty and <see cref="GroupSighting.LastSeenAt"/> holds it.</summary>
+    public const string Since = "since";
+}
+
+/// <summary>
+/// What tokens carried, for the report of the mapping (hub <c>spec/permissions.md</c> section 2, Checking the mapping): a group name, the tokens without the groups claim, the answers of the external source
+/// for one mapping row, and the time recording began. Group names and times only: no principal, tenant or token. Host-level, not tenant-filtered, and not an entity of the manifest: bookkeeping that is never
+/// audited. A row nobody has touched for 90 days is dropped.
+/// </summary>
+public sealed class GroupSighting
+{
+    /// <summary>The longest name that is kept; a longer group name is cut, and so is an external row's key.</summary>
+    public const int MaxNameLength = 200;
+
+    /// <summary>One of <see cref="GroupSightingKinds"/>.</summary>
+    public string Kind { get; set; } = GroupSightingKinds.Group;
+
+    /// <summary>The group name (at most 200 characters), the key of an external row, or empty.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>How many tokens (or answers) were recorded; a lower bound, because recording is throttled.</summary>
+    public long Tokens { get; set; }
+
+    /// <summary>When a token last carried it (for an external row: when the source last allowed it; absent when it never did).</summary>
+    public DateTimeOffset? LastSeenAt { get; set; }
+
+    /// <summary>When the row was last written; a row untouched for 90 days is dropped.</summary>
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
 /// <summary>A person who operates the deployment as a whole, bound to no tenant (a host principal). Host-level (manifest tenancy <c>none</c>): it signs in with a token that has no tenant claim.</summary>
 public sealed class HostOperator : IVersioned
 {

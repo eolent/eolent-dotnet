@@ -110,6 +110,14 @@ public sealed class IdentityModel : IModuleModel
             entity.Property(static e => e.Roles).IsRequired();
             entity.Property(static e => e.IssuedAt).IsConcurrencyToken();
         });
+        modelBuilder.Entity<GroupSighting>(entity =>
+        {
+            entity.ToTable("identity_group_sightings");
+            entity.HasKey(static e => new { e.Kind, e.Name });
+            entity.Property(static e => e.Kind).HasMaxLength(16);
+            entity.Property(static e => e.Name).HasMaxLength(GroupSighting.MaxNameLength);
+            entity.HasIndex(static e => e.UpdatedAt);
+        });
         modelBuilder.Entity<GroupRoleRecord>(entity =>
         {
             entity.ToTable("identity_group_roles");
@@ -312,6 +320,14 @@ public sealed class EfIdentityStore : IIdentityStore
         => _context.Set<GroupRoleRecord>().SingleOrDefaultAsync(e => e.PrincipalId == principalId, cancellationToken);
 
     /// <inheritdoc />
+    public Task<int> CountGroupRoleHoldersAsync(Guid roleId, CancellationToken cancellationToken)
+    {
+        // The roles are a JSON array of quoted ids; the tenant filter of the context keeps it to the current tenant.
+        var quoted = $"\"{roleId}\"";
+        return _context.Set<GroupRoleRecord>().CountAsync(e => e.Roles.Contains(quoted), cancellationToken);
+    }
+
+    /// <inheritdoc />
     public void AddGroupRoleRecord(GroupRoleRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -357,5 +373,84 @@ public sealed class EfIdentityStore : IIdentityStore
         }
 
         return items;
+    }
+}
+
+/// <summary>Reads and writes the sightings of the report of the mapping through the application's context. Host-level: the table is not tenant-filtered.</summary>
+public sealed class EfGroupSightingStore : IGroupSightingStore
+{
+    private readonly EolentDbContext _context;
+
+    /// <summary>Creates the store; it lives as long as the scope that uses it.</summary>
+    public EfGroupSightingStore(EolentDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _context = context;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> UpsertAsync(IReadOnlyList<SightingUpdate> updates, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(updates);
+        foreach (var update in updates)
+        {
+            var row = await _context.Set<GroupSighting>().SingleOrDefaultAsync(e => e.Kind == update.Kind && e.Name == update.Name, cancellationToken).ConfigureAwait(false);
+            if (row is null)
+            {
+                _context.Set<GroupSighting>().Add(new GroupSighting { Kind = update.Kind, Name = update.Name, Tokens = update.Tokens, LastSeenAt = update.Seen ? now : null, UpdatedAt = now });
+                continue;
+            }
+
+            row.Tokens += update.Tokens;
+            row.LastSeenAt = update.Seen ? now : row.LastSeenAt;
+            row.UpdatedAt = now;
+        }
+
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            // A parallel writer (another instance) added the same row first.
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<GroupSighting>> ListAsync(CancellationToken cancellationToken)
+        => await _context.Set<GroupSighting>().AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<DateTimeOffset> EnsureSinceAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var existing = await _context.Set<GroupSighting>().AsNoTracking().Where(e => e.Kind == GroupSightingKinds.Since).Select(static e => e.LastSeenAt).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (existing is { } known)
+        {
+            return known;
+        }
+
+        _context.Set<GroupSighting>().Add(new GroupSighting { Kind = GroupSightingKinds.Since, Name = string.Empty, LastSeenAt = now, UpdatedAt = now });
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return now;
+        }
+        catch (DbUpdateException)
+        {
+            // A parallel first call (another instance) wrote it: read what it recorded.
+            _context.ChangeTracker.Clear();
+            return await _context.Set<GroupSighting>().AsNoTracking().Where(e => e.Kind == GroupSightingKinds.Since).Select(static e => e.LastSeenAt).SingleAsync(cancellationToken).ConfigureAwait(false) ?? now;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<int> PruneAsync(DateTimeOffset cutoff, CancellationToken cancellationToken)
+    {
+        var stale = await _context.Set<GroupSighting>().Where(e => e.Kind != GroupSightingKinds.Since && e.UpdatedAt < cutoff).ToListAsync(cancellationToken).ConfigureAwait(false);
+        _context.Set<GroupSighting>().RemoveRange(stale);
+        await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return stale.Count;
     }
 }

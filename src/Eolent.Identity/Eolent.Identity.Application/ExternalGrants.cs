@@ -65,9 +65,10 @@ public sealed class ExternalGrantStore : IGrantStore
     private readonly IHostStore _host;
     private readonly IPermissionCatalog _catalog;
     private readonly IdentityOptions _options;
+    private readonly IGroupMappingRecorder? _recorder;
 
     /// <summary>Creates the store.</summary>
-    public ExternalGrantStore(IdentityGrantStore identity, IExternalGrantSource source, IIdentityStore store, IHostStore host, IPermissionCatalog catalog, IdentityOptions options)
+    public ExternalGrantStore(IdentityGrantStore identity, IExternalGrantSource source, IIdentityStore store, IHostStore host, IPermissionCatalog catalog, IdentityOptions options, IGroupMappingRecorder? recorder = null)
     {
         ArgumentNullException.ThrowIfNull(identity);
         ArgumentNullException.ThrowIfNull(source);
@@ -81,6 +82,7 @@ public sealed class ExternalGrantStore : IGrantStore
         _host = host;
         _catalog = catalog;
         _options = options;
+        _recorder = recorder;
     }
 
     /// <inheritdoc />
@@ -136,6 +138,12 @@ public sealed class ExternalGrantStore : IGrantStore
         catch (ExternalGrantsUnavailableException failure)
         {
             throw new EolentUnavailableException("The permission service did not answer.", failure);
+        }
+
+        // What the source said about each row, for the report of the mapping.
+        foreach (var row in rows)
+        {
+            _recorder?.RecordExternal(host ? "host" : "tenant", new ExternalCheck(row.Resource, row.Verb), passed.Contains(new ExternalCheck(row.Resource, row.Verb)));
         }
 
         // A name no installed module declares grants nothing (exact permission names).

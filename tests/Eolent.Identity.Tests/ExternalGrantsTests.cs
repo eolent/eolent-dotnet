@@ -70,6 +70,46 @@ public sealed class ExternalGrantsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task The_report_of_the_mapping_shows_when_the_source_last_allowed_a_row()
+    {
+        var recorder = _host.Services.GetRequiredService<GroupMappingRecorder>();
+        var reader = _host.Client(IdentityHost.Reader);
+        Assert.Equal(HttpStatusCode.Forbidden, (await reader.GetAsync("/api/v1/users")).StatusCode);
+        await recorder.FlushAsync(CancellationToken.None);
+        var row = await RowAsync(static r => r.Answers > 0);
+        Assert.True(row.Answers >= 1);
+        Assert.Null(row.LastAllowedAt);
+
+        _service.Allowed.TryAdd("reader|users|view", true);
+        await Task.Delay(10);
+        Assert.Equal(HttpStatusCode.OK, (await reader.GetAsync("/api/v1/users")).StatusCode);
+        await recorder.FlushAsync(CancellationToken.None);
+        row = await RowAsync(static r => r.LastAllowedAt is not null);
+        Assert.NotNull(row.LastAllowedAt);
+        Assert.Equal(["Identity.Users.Read"], row.Grants);
+    }
+
+    private async Task<ExternalGrantRowReport> RowAsync(Func<ExternalGrantRowReport, bool> ready)
+    {
+        var recorder = _host.Services.GetRequiredService<GroupMappingRecorder>();
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            using var scope = _host.Services.CreateScope();
+            var report = await scope.ServiceProvider.GetRequiredService<GroupMappingReportService>().GetAsync(CancellationToken.None);
+            var row = Assert.Single(report.ExternalGrants!);
+            if (ready(row))
+            {
+                return row;
+            }
+
+            await recorder.FlushAsync(CancellationToken.None);
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException("The report did not show the row.");
+    }
+
+    [Fact]
     public async Task A_permission_service_that_cannot_answer_is_a_503_never_a_pass()
     {
         _service.Allowed.TryAdd("reader|users|view", true);

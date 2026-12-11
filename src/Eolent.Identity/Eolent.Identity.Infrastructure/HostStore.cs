@@ -180,6 +180,13 @@ public sealed class EfHostStore : IHostStore
         => _context.Set<HostGroupRoleRecord>().SingleOrDefaultAsync(e => e.OperatorId == operatorId, cancellationToken);
 
     /// <inheritdoc />
+    public Task<int> CountGroupRoleHoldersAsync(Guid roleId, CancellationToken cancellationToken)
+    {
+        var quoted = $"\"{roleId}\"";
+        return _context.Set<HostGroupRoleRecord>().CountAsync(e => e.Roles.Contains(quoted), cancellationToken);
+    }
+
+    /// <inheritdoc />
     public void AddGroupRoleRecord(HostGroupRoleRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);

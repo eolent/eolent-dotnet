@@ -97,6 +97,9 @@ public interface IHostStore
     /// <summary>What the groups of the last token reconciled for the operator called for (tracked), or null before the first.</summary>
     Task<HostGroupRoleRecord?> GetGroupRoleRecordAsync(Guid operatorId, CancellationToken cancellationToken);
 
+    /// <summary>How many operators hold the host role <paramref name="roleId"/> from groups.</summary>
+    Task<int> CountGroupRoleHoldersAsync(Guid roleId, CancellationToken cancellationToken);
+
     /// <summary>Starts tracking the first record of an operator's groups.</summary>
     void AddGroupRoleRecord(HostGroupRoleRecord record);
 }
