@@ -210,6 +210,14 @@ public sealed class EfIdentityStore : IIdentityStore
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>> GetActiveHolderIdsAsync(Guid roleId, int max, CancellationToken cancellationToken)
+        => await (from assignment in _context.Set<RoleAssignment>().AsNoTracking()
+                  join principal in _context.Set<Principal>().AsNoTracking() on assignment.PrincipalId equals principal.Id
+                  where assignment.RoleId == roleId && principal.Status == PrincipalStatus.Active && principal.Kind == PrincipalKinds.User
+                  orderby principal.Id
+                  select principal.Id).Take(max).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
     public Task<Role?> FindRoleByNameAsync(string normalizedName, CancellationToken cancellationToken) => _context.Set<Role>().SingleOrDefaultAsync(e => e.NormalizedName == normalizedName, cancellationToken);
 
     /// <inheritdoc />

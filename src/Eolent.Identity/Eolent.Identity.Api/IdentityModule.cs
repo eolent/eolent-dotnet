@@ -41,6 +41,7 @@ public sealed class IdentityModule : EolentModule
 
         // Other modules use this one only through its Contracts project (ADR 0009).
         services.TryAddScoped<IPrincipalLookup>(static provider => provider.GetRequiredService<IdentityService>());
+        services.TryAddScoped<IPrincipalDirectory>(static provider => provider.GetRequiredService<IdentityService>());
 
         // The grants of the permission checker come from the roles of this module. A registration made after AddEolent wins over this one: a host with this module registers none.
         services.TryAddScoped<IdentityGrantStore>();

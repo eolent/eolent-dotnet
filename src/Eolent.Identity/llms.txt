@@ -5,7 +5,7 @@
 ## Contract
 
 - [Manifest](Eolent.Identity.Api/module.json): permissions, entities, events and operations
-- [Lookup and events for other modules](Eolent.Identity.Contracts/Identity.cs): `IPrincipalLookup`, the event names and data
+- [Lookup and events for other modules](Eolent.Identity.Contracts/Identity.cs): `IPrincipalLookup`, `IPrincipalDirectory` (role holders by role name, contacts of active users), the event names and data
 
 ## Docs
 

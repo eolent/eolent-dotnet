@@ -268,6 +268,37 @@ public abstract class IdentityDataContract
     }
 
     [Fact]
+    public async Task The_directory_gives_the_active_holders_of_a_role_by_name_and_the_contacts_of_active_users_only()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        var first = Guid.CreateVersion7();
+        var second = Guid.CreateVersion7();
+        var third = Guid.CreateVersion7();
+        await using var scope = host.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
+        await service.SeedAsync(first, "first@x.example", true, [], CancellationToken.None);
+        await service.SeedAsync(second, "second@x.example", true, [], CancellationToken.None);
+        await service.SeedAsync(third, "third@x.example", true, [], CancellationToken.None);
+        await service.DisableAsync(second, CancellationToken.None);
+        var name = (await scope.ServiceProvider.GetRequiredService<IIdentityStore>().GetAdministratorRoleAsync(CancellationToken.None))!.Name;
+
+        var holders = await service.GetRoleHolderIdsAsync(name.ToUpperInvariant(), CancellationToken.None);
+
+        // The order is the database's (stable between calls), not .NET's Guid order: compare as sets.
+        Assert.Equal(new[] { first, third }.ToHashSet(), holders.ToHashSet());
+        Assert.Empty(await service.GetRoleHolderIdsAsync("No such role", CancellationToken.None));
+        var contacts = await service.GetContactsAsync([first, second, Guid.NewGuid()], CancellationToken.None);
+        Assert.Equal("first@x.example", Assert.Single(contacts).Email);
+
+        // A made-up address of a person who signed in without a verified one is not given out; the person is still a contact.
+        var made = Guid.CreateVersion7();
+        await service.SeedAsync(made, "abc123@issuer.invalid", true, [], CancellationToken.None);
+        var placeholder = Assert.Single(await service.GetContactsAsync([made], CancellationToken.None));
+        Assert.Null(placeholder.Email);
+    }
+
+    [Fact]
     public async Task Two_requests_that_take_two_different_administrators_away_at_the_same_time_leave_one()
     {
         using var host = Host(Guid.NewGuid().ToString());
