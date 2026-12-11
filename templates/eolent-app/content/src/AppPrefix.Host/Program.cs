@@ -2,16 +2,15 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using AppPrefix.Host;
 using Eolent.Audit.Api;
+#if (!AuthOwn)
+using Eolent.Identity.Api;
+#endif
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Data.PostgreSql;
 using Eolent.Kernel.Modules;
-#if (!AuthOwn)
-using Eolent.Identity.Api;
-#endif
 using Eolent.Localization.Api;
 using Eolent.Settings.Api;
 #if (!Single)

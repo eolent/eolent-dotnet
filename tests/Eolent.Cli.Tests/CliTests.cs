@@ -102,7 +102,7 @@ public sealed class CliTests : IDisposable
         var once = HostWiring.AddEndpointMapping(HostWiring.AddModuleRegistration(HostWiring.AddUsing(code, "AppPrefix.Billing.Api"), "Billing"), "Billing");
         Assert.Contains("    modules.AddModule(new BillingModule());", once, StringComparison.Ordinal);
         Assert.Contains("\napp.MapEolentBilling();", once, StringComparison.Ordinal);
-        Assert.True(once.IndexOf("using AppPrefix.Billing.Api;", StringComparison.Ordinal) < once.IndexOf("using AppPrefix.Host;", StringComparison.Ordinal));
+        Assert.True(once.IndexOf("using AppPrefix.Billing.Api;", StringComparison.Ordinal) < once.IndexOf("using Eolent.Audit.Api;", StringComparison.Ordinal));
         Assert.Contains("// Your modules go here", once, StringComparison.Ordinal);
         var twice = HostWiring.AddEndpointMapping(HostWiring.AddModuleRegistration(HostWiring.AddUsing(once, "AppPrefix.Billing.Api"), "Billing"), "Billing");
         Assert.Equal(once, twice);

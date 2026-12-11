@@ -2,6 +2,13 @@
 
 Every released version of the `Eolent.*` packages, newest first. While the version is `0.x` a breaking change is allowed but must be recorded here (ADR 0004); [docs/stability.md](docs/stability.md) says what each kind of change promises, and [docs/upgrade-notes-template.md](docs/upgrade-notes-template.md) is the shape of the notes of a release that needs work from you.
 
+## Unreleased
+
+### Fixed
+
+- **A new application passes the checks its own `AGENTS.md` lists** (#286). The `Program.cs` of the `eolent-app` template failed `dotnet format --verify-no-changes` (`IMPORTS`): the using of the identity module was out of order in every application with `--auth oidc`, and `using <Name>.Host;` sorted correctly only for names that sort before `Eolent`. The host's own namespace is now a global using in `GlobalUsings.cs`, so no name can put it in the wrong place. `build/check-templates-external.sh` now generates an application (single and multi, with and without `--web`) and runs the commands of its "Checks" section as they are written in the generated guide.
+- **`DEPLOYMENT.md` and `deploy/.env.example` of a generated application describe the `WEB_CONNECT_ORIGINS` check that ships** (#287): `scripts/start-web.sh` of the web image (`@eolent/web` `0.2.0-alpha.8` and later) refuses a value that is not an origin and exits 1; the documents said the check was not there yet. They also say that a `command:` that replaces the image's own command skips the check.
+
 ## 0.2.0-alpha.8 (security fix for Microsoft.Bcl.Cryptography; secrets of records, the secret field type, allowed private networks)
 
 **Security: `0.2.0-alpha.7` locks `Microsoft.Bcl.Cryptography` at 10.0.2, which has the advisory GHSA-jhxf-6qff-p2jg (high).** This release pins `10.0.16` (the pin also reaches your application as a dependency of the packages), and the `packages.lock.json` files hold it. Upgrade from `0.2.0-alpha.7` for this reason alone, if for no other.
