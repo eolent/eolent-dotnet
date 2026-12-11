@@ -141,6 +141,8 @@ for tenancy in single multi; do
     root_size=$(wc -c < "$app/AGENTS.md"); module_size=$(wc -c < Acme/src/Acme.Billing/AGENTS.md)
     echo "   AGENTS.md of the $tenancy/$auth application: $root_size bytes; with a module's ($module_size bytes): $((root_size + module_size))."
     (( root_size <= 22528 )) || { echo "The AGENTS.md of the $tenancy/$auth application is over 22 KiB: move reference parts to docs/agents/."; exit 1; }
+    # The room an application has for its own rules (docs/plans/agents-md-size.md): the generated file stays 4 KiB under its limit, and its own text says so.
+    (( root_size <= 18432 )) || { echo "The AGENTS.md of the $tenancy/$auth application is $root_size bytes: over 18 KiB, which leaves the application less than 4 KiB of its 22 KiB. Move reference parts to docs/agents/."; exit 1; }
     (( module_size <= 8192 )) || { echo "The AGENTS.md of a generated module is over 8 KiB."; exit 1; }
     (( root_size + module_size <= 30720 )) || { echo "The AGENTS.md of the $tenancy/$auth application and a module's are over 30 KiB together."; exit 1; }
     for doc in $(grep -oh 'docs/agents/[a-z-]*\.md' "$app/AGENTS.md" "$app/llms.txt" "$app/DEPLOYMENT.md" "$app"/docs/agents/*.md | sort -u); do
