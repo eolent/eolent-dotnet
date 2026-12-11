@@ -389,7 +389,7 @@ public sealed class EfGroupSightingStore : IGroupSightingStore
     }
 
     /// <inheritdoc />
-    public async Task UpsertAsync(IReadOnlyList<SightingUpdate> updates, DateTimeOffset now, CancellationToken cancellationToken)
+    public async Task<bool> UpsertAsync(IReadOnlyList<SightingUpdate> updates, DateTimeOffset now, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(updates);
         foreach (var update in updates)
@@ -406,7 +406,16 @@ public sealed class EfGroupSightingStore : IGroupSightingStore
             row.UpdatedAt = now;
         }
 
-        await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            // A parallel writer (another instance) added the same row first.
+            return false;
+        }
     }
 
     /// <inheritdoc />

@@ -7,7 +7,6 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using Eolent.Identity.Application;
 using Eolent.Identity.Domain;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -135,7 +134,7 @@ public sealed partial class GroupMappingRecorder : BackgroundService, IGroupMapp
     // One batch in a new scope, repeated when a parallel instance wrote the same row first; bookkeeping never fails a request, so a failure is logged.
     private async Task WriteAsync(List<SightingUpdate> batch, CancellationToken cancellationToken)
     {
-        for (var attempt = 1; ; attempt++)
+        for (var attempt = 1; attempt <= Attempts; attempt++)
         {
             try
             {
@@ -143,20 +142,22 @@ public sealed partial class GroupMappingRecorder : BackgroundService, IGroupMapp
                 var store = scope.ServiceProvider.GetRequiredService<IGroupSightingStore>();
                 var now = _time.GetUtcNow();
                 await store.EnsureSinceAsync(now, cancellationToken).ConfigureAwait(false);
-                await store.UpsertAsync(batch, now, cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            catch (Exception failure) when (failure is DbUpdateException && attempt < Attempts)
-            {
-                // A parallel writer won the row; the next attempt reads what it wrote.
-                await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt), cancellationToken).ConfigureAwait(false);
+                if (await store.UpsertAsync(batch, now, cancellationToken).ConfigureAwait(false))
+                {
+                    return;
+                }
             }
             catch (Exception failure) when (failure is not OperationCanceledException)
             {
                 LogFailed(_log, batch.Count, failure);
                 return;
             }
+
+            // A parallel writer won the row; the next attempt reads what it wrote.
+            await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt), cancellationToken).ConfigureAwait(false);
         }
+
+        LogFailed(_log, batch.Count, null);
     }
 
     private async Task PruneAsync(CancellationToken cancellationToken)
@@ -173,7 +174,7 @@ public sealed partial class GroupMappingRecorder : BackgroundService, IGroupMapp
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Count} updates for the report of the mapping were not recorded.")]
-    private static partial void LogFailed(ILogger logger, int count, Exception failure);
+    private static partial void LogFailed(ILogger logger, int count, Exception? failure);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The old rows of the report of the mapping could not be dropped.")]
     private static partial void LogPruneFailed(ILogger logger, Exception failure);

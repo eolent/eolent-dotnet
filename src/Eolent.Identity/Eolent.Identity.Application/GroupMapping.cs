@@ -32,8 +32,8 @@ public sealed record SightingUpdate(string Kind, string Name, long Tokens, bool 
 /// <summary>Reads and writes the sightings. Host-level: no tenant.</summary>
 public interface IGroupSightingStore
 {
-    /// <summary>Applies the updates at <paramref name="now"/>, in one save; a parallel writer of the same row may win (the caller repeats the call).</summary>
-    Task UpsertAsync(IReadOnlyList<SightingUpdate> updates, DateTimeOffset now, CancellationToken cancellationToken);
+    /// <summary>Applies the updates at <paramref name="now"/>, in one save. Returns false when a parallel writer of the same row won (nothing was saved; the caller repeats the call in a new scope).</summary>
+    Task<bool> UpsertAsync(IReadOnlyList<SightingUpdate> updates, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>Every sighting, not tracked.</summary>
     Task<IReadOnlyList<GroupSighting>> ListAsync(CancellationToken cancellationToken);
