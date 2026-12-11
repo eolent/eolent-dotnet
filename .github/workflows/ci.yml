@@ -30,9 +30,6 @@ jobs:
         run: |
           dotnet pack --no-build -c Release -o artifacts
           ls artifacts/*.nupkg
-          # Parties and Invoicing are published from their own repositories (hub ADR 0013); a package of theirs from here would be a second source of the same id.
-          # One test per module: a single ls with both globs exits non-zero when only one of them matches, and would let that one through.
-          if compgen -G 'artifacts/Eolent.Parties*.nupkg' >/dev/null || compgen -G 'artifacts/Eolent.Invoicing*.nupkg' >/dev/null; then echo "Parties and Invoicing must not be packed from this repository (Directory.Build.props)."; exit 1; fi
       - name: Check the packages (metadata, readme, icon, licence, symbols, prefix)
         run: python3 build/check-packages.py artifacts
       # The trademark gate of the release workflow (docs/releasing.md): the rule is tested here, and the workflow must call it, and must call it before it packs.
@@ -311,61 +308,6 @@ jobs:
           CHECK_AUTH: own
         run: build/check-web-template.sh "$GITHUB_WORKSPACE/eolent-react/artifacts"
 
-  # The sales-invoicing host of the frontend kit (samples/erp: Parties and Invoicing): it builds, its manifests match its code, it starts on a real PostgreSQL and its OpenAPI description equals the golden file,
-  # which eolent-react generates the types of @eolent/parties and @eolent/invoicing from.
-  erp-sample:
-    name: erp sample (Parties and Invoicing host)
-    runs-on: ubuntu-latest
-    env:
-      SAMPLE: samples/erp/Eolent.Samples.Erp
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: eolent_erp
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - run: dotnet restore --locked-mode
-      - run: dotnet build --no-restore -c Release ${{ env.SAMPLE }}
-      - name: The manifest operations match the code
-        run: dotnet run --no-build -c Release --project ${{ env.SAMPLE }} -- --manifests=check
-      - name: Start the host
-        run: |
-          EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_erp" \
-          EOLENT_SAMPLE_CREATE_SCHEMA=1 \
-          EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/erp-tokens.env" \
-          Parties__TombstoneSecret="ci-secret-of-this-run-only" \
-          ASPNETCORE_URLS=http://localhost:8080 \
-          nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/erp.log" 2>&1 &
-          pid=$!
-          for i in $(seq 1 60); do
-            if curl -fsS -o /dev/null http://localhost:8080/openapi/v1.json; then exit 0; fi
-            if ! kill -0 "$pid" 2>/dev/null; then echo "The host exited while starting"; cat "$RUNNER_TEMP/erp.log"; exit 1; fi
-            sleep 1
-          done
-          echo "The host did not answer within 60 seconds"; cat "$RUNNER_TEMP/erp.log"; exit 1
-      - name: The OpenAPI description matches the golden file
-        run: EOLENT_BASE_URL=http://localhost:8080 node samples/erp/openapi-golden.mjs check
-      - name: The host operator of the fixtures reads its access within a tenant and lists the tenants
-        run: EOLENT_BASE_URL=http://localhost:8080 EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/erp-tokens.env" node samples/erp/check-host-operator.mjs
-      - name: The host's log
-        if: failure()
-        run: cat "$RUNNER_TEMP/erp.log"
-
   # The reference identity provider (plan GL4a, docs/plans/reference-idp.md): ZITADEL at the pinned version from its own compose files, the claim target built into an image, the objects created by bootstrap.sh,
   # and a token checked for iss, aud, sub, tenant_id, email and email_verified (check.sh --full also checks a second tenant, an organisation without metadata, one that repeats a tenant, and the unsigned call).
   # The unit tests of the claim target run in the build job (they are in Eolent.sln). build/check-reference-idp-e2e.sh then runs a generated host against the stack.
@@ -616,25 +558,3 @@ jobs:
       - name: The sample's log
         if: failure()
         run: cat "$RUNNER_TEMP/sample.log"
-
-  # Every requirement of a module's PRD has a test that names it (hub docs/prd/README.md), except those a database constraint or another module's act enforces; they are listed here with the reason.
-  requirements:
-    name: requirements have tests
-    runs-on: ubuntu-latest
-    env:
-      HUB_REF: 9deee3ba170d4594bc21585b901a7f92bf06b795
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: eolent/eolent
-          ref: ${{ env.HUB_REF }}
-          path: hub
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - name: "Parties (D4 has no test of its own: documents in other modules keep their own snapshots and the module reaches into none)"
-        run: node hub/scripts/requirements-check.mjs hub/docs/prd/parties.md tests/Eolent.Parties.Tests tests/Shared/PartiesContract --module parties --fail-on-missing --allow-missing D4
-
-      - name: Invoicing (every requirement of the PRD has a test)
-        run: node hub/scripts/requirements-check.mjs hub/docs/prd/invoicing.md tests/Eolent.Invoicing.Tests tests/Shared/InvoicingContract --module invoicing --fail-on-missing
