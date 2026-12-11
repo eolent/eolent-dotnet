@@ -51,6 +51,8 @@ namespace Eolent.Samples.Minimal
     internal sealed class SampleContext(DbContextOptions<SampleContext> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
         : EolentDbContext(options, tenant, catalog, models)
     {
+        private readonly bool _bench = catalog.Find(GadgetEndpoints.Module) is not null;
+
         public DbSet<Widget> Widgets => Set<Widget>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -64,6 +66,30 @@ namespace Eolent.Samples.Minimal
                 widget.Property(static w => w.Name).HasMaxLength(100).IsRequired();
                 widget.HasIndex(static w => new { w.TenantId, w.Name });
                 widget.HasIndex(static w => new { w.TenantId, w.CreatedAt });
+            });
+            if (!_bench)
+            {
+                return;
+            }
+
+            // The tables of the bench module, only when the host loads it (EOLENT_SAMPLE_BENCH). The model is built once per process, and the switch does not change within one.
+            modelBuilder.Entity<Gadgets.Domain.Gadget>(gadget =>
+            {
+                gadget.ToTable("gadgets");
+                gadget.HasKey(static g => g.Id);
+                gadget.Property(static g => g.Id).ValueGeneratedNever();
+                gadget.Property(static g => g.Name).HasMaxLength(100).IsRequired();
+                gadget.Property(static g => g.CountryCode).HasMaxLength(2);
+                gadget.Property(static g => g.CurrencyCode).HasMaxLength(3);
+                gadget.HasIndex(static g => new { g.TenantId, g.Name });
+                gadget.HasIndex(static g => new { g.TenantId, g.ParentId });
+            });
+            modelBuilder.Entity<Gadgets.Domain.GadgetLink>(link =>
+            {
+                link.ToTable("gadget_links");
+                link.HasKey(static l => l.Id);
+                link.Property(static l => l.Id).ValueGeneratedNever();
+                link.HasIndex(static l => new { l.TenantId, l.GadgetId });
             });
         }
     }

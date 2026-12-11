@@ -28,10 +28,12 @@ using Microsoft.Extensions.DependencyInjection;
 // Development: the identity module's seed and its pass-through issuer are refused in Production.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, EnvironmentName = SampleEnvironment.Name });
 var permissionService = builder.Configuration["EOLENT_SAMPLE_PERMISSION_SERVICE"];
-builder.Configuration.AddInMemoryCollection(Development.IdentitySettings(permissionService));
+builder.Configuration.AddInMemoryCollection(Development.IdentitySettings(permissionService, builder.Configuration["EOLENT_SAMPLE_BENCH"] == "1"));
 using var key = System.Security.Cryptography.RSA.Create(2048);
 var issuer = new TestTokenIssuer(key);
 var providerTokens = new ProviderTokens(key, issuer);
+// The test bench of the frontend kit (the gadgets module and the host operator's tenants screens): never in the conformance run or the published description.
+var bench = builder.Configuration["EOLENT_SAMPLE_BENCH"] == "1";
 var connection = builder.Configuration["EOLENT_SAMPLE_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample";
 
 builder.Services.AddEolent(modules =>
@@ -44,6 +46,10 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new SettingsModule());
     modules.AddModule(new WebhooksModule());
     modules.AddModule(new WidgetsModule());
+    if (bench)
+    {
+        modules.AddModule(new GadgetsModule());
+    }
 });
 builder.Services.AddEolentTenancy();
 // The kernel's default is OFF. The sample turns the option on only because the conformance fixtures have an operator who reads a tenant's data once it acts within it (its host-level role names tenant
@@ -63,7 +69,7 @@ builder.Services.AddEolentPermissionTenantSwitch();
 // With Identity:ExternalGrants:CheckUri (the external grants run of the conformance suite) the tenants' grants come from the permission service through the module's ExternalGrantStore.
 builder.Services.AddScoped<IGrantStore>(provider => new Development.FixtureGrants(
     provider.GetRequiredService<IdentityOptions>().ExternalGrants.Enabled ? provider.GetRequiredService<ExternalGrantStore>() : provider.GetRequiredService<IdentityGrantStore>(),
-    Development.HostGrants()));
+    Development.HostGrants(bench)));
 builder.Services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
 builder.Services.AddEolentSettings();
 // The key ring of the secret settings (Widgets.Register.ApiKey): Eolent:DataProtection:KeysPath keeps it; the sample runs with the default (keys in the user profile).
@@ -102,6 +108,11 @@ app.MapEolentJobs();
 app.MapEolentSettings();
 app.MapEolentWebhooks();
 app.MapEolentWidgets();
+if (bench)
+{
+    app.MapEolentGadgets();
+}
+
 IncomingHooks.Map(app);
 app.MapEolentOpenApi(options => options.Title = "Eolent minimal sample");
 

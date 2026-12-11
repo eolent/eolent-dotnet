@@ -18,9 +18,9 @@ This is the reference deployment: **one machine with Docker**, PostgreSQL, the h
 - **A signing key** for the host's tokens: at least 32 random bytes (`openssl rand -base64 48`), kept in `.env` and nowhere else. The application's login (which accounts exist, how a password is checked) is the application's own.
 <!--#else-->
 <!--#if (Single)-->
-- **An identity provider** of yours (ZITADEL, Keycloak, Entra ID, ...). It is not part of this setup: the reference provider of `deploy/reference-idp` in the Eolent repository is for local use only. What the application needs from it is in "Sign in in production" of [AGENTS.md](AGENTS.md): JWT access tokens, `email` and `email_verified`, the audience of your API, a public client for the web project (authorization code with PKCE, `offline_access`) with the redirect URI `https://<your domain>/callback` and the post-logout redirect URI `https://<your domain>`.
+- **An identity provider** of yours (ZITADEL, Keycloak, Entra ID, ...). It is not part of this setup: the reference provider of `deploy/reference-idp` in the Eolent repository is for local use only. What the application needs from it is in "Sign in in production" of [docs/agents/sign-in.md](docs/agents/sign-in.md): JWT access tokens, `email` and `email_verified`, the audience of your API, a public client for the web project (authorization code with PKCE, `offline_access`) with the redirect URI `https://<your domain>/callback` and the post-logout redirect URI `https://<your domain>`.
 <!--#else-->
-- **An identity provider** of yours (ZITADEL, Keycloak, Entra ID, ...). It is not part of this setup: the reference provider of `deploy/reference-idp` in the Eolent repository is for local use only. What the application needs from it is in "Sign in in production" of [AGENTS.md](AGENTS.md): JWT access tokens, a `tenant_id` claim for a user of a tenant, `email` and `email_verified`, the audience of your API, a public client for the web project (authorization code with PKCE, `offline_access`) with the redirect URI `https://<your domain>/callback` and the post-logout redirect URI `https://<your domain>`.
+- **An identity provider** of yours (ZITADEL, Keycloak, Entra ID, ...). It is not part of this setup: the reference provider of `deploy/reference-idp` in the Eolent repository is for local use only. What the application needs from it is in "Sign in in production" of [docs/agents/sign-in.md](docs/agents/sign-in.md): JWT access tokens, a `tenant_id` claim for a user of a tenant, `email` and `email_verified`, the audience of your API, a public client for the web project (authorization code with PKCE, `offline_access`) with the redirect URI `https://<your domain>/callback` and the post-logout redirect URI `https://<your domain>`.
 <!--#endif-->
 <!--#endif-->
 - **On your own machine**, once, before the first deployment: the first database migration.
@@ -161,6 +161,8 @@ docker compose up -d --build
 
 `migrate` runs first and applies the new migrations; then the host is replaced. **While the new image builds and `migrate` runs, the old host keeps serving against the schema as it is being changed**, so a migration that the old code cannot live with (a column it still reads is dropped, a required column is added) fails requests during that window: split such a change over two upgrades (add first, remove later). **The host is down for the few seconds of its restart.** Take a backup before an upgrade (step 7).
 
+The `Dockerfile` sets `PGGSSENCMODE=disable`: without it the Alpine image crashed now and then at its first database call (exit code 139; the cause was confirmed on arm64). As a precaution, keep it if you change the image or deploy the application another way.
+
 To go back to the previous code, check out the previous tag (`git checkout <previous tag>` in `app/`), set `APP_VERSION` in `.env` to that tag, and run `docker compose up -d --build` in `deploy/` (Compose builds from whatever is checked out, so a rollback that only changes `APP_VERSION` would build the new code under the old tag). **Migrations only go forward, and the old code then runs against the newer schema.** That is safe only if the migrations since that tag were **additive** (a new table, a new nullable column, a new index). If one of them dropped, renamed or changed what the old code reads or writes, the rolled-back host fails its requests: restore the backup you took before the upgrade (`restore.sh`) **with** the previous version instead, and accept that what was written since the backup is lost. `restore.sh` runs `migrate` with the image of the version that is checked out and tagged in `.env`, so do the checkout and set `APP_VERSION` first, then `docker compose build`, then `restore.sh`.
 
 ## 7. Backups, and proof that they can be restored
@@ -217,7 +219,7 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 - [ ] Only ports 80 and 443 (tcp, and udp 443 for HTTP/3) are open at the firewall; the database and the host are not published (they are not, in `compose.yaml`).
 <!--#if (AuthOwn)-->
 <!--#else-->
-- [ ] The refresh token's lifetime and rotation are set at your provider as "Sign in in production" in AGENTS.md says.
+- [ ] The refresh token's lifetime and rotation are set at your provider as "Sign in in production" in docs/agents/sign-in.md says.
 <!--#endif-->
 - [ ] A backup ran, **the drill said PASS**, and a copy is somewhere else.
 - [ ] You know who gets the log line when a backup or the drill fails.

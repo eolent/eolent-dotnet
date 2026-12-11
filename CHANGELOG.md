@@ -26,7 +26,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Fixed
 
-- **A generated application's image no longer crashes now and then when it starts** (exit code 139). Npgsql asks for Kerberos (GSSAPI) encryption first, and that call segfaults on the Alpine image; the template's `Dockerfile` sets `PGGSSENCMODE=disable`. **An application generated before this release adds that variable to its own `Dockerfile` or deployment.**
+- **A generated application's image no longer crashes now and then when it starts** (exit code 139). Npgsql asks for Kerberos (GSSAPI) encryption first, and in the crashes examined (Alpine image, arm64) that call segfaulted; the template's `Dockerfile` sets `PGGSSENCMODE=disable`. **An application generated before this release adds that variable to its own `Dockerfile` or deployment.**
 
 ## 0.2.0-alpha.7 (background jobs, settings with secrets, outgoing calls and webhooks; the single-tenant template)
 

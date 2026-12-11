@@ -113,7 +113,7 @@ test -f .mcp.json && grep -q '"mcp"' .mcp.json || { echo "The application has no
 python3 - "$version" <<'PY' || exit 1
 import json, sys
 server = json.load(open('.mcp.json'))['mcpServers']['eolent']
-expected = {'command': 'dnx', 'args': ['Eolent.Cli@' + sys.argv[1], '--yes', 'mcp'], 'env': {'DOTNET_NUGET_SIGNATURE_VERIFICATION': 'true'}}
+expected = {'type': 'stdio', 'command': 'dnx', 'args': ['Eolent.Cli@' + sys.argv[1], '--yes', 'mcp'], 'env': {'DOTNET_NUGET_SIGNATURE_VERIFICATION': 'true'}}
 if server != expected:
     sys.exit('The .mcp.json of the application does not start the server with dnx at the application\'s Eolent version: ' + json.dumps(server))
 PY
@@ -136,6 +136,17 @@ for tenancy in single multi; do
     app="Mode$([[ "$tenancy" == single ]] && echo Single || echo Multi)$([[ "$auth" == oidc ]] && echo Oidc || echo Own)"
     "$eolent" new "$app" --tenancy "$tenancy" --auth "$auth" >/dev/null
     cp Acme/nuget.config "$app/"
+    # Codex reads at most 32 KiB of AGENTS.md files together (the root's and the folder's own): the root stays within 22 KiB, a module's within 8 KiB, both within 30 KiB (docs/plans/agents-md-size.md).
+    # The module is measured once, on Acme's Billing: eolent-module has no --tenancy or --auth option, so its guide is the same in every combination (the plan's budget section).
+    root_size=$(wc -c < "$app/AGENTS.md"); module_size=$(wc -c < Acme/src/Acme.Billing/AGENTS.md)
+    echo "   AGENTS.md of the $tenancy/$auth application: $root_size bytes; with a module's ($module_size bytes): $((root_size + module_size))."
+    (( root_size <= 22528 )) || { echo "The AGENTS.md of the $tenancy/$auth application is over 22 KiB: move reference parts to docs/agents/."; exit 1; }
+    (( module_size <= 8192 )) || { echo "The AGENTS.md of a generated module is over 8 KiB."; exit 1; }
+    (( root_size + module_size <= 30720 )) || { echo "The AGENTS.md of the $tenancy/$auth application and a module's are over 30 KiB together."; exit 1; }
+    for doc in $(grep -oh 'docs/agents/[a-z-]*\.md' "$app/AGENTS.md" "$app/llms.txt" "$app/DEPLOYMENT.md" "$app"/docs/agents/*.md | sort -u); do
+      test -f "$app/$doc" || { echo "The $tenancy/$auth application names $doc, which it does not have."; exit 1; }
+    done
+    if grep -q '#if\|#endif' "$app/llms.txt" "$app/AGENTS.md" "$app"/docs/agents/*.md; then echo "A template condition was left in the guides of the $tenancy/$auth application."; exit 1; fi
     (cd "$app" && dotnet restore "$app.slnx" >/dev/null && dotnet build "$app.slnx" --no-restore -c Release >/dev/null) || { echo "The $tenancy/$auth application does not build."; exit 1; }
     (cd "$app" && ASPNETCORE_ENVIRONMENT=Development dotnet run --project "src/$app.Host" -c Release --no-build -- --manifests=check >/dev/null) || { echo "The manifests of the $tenancy/$auth application do not match its endpoints."; exit 1; }
     (cd "$app" && ASPNETCORE_ENVIRONMENT=Development dotnet run --project "src/$app.Host" -c Release --no-build -- --openapi="$work/$app.openapi.json" >/dev/null) || { echo "The $tenancy/$auth host did not describe its API."; exit 1; }

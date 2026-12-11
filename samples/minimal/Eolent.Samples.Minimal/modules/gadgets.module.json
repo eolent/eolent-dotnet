@@ -1,0 +1,160 @@
+{
+  "manifestVersion": "0.2",
+  "name": "gadgets",
+  "version": "0.2.0-alpha.7",
+  "displayName": "Gadgets",
+  "description": "The test bench of the frontend kit: a gadget with a parent and dated links to widgets. Test only, loaded with EOLENT_SAMPLE_BENCH=1.",
+  "dependencies": [
+    {
+      "name": "widgets",
+      "versionRange": ">=0.2.0-alpha.7"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "Gadgets.Gadgets",
+      "displayName": "Gadgets"
+    },
+    {
+      "name": "Gadgets.Gadgets.Read",
+      "displayName": "Read gadgets",
+      "parent": "Gadgets.Gadgets"
+    },
+    {
+      "name": "Gadgets.Gadgets.Create",
+      "displayName": "Create gadgets",
+      "parent": "Gadgets.Gadgets"
+    },
+    {
+      "name": "Gadgets.Gadgets.Update",
+      "displayName": "Change gadgets",
+      "parent": "Gadgets.Gadgets"
+    },
+    {
+      "name": "Gadgets.Gadgets.Deactivate",
+      "displayName": "Deactivate and reactivate gadgets",
+      "parent": "Gadgets.Gadgets"
+    },
+    {
+      "name": "Gadgets.Links",
+      "displayName": "Gadget links"
+    },
+    {
+      "name": "Gadgets.Links.Read",
+      "displayName": "Read links",
+      "parent": "Gadgets.Links"
+    },
+    {
+      "name": "Gadgets.Links.Create",
+      "displayName": "Create links",
+      "parent": "Gadgets.Links"
+    },
+    {
+      "name": "Gadgets.Links.End",
+      "displayName": "End links",
+      "parent": "Gadgets.Links"
+    }
+  ],
+  "entities": [
+    {
+      "name": "Gadget",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    },
+    {
+      "name": "GadgetLink",
+      "tenancy": "tenantScoped",
+      "auditing": true
+    }
+  ],
+  "localization": {
+    "defaultCulture": "en",
+    "resources": [
+      "i18n/gadgets/en.json",
+      "i18n/gadgets/cs.json"
+    ]
+  },
+  "operations": [
+    {
+      "operationId": "gadgetsLinksEnd",
+      "method": "POST",
+      "path": "/api/v1/gadget-links/{linkId}/actions/end",
+      "description": "End a link on a day.",
+      "permission": "Gadgets.Links.End",
+      "tenancy": "tenantScoped",
+      "entity": "GadgetLink"
+    },
+    {
+      "operationId": "gadgetsGadgetsList",
+      "method": "GET",
+      "path": "/api/v1/gadgets",
+      "description": "The gadgets of the current tenant.",
+      "permission": "Gadgets.Gadgets.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Gadget"
+    },
+    {
+      "operationId": "gadgetsGadgetsCreate",
+      "method": "POST",
+      "path": "/api/v1/gadgets",
+      "description": "Create a gadget. A second gadget with the same name is refused unless confirmDistinct is true.",
+      "permission": "Gadgets.Gadgets.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Gadget"
+    },
+    {
+      "operationId": "gadgetsGadgetsGet",
+      "method": "GET",
+      "path": "/api/v1/gadgets/{gadgetId}",
+      "description": "One gadget of the current tenant.",
+      "permission": "Gadgets.Gadgets.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Gadget"
+    },
+    {
+      "operationId": "gadgetsGadgetsUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/gadgets/{gadgetId}",
+      "description": "Change a gadget (JSON Merge Patch); a cycle of parents is refused.",
+      "permission": "Gadgets.Gadgets.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Gadget"
+    },
+    {
+      "operationId": "gadgetsGadgetsDeactivate",
+      "method": "POST",
+      "path": "/api/v1/gadgets/{gadgetId}/actions/deactivate",
+      "description": "Deactivate a gadget.",
+      "permission": "Gadgets.Gadgets.Deactivate",
+      "tenancy": "tenantScoped",
+      "entity": "Gadget"
+    },
+    {
+      "operationId": "gadgetsGadgetsReactivate",
+      "method": "POST",
+      "path": "/api/v1/gadgets/{gadgetId}/actions/reactivate",
+      "description": "Reactivate a gadget.",
+      "permission": "Gadgets.Gadgets.Deactivate",
+      "tenancy": "tenantScoped",
+      "entity": "Gadget"
+    },
+    {
+      "operationId": "gadgetsLinksList",
+      "method": "GET",
+      "path": "/api/v1/gadgets/{gadgetId}/links",
+      "description": "The links of a gadget to widgets; filter[open]=true leaves out the ended ones.",
+      "permission": "Gadgets.Links.Read",
+      "tenancy": "tenantScoped",
+      "entity": "GadgetLink"
+    },
+    {
+      "operationId": "gadgetsLinksCreate",
+      "method": "POST",
+      "path": "/api/v1/gadgets/{gadgetId}/links",
+      "description": "Link a gadget to a widget from a day.",
+      "permission": "Gadgets.Links.Create",
+      "tenancy": "tenantScoped",
+      "entity": "GadgetLink"
+    }
+  ]
+}
