@@ -455,6 +455,48 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task New_here_allows_the_files_of_a_repository_and_keeps_the_readme_it_finds()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, ".git"));
+        foreach (var name in new[] { "LICENSE", "LICENCE.txt", "COPYING", "NOTICE.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "SECURITY.md", "README.rst" })
+        {
+            File.WriteAllText(Path.Combine(_root, name), "mine " + name);
+        }
+
+        File.WriteAllText(Path.Combine(_root, "README.md"), "mine");
+        Assert.Equal(0, await RunAsync("new", "Acme", "--here", "--json"));
+        Assert.Equal("dotnet new eolent-app -n Acme -o . --readme false", Assert.Single(_runner.Commands));
+        using var report = System.Text.Json.JsonDocument.Parse(_output.ToString());
+        var kept = report.RootElement.GetProperty("steps").EnumerateArray().Single(static s => s.GetProperty("action").GetString() == "keep");
+        Assert.EndsWith("README.md", kept.GetProperty("target").GetString(), StringComparison.Ordinal);
+        Assert.Equal("skipped", kept.GetProperty("status").GetString());
+        Assert.Equal("mine", File.ReadAllText(Path.Combine(_root, "README.md")));
+    }
+
+    [Fact]
+    public async Task New_here_without_a_readme_leaves_the_template_to_write_its_own()
+    {
+        File.WriteAllText(Path.Combine(_root, "LICENSE"), "mine");
+        Assert.Equal(0, await RunAsync("new", "Acme", "--here"));
+        Assert.Equal("dotnet new eolent-app -n Acme -o .", Assert.Single(_runner.Commands));
+    }
+
+    [Fact]
+    public async Task New_here_does_not_take_a_folder_named_like_a_repository_file_and_a_dry_run_reports_the_kept_readme()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "LICENSES"));
+        Assert.Equal(1, await RunAsync("new", "Acme", "--here"));
+        Assert.Empty(_runner.Commands);
+        Directory.Delete(Path.Combine(_root, "LICENSES"));
+        File.WriteAllText(Path.Combine(_root, "README.md"), "mine");
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync("new", "Acme", "--here", "--dry-run"));
+        Assert.Empty(_runner.Commands);
+        Assert.Contains("README.md", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("--readme false", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task New_here_that_the_template_stops_on_a_hidden_file_says_what_to_do()
     {
         _runner.FailOn = "eolent-app";

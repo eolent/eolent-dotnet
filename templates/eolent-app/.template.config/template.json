@@ -38,6 +38,12 @@
             "docs/agents/own-tokens.md",
             "docs/agents/sign-in.md"
           ]
+        },
+        {
+          "condition": "(NoReadme)",
+          "exclude": [
+            "README.md"
+          ]
         }
       ]
     }
@@ -114,6 +120,16 @@
       ],
       "defaultValue": "single",
       "description": "The deployment mode."
+    },
+    "readme": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "true",
+      "description": "Write the application's README.md. Leave it out (--readme false) where the folder already has one, which the template would not overwrite: eolent new --here does."
+    },
+    "NoReadme": {
+      "type": "computed",
+      "value": "(!readme)"
     },
     "Single": {
       "type": "computed",

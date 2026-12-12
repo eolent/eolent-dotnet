@@ -45,7 +45,17 @@ grep -q 'notes.txt' not-empty.out || { echo "eolent new --here did not name the 
 mkdir clash && echo mine > clash/.gitignore
 if (cd clash && "$eolent" new Acme --here >/dev/null 2>&1); then echo "eolent new --here overwrote or accepted an existing .gitignore."; exit 1; fi
 [[ "$(cat clash/.gitignore)" == "mine" ]] || { echo "eolent new --here changed an existing .gitignore."; exit 1; }
-rm -rf here-app not-empty not-empty.out clash
+# A repository that already has a README, a licence and a security policy: they are never changed, the application's own README.md is left out, and everything else is as in the subfolder form.
+mkdir repo && mkdir repo/.git && echo mine > repo/README.md && echo mine > repo/LICENSE && echo mine > repo/SECURITY.md
+(cd repo && "$eolent" new Acme --here --json) > repo.out || { echo "eolent new --here refused a folder that has only a README, a LICENSE and a SECURITY.md."; exit 1; }
+for f in README.md LICENSE SECURITY.md; do [[ "$(cat "repo/$f")" == "mine" ]] || { echo "eolent new --here changed the existing $f."; exit 1; }; done
+grep -q '"action": "keep"' repo.out || { echo "eolent new --here did not report the README.md it kept."; exit 1; }
+diff <(cd Acme && find . -type f -not -name README.md | sort) <(cd repo && find . -type f -not -path './.git/*' -not -name README.md -not -name LICENSE -not -name SECURITY.md | sort) || { echo "eolent new --here in a repository wrote other files than the subfolder form."; exit 1; }
+# A file that the template writes, other than README.md, still stops the command and is left as it was (a LICENSE next to it does not change that).
+mkdir repo-clash && echo mine > repo-clash/LICENSE && echo mine > repo-clash/.editorconfig
+if (cd repo-clash && "$eolent" new Acme --here >/dev/null 2>&1); then echo "eolent new --here overwrote or accepted an existing .editorconfig."; exit 1; fi
+[[ "$(cat repo-clash/.editorconfig)" == "mine" && ! -e repo-clash/Acme.slnx ]] || { echo "eolent new --here changed a folder that it refused."; exit 1; }
+rm -rf here-app not-empty not-empty.out clash repo repo.out repo-clash
 cd Acme
 "$eolent" module add Billing --entity Invoice --plural Invoices >/dev/null
 again=$("$eolent" module add Billing --entity Invoice --plural Invoices --json) || { echo "The second module add failed: $again"; exit 1; }

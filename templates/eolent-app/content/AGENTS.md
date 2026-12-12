@@ -19,7 +19,7 @@ tests/AppPrefix.Architecture.Tests/   the architecture rules applied to this sol
 
 | Command | MCP tool |
 |---|---|
-| `eolent new <Name> [--tenancy single\|multi] [--auth oidc\|own] [--here] [--web]` | `new_application` (`tenancy`, `auth`; `here`: make the application in the folder the server was started in, which must be empty apart from hidden files such as `.git`, instead of a subfolder named `<Name>`) |
+| `eolent new <Name> [--tenancy single\|multi] [--auth oidc\|own] [--here] [--web]` | `new_application` (`tenancy`, `auth`; `here`: make the application in the folder the server was started in, which may hold hidden files such as `.git` and the files of a repository (`README`, `LICENSE` and the like, not changed; an existing `README.md` is kept) and nothing else, instead of a subfolder named `<Name>`) |
 | `eolent module add <Name> --entity <Entity> [--field ...] [--ui]` | `add_module` (`fields` for the first entity's fields) |
 | `eolent entity add <Entity> --module <Module> [--field ...] [--ui]` | `add_entity` |
 | `eolent migrations add <Name>` | `add_migration` |
