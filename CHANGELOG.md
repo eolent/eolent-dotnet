@@ -4,6 +4,16 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+## 0.2.0-alpha.9 (mail module, IPrincipalDirectory, the mail contract, `eolent new --here` in an existing repository)
+
+Adds outgoing e-mail as a kernel capability (hub ADR 0027) and the people directory that add-on modules such as Approvals route work with. Released with the add-on modules at the same version. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.2.0-alpha.8`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.9`.
+- Restore, and commit the `packages.lock.json` files it rewrites.
+- To send e-mail: add `new MailModule()` to `AddEolent`, add the migration for the mail table, and set `Mail.Smtp.*` and `Mail.Sender.*`. An application that does not install the module is unchanged (the kernel's fallback refuses to queue).
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.9`.
+
 ### Added
 
 - **The mail module** (`Eolent.Mail`, hub ADR 0027, `spec/mail.md`): replaces the kernel's `IMailSender` with one that queues the message in the caller's unit of work (nothing is sent if it rolls back, a key queues once per tenant), and a dispatcher that sends after the commit through the operator's SMTP relay with STARTTLS (MailKit 5.1.0, MIT, behind `IMailTransport`), with a doubling backoff, `mail.message.sent`/`failed` events that never hold an address, and the host job `Mail.Messages.Prune`. Settings `Mail.Smtp.*` and `Mail.Sender.*` (a tenant's own sender applies only in a domain of `Mail.Sender.TenantDomains`). The relay is the outgoing client `mail` (`AddEolentOutgoingClient` in `Eolent.Kernel.Http` registers a client that is not HTTP). Add `new MailModule()` to `AddEolent`; the table comes with your migrations.
