@@ -31,6 +31,7 @@ public sealed class MailKitTransport(OutgoingAddressGuard guard, MailOptions opt
         ArgumentNullException.ThrowIfNull(smtp);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(options.SendTimeout);
+        var connecting = false;
         try
         {
             var check = await guard.ForClient(ClientName).CheckAsync(new Uri($"https://{smtp.Host}:{smtp.Port}"), timeout.Token).ConfigureAwait(false);
@@ -62,14 +63,24 @@ public sealed class MailKitTransport(OutgoingAddressGuard guard, MailOptions opt
                 return MailSendResult.Temporary(MailFailure.RelayUnavailable);
             }
 
+            connecting = true;
             await client.ConnectAsync(socket, smtp.Host, smtp.Port, smtp.StartTls ? SecureSocketOptions.StartTls : SecureSocketOptions.None, timeout.Token).ConfigureAwait(false);
+            connecting = false;
             if (smtp.User is not null)
             {
                 await client.AuthenticateAsync(smtp.User, smtp.Password ?? string.Empty, timeout.Token).ConfigureAwait(false);
             }
 
             await client.SendAsync(message, timeout.Token).ConfigureAwait(false);
-            await client.DisconnectAsync(quit: true, CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await client.DisconnectAsync(quit: true, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or SocketException or ServiceNotConnectedException or OperationCanceledException or ProtocolException)
+            {
+                // The relay accepted the message at DATA; a failed QUIT does not undo that, so the message is never sent again.
+            }
+
             return MailSendResult.Ok;
         }
         catch (SslHandshakeException)
@@ -84,10 +95,15 @@ public sealed class MailKitTransport(OutgoingAddressGuard guard, MailOptions opt
         {
             return MailSendResult.Temporary(MailFailure.RelayUnavailable);
         }
-        catch (NotSupportedException)
+        catch (NotSupportedException) when (connecting)
         {
             // The relay does not offer STARTTLS: sending in clear is never the fallback.
             return MailSendResult.Permanently(MailFailure.TlsRequired);
+        }
+        catch (NotSupportedException)
+        {
+            // Another thing the relay does not offer (an authentication mechanism): retrying cannot help.
+            return MailSendResult.Permanently(MailFailure.Rejected);
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested && exception is IOException or SocketException or OperationCanceledException or AuthenticationException or ProtocolException or ServiceNotConnectedException or SmtpProtocolException or TimeoutException)
         {
