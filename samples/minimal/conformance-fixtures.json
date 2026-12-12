@@ -81,7 +81,12 @@
     "eventType": "widgets.widget.created",
     "privateUrl": "http://169.254.169.254/latest/meta-data"
   },
-  "userInvitation": { "path": "/api/v1/users", "body": { "email": "{unique}@alpha.example" } },
+  "userInvitation": {
+    "path": "/api/v1/users",
+    "body": {
+      "email": "{unique}@alpha.example"
+    }
+  },
   "deployment": {
     "fixedTenant": false,
     "capabilities": [
@@ -93,8 +98,13 @@
       "jobs",
       "secretSettings",
       "incomingWebhooks",
-      "webhooks"
+      "webhooks",
+      "mail"
     ],
     "culture": "cs"
+  },
+  "mail": {
+    "path": "/conformance/mail",
+    "from": "noreply@example.test"
   }
 }

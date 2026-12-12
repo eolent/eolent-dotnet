@@ -14,6 +14,7 @@ using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Testing;
 using Eolent.Localization.Api;
+using Eolent.Mail.Api;
 using Eolent.Samples.Minimal;
 using Eolent.Settings.Api;
 using Eolent.Tenants.Api;
@@ -45,6 +46,7 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new JobsModule());
     modules.AddModule(new SettingsModule());
     modules.AddModule(new WebhooksModule());
+    modules.AddModule(new MailModule());
     modules.AddModule(new WidgetsModule());
     if (bench)
     {
@@ -114,6 +116,7 @@ if (bench)
 }
 
 IncomingHooks.Map(app);
+MailConformance.Map(app, app.Environment);
 app.MapEolentOpenApi(options => options.Title = "Eolent minimal sample");
 
 // `dotnet run -- --manifests=check` fails when a module's manifest does not list exactly the operations its endpoints declare; `--manifests=update` rewrites the manifests from the code (decision MF1).
@@ -143,6 +146,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 
 await Development.EnsureTenantsAsync(app.Services);
 await IncomingHooks.SeedSecretAsync(app.Services, app.Configuration);
+await MailConformance.SeedAsync(app.Services, app.Configuration);
 Development.WriteTokens(issuer, providerTokens);
 
 await app.RunAsync();

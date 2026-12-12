@@ -121,6 +121,11 @@
           "Microsoft.IdentityModel.Logging": "8.19.2"
         }
       },
+      "MimeKit.Core": {
+        "type": "Transitive",
+        "resolved": "5.1.0",
+        "contentHash": "iL8Sf6xj6+0Zs0HiBHWhmmjufTKuthcn3HLj9PNLBOT7GjO7HKPAPuPk30EzakNYi0g1sCLSU36l2AT79V7hQg=="
+      },
       "Npgsql": {
         "type": "Transitive",
         "resolved": "10.0.4",
@@ -369,6 +374,48 @@
       "eolent.localization.contracts": {
         "type": "Project"
       },
+      "eolent.mail": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Mail.Api": "[0.2.0-alpha.8, )",
+          "Eolent.Mail.Application": "[0.2.0-alpha.8, )",
+          "Eolent.Mail.Domain": "[0.2.0-alpha.8, )",
+          "Eolent.Mail.Infrastructure": "[0.2.0-alpha.8, )"
+        }
+      },
+      "eolent.mail.api": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.2.0-alpha.8, )",
+          "Eolent.Kernel.Data": "[0.2.0-alpha.8, )",
+          "Eolent.Kernel.Http": "[0.2.0-alpha.8, )",
+          "Eolent.Mail.Application": "[0.2.0-alpha.8, )",
+          "Eolent.Mail.Infrastructure": "[0.2.0-alpha.8, )"
+        }
+      },
+      "eolent.mail.application": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.2.0-alpha.8, )",
+          "Eolent.Mail.Domain": "[0.2.0-alpha.8, )"
+        }
+      },
+      "eolent.mail.domain": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel": "[0.2.0-alpha.8, )"
+        }
+      },
+      "eolent.mail.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel.Data": "[0.2.0-alpha.8, )",
+          "Eolent.Kernel.Http": "[0.2.0-alpha.8, )",
+          "Eolent.Mail.Application": "[0.2.0-alpha.8, )",
+          "Eolent.Mail.Domain": "[0.2.0-alpha.8, )",
+          "MailKit": "[5.1.0, )"
+        }
+      },
       "eolent.settings": {
         "type": "Project",
         "dependencies": {
@@ -517,6 +564,15 @@
         "contentHash": "2nGTQPRj91gLzJ156/H7BEAdW+YCsPdxhMSyKX3dgMnBUG7w+yLksX6yjEjODBdtKtlXun1gijboC8oiS2VbZA==",
         "dependencies": {
           "LateApexEarlySpeed.Nullability.Generic": "1.0.4"
+        }
+      },
+      "MailKit": {
+        "type": "CentralTransitive",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "EVNa5o5IB4LPKwmPnLHxyxpjtNHth4vgFrVhS5O9CWLvgB7+ueDToN71isgapOfqQO8GOBYiaHzjcPLO6S6eTw==",
+        "dependencies": {
+          "MimeKit.Core": "5.1.0"
         }
       },
       "MessageFormat": {
