@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Mail.Infrastructure</RootNamespace>
+    <Description>The Mail module's store over EF Core and its SMTP transport.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MailKit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <ProjectReference Include="..\..\Eolent.Kernel.Http\Eolent.Kernel.Http.csproj" />
+    <ProjectReference Include="..\Eolent.Mail.Application\Eolent.Mail.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Mail.Domain\Eolent.Mail.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Eolent.Kernel.Data.PostgreSql.Tests" />
+    <InternalsVisibleTo Include="Eolent.Kernel.Data.SqlServer.Tests" />
+    <InternalsVisibleTo Include="Eolent.Mail.Tests" />
+  </ItemGroup>
+
+</Project>

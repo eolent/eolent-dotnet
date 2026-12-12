@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Mail.Application</RootNamespace>
+    <Description>Use cases of the Mail module.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <ProjectReference Include="..\Eolent.Mail.Domain\Eolent.Mail.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

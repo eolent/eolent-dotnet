@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\src\Eolent.Identity\Eolent.Identity\Eolent.Identity.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Jobs\Eolent.Jobs\Eolent.Jobs.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Settings\Eolent.Settings\Eolent.Settings.csproj" />
+    <ProjectReference Include="..\..\src\Eolent.Mail\Eolent.Mail\Eolent.Mail.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Webhooks\Eolent.Webhooks\Eolent.Webhooks.csproj" />
   </ItemGroup>
 
@@ -30,6 +31,7 @@
     <Compile Include="..\Shared\IdentityContract\*.cs" LinkBase="IdentityContract" />
     <Compile Include="..\Shared\JobsContract\*.cs" LinkBase="JobsContract" />
     <Compile Include="..\Shared\SettingsContract\*.cs" LinkBase="SettingsContract" />
+    <Compile Include="..\Shared\MailContract\*.cs" LinkBase="MailContract" />
     <Compile Include="..\Shared\WebhooksContract\*.cs" LinkBase="WebhooksContract" />
     <Compile Include="..\Shared\Clock\*.cs" LinkBase="Clock" />
   </ItemGroup>
