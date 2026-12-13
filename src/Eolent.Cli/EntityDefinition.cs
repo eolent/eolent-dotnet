@@ -75,7 +75,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
         FieldType.Secret => "\"sample-secret-1\"",
         FieldType.Int => "1",
         FieldType.Long => "1L",
-        FieldType.Decimal => "1.5m",
+        FieldType.Decimal => DecimalSample(first: true),
         FieldType.Bool => "true",
         FieldType.Date => "new DateOnly(2026, 1, 31)",
         FieldType.DateTime => "new DateTimeOffset(2026, 1, 31, 12, 0, 0, TimeSpan.Zero)",
@@ -90,12 +90,28 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
         FieldType.Secret => "\"sample-secret-2\"",
         FieldType.Int => "2",
         FieldType.Long => "2L",
-        FieldType.Decimal => "2.5m",
+        FieldType.Decimal => DecimalSample(first: false),
         FieldType.Bool => "false",
         FieldType.Date => "new DateOnly(2026, 2, 28)",
         FieldType.DateTime => "new DateTimeOffset(2026, 2, 28, 12, 0, 0, TimeSpan.Zero)",
         _ => "Guid.Parse(\"22222222-2222-4222-8222-222222222222\")",
     };
+
+    /// <summary>A decimal literal that fits the column: 1.5m or 2.5m where it has an integer digit and a decimal one, a whole number where the scale is 0, below one where all digits are decimals.</summary>
+    private string DecimalSample(bool first)
+    {
+        if (Scale == 0)
+        {
+            return first ? "1m" : "2m";
+        }
+
+        if (Precision == Scale)
+        {
+            return first ? "0.5m" : "0.4m";
+        }
+
+        return first ? "1.5m" : "2.5m";
+    }
 }
 
 /// <summary>A starting row of a lookup entity (<c>--row Urgent=Very urgent</c>): its code and its name.</summary>
