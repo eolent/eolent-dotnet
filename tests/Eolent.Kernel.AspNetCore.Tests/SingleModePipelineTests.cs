@@ -118,6 +118,7 @@ public sealed class SingleModePipelineTests
                     endpoints.MapGet("/api/v1/orders", () => "orders").RequirePermission("Shop.Orders").EolentOperation("shop", "shopOrdersList", Tenancy.TenantScoped);
                     endpoints.MapGet("/api/v1/admin", () => "admin").RequirePermission("Shop.Admin").EolentOperation("shop", "shopAdminGet", Tenancy.None);
                     endpoints.MapGet("/api/v1/whoami", (ICallerAccessor accessor) => accessor.Current is { } c ? $"{c.Kind}:{c.TenantId}" : "nobody").EolentOperation("shop", "shopWhoamiGet", Tenancy.TenantScoped);
+                    endpoints.MapGet("/api/v1/public", () => "public").EolentOperation("shop", "shopPublicGet", Tenancy.None);
                     endpoints.MapEolentAccess("shop");
                     endpoints.MapEolentOpenApi(o => o.CheckManifests = false);
                 });
@@ -178,6 +179,15 @@ public sealed class SingleModePipelineTests
             Assert.Equal(401, refused.Status);
             Assert.Equal("Eolent.Unauthenticated", refused.Body.GetProperty("code").GetString());
         }
+    }
+
+    [Fact]
+    public async Task A_token_naming_another_tenant_is_ignored_on_an_operation_that_needs_no_caller()
+    {
+        using var host = await StartAsync();
+
+        Assert.Equal(200, (await Get(host, "/api/v1/public", Jana, Other)).Status);
+        Assert.Equal(200, (await Get(host, "/api/v1/public", Jana, BuiltIn)).Status);
     }
 
     [Theory]

@@ -62,6 +62,18 @@ public sealed partial class TenantResolutionMiddleware
         var user = context.User;
         var authenticated = user.Identity?.IsAuthenticated == true;
 
+        // A single deployment: on an operation that needs no caller, a token naming another tenant is ignored and the request is served as an anonymous one;
+        // only the tenant check is skipped (spec/tenancy.md section 2a). An operation that needs a caller still answers 401 from the resolver.
+        if (authenticated && tenancy is { Mode: TenancyMode.SingleTenant, BuiltInTenantId: { } builtInTenant }
+            && Guid.TryParse(user.FindFirst(TenantClaim)?.Value, out var namedTenant) && namedTenant != builtInTenant
+            && endpoint.Metadata.GetMetadata<AuthenticatedAttribute>() is null
+            && endpoint.Metadata.GetMetadata<RequirePermissionAttribute>() is null
+            && endpoint.Metadata.GetMetadata<RequireFeatureAttribute>() is null)
+        {
+            user = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
+            authenticated = false;
+        }
+
         Guid? tokenTenant = null;
         var claim = authenticated ? user.FindFirst(TenantClaim)?.Value : null;
         if (claim is not null)
