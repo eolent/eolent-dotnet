@@ -161,21 +161,21 @@ EOLENT_BASE_URL="$BASE" EOLENT_FIXTURES="$WORK/fixtures-single.json" EOLENT_AUDI
 ```
 
 ```text output
-ℹ pass 36
+ℹ pass 37
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 26
 ```
 
-36 tests passed and none failed. These categories do not run, and the suite says why:
+37 tests passed and none failed. These categories do not run, and the suite says why:
 - **Tenancy isolation, the bound tenant and the audit tests of another tenant's log and of tenant switches**, because they need a second tenant or a host principal, which a single deployment does not have.
 - **The fixed-tenant tests**, because the fixed tenant is replaced by the single mode.
 - **The optional categories that the fixtures do not claim:** assignments from groups, external grants, jobs, secret settings and webhooks.
 - **The invitation with a bad role id**, because the fixtures name no `userInvitation`.
 
-The **single-mode category** runs. It checks five things:
+The **single-mode category** runs. It checks six things:
 - a token without `tenant_id` acts in the built-in tenant;
-- another tenant's token is refused with `401`;
+- another tenant's token is refused with `401`, and ignored on an operation that needs no caller (the public localization messages answer `200`);
 - the tenant header changes nothing;
 - the host-only path is not served;
 - the access endpoint says `single`.
