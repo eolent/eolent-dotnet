@@ -4,6 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Changed
+
+- **The description no longer lists as required a response property that is left out when null** (hub `spec/api-conventions.md` section 4, plan `docs/plans/required-but-omitted.md`): a property marked `JsonIgnore(WhenWritingNull)` or `WhenWritingDefault` is not in `required` of its schema and keeps `null` in its type. The answers do not change. In the generated TypeScript client of `@eolent/api-client` such a property becomes optional (`startedAt?: string | null`), so code that read it without a guard needs one. Affects the settings (`value`, `updatedAt`), jobs, webhooks, group mapping and tenants answers.
+
 ## 0.2.0-alpha.9 (mail module, IPrincipalDirectory, the mail contract, `eolent new --here` in an existing repository)
 
 Adds outgoing e-mail as a kernel capability (hub ADR 0027) and the people directory that add-on modules such as Approvals route work with. Released with the add-on modules at the same version. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
