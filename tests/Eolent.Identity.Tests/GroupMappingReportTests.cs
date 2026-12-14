@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Identity.Api;
 using Eolent.Identity.Application;
+using Eolent.Identity.Domain;
 using Eolent.Kernel.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -104,6 +105,29 @@ public sealed class GroupMappingReportTests : IAsyncDisposable
         Assert.Equal("groups", counted.GetProperty("claim").GetString());
         Assert.True(counted.GetProperty("count").GetInt64() >= 1);
         Assert.True(counted.TryGetProperty("lastSeenAt", out _));
+    }
+
+    [Fact]
+    public async Task Two_updates_for_one_row_in_a_batch_are_written_together_with_the_others()
+    {
+        // An external check answered once allowed and once denied is two updates of one row; the batch must not be lost with them (the recorder queues updates while it writes, so batches vary).
+        await using var scope = _host.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IGroupSightingStore>();
+        var now = DateTimeOffset.UtcNow;
+        await store.EnsureSinceAsync(now, CancellationToken.None);
+
+        Assert.True(await store.UpsertAsync(
+            [
+                new SightingUpdate(GroupSightingKinds.External, "tenant\ninvoices\nread", 1, true),
+                new SightingUpdate(GroupSightingKinds.External, "tenant\ninvoices\nread", 1, false),
+                new SightingUpdate(GroupSightingKinds.NoClaim, string.Empty, 1, true),
+            ],
+            now,
+            CancellationToken.None));
+
+        var rows = await store.ListAsync(CancellationToken.None);
+        Assert.Equal(2, rows.Single(static r => r.Kind == GroupSightingKinds.External).Tokens);
+        Assert.Equal(1, rows.Single(static r => r.Kind == GroupSightingKinds.NoClaim).Tokens);
     }
 
     [Fact]
