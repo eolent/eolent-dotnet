@@ -115,12 +115,14 @@ public sealed class GroupMappingReportTests : IAsyncDisposable
         {
             await using var host = new IdentityHost();
             var now = DateTimeOffset.UtcNow;
-            var answers = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
+            // Every caller offers its own time, so a loser that answered with its own instead of reading the winner's row would show.
+            var answers = await Task.WhenAll(Enumerable.Range(0, 8).Select(caller => Task.Run(async () =>
             {
                 await using var scope = host.Services.CreateAsyncScope();
-                return await scope.ServiceProvider.GetRequiredService<IGroupSightingStore>().EnsureSinceAsync(now, CancellationToken.None);
+                return await scope.ServiceProvider.GetRequiredService<IGroupSightingStore>().EnsureSinceAsync(now.AddSeconds(caller), CancellationToken.None);
             })));
             Assert.Single(answers.Distinct());
+            Assert.Contains(answers[0], Enumerable.Range(0, 8).Select(caller => now.AddSeconds(caller)));
         }
     }
 
