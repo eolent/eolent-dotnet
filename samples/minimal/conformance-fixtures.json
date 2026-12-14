@@ -72,6 +72,14 @@
   "secretSettings": {
     "name": "Widgets.Register.ApiKey"
   },
+  "describedResponses": {
+    "reads": [
+      { "path": "/api/v1/settings", "principal": "tenantA" },
+      { "path": "/api/v1/settings/Widgets.Register.ApiKey", "principal": "tenantA" },
+      { "path": "/api/v1/jobs", "principal": "tenantA" },
+      { "path": "/api/v1/job-runs", "principal": "tenantA" }
+    ]
+  },
   "incomingWebhooks": {
     "path": "/hooks/conformance/alpha",
     "secretEnv": "EOLENT_INCOMING_WEBHOOK_SECRET",
@@ -99,7 +107,8 @@
       "secretSettings",
       "incomingWebhooks",
       "webhooks",
-      "mail"
+      "mail",
+      "describedResponses"
     ],
     "culture": "cs"
   },
