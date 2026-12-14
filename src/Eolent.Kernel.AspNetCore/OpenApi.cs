@@ -59,9 +59,41 @@ public static class OpenApiDocument
                 };
             }
 
+            OmitOptionalFromRequired(context, schema);
             return type == typeof(Eolent.Kernel.Monetary.Currency) ? new JsonObject { ["type"] = "string", ["pattern"] = "^[A-Z]{3}$", ["description"] = "An ISO 4217 currency code." } : schema;
         },
     };
+
+    // A property that is left out of the answer when it is null (JsonIgnore WhenWritingNull or WhenWritingDefault) is not always written, so the description does not list it as required
+    // (spec/api-conventions.md section 4); its type keeps null, because the same property may be written as null by another implementation.
+    private static void OmitOptionalFromRequired(JsonSchemaExporterContext context, JsonNode schema)
+    {
+        if (schema is not JsonObject { } node || node["required"] is not JsonArray required)
+        {
+            return;
+        }
+
+        var omitted = context.TypeInfo.Properties
+            .Where(static p => p.AttributeProvider?.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonIgnoreAttribute), true)
+                .OfType<System.Text.Json.Serialization.JsonIgnoreAttribute>()
+                .Any(static a => a.Condition is System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull or System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault) == true)
+            .Select(static p => p.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        if (omitted.Count == 0)
+        {
+            return;
+        }
+
+        var kept = required.Select(static r => r?.GetValue<string>()).Where(r => r is not null && !omitted.Contains(r)).ToList();
+        if (kept.Count == 0)
+        {
+            node.Remove("required");
+        }
+        else
+        {
+            node["required"] = new JsonArray([.. kept.Select(static r => (JsonNode?)JsonValue.Create(r))]);
+        }
+    }
 
     private static readonly JsonSerializerOptions SchemaOptions = new(JsonSerializerDefaults.Web) { TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(), NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict };
 

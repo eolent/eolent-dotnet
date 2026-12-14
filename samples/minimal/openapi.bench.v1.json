@@ -2081,9 +2081,7 @@
                           "group",
                           "role",
                           "scope",
-                          "holders",
-                          "tenantsWithoutRole",
-                          "lastSeenAt"
+                          "holders"
                         ]
                       }
                     },
@@ -2132,8 +2130,7 @@
                       },
                       "required": [
                         "claim",
-                        "count",
-                        "lastSeenAt"
+                        "count"
                       ]
                     },
                     "externalGrants": {
@@ -2175,8 +2172,7 @@
                           "verb",
                           "scope",
                           "grants",
-                          "answers",
-                          "lastAllowedAt"
+                          "answers"
                         ]
                       }
                     }
@@ -2187,8 +2183,7 @@
                     "rows",
                     "unmappedGroups",
                     "unmappedTruncated",
-                    "tokensWithoutGroups",
-                    "externalGrants"
+                    "tokensWithoutGroups"
                   ]
                 }
               }
@@ -2658,17 +2653,10 @@
                         "required": [
                           "id",
                           "job",
-                          "tenantId",
                           "scheduledAt",
                           "trigger",
-                          "startedBy",
                           "status",
-                          "attempt",
-                          "startedAt",
-                          "finishedAt",
-                          "nextAttemptAt",
-                          "error",
-                          "traceparent"
+                          "attempt"
                         ]
                       }
                     },
@@ -2845,17 +2833,10 @@
                   "required": [
                     "id",
                     "job",
-                    "tenantId",
                     "scheduledAt",
                     "trigger",
-                    "startedBy",
                     "status",
-                    "attempt",
-                    "startedAt",
-                    "finishedAt",
-                    "nextAttemptAt",
-                    "error",
-                    "traceparent"
+                    "attempt"
                   ]
                 }
               }
@@ -2970,8 +2951,7 @@
                             },
                             "required": [
                               "cron",
-                              "timeZone",
-                              "calendar"
+                              "timeZone"
                             ]
                           },
                           "nextOccurrenceAt": {
@@ -2990,11 +2970,7 @@
                         },
                         "required": [
                           "name",
-                          "displayName",
-                          "description",
                           "tenancy",
-                          "schedule",
-                          "nextOccurrenceAt",
                           "paused",
                           "canBeStarted"
                         ]
@@ -3109,8 +3085,7 @@
                       },
                       "required": [
                         "cron",
-                        "timeZone",
-                        "calendar"
+                        "timeZone"
                       ]
                     },
                     "nextOccurrenceAt": {
@@ -3129,11 +3104,7 @@
                   },
                   "required": [
                     "name",
-                    "displayName",
-                    "description",
                     "tenancy",
-                    "schedule",
-                    "nextOccurrenceAt",
                     "paused",
                     "canBeStarted"
                   ]
@@ -3255,8 +3226,7 @@
                       },
                       "required": [
                         "cron",
-                        "timeZone",
-                        "calendar"
+                        "timeZone"
                       ]
                     },
                     "nextOccurrenceAt": {
@@ -3275,11 +3245,7 @@
                   },
                   "required": [
                     "name",
-                    "displayName",
-                    "description",
                     "tenancy",
-                    "schedule",
-                    "nextOccurrenceAt",
                     "paused",
                     "canBeStarted"
                   ]
@@ -3448,17 +3414,10 @@
                   "required": [
                     "id",
                     "job",
-                    "tenantId",
                     "scheduledAt",
                     "trigger",
-                    "startedBy",
                     "status",
-                    "attempt",
-                    "startedAt",
-                    "finishedAt",
-                    "nextAttemptAt",
-                    "error",
-                    "traceparent"
+                    "attempt"
                   ]
                 }
               }
@@ -3569,9 +3528,7 @@
                           "name",
                           "valueType",
                           "scope",
-                          "value",
-                          "isSet",
-                          "updatedAt"
+                          "isSet"
                         ]
                       }
                     },
@@ -3739,9 +3696,7 @@
                     "name",
                     "valueType",
                     "scope",
-                    "value",
-                    "isSet",
-                    "updatedAt"
+                    "isSet"
                   ]
                 }
               }
@@ -3861,9 +3816,7 @@
                     "name",
                     "valueType",
                     "scope",
-                    "value",
-                    "isSet",
-                    "updatedAt"
+                    "isSet"
                   ]
                 }
               }
@@ -4040,11 +3993,7 @@
                           "eventType",
                           "status",
                           "attempts",
-                          "createdAt",
-                          "lastAttemptAt",
-                          "nextAttemptAt",
-                          "lastStatus",
-                          "lastError"
+                          "createdAt"
                         ]
                       }
                     },
@@ -4187,11 +4136,7 @@
                     "eventType",
                     "status",
                     "attempts",
-                    "createdAt",
-                    "lastAttemptAt",
-                    "nextAttemptAt",
-                    "lastStatus",
-                    "lastError"
+                    "createdAt"
                   ]
                 }
               }
@@ -6237,17 +6182,10 @@
                         "required": [
                           "id",
                           "job",
-                          "tenantId",
                           "scheduledAt",
                           "trigger",
-                          "startedBy",
                           "status",
-                          "attempt",
-                          "startedAt",
-                          "finishedAt",
-                          "nextAttemptAt",
-                          "error",
-                          "traceparent"
+                          "attempt"
                         ]
                       }
                     },
@@ -6424,17 +6362,10 @@
                   "required": [
                     "id",
                     "job",
-                    "tenantId",
                     "scheduledAt",
                     "trigger",
-                    "startedBy",
                     "status",
-                    "attempt",
-                    "startedAt",
-                    "finishedAt",
-                    "nextAttemptAt",
-                    "error",
-                    "traceparent"
+                    "attempt"
                   ]
                 }
               }
@@ -6549,8 +6480,7 @@
                             },
                             "required": [
                               "cron",
-                              "timeZone",
-                              "calendar"
+                              "timeZone"
                             ]
                           },
                           "nextOccurrenceAt": {
@@ -6569,11 +6499,7 @@
                         },
                         "required": [
                           "name",
-                          "displayName",
-                          "description",
                           "tenancy",
-                          "schedule",
-                          "nextOccurrenceAt",
                           "paused",
                           "canBeStarted"
                         ]
@@ -6698,8 +6624,7 @@
                       },
                       "required": [
                         "cron",
-                        "timeZone",
-                        "calendar"
+                        "timeZone"
                       ]
                     },
                     "nextOccurrenceAt": {
@@ -6718,11 +6643,7 @@
                   },
                   "required": [
                     "name",
-                    "displayName",
-                    "description",
                     "tenancy",
-                    "schedule",
-                    "nextOccurrenceAt",
                     "paused",
                     "canBeStarted"
                   ]
@@ -6844,8 +6765,7 @@
                       },
                       "required": [
                         "cron",
-                        "timeZone",
-                        "calendar"
+                        "timeZone"
                       ]
                     },
                     "nextOccurrenceAt": {
@@ -6864,11 +6784,7 @@
                   },
                   "required": [
                     "name",
-                    "displayName",
-                    "description",
                     "tenancy",
-                    "schedule",
-                    "nextOccurrenceAt",
                     "paused",
                     "canBeStarted"
                   ]
@@ -7048,17 +6964,10 @@
                   "required": [
                     "id",
                     "job",
-                    "tenantId",
                     "scheduledAt",
                     "trigger",
-                    "startedBy",
                     "status",
-                    "attempt",
-                    "startedAt",
-                    "finishedAt",
-                    "nextAttemptAt",
-                    "error",
-                    "traceparent"
+                    "attempt"
                   ]
                 }
               }
@@ -8360,9 +8269,7 @@
                           "name",
                           "valueType",
                           "scope",
-                          "value",
-                          "isSet",
-                          "updatedAt"
+                          "isSet"
                         ]
                       }
                     },
@@ -8540,9 +8447,7 @@
                     "name",
                     "valueType",
                     "scope",
-                    "value",
-                    "isSet",
-                    "updatedAt"
+                    "isSet"
                   ]
                 }
               }
@@ -8662,9 +8567,7 @@
                     "name",
                     "valueType",
                     "scope",
-                    "value",
-                    "isSet",
-                    "updatedAt"
+                    "isSet"
                   ]
                 }
               }
@@ -11109,11 +11012,7 @@
                           "eventType",
                           "status",
                           "attempts",
-                          "createdAt",
-                          "lastAttemptAt",
-                          "nextAttemptAt",
-                          "lastStatus",
-                          "lastError"
+                          "createdAt"
                         ]
                       }
                     },
@@ -11256,11 +11155,7 @@
                     "eventType",
                     "status",
                     "attempts",
-                    "createdAt",
-                    "lastAttemptAt",
-                    "nextAttemptAt",
-                    "lastStatus",
-                    "lastError"
+                    "createdAt"
                   ]
                 }
               }
