@@ -194,7 +194,7 @@ jobs:
         with:
           global-json-file: global.json
       # The variants of build/check-templates-external.sh that have a web project run @eolent/web through npx (Node.js 22.18 or later).
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '>=22.18.0 <23'
       - run: dotnet restore --locked-mode
