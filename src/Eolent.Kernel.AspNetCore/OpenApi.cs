@@ -68,7 +68,7 @@ public static class OpenApiDocument
     // (spec/api-conventions.md section 4); its type keeps null, because the same property may be written as null by another implementation.
     private static void OmitOptionalFromRequired(JsonSchemaExporterContext context, JsonNode schema)
     {
-        if (context.PropertyInfo is not null || schema is not JsonObject { } node || node["required"] is not JsonArray required)
+        if (schema is not JsonObject { } node || node["required"] is not JsonArray required)
         {
             return;
         }

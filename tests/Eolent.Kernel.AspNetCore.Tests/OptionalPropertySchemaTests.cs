@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -44,5 +45,20 @@ public sealed class OptionalPropertySchemaTests
         var schema = (JsonObject)OpenApiDocument.SchemaOf(typeof(AllOptional));
 
         Assert.False(schema.ContainsKey("required"));
+    }
+
+    private sealed record Outer(string Id, Inner? Child, IReadOnlyList<Inner> Children);
+
+    private sealed record Inner(string Cron, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Calendar, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Count);
+
+    [Fact]
+    public void A_nested_type_and_the_items_of_a_list_follow_the_same_rule_and_WhenWritingDefault_counts()
+    {
+        var schema = (JsonObject)OpenApiDocument.SchemaOf(typeof(Outer));
+
+        var child = schema["properties"]!["child"]!.AsObject();
+        Assert.Equal(["cron"], ((JsonArray)child["required"]!).Select(static r => r!.GetValue<string>()));
+        var item = schema["properties"]!["children"]!["items"]!.AsObject();
+        Assert.Equal(["cron"], ((JsonArray)item["required"]!).Select(static r => r!.GetValue<string>()));
     }
 }

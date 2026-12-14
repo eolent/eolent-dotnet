@@ -2130,8 +2130,7 @@
                       },
                       "required": [
                         "claim",
-                        "count",
-                        "lastSeenAt"
+                        "count"
                       ]
                     },
                     "externalGrants": {
@@ -2952,8 +2951,7 @@
                             },
                             "required": [
                               "cron",
-                              "timeZone",
-                              "calendar"
+                              "timeZone"
                             ]
                           },
                           "nextOccurrenceAt": {
@@ -3087,8 +3085,7 @@
                       },
                       "required": [
                         "cron",
-                        "timeZone",
-                        "calendar"
+                        "timeZone"
                       ]
                     },
                     "nextOccurrenceAt": {
@@ -3229,8 +3226,7 @@
                       },
                       "required": [
                         "cron",
-                        "timeZone",
-                        "calendar"
+                        "timeZone"
                       ]
                     },
                     "nextOccurrenceAt": {
@@ -6484,8 +6480,7 @@
                             },
                             "required": [
                               "cron",
-                              "timeZone",
-                              "calendar"
+                              "timeZone"
                             ]
                           },
                           "nextOccurrenceAt": {
@@ -6629,8 +6624,7 @@
                       },
                       "required": [
                         "cron",
-                        "timeZone",
-                        "calendar"
+                        "timeZone"
                       ]
                     },
                     "nextOccurrenceAt": {
@@ -6771,8 +6765,7 @@
                       },
                       "required": [
                         "cron",
-                        "timeZone",
-                        "calendar"
+                        "timeZone"
                       ]
                     },
                     "nextOccurrenceAt": {
