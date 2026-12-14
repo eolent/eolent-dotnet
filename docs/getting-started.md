@@ -117,11 +117,11 @@ dotnet restore src/Tickets.Host > /dev/null
 
 ## 4. The database and its first migration
 
-The data layer never creates tables from the model in an application you deploy: the schema is a migration that you keep in source control. The first one:
+The data layer never creates tables from the model in an application you deploy: the schema is a migration that you keep in source control. The database below listens on `127.0.0.1:DB_PORT`, 5433 when `DB_PORT` is unset; if `docker run` says the port is already allocated, export another `DB_PORT` here and in the host's terminal (step 5). Use only this database, never another application's. The first one:
 
 ```bash run
 docker rm -f tickets-pg > /dev/null 2>&1 || true
-docker run -d --name tickets-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=tickets -p 127.0.0.1:5433:5432 postgres:17-alpine > /dev/null
+docker run -d --name tickets-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=tickets -p "127.0.0.1:${DB_PORT:-5433}:5432" postgres:17-alpine > /dev/null
 until docker exec -e PGPASSWORD=postgres tickets-pg psql -h 127.0.0.1 -U postgres -d tickets -tAc 'select 1' > /dev/null 2>&1; do sleep 1; done
 eolent migrations add Initial > /dev/null
 ls src/Tickets.Host/Migrations/PostgreSql | grep -c Initial
@@ -139,7 +139,7 @@ The host is configured by environment variables (ASP.NET Core's `Section__Key` f
 
 ```bash background
 export $("$IDP/host-env.sh")
-export APP_CONNECTION="Host=127.0.0.1;Port=5433;Username=postgres;Password=postgres;Database=tickets"
+export APP_CONNECTION="Host=127.0.0.1;Port=${DB_PORT:-5433};Username=postgres;Password=postgres;Database=tickets"
 export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5190
 dotnet run --project src/Tickets.Host
 ```
