@@ -121,7 +121,7 @@ public static class EolentServiceCollectionExtensions
     /// <summary>
     /// Adds tenancy with the settings of a configuration section, normally <c>Eolent:Tenancy</c>: <c>Mode</c> (<c>Single</c> or <c>Multi</c>, Multi when absent),
     /// <c>BuiltInTenantId</c>, <c>BuiltInTenantName</c>, <c>BaseDomain</c> and <c>ReservedLabels</c> (a list). <paramref name="configure"/> runs after the section
-    /// is read. See <see cref="AddEolentTenancy(IServiceCollection, Action{TenancyOptions}?)"/>.
+    /// is read. The removed key <c>FixedTenantId</c> stops the application here; the delegate overload does not read configuration, so it cannot check for it. See <see cref="AddEolentTenancy(IServiceCollection, Action{TenancyOptions}?)"/>.
     /// </summary>
     public static IServiceCollection AddEolentTenancy(this IServiceCollection services, IConfiguration section, Action<TenancyOptions>? configure = null)
     {
