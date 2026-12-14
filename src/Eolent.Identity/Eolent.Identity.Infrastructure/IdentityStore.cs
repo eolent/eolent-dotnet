@@ -424,7 +424,7 @@ public sealed class EfGroupSightingStore : IGroupSightingStore
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             return true;
         }
-        catch (DbUpdateException)
+        catch (Exception exception) when (IsDuplicateKey(exception))
         {
             // A parallel writer (another instance) added the same row first.
             return false;
@@ -450,13 +450,17 @@ public sealed class EfGroupSightingStore : IGroupSightingStore
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             return now;
         }
-        catch (DbUpdateException)
+        catch (Exception exception) when (IsDuplicateKey(exception))
         {
-            // A parallel first call (another instance) wrote it: read what it recorded.
+            // A parallel first call (another instance, or the recorder of this one) wrote it: read what it recorded.
             _context.ChangeTracker.Clear();
             return await _context.Set<GroupSighting>().AsNoTracking().Where(e => e.Kind == GroupSightingKinds.Since).Select(static e => e.LastSeenAt).SingleAsync(cancellationToken).ConfigureAwait(false) ?? now;
         }
     }
+
+    // Two writers adding the same key: a relational provider reports it as a DbUpdateException (a unique violation), the in-memory
+    // provider of the tests as the ArgumentException of its dictionary. Both mean the row is there now.
+    private static bool IsDuplicateKey(Exception exception) => exception is DbUpdateException or ArgumentException;
 
     /// <inheritdoc />
     public async Task<int> PruneAsync(DateTimeOffset cutoff, CancellationToken cancellationToken)

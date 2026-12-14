@@ -108,6 +108,23 @@ public sealed class GroupMappingReportTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Calls_that_start_the_recording_at_the_same_moment_all_get_the_same_answer()
+    {
+        // The recorder (a request's token) and the report both start the recording when nobody has: the loser of the insert must read what the winner wrote, whatever the provider calls a duplicate key.
+        for (var round = 0; round < 25; round++)
+        {
+            await using var host = new IdentityHost();
+            var now = DateTimeOffset.UtcNow;
+            var answers = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
+            {
+                await using var scope = host.Services.CreateAsyncScope();
+                return await scope.ServiceProvider.GetRequiredService<IGroupSightingStore>().EnsureSinceAsync(now, CancellationToken.None);
+            })));
+            Assert.Single(answers.Distinct());
+        }
+    }
+
+    [Fact]
     public async Task Two_updates_for_one_row_in_a_batch_are_written_together_with_the_others()
     {
         // An external check answered once allowed and once denied is two updates of one row; the batch must not be lost with them (the recorder queues updates while it writes, so batches vary).
