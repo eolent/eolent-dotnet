@@ -52,7 +52,8 @@ using OpenTelemetry.Trace;
 // the users, roles and grants are in the database (set Tenants:Bootstrap for the first tenant and Identity:Bootstrap:HostOperators for the first host operator); the stores for settings and features are in memory.
 #endif
 var builder = WebApplication.CreateBuilder(args);
-var connection = builder.Configuration["APP_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=app_dev";
+// Without APP_CONNECTION: the development database of docs/agents/run-locally.md, on the loopback port DB_PORT (5432 when unset). Use only the database this application started.
+var connection = builder.Configuration["APP_CONNECTION"] ?? $"Host=localhost;Port={builder.Configuration["DB_PORT"] ?? "5432"};Username=postgres;Password=postgres;Database=app_dev";
 
 // Logs: a line written while a request runs carries its trace id (the one the problem details quote). In Production the console writes JSON (appsettings.Production.json).
 builder.Logging.Configure(options => options.ActivityTrackingOptions = ActivityTrackingOptions.SpanId | ActivityTrackingOptions.TraceId | ActivityTrackingOptions.ParentId);

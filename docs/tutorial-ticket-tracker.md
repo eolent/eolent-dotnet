@@ -50,7 +50,7 @@ eolent migrations add AddTracker > /dev/null
 
 ```bash background
 export $("$IDP/host-env.sh")
-export APP_CONNECTION="Host=127.0.0.1;Port=5433;Username=postgres;Password=postgres;Database=tickets"
+export APP_CONNECTION="Host=127.0.0.1;Port=${DB_PORT:-5433};Username=postgres;Password=postgres;Database=tickets"
 export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5190
 dotnet run --project src/Tickets.Host
 ```

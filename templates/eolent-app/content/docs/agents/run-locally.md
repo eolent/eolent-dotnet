@@ -2,8 +2,10 @@
 
 Reference for the section "Run it locally" of [AGENTS.md](../../AGENTS.md).
 
+The development database listens on `127.0.0.1:DB_PORT` (5432 when `DB_PORT` is unset), and without `APP_CONNECTION` the host connects to `localhost:DB_PORT`, database `app_dev`. If `docker run` says the port is already allocated, another database holds it: export another `DB_PORT` (for example 5433) in the shell that starts the database and in the one that runs the host. Use only the database this application started: never point `APP_CONNECTION` at another application's database, and never change its rows by hand to make sign-in or a check pass.
+
 <!--#if (AuthOwn)-->
-Run it locally: a PostgreSQL database (`docker run -d -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app_dev -p 5432:5432 postgres:17-alpine`), then
+Run it locally: a PostgreSQL database (`docker run -d -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app_dev -p "127.0.0.1:${DB_PORT:-5432}:5432" postgres:17-alpine`), then
 
 ```bash
 ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host    # listens on http://localhost:5000; creates the tables from the model while there is no migration
@@ -17,7 +19,7 @@ You need an application (this one, from `dotnet new install Eolent.Templates` an
 ```bash
 git clone https://github.com/eolent/eolent-dotnet && cd eolent-dotnet/deploy/reference-idp   # Docker, curl, jq and openssl are needed
 IDP="$PWD"; ./up.sh && ./bootstrap.sh     # about a minute the first time; prepares the organisation Acme and admin@acme.test
-docker run -d -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app_dev -p 5432:5432 postgres:17-alpine
+docker run -d -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app_dev -p "127.0.0.1:${DB_PORT:-5432}:5432" postgres:17-alpine
 export $(./host-env.sh --single)          # issuer, audience, the built-in tenant set to Acme's id, admin@acme.test invited as the first administrator, AutoProvision off
 cd <this application's folder> && ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host     # listens on http://localhost:5000
 # in another terminal:
@@ -35,7 +37,7 @@ You need an application (this one, from `dotnet new install Eolent.Templates` an
 ```bash
 git clone https://github.com/eolent/eolent-dotnet && cd eolent-dotnet/deploy/reference-idp   # Docker, curl, jq and openssl are needed
 IDP="$PWD"; ./up.sh && ./bootstrap.sh     # about a minute the first time; prepares the tenant Acme, admin@acme.test and a host operator
-docker run -d -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app_dev -p 5432:5432 postgres:17-alpine
+docker run -d -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=app_dev -p "127.0.0.1:${DB_PORT:-5432}:5432" postgres:17-alpine
 export $(./host-env.sh)                   # issuer, audience, the first tenant and its administrator's invitation, the host operator, AutoProvision off
 cd <this application's folder> && ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host     # listens on http://localhost:5000
 # in another terminal:

@@ -343,6 +343,23 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void The_development_database_takes_its_port_from_DB_PORT_on_loopback_only()
+    {
+        // A fixed port let a host use another application's database when that one held the port (eolent-kotlin#143).
+        var host = TemplateHost("Program.cs");
+        Assert.Contains("Port={builder.Configuration[\"DB_PORT\"] ?? \"5432\"}", host, StringComparison.Ordinal);
+        Assert.DoesNotContain("Port=5432;", host, StringComparison.Ordinal);
+
+        var runLocally = TemplateFile("eolent-app", "content", "docs", "agents", "run-locally.md");
+        Assert.Equal(3, runLocally.Split("-p \"127.0.0.1:${DB_PORT:-5432}:5432\"").Length - 1);
+        Assert.DoesNotContain("-p 5432:5432", runLocally, StringComparison.Ordinal);
+        Assert.Contains("never point `APP_CONNECTION` at another application's database", runLocally, StringComparison.Ordinal);
+
+        var guide = TemplateFile("eolent-app", "content", "AGENTS.md");
+        Assert.Contains("Use only the database this application started, never another one, and never change rows by hand.", guide, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_templates_carry_a_CLAUDE_md_that_imports_their_AGENTS_md()
     {
         // Claude Code reads CLAUDE.md, and AGENTS.md only when there is no CLAUDE.md beside it; the import keeps one set of rules for every agent.
