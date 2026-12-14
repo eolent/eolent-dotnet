@@ -71,7 +71,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     public string Sample => Type switch
     {
         FieldType.String when Values is not null => "\"" + Values[0] + "\"",
-        FieldType.String => "\"Sample\"",
+        FieldType.String => Text("Sample"),
         FieldType.Secret => "\"sample-secret-1\"",
         FieldType.Int => "1",
         FieldType.Long => "1L",
@@ -86,7 +86,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     public string OtherSample => Type switch
     {
         FieldType.String when Values is not null => "\"" + Values[^1] + "\"",
-        FieldType.String => "\"Other\"",
+        FieldType.String => Text("Other"),
         FieldType.Secret => "\"sample-secret-2\"",
         FieldType.Int => "2",
         FieldType.Long => "2L",
@@ -96,6 +96,9 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
         FieldType.DateTime => "new DateTimeOffset(2026, 2, 28, 12, 0, 0, TimeSpan.Zero)",
         _ => "Guid.Parse(\"22222222-2222-4222-8222-222222222222\")",
     };
+
+    /// <summary>A string literal of the text, cut to the length of the field, so that the length rule of the validators accepts it.</summary>
+    private string Text(string text) => "\"" + (Length > 0 && Length < text.Length ? text[..Length] : text) + "\"";
 
     /// <summary>A decimal literal that fits the column: 1.5m or 2.5m where it has an integer digit and a decimal one, a whole number where the scale is 0, below one where all digits are decimals.</summary>
     private string DecimalSample(bool first)
