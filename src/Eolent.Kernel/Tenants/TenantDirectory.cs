@@ -103,17 +103,6 @@ public sealed class TenancyOptions : ITenancyMode
     /// <summary>Labels that never select a tenant, for example <c>api</c> or <c>www</c>.</summary>
     public ICollection<string> ReservedLabels { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// The tenant of a deployment that has exactly one: used when the token, header and host name name none. A deployment
-    /// with more than one tenant must not set it. A host principal is bound to it only when it may switch tenants
-    /// (spec/tenancy.md section 2, step 4); without that permission it gets <c>403 Eolent.Forbidden</c>, as when it names a tenant.
-    /// </summary>
-    [Obsolete("The fixed tenant is deprecated by hub ADR 0017: a deployment with one tenant sets Mode to TenancyMode.SingleTenant and BuiltInTenantId instead. It is removed once every implementation supports the single mode.")]
-    public Guid? FixedTenantId { get => FixedTenant; set => FixedTenant = value; }
-
-    // The kernel's own reads of the deprecated setting, so that only hosts that set it are warned.
-    internal Guid? FixedTenant { get; set; }
-
     /// <summary>The problems of these settings, empty when they are consistent. <c>AddEolentTenancy</c> refuses to start with any.</summary>
     public IReadOnlyList<string> Problems()
     {
@@ -123,11 +112,6 @@ public sealed class TenancyOptions : ITenancyMode
             if (BuiltInTenantId is not { } id || id == Guid.Empty)
             {
                 problems.Add("A single deployment needs BuiltInTenantId (Eolent:Tenancy:BuiltInTenantId), a UUID other than the nil UUID.");
-            }
-
-            if (FixedTenant is not null)
-            {
-                problems.Add("A single deployment has no fixed tenant: remove FixedTenantId, the single mode replaces it.");
             }
 
             if (!string.IsNullOrEmpty(BaseDomain))

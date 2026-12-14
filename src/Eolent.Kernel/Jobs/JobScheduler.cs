@@ -83,7 +83,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
     public int RunningAttempts => _attempts.Count;
 
     /// <summary>
-    /// Checks at startup what the jobs need from the host: an <see cref="IActiveTenantList"/> or a fixed tenant for <c>perTenant</c> jobs, a bound tenant for each module with
+    /// Checks at startup what the jobs need from the host: an <see cref="IActiveTenantList"/> or a single deployment for <c>perTenant</c> jobs, a bound tenant for each module with
     /// <c>boundTenant</c> jobs. Throws <see cref="InvalidOperationException"/> naming what is missing.
     /// </summary>
     public void CheckHost(IServiceProvider services)
@@ -265,17 +265,11 @@ public sealed partial class JobScheduler : IAsyncDisposable
     }
 
     /// <summary>
-    /// The one tenant of a deployment that has only one: the built-in tenant of a single deployment (spec/jobs.md section 4: <c>perTenant</c> and <c>boundTenant</c> jobs run once, in it), or
-    /// the deprecated fixed tenant of a multi deployment that still sets it.
+    /// The one tenant of a deployment that has only one: the built-in tenant of a single deployment (spec/jobs.md section 4: <c>perTenant</c> and <c>boundTenant</c> jobs run once, in it).
     /// </summary>
     internal static Guid? SingleTenantOf(IServiceProvider services)
     {
-        if (services.GetService<ITenancyMode>() is { Mode: TenancyMode.SingleTenant, BuiltInTenantId: { } builtIn })
-        {
-            return builtIn;
-        }
-
-        return services.GetService<TenancyOptions>()?.FixedTenant;
+        return services.GetService<ITenancyMode>() is { Mode: TenancyMode.SingleTenant, BuiltInTenantId: { } builtIn } ? builtIn : null;
     }
 
     // The calendar of a target: the job's calendar, with the tenant's holiday overrides for tenant runs (host jobs use the calendars without them, spec/jobs.md section 6).

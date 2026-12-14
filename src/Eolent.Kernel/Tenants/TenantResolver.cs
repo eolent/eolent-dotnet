@@ -63,7 +63,7 @@ public sealed record TenantResolution
 
 /// <summary>
 /// Resolves the tenant of a request exactly as spec/tenancy.md sections 2, 3 and 5 define: token claim, then header, then host
-/// name, then the fixed tenant; a mismatch between the signals present is an error; nothing is ever guessed. A single deployment
+/// name; a mismatch between the signals present is an error; nothing is ever guessed. A single deployment
 /// (section 2a) resolves nothing: every request runs in the built-in tenant.
 /// </summary>
 public static class TenantResolver
@@ -75,7 +75,7 @@ public static class TenantResolver
     /// <param name="signals">What the request says.</param>
     /// <param name="operation">The <c>x-eolent-tenancy</c> of the operation called.</param>
     /// <param name="directory">Finds tenants.</param>
-    /// <param name="options">Base domain, reserved labels, fixed tenant.</param>
+    /// <param name="options">Base domain and reserved labels.</param>
     /// <param name="canSwitchTenants">Whether the caller, a host principal, holds <c>Tenants.Tenants.Switch</c>. Asked only when it matters, and before any tenant is looked up.</param>
     /// <param name="cancellationToken">Cancels the lookup.</param>
     public static async Task<TenantResolution> ResolveAsync(
@@ -190,7 +190,7 @@ public static class TenantResolver
         CancellationToken cancellationToken)
     {
         var canActInSuspended = false;
-        if (headerId is not null || label is not null || options.FixedTenant is not null)
+        if (headerId is not null || label is not null)
         {
             if (signals.IsHostPrincipal)
             {
@@ -230,15 +230,6 @@ public static class TenantResolver
         }
 
         var tenant = fromHeader ?? fromHost;
-        if (tenant is null && options.FixedTenant is { } fixedId)
-        {
-            tenant = await directory.FindByIdAsync(fixedId, cancellationToken).ConfigureAwait(false);
-            if (tenant is null)
-            {
-                return Fail(TenantError.NotFound);
-            }
-        }
-
         if (tenant is null)
         {
             return operation == Tenancy.TenantScoped ? Fail(TenantError.Required) : new TenantResolution();

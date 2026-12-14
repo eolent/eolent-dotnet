@@ -588,7 +588,7 @@ public sealed class McpTests : IDisposable
     [Theory]
     [InlineData("IGrantStore", "IGrantStore")]
     [InlineData("MapEolentAccess", "AuthorizationExtensions.MapEolentAccess")]
-    [InlineData("FixedTenantId", "TenancyOptions.FixedTenantId")]
+    [InlineData("BuiltInTenantId", "TenancyOptions.BuiltInTenantId")]
     [InlineData("ConflictRetry", "ConflictRetry")]
     [InlineData("RetriesOnConflict", "EolentPreconditions.RetriesOnConflict")]
     [InlineData("ConcurrencyConflictException", "ConcurrencyConflictException")]
