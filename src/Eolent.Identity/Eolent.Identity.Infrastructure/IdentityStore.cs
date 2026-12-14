@@ -400,7 +400,12 @@ public sealed class EfGroupSightingStore : IGroupSightingStore
     public async Task<bool> UpsertAsync(IReadOnlyList<SightingUpdate> updates, DateTimeOffset now, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(updates);
-        foreach (var update in updates)
+        // One update per row: a batch may hold two for the same (kind, name), for example an external check answered once allowed and once denied. Two new rows with one key would
+        // throw when the second is added, and the whole batch would be lost.
+        var merged = updates
+            .GroupBy(static u => (u.Kind, u.Name))
+            .Select(static g => new SightingUpdate(g.Key.Kind, g.Key.Name, g.Sum(static u => u.Tokens), g.Any(static u => u.Seen)));
+        foreach (var update in merged)
         {
             var row = await _context.Set<GroupSighting>().SingleOrDefaultAsync(e => e.Kind == update.Kind && e.Name == update.Name, cancellationToken).ConfigureAwait(false);
             if (row is null)

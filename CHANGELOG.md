@@ -4,6 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Fixed
+
+- **The report of the group mapping lost a batch of updates** when it held two updates of one row, for example an external check answered once allowed and once denied: the second add of the same key threw, the whole batch was logged as "not recorded", and a token without the groups claim in it was not counted for the next five minutes. The store now merges the updates of one row before it writes.
+
 ### Removed
 
 - **`TenancyOptions.FixedTenantId` and the fixed tenant** (hub ADR 0017, plan `remove-fixed-tenant`): the resolver no longer has a fixed-tenant step, and the job scheduler no longer falls back to it. A host that still has `Eolent:Tenancy:FixedTenantId` in its configuration stops at start-up with an error that names the single mode (the key is checked by name, and the check goes in the next release). **Migration:** replace `FixedTenantId` with `Eolent:Tenancy:Mode` = `Single` plus `Eolent:Tenancy:BuiltInTenantId` (see `docs/single-deployment.md`), or with `Multi` and no fixed tenant if the deployment really has several tenants. The sample fixtures no longer set `deployment.fixedTenant`.
