@@ -192,7 +192,7 @@ internal static class ApiTestGenerator
                     _ = subject;
                     var id = Guid.CreateVersion7();
                     var now = DateTimeOffset.UtcNow;
-                    await host.InTenantAsync(tenant, context => context.Set<@Entity@>().Add(new @Entity@ { Id = id, @Display@ = "Sample", CreatedAt = now, UpdatedAt = now }));
+                    await host.InTenantAsync(tenant, context => context.Set<@Entity@>().Add(new @Entity@ { Id = id, @Display@ = {{entity.Display.Sample}}, CreatedAt = now, UpdatedAt = now }));
                     return id;
                 }
             """;
