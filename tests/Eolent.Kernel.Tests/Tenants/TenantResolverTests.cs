@@ -32,12 +32,9 @@ public sealed class TenantResolverTests
         }
     }
 
-    private static TenancyOptions Options(Guid? fixedTenant = null)
+    private static TenancyOptions Options()
     {
-        // These tests cover the deprecated fixed tenant itself, which stays until every implementation supports the single mode (hub ADR 0017).
-#pragma warning disable CS0618
-        var options = new TenancyOptions { BaseDomain = "example.com", FixedTenantId = fixedTenant };
-#pragma warning restore CS0618
+        var options = new TenancyOptions { BaseDomain = "example.com" };
         options.ReservedLabels.Add("api");
         options.ReservedLabels.Add("www");
         return options;
@@ -47,10 +44,9 @@ public sealed class TenantResolverTests
         TenantSignals signals,
         Tenancy operation = Tenancy.TenantScoped,
         bool canSwitch = false,
-        Guid? fixedTenant = null,
         Directory? directory = null,
         Func<System.Threading.CancellationToken, Task<bool>>? switchCheck = null)
-        => TenantResolver.ResolveAsync(signals, operation, directory ?? new Directory(A, B, Suspended), Options(fixedTenant), switchCheck ?? (_ => Task.FromResult(canSwitch)), CancellationToken.None);
+        => TenantResolver.ResolveAsync(signals, operation, directory ?? new Directory(A, B, Suspended), Options(), switchCheck ?? (_ => Task.FromResult(canSwitch)), CancellationToken.None);
 
     private static TenantSignals TenantPrincipal(TenantInfo tenant, string? header = null, string? host = null) => new(true, tenant.Id, header, host);
 
@@ -185,23 +181,6 @@ public sealed class TenantResolverTests
     public async Task Reserved_labels_and_hosts_outside_the_base_domain_do_not_take_part_in_resolution(string host)
     {
         AssertError(await Resolve(Anonymous(host: host)), 400, "Eolent.TenantRequired");
-    }
-
-    [Fact]
-    public async Task The_fixed_tenant_is_used_only_when_nothing_else_names_a_tenant()
-    {
-        Assert.Equal(A, (await Resolve(Anonymous(), fixedTenant: A.Id)).Tenant);
-        Assert.Equal(A, (await Resolve(HostPrincipal(), canSwitch: true, fixedTenant: A.Id)).Tenant);
-        AssertError(await Resolve(HostPrincipal(), canSwitch: false, fixedTenant: A.Id), 403, "Eolent.Forbidden");
-        Assert.Equal(B, (await Resolve(Anonymous(header: B.Id.ToString()), fixedTenant: A.Id)).Tenant);
-        Assert.Equal(B, (await Resolve(TenantPrincipal(B), fixedTenant: A.Id)).Tenant);
-        AssertError(await Resolve(TenantPrincipal(B, header: A.Id.ToString()), fixedTenant: A.Id), 403, "Eolent.TenantMismatch");
-    }
-
-    [Fact]
-    public async Task A_fixed_tenant_that_the_directory_does_not_know_is_not_found()
-    {
-        AssertError(await Resolve(Anonymous(), fixedTenant: Unknown), 404, "Eolent.TenantNotFound");
     }
 
     [Fact]

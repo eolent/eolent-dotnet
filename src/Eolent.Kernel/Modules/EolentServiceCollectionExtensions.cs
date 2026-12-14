@@ -137,6 +137,14 @@ public static class EolentServiceCollectionExtensions
     // Read by hand, so a wrong value names its key instead of failing somewhere in a binder.
     private static void Bind(IConfiguration section, TenancyOptions options)
     {
+        // The option was removed (hub plan remove-fixed-tenant). The key is checked by name, because binding by hand would ignore it silently.
+        // To be dropped in the release after the one that removed the option.
+        if (section["FixedTenantId"] is not null)
+        {
+            throw new InvalidOperationException(
+                "Eolent:Tenancy:FixedTenantId was removed. A deployment with one tenant sets Eolent:Tenancy:Mode to Single and Eolent:Tenancy:BuiltInTenantId to the tenant's id (see docs/single-deployment.md); a deployment with several tenants sets Mode to Multi and no fixed tenant.");
+        }
+
         if (section["Mode"] is { Length: > 0 } mode)
         {
             options.Mode = TenancyModes.TryParse(mode, out var parsed)
@@ -174,7 +182,7 @@ public static class EolentServiceCollectionExtensions
     /// Adds tenancy: the ambient <see cref="ITenantContext"/>, the options of resolution and the delivery scope that gives event
     /// handlers the tenant of the event. In a multi deployment the host or the tenants module supplies <see cref="ITenantDirectory"/>; in a single
     /// deployment (<see cref="TenancyMode.SingleTenant"/>) this registers <see cref="BuiltInTenantDirectory"/>. Settings that do not fit together (a single
-    /// deployment without a built-in tenant, with a fixed tenant or a base domain; a multi deployment with a built-in tenant) stop the application here.
+    /// deployment without a built-in tenant or with a base domain; a multi deployment with a built-in tenant) stop the application here.
     /// </summary>
     public static IServiceCollection AddEolentTenancy(this IServiceCollection services, Action<TenancyOptions>? configure = null)
     {

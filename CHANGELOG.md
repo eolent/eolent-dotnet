@@ -4,6 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Removed
+
+- **`TenancyOptions.FixedTenantId` and the fixed tenant** (hub ADR 0017, plan `remove-fixed-tenant`): the resolver no longer has a fixed-tenant step, and the job scheduler no longer falls back to it. A host that still has `Eolent:Tenancy:FixedTenantId` in its configuration stops at start-up with an error that names the single mode (the key is checked by name, and the check goes in the next release). **Migration:** replace `FixedTenantId` with `Eolent:Tenancy:Mode` = `Single` plus `Eolent:Tenancy:BuiltInTenantId` (see `docs/single-deployment.md`), or with `Multi` and no fixed tenant if the deployment really has several tenants. The sample fixtures no longer set `deployment.fixedTenant`.
+
 ### Changed
 
 - **The description no longer lists as required a response property that is left out when null** (hub `spec/api-conventions.md` section 4, plan `docs/plans/required-but-omitted.md`): a property marked `JsonIgnore(WhenWritingNull)` or `WhenWritingDefault` is not in `required` of its schema and keeps `null` in its type. The answers do not change. In the generated TypeScript client of `@eolent/api-client` such a property becomes optional (`startedAt?: string | null`), so code that read it without a guard needs one. Affects the settings (`value`, `updatedAt`), jobs, webhooks, group mapping and tenants answers. The rule applies to every type the description is made of; no request body type of the platform carries `JsonIgnore(WhenWritingNull)`, so no request schema changes.

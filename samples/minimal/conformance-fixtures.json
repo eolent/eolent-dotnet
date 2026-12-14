@@ -96,7 +96,6 @@
     }
   },
   "deployment": {
-    "fixedTenant": false,
     "capabilities": [
       "localization",
       "audit",

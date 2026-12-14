@@ -457,7 +457,7 @@ public sealed class JobSchedulerTests
     }
 
     [Fact]
-    public async Task A_per_tenant_job_needs_the_active_tenants_or_a_fixed_tenant()
+    public async Task A_per_tenant_job_needs_the_active_tenants_or_a_single_deployment()
     {
         await using var harness = new Harness("""{ "name": "Sched.Tenant.Every", "tenancy": "perTenant", "schedule": { "cron": "* * * * *" } }""");
         var provider = harness.Provider("one");

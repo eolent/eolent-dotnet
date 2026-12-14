@@ -105,9 +105,6 @@ public sealed class SingleModeTests
         Assert.Contains("BuiltInTenantId", Fails(o => o.Mode = TenancyMode.SingleTenant), StringComparison.Ordinal);
         Assert.Contains("nil UUID", Fails(o => { o.Mode = TenancyMode.SingleTenant; o.BuiltInTenantId = Guid.Empty; }), StringComparison.Ordinal);
         Assert.Contains("BaseDomain", Fails(o => { o.Mode = TenancyMode.SingleTenant; o.BuiltInTenantId = BuiltIn; o.BaseDomain = "example.com"; }), StringComparison.Ordinal);
-#pragma warning disable CS0618 // The fixed tenant is deprecated; a single deployment refuses it.
-        Assert.Contains("fixed tenant", Fails(o => { o.Mode = TenancyMode.SingleTenant; o.BuiltInTenantId = BuiltIn; o.FixedTenantId = BuiltIn; }), StringComparison.Ordinal);
-#pragma warning restore CS0618
         Assert.Contains("set Mode to Single", Fails(o => o.BuiltInTenantId = BuiltIn), StringComparison.Ordinal);
     }
 
@@ -150,6 +147,24 @@ public sealed class SingleModeTests
         var options = provider.GetRequiredService<TenancyOptions>();
 
         Assert.Equal((TenancyMode.SingleTenant, BuiltIn, "Acme"), (options.Mode, options.BuiltInTenantId, options.BuiltInTenantName));
+    }
+
+    [Theory]
+    [InlineData("Single")]
+    [InlineData("Multi")]
+    public void The_removed_fixed_tenant_key_stops_the_application_and_names_the_single_mode(string mode)
+    {
+        var section = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Eolent:Tenancy:Mode"] = mode,
+            ["Eolent:Tenancy:FixedTenantId"] = BuiltIn.ToString(),
+        }).Build().GetSection("Eolent:Tenancy");
+
+        var error = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddEolentTenancy(section));
+
+        Assert.Contains("FixedTenantId was removed", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Mode to Single", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Eolent:Tenancy:BuiltInTenantId", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]
