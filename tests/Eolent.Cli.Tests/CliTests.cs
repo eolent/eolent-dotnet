@@ -347,7 +347,9 @@ public sealed class CliTests : IDisposable
     {
         // A fixed port let a host use another application's database when that one held the port (eolent-kotlin#143).
         var host = TemplateHost("Program.cs");
-        Assert.Contains("Port={builder.Configuration[\"DB_PORT\"] ?? \"5432\"}", host, StringComparison.Ordinal);
+        Assert.Contains("var databasePort = builder.Configuration[\"DB_PORT\"] ?? \"5432\";", host, StringComparison.Ordinal);
+        Assert.Contains("ushort.TryParse(databasePort, System.Globalization.NumberStyles.None", host, StringComparison.Ordinal);
+        Assert.Contains("Port={databasePort};", host, StringComparison.Ordinal);
         Assert.DoesNotContain("Port=5432;", host, StringComparison.Ordinal);
 
         var runLocally = TemplateFile("eolent-app", "content", "docs", "agents", "run-locally.md");
