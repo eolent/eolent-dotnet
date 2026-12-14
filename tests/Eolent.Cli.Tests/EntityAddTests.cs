@@ -189,6 +189,15 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task The_seed_row_of_an_entity_without_create_uses_a_sample_that_fits_its_display_field()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "code:string:2:required", "--no-create"));
+        var api = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "CustomerApiTests.cs"));
+        Assert.Contains("Code = \"Sa\"", api, StringComparison.Ordinal);
+        Assert.DoesNotContain("Code = \"Sample\"", api, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_reference_field_is_a_list_filter_and_a_referred_row_must_exist_in_the_tenant()
     {
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
