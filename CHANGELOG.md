@@ -6,6 +6,8 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Fixed
 
+- **The deployment kit's `Caddyfile` no longer compresses `/api/*`.** Caddy changes the ETag of a response it compresses (`"…-gzip"`), and the host refused that tag when a client sent it back in `If-Match` (412), so no record could be changed through the proxy. Applications generated earlier: in `deploy/Caddyfile` (and `web/Caddyfile` of a web project), replace `encode zstd gzip` with `@compress not path /api/*` and `encode @compress zstd gzip`.
+
 - **The report of the group mapping lost a batch of updates** when it held two updates of one row, for example an external check answered once allowed and once denied: the second add of the same key threw, the whole batch was logged as "not recorded", and a token without the groups claim in it was not counted for the next five minutes. The store now merges the updates of one row before it writes.
 
 ### Removed
