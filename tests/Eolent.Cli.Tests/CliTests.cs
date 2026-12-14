@@ -364,7 +364,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public void The_templates_carry_a_CLAUDE_md_that_imports_their_AGENTS_md()
     {
-        // Claude Code reads CLAUDE.md, and AGENTS.md only when there is no CLAUDE.md beside it; the import keeps one set of rules for every agent.
+        // Claude Code reads CLAUDE.md, not AGENTS.md; the import keeps one set of rules for every agent (Copilot CLI then loads the guide twice, noted in the app's CLAUDE.md).
         // The first line is exactly the import (a longer name such as AGENTS.mdx would not match), and the AGENTS.md it names is in the same folder.
         foreach (var folder in new[] { new[] { "eolent-app", "content" }, new[] { "eolent-module", "content", "src", "AppPrefix.ModuleName" } })
         {
