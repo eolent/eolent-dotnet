@@ -4,6 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Fixed
+
+- **The deployment kit's `Caddyfile` no longer compresses `/api/*`.** Caddy changes the ETag of a response it compresses (`"…-gzip"`), and the host refused that tag when a client sent it back in `If-Match` (412), so no record could be changed through the proxy. Applications generated earlier: in `deploy/Caddyfile` (and `web/Caddyfile` of a web project), replace `encode zstd gzip` with `@compress not path /api/*` and `encode @compress zstd gzip`.
+
 ### Removed
 
 - **`TenancyOptions.FixedTenantId` and the fixed tenant** (hub ADR 0017, plan `remove-fixed-tenant`): the resolver no longer has a fixed-tenant step, and the job scheduler no longer falls back to it. A host that still has `Eolent:Tenancy:FixedTenantId` in its configuration stops at start-up with an error that names the single mode (the key is checked by name, and the check goes in the next release). **Migration:** replace `FixedTenantId` with `Eolent:Tenancy:Mode` = `Single` plus `Eolent:Tenancy:BuiltInTenantId` (see `docs/single-deployment.md`), or with `Multi` and no fixed tenant if the deployment really has several tenants. The sample fixtures no longer set `deployment.fixedTenant`.
