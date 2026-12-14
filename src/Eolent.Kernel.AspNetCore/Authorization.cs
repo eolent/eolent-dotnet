@@ -105,6 +105,8 @@ public static class ClaimsCaller
             tenantClaim = tenant;
         }
 
+        // Keep this in step with TenantResolutionMiddleware: there, a token naming another tenant is ignored (served as anonymous) on an operation that needs no caller,
+        // which is safe only because it gives no caller here. A change to one of the two must be made in the other.
         if (tenancy is { Mode: TenancyMode.SingleTenant, BuiltInTenantId: { } builtIn })
         {
             if (tenantClaim is { } named && named != builtIn)

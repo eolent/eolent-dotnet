@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -407,6 +408,26 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains(manifest.GetProperty("permissions").EnumerateArray(), static p => p.GetProperty("name").GetString() == "Billing.Customers.Update");
         Assert.Contains(manifest.GetProperty("entities").EnumerateArray(), static e => e.GetProperty("name").GetString() == "Customer");
         Assert.Contains("Next: eolent migrations add AddCustomer", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(3, 3, "0.5m", "0.4m")]
+    [InlineData(10, 0, "1m", "2m")]
+    [InlineData(1, 0, "1m", "2m")]
+    [InlineData(3, 2, "1.5m", "2.5m")]
+    [InlineData(2, 1, "1.5m", "2.5m")]
+    [InlineData(18, 4, "1.5m", "2.5m")]
+    public void The_generated_tests_send_a_decimal_that_fits_the_precision_and_scale(int precision, int scale, string sample, string other)
+    {
+        var field = new EntityField("Rate", FieldType.Decimal, true, 100, precision, scale);
+        Assert.Equal(sample, field.Sample);
+        Assert.Equal(other, field.OtherSample);
+        foreach (var literal in new[] { field.Sample, field.OtherSample })
+        {
+            var value = decimal.Parse(literal.TrimEnd('m'), CultureInfo.InvariantCulture);
+            Assert.True(Math.Abs(value) < (decimal)Math.Pow(10, precision - scale), literal);
+            Assert.Equal(value, Math.Round(value, scale));
+        }
     }
 
     [Theory]

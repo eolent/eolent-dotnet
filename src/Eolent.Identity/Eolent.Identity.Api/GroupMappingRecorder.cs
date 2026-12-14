@@ -31,6 +31,7 @@ public sealed partial class GroupMappingRecorder : BackgroundService, IGroupMapp
     private readonly TimeProvider _time;
     private readonly ILogger<GroupMappingRecorder> _log;
     private readonly Channel<SightingUpdate> _queue = Channel.CreateBounded<SightingUpdate>(new BoundedChannelOptions(QueueSize) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+    private readonly SemaphoreSlim _writing = new(1, 1);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _recent = new(StringComparer.Ordinal);
 
     /// <summary>Creates the recorder.</summary>
@@ -132,7 +133,22 @@ public sealed partial class GroupMappingRecorder : BackgroundService, IGroupMapp
     }
 
     // One batch in a new scope, repeated when a parallel instance wrote the same row first; bookkeeping never fails a request, so a failure is logged.
+    // The writes of this instance go one at a time (the background loop and FlushAsync may both have a batch): two writers of one instance adding the same row at once are not "a parallel instance",
+    // and the in-memory provider refuses the second with an ArgumentException instead of the DbUpdateException that a database raises, which dropped the batch.
     private async Task WriteAsync(List<SightingUpdate> batch, CancellationToken cancellationToken)
+    {
+        await _writing.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await WriteBatchAsync(batch, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writing.Release();
+        }
+    }
+
+    private async Task WriteBatchAsync(List<SightingUpdate> batch, CancellationToken cancellationToken)
     {
         for (var attempt = 1; attempt <= Attempts; attempt++)
         {
@@ -158,6 +174,13 @@ public sealed partial class GroupMappingRecorder : BackgroundService, IGroupMapp
         }
 
         LogFailed(_log, batch.Count, null);
+    }
+
+    /// <inheritdoc />
+    public override void Dispose()
+    {
+        _writing.Dispose();
+        base.Dispose();
     }
 
     private async Task PruneAsync(CancellationToken cancellationToken)
