@@ -1,7 +1,17 @@
 // The browser proof of the platform screens that every generated web project has (docs/plans/platform-screens.md of eolent-react, P6): the administrator of a tenant invites a user, creates a role, ticks its permissions, gives the
 // user the role and finds the audit entries of all that, and a person who holds none of those permissions sees none of the screens and is told so at their addresses. build/web-browser/run.sh starts everything.
 import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { env, signIn } from "./helpers";
+
+/** Brings a part of the open record on screen: a tab in the earlier kit, a section under the record's fields, always shown, in the later one. */
+async function openPart(page: Page, name: string): Promise<void> {
+  const tab = page.getByRole("tab", { name, exact: true });
+  await expect(tab.or(page.getByRole("region", { name, exact: true }))).toBeVisible();
+  if ((await tab.count()) > 0) {
+    await tab.click();
+  }
+}
 
 // Serial on purpose: each test builds on the data of the one before.
 test.describe.configure({ mode: "serial" });
@@ -50,7 +60,7 @@ test("the administrator creates a role and decides which permissions it holds", 
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Support" })).toBeVisible();
   await expect(page).toHaveURL(/\/roles\/[0-9a-f-]{36}$/);
-  await page.getByRole("tab", { name: "Permissions" }).click();
+  await openPart(page, "Permissions");
   // The grid is the catalogue of the installed modules: a tick is a grant, applied at once.
   const read = page.getByLabel("Tracker.Tickets.Read", { exact: true });
   await expect(read).not.toBeChecked();
@@ -61,13 +71,13 @@ test("the administrator creates a role and decides which permissions it holds", 
   expect((await granted).ok()).toBe(true);
   // A tick that stays after a reload was saved by the host, not only shown.
   await page.reload();
-  await page.getByRole("tab", { name: "Permissions" }).click();
+  await openPart(page, "Permissions");
   await expect(page.getByLabel("Tracker.Tickets.Read", { exact: true })).toBeChecked();
   await expect(page.getByLabel("Tracker.Tickets.Create", { exact: true })).not.toBeChecked();
   // The administrator role holds everything and cannot be changed.
   await page.getByRole("link", { name: "Roles" }).first().click();
   await page.getByRole("link", { name: "Tenant administrator" }).click();
-  await page.getByRole("tab", { name: "Permissions" }).click();
+  await openPart(page, "Permissions");
   await expect(page.getByLabel("Tracker.Tickets.Create", { exact: true })).toBeChecked();
   await expect(page.getByLabel("Tracker.Tickets.Create", { exact: true })).toBeDisabled();
 });
@@ -76,7 +86,7 @@ test("the administrator gives the user the role, and it is still there after a r
   await signIn(page, env("ADMIN_EMAIL"), env("ADMIN_PASSWORD"));
   await page.getByRole("link", { name: "Users" }).first().click();
   await page.getByRole("link", { name: "Newcomer" }).click();
-  await page.getByRole("tab", { name: "Roles" }).click();
+  await openPart(page, "Roles");
   const support = page.getByLabel("Support", { exact: true });
   await expect(support).not.toBeChecked();
   const assigned = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().includes("/roles/"));
@@ -84,7 +94,7 @@ test("the administrator gives the user the role, and it is still there after a r
   await expect(support).toBeChecked();
   expect((await assigned).ok()).toBe(true);
   await page.reload();
-  await page.getByRole("tab", { name: "Roles" }).click();
+  await openPart(page, "Roles");
   await expect(page.getByLabel("Support", { exact: true })).toBeChecked();
 });
 
