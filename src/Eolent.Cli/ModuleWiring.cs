@@ -305,7 +305,7 @@ internal static class ModuleWiring
             }
         }
 
-        return "10.0.15";
+        return "10.0.16";
     }
 
     // Inserts a line after the first line that contains the anchor, with the anchor line's indentation.

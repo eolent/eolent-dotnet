@@ -4,6 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Changed
+
+- **The .NET packages move from 10.0.15 to 10.0.16** (ASP.NET Core, EF Core and `Microsoft.Extensions.Logging`). An application with central package management must raise the ones it pins in `Directory.Packages.props` (`Microsoft.AspNetCore.Authentication.JwtBearer`, `Microsoft.AspNetCore.TestHost`, `Microsoft.EntityFrameworkCore.Design`, `Microsoft.EntityFrameworkCore.InMemory`, `Microsoft.Extensions.Logging`) to at least 10.0.16, otherwise the restore stops with `NU1109` (package downgrade). A new application has them.
+
 ## 0.2.0-alpha.10 (the standard list and record screens, the fixed tenant removed)
 
 Released with eolent-react and eolent-kotlin at the same version. The screens of the platform modules and the screens `entity add --ui` writes now have one layout: a `ListPage` with the search, the filters and the page's actions in fixed places, and a `RecordSection` that shows the open record as text and edits it in place after _Edit_. What changed in the kit is in the changelogs of the `@eolent/*` packages. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
