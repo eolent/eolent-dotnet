@@ -4,6 +4,18 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+## 0.2.0-alpha.10 (the standard list and record screens, the fixed tenant removed)
+
+Released with eolent-react and eolent-kotlin at the same version. The screens of the platform modules and the screens `entity add --ui` writes now have one layout: a `ListPage` with the search, the filters and the page's actions in fixed places, and a `RecordSection` that shows the open record as text and edits it in place after _Edit_. What changed in the kit is in the changelogs of the `@eolent/*` packages. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.2.0-alpha.9`:**
+- A configuration that still has `Eolent:Tenancy:FixedTenantId` stops the host at start-up: replace it first (see _Removed_ below).
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.10`. Restore, and commit the `packages.lock.json` files it rewrites.
+- `deploy/Caddyfile`: stop compressing `/api/*` (see _Fixed_ below).
+- A web project: `npx --yes --package @eolent/web@0.2.0-alpha.10 eolent-web upgrade --web web --eolent-version 0.2.0-alpha.10`, with `--name`, `--auth` and `--api-url` for a project made before this release, then `npm install` and its tests. It moves the `@eolent/*` pins and the template's files, leaves a file that you edited and lists it, and lists the screens that draw plain tables or description lists. The screens of the platform modules change with the version. Your own screens, the generated ones too, stay as they are and keep working. A property that the description no longer lists as required is optional in the typed client, so code that read it without a guard needs one (see _Changed_ below).
+- A browser test that typed into an open record of a platform screen now presses _Edit_ first.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.10`.
+
 ### Fixed
 
 - **Starting the record of the group mapping twice at once is no longer an error in the in-memory provider.** Two callers that both found no start time (the recorder of a request's token and the report) raced to insert it; a relational provider reports the loser as a unique violation and the store read the winner's row, but the in-memory provider of tests reports an `ArgumentException`, which was not caught and made the report answer `500`. The store treats both as a lost race, in the start time and in the batch write.
