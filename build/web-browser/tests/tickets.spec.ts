@@ -141,8 +141,11 @@ test("the user with the read permission sees the ticket and cannot create or cha
   await page.getByRole("link", { name: "First ticket" }).click();
   await expect(page.getByRole("heading", { name: "First ticket" })).toBeVisible();
   // Nothing in the open ticket can be typed into: an earlier kit shows a disabled form, a later one text without an Edit button.
-  await expect(page.getByRole("region", { name: "First ticket", exact: true }).getByRole("textbox", { disabled: false })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+  // The region is waited for first: a count of nothing inside a region that is not there would prove nothing.
+  const open = page.getByRole("region", { name: "First ticket", exact: true });
+  await expect(open).toBeVisible();
+  await expect(open.getByRole("textbox", { disabled: false })).toHaveCount(0);
+  await expect(open.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
 });
 
