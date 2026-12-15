@@ -20,6 +20,8 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Changed
 
+- **The .NET packages move from 10.0.15 to 10.0.16** (ASP.NET Core, EF Core and `Microsoft.Extensions.Logging`). An application with central package management must raise the ones it pins in `Directory.Packages.props` (`Microsoft.AspNetCore.Authentication.JwtBearer`, `Microsoft.AspNetCore.TestHost`, `Microsoft.EntityFrameworkCore.Design`, `Microsoft.EntityFrameworkCore.InMemory`, `Microsoft.Extensions.Logging`) to at least 10.0.16, otherwise the restore stops with `NU1109` (package downgrade). A new application has them.
+
 - **The description no longer lists as required a response property that is left out when null** (hub `spec/api-conventions.md` section 4, plan `docs/plans/required-but-omitted.md`): a property marked `JsonIgnore(WhenWritingNull)` or `WhenWritingDefault` is not in `required` of its schema and keeps `null` in its type. The answers do not change. In the generated TypeScript client of `@eolent/api-client` such a property becomes optional (`startedAt?: string | null`), so code that read it without a guard needs one. Affects the settings (`value`, `updatedAt`), jobs, webhooks, group mapping and tenants answers. The rule applies to every type the description is made of; no request body type of the platform carries `JsonIgnore(WhenWritingNull)`, so no request schema changes.
 
 ## 0.2.0-alpha.9 (mail module, IPrincipalDirectory, the mail contract, `eolent new --here` in an existing repository)
