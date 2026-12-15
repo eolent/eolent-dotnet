@@ -4,6 +4,18 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+## 0.2.0-alpha.10 (the standard list and record screens, the fixed tenant removed)
+
+Released with eolent-react and eolent-kotlin at the same version. The screens of the platform modules and the screens `entity add --ui` writes now have one layout: a `ListPage` with the search, the filters and the page's actions in fixed places, and a `RecordSection` that shows the open record as text and edits it in place after _Edit_. What changed in the kit is in the changelogs of the `@eolent/*` packages. None of the known limitations in [stability](docs/stability.md), section 8, is gone in this release.
+
+**Upgrade from `0.2.0-alpha.9`:**
+- Look for `Eolent:Tenancy:FixedTenantId` in your configuration and replace it first (see _Removed_ below). With `AddEolentTenancy(section)` a host that still has it stops at start-up; a host that binds the section itself and uses the delegate overload gets no error, and its fixed tenant just no longer applies.
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.10`. Restore, and commit the `packages.lock.json` files it rewrites.
+- `deploy/Caddyfile`: stop compressing `/api/*` (see _Fixed_ below).
+- A web project: `npx --yes --package @eolent/web@0.2.0-alpha.10 eolent-web upgrade --web web --eolent-version 0.2.0-alpha.10`, with `--name`, `--auth` and `--api-url` for a project made before this release, then `npm install` and its tests. It moves the `@eolent/*` pins and the template's files, leaves a file that you edited and lists it, and lists the screens that draw plain tables or description lists. The screens of the platform modules change with the version. Your own screens, the generated ones too, stay as they are and keep working. A property that the description no longer lists as required is optional in the typed client, so code that read it without a guard needs one (see _Changed_ below). A variable typed `ToastTone` that is passed to `notify` of `useToast` is typed `NoticeTone` now (`ToastTone` also has `error`, which `notify` does not take).
+- A browser test that typed into an open record of a platform screen now presses _Edit_ first.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.10`.
+
 ### Fixed
 
 - **Starting the record of the group mapping twice at once is no longer an error in the in-memory provider.** Two callers that both found no start time (the recorder of a request's token and the report) raced to insert it; a relational provider reports the loser as a unique violation and the store read the winner's row, but the in-memory provider of tests reports an `ArgumentException`, which was not caught and made the report answer `500`. The store treats both as a lost race, in the start time and in the batch write.
@@ -14,7 +26,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Removed
 
-- **`TenancyOptions.FixedTenantId` and the fixed tenant** (hub ADR 0017, plan `remove-fixed-tenant`): the resolver no longer has a fixed-tenant step, and the job scheduler no longer falls back to it. A host that still has `Eolent:Tenancy:FixedTenantId` in its configuration stops at start-up with an error that names the single mode (the key is checked by name, and the check goes in the next release). **Migration:** replace `FixedTenantId` with `Eolent:Tenancy:Mode` = `Single` plus `Eolent:Tenancy:BuiltInTenantId` (see `docs/single-deployment.md`), or with `Multi` and no fixed tenant if the deployment really has several tenants. The sample fixtures no longer set `deployment.fixedTenant`.
+- **`TenancyOptions.FixedTenantId` and the fixed tenant** (hub ADR 0017, plan `remove-fixed-tenant`): the resolver no longer has a fixed-tenant step, and the job scheduler no longer falls back to it. A host that still has `Eolent:Tenancy:FixedTenantId` in its configuration stops at start-up with an error that names the single mode (the key is checked by name; the check itself is removed in the release after this one). **Migration:** replace `FixedTenantId` with `Eolent:Tenancy:Mode` = `Single` plus `Eolent:Tenancy:BuiltInTenantId` (see `docs/single-deployment.md`), or with `Multi` and no fixed tenant if the deployment really has several tenants. The sample fixtures no longer set `deployment.fixedTenant`.
 
   What else changes: code that sets `TenancyOptions.FixedTenantId` no longer compiles (it was only obsolete before). A key `FixedTenantId` in the configuration used to be ignored silently, and now stops start-up, so a configuration that appeared to work fails for that reason. A multi deployment that relied on the fixed tenant now answers `400 Eolent.TenantRequired` to a tenant-scoped request that names no tenant (token, header or host name), a host principal that named none no longer acts in it, and its `perTenant` jobs need an `IActiveTenantList` (the tenants module registers one) or fail at start-up. The key is checked only by `AddEolentTenancy(section)`; a host that binds the section itself and uses the delegate overload gets no error, so check your own configuration.
 
