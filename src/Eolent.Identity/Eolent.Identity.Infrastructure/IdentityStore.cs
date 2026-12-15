@@ -400,7 +400,12 @@ public sealed class EfGroupSightingStore : IGroupSightingStore
     public async Task<bool> UpsertAsync(IReadOnlyList<SightingUpdate> updates, DateTimeOffset now, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(updates);
-        foreach (var update in updates)
+        // One update per row: a batch may hold two for the same (kind, name), for example an external check answered once allowed and once denied. Two new rows with one key would
+        // throw when the second is added, and the whole batch would be lost.
+        var merged = updates
+            .GroupBy(static u => (u.Kind, u.Name))
+            .Select(static g => new SightingUpdate(g.Key.Kind, g.Key.Name, g.Sum(static u => u.Tokens), g.Any(static u => u.Seen)));
+        foreach (var update in merged)
         {
             var row = await _context.Set<GroupSighting>().SingleOrDefaultAsync(e => e.Kind == update.Kind && e.Name == update.Name, cancellationToken).ConfigureAwait(false);
             if (row is null)
@@ -419,7 +424,7 @@ public sealed class EfGroupSightingStore : IGroupSightingStore
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             return true;
         }
-        catch (DbUpdateException)
+        catch (Exception exception) when (IsDuplicateKey(exception))
         {
             // A parallel writer (another instance) added the same row first.
             return false;
@@ -445,13 +450,27 @@ public sealed class EfGroupSightingStore : IGroupSightingStore
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             return now;
         }
-        catch (DbUpdateException)
+        catch (Exception exception) when (IsDuplicateKey(exception))
         {
-            // A parallel first call (another instance) wrote it: read what it recorded.
+            // A parallel first call (another instance, or the recorder of this one) wrote it: read what it recorded.
             _context.ChangeTracker.Clear();
-            return await _context.Set<GroupSighting>().AsNoTracking().Where(e => e.Kind == GroupSightingKinds.Since).Select(static e => e.LastSeenAt).SingleAsync(cancellationToken).ConfigureAwait(false) ?? now;
+            var recorded = await _context.Set<GroupSighting>().AsNoTracking().Where(e => e.Kind == GroupSightingKinds.Since).Select(static e => e.LastSeenAt).ToListAsync(cancellationToken).ConfigureAwait(false);
+            if (recorded.Count == 0)
+            {
+                // Nobody wrote it: this was not a lost race, so the original error stands.
+                throw;
+            }
+
+            return recorded[0] ?? now;
         }
     }
+
+    // Two writers adding the same key: a relational provider reports it as a DbUpdateException (a unique violation), the in-memory
+    // provider of the tests as the ArgumentException of its dictionary ("An item with the same key has already been added."). Any
+    // other ArgumentException is a different error and is not swallowed.
+    private static bool IsDuplicateKey(Exception exception)
+        => exception is DbUpdateException
+            || (exception is ArgumentException && exception.Message.Contains("same key", StringComparison.OrdinalIgnoreCase));
 
     /// <inheritdoc />
     public async Task<int> PruneAsync(DateTimeOffset cutoff, CancellationToken cancellationToken)

@@ -44,3 +44,14 @@ export async function signOut(page: Page): Promise<void> {
   await expect(signOutButton).toBeVisible();
   await signOutButton.click();
 }
+
+/** The open record names the record it refers to: by the value of its picker (an earlier kit, where the detail is a form) or by a link to that record (a later kit, where the detail is text until Edit). */
+export async function expectReference(page: Page, record: string, field: string, name: string): Promise<void> {
+  const open = page.getByRole("region", { name: record, exact: true });
+  const picker = open.getByRole("combobox", { name: field, exact: true });
+  const link = open.getByRole("link", { name, exact: true });
+  await expect(picker.or(link)).toBeVisible();
+  if (await picker.isVisible()) {
+    await expect(picker).toHaveValue(name);
+  }
+}

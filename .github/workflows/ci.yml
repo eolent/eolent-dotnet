@@ -194,7 +194,7 @@ jobs:
         with:
           global-json-file: global.json
       # The variants of build/check-templates-external.sh that have a web project run @eolent/web through npx (Node.js 22.18 or later).
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '>=22.18.0 <23'
       - run: dotnet restore --locked-mode
@@ -433,7 +433,7 @@ jobs:
     name: conformance (sample)
     runs-on: ubuntu-latest
     env:
-      HUB_REF: e90cad637b8aeef96d245af790faf06652a4a0ad
+      HUB_REF: 2aafcde30a9c4c8d9c00edc2f0ab9f6eb03d5652
       SAMPLE: samples/minimal/Eolent.Samples.Minimal
     services:
       postgres:

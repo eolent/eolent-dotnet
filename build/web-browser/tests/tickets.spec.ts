@@ -1,7 +1,7 @@
 // The browser proof of the web project of a generated application (docs/plans/entity-add-ui.md, GL1d): real sign-ins at the reference identity provider (ZITADEL), a ticket created through the generated screens (its status a select of fixed values, its priority a select of a lookup's starting rows), a comment made by choosing that ticket in the generated picker,
 // and a user who may only read. build/web-browser/run.sh starts everything and passes the users in the environment.
 import { expect, test } from "@playwright/test";
-import { env, loginStep, signIn, signOut } from "./helpers";
+import { env, expectReference, loginStep, signIn, signOut } from "./helpers";
 
 // Serial on purpose: the reader test reads the ticket that the administrator test creates, so when the administrator test fails the reader test is reported as skipped, not as a reader-side fault.
 test.describe.configure({ mode: "serial" });
@@ -101,16 +101,16 @@ test("the administrator creates a comment by choosing its ticket in the picker, 
   await expect(picker).toHaveValue("First ticket");
   await expect(dialog.getByText("This field is required.")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
-  // The new comment is open in its detail, and the picker there reads the ticket by its id and shows the name, not the id.
+  // The new comment is open in its detail, which reads the ticket by its id and shows its name, not the id.
   await expect(page.getByRole("heading", { name: "First comment" })).toBeVisible();
   await expect(page).toHaveURL(/\/comments\/[0-9a-f-]{36}$/);
   expect(creates).toBe(1);
   expect((JSON.parse(body) as { ticketId: string }).ticketId).toMatch(/^[0-9a-f-]{36}$/);
-  await expect(page.getByRole("combobox", { name: "Ticket", exact: true })).toHaveValue("First ticket");
+  await expectReference(page, "First comment", "Ticket", "First ticket");
   // A reload reads the record and the ticket again.
   await page.reload();
   await expect(page.getByRole("heading", { name: "First comment" })).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Ticket", exact: true })).toHaveValue("First ticket");
+  await expectReference(page, "First comment", "Ticket", "First ticket");
   // The ticket's page lists its comments (the section @eolent/web writes for an entity that a required reference points at).
   await page.getByRole("link", { name: "Tickets" }).first().click();
   await page.getByRole("link", { name: "First ticket" }).click();
@@ -140,7 +140,12 @@ test("the user with the read permission sees the ticket and cannot create or cha
   await expect(page.getByRole("button", { name: "New ticket" })).toHaveCount(0);
   await page.getByRole("link", { name: "First ticket" }).click();
   await expect(page.getByRole("heading", { name: "First ticket" })).toBeVisible();
-  await expect(page.getByLabel("Name")).toBeDisabled();
+  // Nothing in the open ticket can be typed into: an earlier kit shows a disabled form, a later one text without an Edit button.
+  // The region is waited for first: a count of nothing inside a region that is not there would prove nothing.
+  const open = page.getByRole("region", { name: "First ticket", exact: true });
+  await expect(open).toBeVisible();
+  await expect(open.getByRole("textbox", { disabled: false })).toHaveCount(0);
+  await expect(open.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
 });
 
