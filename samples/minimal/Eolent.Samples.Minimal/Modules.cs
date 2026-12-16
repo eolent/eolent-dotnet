@@ -1,9 +1,11 @@
 using System;
 using System.IO;
 using System.Reflection;
+using Eolent.Files.Api;
 using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Widgets.Domain;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Samples.Minimal;
@@ -26,6 +28,8 @@ internal sealed class WidgetsModule : EolentModule
 
     public override void ConfigureServices(IServiceCollection services)
     {
+        // The files of a widget go with its row.
+        services.AddRecordFiles<Widget>(WidgetEndpoints.Module, static w => w.Id);
         services.AddEolentJob<TouchJob>("Widgets.Jobs.Touch");
         services.AddEolentJob<SlowJob>("Widgets.Jobs.Slow");
         services.AddEolentJob<FailJob>("Widgets.Jobs.Fail");

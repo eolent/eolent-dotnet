@@ -232,7 +232,9 @@ public sealed partial class EfRecordFiles(
     {
         ArgumentNullException.ThrowIfNull(owner);
         var found = await context.Set<StoredFile>().Where(f => f.OwnerType == owner.Type && f.OwnerId == owner.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
-        var files = found.Where(f => Belongs(f, owner)).ToList();
+
+        // One that this unit of work already removes is recorded once.
+        var files = found.Where(f => Belongs(f, owner) && context.Entry(f).State != EntityState.Deleted).ToList();
         await RemoveAsync(files, cancellationToken).ConfigureAwait(false);
         return files.Count;
     }

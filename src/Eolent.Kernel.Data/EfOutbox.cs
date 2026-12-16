@@ -27,6 +27,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
     private readonly TContext _context;
     private readonly AuditChangeRecorder? _audit;
     private readonly EfIdempotencyStore<TContext>? _idempotency;
+    private readonly IServiceProvider? _services;
 
     /// <summary>Creates the unit of work.</summary>
     /// <param name="context">The context whose changes are saved.</param>
@@ -36,13 +37,39 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
     /// <param name="signal">Wakes the dispatcher after a commit.</param>
     /// <param name="audit">Records the audit entries of the changes in the same transaction; null when the application does not call <c>AddEolentAudit</c>, in which case nothing is audited.</param>
     /// <param name="idempotency">Holds the claims of <c>Idempotency-Key</c> requests, which are saved in the same transaction as the changes; null when the application has no idempotency store.</param>
-    public EfUnitOfWork(TContext context, DomainEventDispatcher domainEvents, IOutbox outbox, TimeProvider time, OutboxSignal? signal = null, AuditChangeRecorder? audit = null, EfIdempotencyStore<TContext>? idempotency = null)
+    /// <param name="services">The scope of the unit of work: where it finds the <see cref="IDeletionHandler"/>s, at the commit that deletes something.</param>
+    public EfUnitOfWork(TContext context, DomainEventDispatcher domainEvents, IOutbox outbox, TimeProvider time, OutboxSignal? signal = null, AuditChangeRecorder? audit = null, EfIdempotencyStore<TContext>? idempotency = null, IServiceProvider? services = null)
         : base(domainEvents, outbox, time, signal)
     {
         ArgumentNullException.ThrowIfNull(context);
         _context = context;
         _audit = audit;
         _idempotency = idempotency;
+        _services = services;
+    }
+
+    /// <inheritdoc />
+    protected override async Task BeforeSaveAsync(CancellationToken cancellationToken)
+    {
+        // A handler may delete rows that concern another handler, so this goes on until nothing new is deleted.
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        List<IDeletionHandler>? handlers = null;
+        while (true)
+        {
+            _context.ChangeTracker.DetectChanges();
+            var deleted = _context.ChangeTracker.Entries().Where(static e => e.State == EntityState.Deleted).Select(static e => e.Entity).Where(seen.Add).ToList();
+            if (deleted.Count == 0)
+            {
+                return;
+            }
+
+            // Not in the constructor: a handler may need a service that saves through this unit of work (the settings store does), which would be a circle.
+            handlers ??= _services?.GetServices<IDeletionHandler>().ToList() ?? [];
+            foreach (var handler in handlers)
+            {
+                await handler.DeletingAsync(deleted, cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <inheritdoc />

@@ -15,6 +15,7 @@ using Eolent.Kernel.Settings;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
@@ -88,6 +89,10 @@ public static class RecordFilesEndpoints
         var parameter = ParameterOf(operations.RecordPath);
         var ownerType = ManifestNaming.PascalModule(operations.Module) + "." + operations.Entity;
         var files = operations.RecordPath + "/files";
+        if (endpoints.ServiceProvider.GetServices<RecordWithFiles>().All(r => r.OwnerType != ownerType))
+        {
+            throw new InvalidOperationException($"{ownerType} has file operations but is not registered, so its files would stay when a record is deleted: call services.AddRecordFiles<{operations.Entity}>(\"{operations.Module}\", static r => r.Id) in ConfigureServices of its module.");
+        }
 
         // The record comes first, before the key of an idempotent request and before a byte of the body (spec/files.md section 2).
         async ValueTask<object?> FindOwner(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next, bool change)
@@ -149,7 +154,7 @@ public static class RecordFilesEndpoints
 
     private static FileResponse Show(StoredFile file) => new(file.Id, file.Name, file.ContentType, file.Size, file.CreatedAt, file.CreatedAt, file.CreatedBy, file.CreatedByName);
 
-    private static async Task<IResult> ListAsync(HttpContext context, IRecordFiles files, ListCursorCodec codec)
+    private static async Task<IResult> ListAsync(HttpContext context, [FromServices] IRecordFiles files, [FromServices] ListCursorCodec codec)
     {
         var request = ListQueryParser.Parse(context.Request, Spec);
         if (request.Sort.Count > 1)
@@ -222,7 +227,7 @@ public static class RecordFilesEndpoints
         }
     }
 
-    private static async Task<IResult> AddAsync(HttpContext context, IRecordFiles files, IUnitOfWork unit)
+    private static async Task<IResult> AddAsync(HttpContext context, [FromServices] IRecordFiles files, [FromServices] IUnitOfWork unit)
     {
         var upload = await UploadReader.ReadAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
         var file = await files.AddAsync(OwnerOf(context), upload with { AddedByName = context.User.FindFirst("name")?.Value }, context.RequestAborted).ConfigureAwait(false);
@@ -230,7 +235,7 @@ public static class RecordFilesEndpoints
         return Results.Created($"{context.Request.PathBase}{context.Request.Path}/{file.Id:D}/content", Show(file));
     }
 
-    private static async Task<IResult> DownloadAsync(string fileId, HttpContext context, IRecordFiles files)
+    private static async Task<IResult> DownloadAsync(string fileId, HttpContext context, [FromServices] IRecordFiles files)
     {
         var opened = (Guid.TryParse(fileId, out var id) ? await files.OpenAsync(OwnerOf(context), id, context.RequestAborted).ConfigureAwait(false) : null) ?? throw EolentException.NotFound();
         context.Response.RegisterForDisposeAsync(opened);
@@ -244,7 +249,7 @@ public static class RecordFilesEndpoints
         return Results.Stream(opened.Content, opened.File.ContentType);
     }
 
-    private static async Task<IResult> RemoveAsync(string fileId, HttpContext context, IRecordFiles files, IUnitOfWork unit)
+    private static async Task<IResult> RemoveAsync(string fileId, HttpContext context, [FromServices] IRecordFiles files, [FromServices] IUnitOfWork unit)
     {
         if (!Guid.TryParse(fileId, out var id) || !await files.RemoveAsync(OwnerOf(context), id, context.RequestAborted).ConfigureAwait(false))
         {

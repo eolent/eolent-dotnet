@@ -84,6 +84,12 @@ public sealed record FileOwner
     public string Id { get; }
 }
 
+/// <summary>An entity whose records have files; a module registers it with <c>services.AddRecordFiles&lt;TEntity&gt;(...)</c>.</summary>
+/// <param name="EntityType">The class of the entity.</param>
+/// <param name="OwnerType">Its audit resource type (<c>Contracts.Contract</c>).</param>
+/// <param name="IdOf">The id of a record.</param>
+public sealed record RecordWithFiles(Type EntityType, string OwnerType, Func<object, Guid> IdOf);
+
 /// <summary>A file to add.</summary>
 /// <param name="Name">The name the client gave; it is cleaned and checked.</param>
 /// <param name="Content">The content, read once from where it stands, never further than the limit.</param>
@@ -154,7 +160,7 @@ public interface IRecordFiles
     /// <summary>Removes a file in the caller's unit of work; false when the record has no such file. The content stays for <see cref="FilesOptions.KeepRemoved"/>.</summary>
     Task<bool> RemoveAsync(FileOwner owner, Guid fileId, CancellationToken cancellationToken = default);
 
-    /// <summary>Removes every file of a record in the caller's unit of work: call it where the row of the record is deleted, and not for a soft delete. Returns how many.</summary>
+    /// <summary>Removes every file of a record in the caller's unit of work and returns how many. When the row of a record is deleted through the unit of work this happens by itself; call it where rows are deleted by a query (<c>ExecuteDelete</c>), and not for a soft delete.</summary>
     Task<int> RemoveAllAsync(FileOwner owner, CancellationToken cancellationToken = default);
 
     /// <summary>
