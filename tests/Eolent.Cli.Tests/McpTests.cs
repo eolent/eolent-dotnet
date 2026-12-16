@@ -592,6 +592,8 @@ public sealed class McpTests : IDisposable
     [InlineData("ConflictRetry", "ConflictRetry")]
     [InlineData("RetriesOnConflict", "EolentPreconditions.RetriesOnConflict")]
     [InlineData("ConcurrencyConflictException", "ConcurrencyConflictException")]
+    [InlineData("HeaderSettings", "EolentHttpClientOptions.HeaderSettings")]
+    [InlineData("OutgoingAuthentication", "OutgoingAuthentication")]
     public void The_kernel_types_the_brief_names_are_found_in_the_api_reference_the_tool_ships(string query, string heading)
     {
         // the tool ships the XML documentation of the kernel packages under docs/api (Eolent.Cli.csproj); a build without it fails here

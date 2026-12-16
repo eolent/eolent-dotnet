@@ -587,6 +587,21 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public void A_first_entity_without_create_and_update_loses_their_permissions_operations_and_pins()
+    {
+        var manifest = Template("module.json");
+        var both = ModuleWiring.RemoveNativeOperations(manifest, "Billing", "Invoices", create: false, update: false);
+        Assert.DoesNotContain("Billing.Invoices.Create", both, StringComparison.Ordinal);
+        Assert.DoesNotContain("Billing.Invoices.Update", both, StringComparison.Ordinal);
+        Assert.Contains("Billing.Invoices.Read", both, StringComparison.Ordinal);
+        Assert.Contains("Billing.Invoices.Update", ModuleWiring.RemoveNativeOperations(manifest, "Billing", "Invoices", create: false, update: true), StringComparison.Ordinal);
+
+        const string Pins = "var pinned = new[] { \"mirrorItemsCreate\", \"mirrorItemsGet\", \"mirrorItemsList\", \"mirrorItemsUpdate\" };";
+        Assert.Equal("var pinned = new[] { \"mirrorItemsGet\", \"mirrorItemsList\" };", ModuleWiring.UnpinNativeOperations(Pins, "Mirror", "Items", create: false, update: false));
+        Assert.Equal(Pins, ModuleWiring.UnpinNativeOperations(Pins, "Mirror", "Items", create: true, update: true));
+    }
+
+    [Fact]
     public void A_module_class_or_endpoints_file_that_is_not_the_templates_is_refused_with_what_to_add_by_hand()
     {
         Assert.Throws<InvalidOperationException>(() => ModuleWiring.AddRegistration("class X { }", "Customer"));

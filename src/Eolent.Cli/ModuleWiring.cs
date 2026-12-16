@@ -165,6 +165,63 @@ internal static class ModuleWiring
         return code.Insert(ret, "        " + call + "\n");
     }
 
+    /// <summary>
+    /// Removes from a module's manifest the native create or update of an entity the template wrote with both: their permissions and the
+    /// operations those permissions gate (module add --no-create / --no-update).
+    /// </summary>
+    public static string RemoveNativeOperations(string json, string module, string plural, bool create, bool update)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        if (JsonNode.Parse(json) is not JsonObject manifest)
+        {
+            throw new InvalidOperationException("module.json is not a JSON object.");
+        }
+
+        var gone = new HashSet<string>(StringComparer.Ordinal);
+        if (!create)
+        {
+            gone.Add($"{module}.{plural}.Create");
+        }
+
+        if (!update)
+        {
+            gone.Add($"{module}.{plural}.Update");
+        }
+
+        foreach (var key in new[] { "permissions", "operations" })
+        {
+            if (manifest[key] is not JsonArray items)
+            {
+                continue;
+            }
+
+            var field = key == "permissions" ? "name" : "permission";
+            foreach (var item in items.Where(i => i?[field]?.GetValue<string>() is { } value && gone.Contains(value)).ToList())
+            {
+                items.Remove(item);
+            }
+        }
+
+        var text = manifest.ToJsonString(ManifestJson);
+        return json.EndsWith('\n') ? text + "\n" : text;
+    }
+
+    /// <summary>Removes the create or update of an entity from the operations the template's manifest test pins by name.</summary>
+    public static string UnpinNativeOperations(string code, string module, string plural, bool create, bool update)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        var key = module.ToLowerInvariant() + plural;
+        foreach (var (keep, name) in new[] { (create, "Create"), (update, "Update") })
+        {
+            if (!keep)
+            {
+                code = code.Replace("\"" + key + name + "\", ", "", StringComparison.Ordinal).Replace(", \"" + key + name + "\"", "", StringComparison.Ordinal);
+            }
+        }
+
+        return code;
+    }
+
     /// <summary>Adds the entity and its four permissions to the manifest (the operations come from the endpoints, by the manifest test).</summary>
     public static string AddToManifest(string json, string module, string entity, string plural, bool delete = false, string deletePermission = "Delete", bool create = true, bool update = true)
     {

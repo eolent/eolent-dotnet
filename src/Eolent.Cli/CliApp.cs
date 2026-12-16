@@ -39,9 +39,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             EOLENT_WEB_PACKAGE names a packed @eolent/web to run instead.
         eolent web sync [--host <Host.csproj>]
             Has the host write its OpenAPI description (the host runs with --openapi and exits), then @eolent/web copies it to web/openapi/v1.json and generates the typed client from it. Needs npm install in web/.
-        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
+        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--no-create] [--no-update] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
-            --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project.
+            --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project. --no-create / --no-update make its first entity without the native create or update, as for `entity add` (a mirror that a sync writes).
         eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
@@ -344,7 +344,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
     private static async Task<string?> ModuleAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row"], 3);
+        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row", "no-create", "no-update"], 3);
         if (problem is not null)
         {
             return problem;
@@ -388,7 +388,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return fieldProblem;
         }
 
-        var first = new EntityDefinition(entity, plural, fields, Lookup: lookup, Rows: lookup ? rows : null);
+        var first = new EntityDefinition(entity, plural, fields, Create: !args.Flag("no-create"), Update: !args.Flag("no-update"), Lookup: lookup, Rows: lookup ? rows : null);
 
         if (fields.Any(f => string.Equals(f.Name, entity, StringComparison.OrdinalIgnoreCase)))
         {
@@ -473,6 +473,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
         // The template gives its first entity the one field name and a list without search. The generator of `entity add` writes the entity it was given (the one field name when none is given) over the files the template has just written, so
         // that the first entity is the same as every later one: its list searches (a picker of it works) and its fields are the ones asked for. For a module that exists, they must already be so when fields are given.
+        // --no-create and --no-update shape the first entity of a new module; the operations of an existing one are changed by hand.
+        if (!created && (!first.Create || !first.Update))
+        {
+            session.Fail($"the module {module} exists: --no-create and --no-update shape the first entity of a new module. Remove the endpoint, its permission and its tests by hand, or add another entity with `eolent entity add --no-create`.");
+            return null;
+        }
+
         if ((givenFields.Count > 0 || created) && !WriteFirstEntity(session, projectFolder, prefix, module, first, created))
         {
             return null;
@@ -483,6 +490,16 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             WriteApiTestSupport(session, root, projectFolder, prefix, module, first);
             var api = Path.Combine(projectFolder, prefix + "." + module + ".Api");
             AddSecrets(session, Path.Combine(api, module + "Module.cs"), Path.Combine(api, "module.json"), first);
+            if (!first.Create || !first.Update)
+            {
+                session.Edit(Path.Combine(api, "module.json"), "without the native create or update of " + first.Name, json => ModuleWiring.RemoveNativeOperations(json, module, first.Plural, first.Create, first.Update));
+                // The template's test pins the first entity's four operations by name; the ones left out are not pinned.
+                var pins = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Path.Combine(projectFolder, ApiTestGenerator.HostFile(prefix, module).Path)))!, "ManifestOperationsTests.cs");
+                if (File.Exists(pins))
+                {
+                    session.Edit(pins, "the pinned operations of " + first.Name, code => ModuleWiring.UnpinNativeOperations(code, module, first.Plural, first.Create, first.Update));
+                }
+            }
         }
 
         // A lookup's starting rows: the template's module class registers its first entity, and the seed is added to it.
