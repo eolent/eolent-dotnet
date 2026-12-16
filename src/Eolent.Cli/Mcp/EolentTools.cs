@@ -274,6 +274,8 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The first part of the project names (default: that of the host).")] string? prefix = null,
         [Description("The fields of the first entity, as for add_entity. The first string field names a row in lookups (a secret never does); omit for one required text field called name.")] FieldInput[]? fields = null,
         [Description("Also write the screens of the first entity into the web project with @eolent/web (needs web/ and Node.js 22.18 or later).")] bool ui = false,
+        [Description("Leave out the native create (POST) of the first entity: no endpoint, no Create permission, and with ui no create form. The service keeps CreateAsync for the application's own code (a sync that mirrors rows from elsewhere).")] bool noCreate = false,
+        [Description("Leave out the native update (PATCH) of the first entity: no endpoint, no Update permission, and with ui a read-only detail. The service keeps UpdateAsync.")] bool noUpdate = false,
         [Description("Make the entity a lookup, a list a tenant manages (a priority, a category): its fields are name, code and sortOrder, and a call with lookup that also gives fields is refused with a validation error naming fields (the default of fields does not apply to a lookup); its list sorts by sortOrder, a reference to it is a select of all its rows, and every tenant gets the starting rows.")] bool lookup = false,
         [Description("With lookup: the starting rows, in their order (sortOrder 10, 20, ...): each a PascalCase code and a name (the code's words when omitted); the --row Code=Name form. Without lookup true, a call with rows is refused with a validation error that names rows, and nothing is written.")] RowInput[]? rows = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
@@ -294,6 +296,8 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         words.AddRange(Opt("prefix", prefix));
         words.AddRange(FieldWords(fields));
         words.AddRange(Flag("ui", ui));
+        words.AddRange(Flag("no-create", noCreate));
+        words.AddRange(Flag("no-update", noUpdate));
         words.AddRange(LookupWords(lookup, rows));
         return RunCliAsync(words, dryRun, cancellationToken);
     }

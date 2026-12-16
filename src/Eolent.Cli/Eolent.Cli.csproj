@@ -26,7 +26,7 @@
        Only the documentation files are taken. The tool references none of these projects (the architecture tests forbid it, and a tool that references the SQL Server package or the test token issuer would carry their
        licences and risks): this target builds them, as the solution does, and names the xml file beside each dll. -->
   <ItemGroup>
-    <EolentApiProject Include="..\Eolent.Kernel\Eolent.Kernel.csproj;..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj;..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj;..\Eolent.Kernel.Data.PostgreSql\Eolent.Kernel.Data.PostgreSql.csproj;..\Eolent.Kernel.Data.SqlServer\Eolent.Kernel.Data.SqlServer.csproj;..\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj;..\Eolent.Kernel.Testing\Eolent.Kernel.Testing.csproj;..\Eolent.Architecture\Eolent.Architecture.csproj" />
+    <EolentApiProject Include="..\Eolent.Kernel\Eolent.Kernel.csproj;..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj;..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj;..\Eolent.Kernel.Data.PostgreSql\Eolent.Kernel.Data.PostgreSql.csproj;..\Eolent.Kernel.Data.SqlServer\Eolent.Kernel.Data.SqlServer.csproj;..\Eolent.Kernel.Validation\Eolent.Kernel.Validation.csproj;..\Eolent.Kernel.Http\Eolent.Kernel.Http.csproj;..\Eolent.Kernel.Testing\Eolent.Kernel.Testing.csproj;..\Eolent.Architecture\Eolent.Architecture.csproj" />
   </ItemGroup>
   <Target Name="EolentApiDocs" BeforeTargets="AssignTargetPaths">
     <!-- A fresh clone restores only what the tool references, so the projects of the documentation are restored here when they have not been (the solution restores them all, and then none of this runs and
