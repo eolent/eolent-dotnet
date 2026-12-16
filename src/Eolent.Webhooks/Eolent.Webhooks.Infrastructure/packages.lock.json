@@ -253,7 +253,7 @@
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.10, )",
+          "Eolent.Kernel": "[0.2.0-alpha.11, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )"
         }
@@ -261,7 +261,7 @@
       "eolent.kernel.http": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.10, )",
+          "Eolent.Kernel": "[0.2.0-alpha.11, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Http.Resilience": "[10.11.1, )"
         }
@@ -269,22 +269,22 @@
       "eolent.kernel.validation": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.10, )",
+          "Eolent.Kernel": "[0.2.0-alpha.11, )",
           "FluentValidation": "[12.2.0, )"
         }
       },
       "eolent.webhooks.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.10, )",
-          "Eolent.Kernel.Validation": "[0.2.0-alpha.10, )",
-          "Eolent.Webhooks.Domain": "[0.2.0-alpha.10, )"
+          "Eolent.Kernel": "[0.2.0-alpha.11, )",
+          "Eolent.Kernel.Validation": "[0.2.0-alpha.11, )",
+          "Eolent.Webhooks.Domain": "[0.2.0-alpha.11, )"
         }
       },
       "eolent.webhooks.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.10, )"
+          "Eolent.Kernel": "[0.2.0-alpha.11, )"
         }
       },
       "Cronos": {
