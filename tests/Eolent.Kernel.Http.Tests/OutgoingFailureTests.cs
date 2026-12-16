@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -142,21 +143,42 @@ public sealed class OutgoingFailureTests
         }
     }
 
-    private static ServiceProvider Host(Action<EolentHttpClientOptions> configure)
+    /// <summary>A settings store whose reads fail with the exception the test gives.</summary>
+    private sealed class FailingStore(Func<Exception> failure) : ISettingStore
+    {
+        public Task<System.Text.Json.JsonElement?> GetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, CancellationToken cancellationToken) => throw failure();
+
+        public Task SetAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, System.Text.Json.JsonElement value, CancellationToken cancellationToken) => throw failure();
+
+        public Task RemoveAsync(string name, SettingLevel level, Guid? tenantId, Guid? userId, CancellationToken cancellationToken) => throw failure();
+    }
+
+    private static ServiceProvider Host(Action<EolentHttpClientOptions> configure, ISettingStore? store = null, bool clientFirst = false)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IHostEnvironment>(new EolentHttpClientTests.Environment(Environments.Development));
-        services.AddEolent(b => b.AddModule(new Supplier()));
-        services.AddSingleton<ISettingStore>(new InMemorySettingStore());
-        services.AddSingleton<ITenantContext, AmbientTenantContext>();
-        services.AddEolentSettings();
-        services.AddEolentHttpClient<EolentHttpClientTests.IRates, EolentHttpClientTests.Rates>("Supplier.Api", o =>
+        void Client() => services.AddEolentHttpClient<EolentHttpClientTests.IRates, EolentHttpClientTests.Rates>("Supplier.Api", o =>
         {
             o.BaseAddressSetting = "Supplier.Api.BaseAddress";
             o.MaxRetries = 0;
             configure(o);
         });
+
+        if (clientFirst)
+        {
+            Client();
+        }
+
+        services.AddEolent(b => b.AddModule(new Supplier()));
+        services.AddSingleton(store ?? new InMemorySettingStore());
+        services.AddSingleton<ITenantContext, AmbientTenantContext>();
+        services.AddEolentSettings();
+        if (!clientFirst)
+        {
+            Client();
+        }
+
         return services.BuildServiceProvider();
     }
 
@@ -377,5 +399,43 @@ public sealed class OutgoingFailureTests
             o.Headers["Octo-Env"] = "live";
             o.ConditionalHeaders.Add(new ConditionalHeader("Octo-Env", "test", "Supplier.Api.TestMode"));
         }));
+    }
+
+    // The handlers that read settings run outside the part that maps failures: a settings store that fails is not a call without an answer, and reaches the caller as it is.
+    [Fact]
+    public async Task A_settings_store_that_fails_is_not_taken_for_a_call_without_an_answer()
+    {
+        await using (var io = Host(static _ => { }, new FailingStore(static () => new IOException("the settings database is gone"))))
+        {
+            await Assert.ThrowsAsync<IOException>(() => GetAsync(io));
+        }
+
+        await using var slow = Host(static _ => { }, new FailingStore(static () => new OperationCanceledException("the settings database timed out")));
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => GetAsync(slow));
+        Assert.Equal("the settings database timed out", error.Message);
+    }
+
+    [Fact]
+    public void A_conditional_header_whose_setting_is_not_a_declared_boolean_is_refused_when_the_client_is_registered()
+    {
+        var missing = Assert.Throws<ArgumentException>(() => Host(static o => o.ConditionalHeaders.Add(new ConditionalHeader("Octo-Env", "test", "Supplier.Api.TestMod"))));
+        Assert.Contains("\"Supplier.Api.TestMod\", which no installed module declares", missing.Message, StringComparison.Ordinal);
+
+        var notBoolean = Assert.Throws<ArgumentException>(() => Host(static o => o.ConditionalHeaders.Add(new ConditionalHeader("Octo-Env", "test", "Supplier.Api.Capabilities"))));
+        Assert.Contains("\"Supplier.Api.Capabilities\", which is not a boolean setting", notBoolean.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_client_registered_before_the_modules_reports_a_misnamed_conditional_setting_as_NotConfigured_and_sends_nothing()
+    {
+        await using var server = new StubServer(static _ => StubServer.Status(200));
+        await using var provider = Host(static o => o.ConditionalHeaders.Add(new ConditionalHeader("Octo-Env", "test", "Supplier.Api.TestMod")), clientFirst: true);
+        await SetAsync(provider, "Supplier.Api.BaseAddress", server.Address);
+
+        var error = await Assert.ThrowsAsync<OutgoingCallException>(() => GetAsync(provider));
+
+        Assert.Equal(OutgoingCallFailureKind.NotConfigured, error.Kind);
+        Assert.Contains("Supplier.Api.TestMod", error.Message, StringComparison.Ordinal);
+        Assert.Empty(server.Requests);
     }
 }

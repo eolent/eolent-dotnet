@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -177,7 +178,13 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
         await using var scope = scopes.CreateAsyncScope();
         var settings = scope.ServiceProvider.GetRequiredService<ISettings>();
 
-        // A fixed value, like Headers: sent to any target, while its setting reads true for this call.
+        // A fixed value, like Headers: sent to any target, while its setting reads true for this call. A client registered before AddEolent was not checked at registration: here
+        // a setting that is not a declared boolean stops the call as not configured, naming the setting.
+        if (conditional.Count > 0 && scope.ServiceProvider.GetService<IModuleCatalog>() is { } catalog && ConditionalHeaderCheck.Problem(catalog, conditional) is { } problem)
+        {
+            throw new OutgoingCallException(OutgoingCallFailureKind.NotConfigured, $"The client \"{client}\": {problem} The call was not sent.", null, client);
+        }
+
         foreach (var turnedOn in conditional)
         {
             if (await settings.GetAsync<bool>(turnedOn.WhenSetting, null, cancellationToken).ConfigureAwait(false))

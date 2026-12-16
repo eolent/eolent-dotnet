@@ -6,6 +6,8 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -174,6 +176,13 @@ public static class EolentHttpClientServiceCollectionExtensions
         var options = new EolentHttpClientOptions();
         configure?.Invoke(options);
         Validate(name, options);
+
+        // AddEolent registers the catalog before the modules' ConfigureServices, so a client registered there (or after AddEolent) is checked against the declared settings now.
+        if (services.LastOrDefault(static d => d.ServiceType == typeof(IModuleCatalog))?.ImplementationInstance is IModuleCatalog catalog
+            && ConditionalHeaderCheck.Problem(catalog, options.ConditionalHeaders) is { } problem)
+        {
+            throw new ArgumentException($"The client \"{name}\": {problem}", nameof(configure));
+        }
         services.AddEolentOutgoingAddresses();
         services.Configure<OutgoingAddressOptions>(addresses =>
         {
@@ -203,7 +212,7 @@ public static class EolentHttpClientServiceCollectionExtensions
         // The factory's default loggers write the request headers: an Authorization header or an API key would end up in the log.
         builder.RemoveAllLoggers();
 
-        // Handlers run in the order they are added. The failures first, outermost, so that whatever the handlers inside, the pipeline and the connection throw reaches the caller as one of its kinds.
+        // Handlers run in the order they are added. First the one that names the client on the request and refuses a relative path without a base address.
         builder.AddHttpMessageHandler(() => new OutgoingFailureHandler(name, options.BaseAddress is not null || options.BaseAddressSetting is not null));
 
         // Then the base address, so the check of the scheme sees the real target.
@@ -246,6 +255,8 @@ public static class EolentHttpClientServiceCollectionExtensions
             builder.ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) });
         }
 
+        // The failures of the pipeline and the connection become one of the kinds here, just outside the pipeline: the handlers above read settings, and their failures are not the call's.
+        builder.AddHttpMessageHandler(() => new ConnectionFailureHandler(name));
         builder.AddResilienceHandler("eolent", pipeline =>
         {
             pipeline.AddTimeout(options.TotalTimeout);
@@ -493,4 +504,28 @@ internal sealed partial class EolentHttpLoggingHandler(string client, ILogger lo
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Outgoing call {Client} {Method} {Path} failed with {Failure} after {DurationMs} ms (attempt {Attempt})")]
     private static partial void LogFailure(ILogger logger, string client, string method, string path, string failure, double durationMs, int attempt);
+}
+
+/// <summary>A conditional header names a setting that must be a declared <c>boolean</c>.</summary>
+internal static class ConditionalHeaderCheck
+{
+    /// <summary>What is wrong with the settings of <paramref name="headers"/>, naming the setting; null when they are all declared booleans.</summary>
+    public static string? Problem(IModuleCatalog catalog, IEnumerable<ConditionalHeader> headers)
+    {
+        foreach (var header in headers)
+        {
+            var setting = catalog.Manifests.SelectMany(static m => m.Settings).FirstOrDefault(s => s.Name == header.WhenSetting);
+            if (setting is null)
+            {
+                return $"the conditional header \"{header.Header}\" names the setting \"{header.WhenSetting}\", which no installed module declares.";
+            }
+
+            if (setting.ValueType != ManifestValueType.Boolean)
+            {
+                return $"the conditional header \"{header.Header}\" names the setting \"{header.WhenSetting}\", which is not a boolean setting.";
+            }
+        }
+
+        return null;
+    }
 }

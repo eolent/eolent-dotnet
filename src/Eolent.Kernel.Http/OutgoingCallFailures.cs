@@ -172,12 +172,13 @@ public static class OutgoingResponses
 }
 
 /// <summary>
-/// The outermost handler of every typed client: what the handlers inside it, the resilience pipeline and the connection throw becomes <see cref="OutgoingCallException"/> of one kind, with the
-/// library's exception inside. The caller's cancellation passes as it is, and so does any exception that is not about the call (a settings store that is down, a bug).
+/// The outermost handler of every typed client: it names the client on the request (for <see cref="OutgoingResponses.EnsureSuccessOrThrowAsync"/>) and refuses a relative path on a client with no
+/// base address. It maps nothing: what the handlers inside it throw (a settings store that is down, a bug) reaches the caller unchanged, and the failures of the connection and the resilience
+/// pipeline are mapped by <see cref="ConnectionFailureHandler"/>.
 /// </summary>
 internal sealed class OutgoingFailureHandler(string client, bool hasBaseAddress) : DelegatingHandler
 {
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         request.Options.Set(EolentHttpRequests.Client, client);
         if (!hasBaseAddress && request.RequestUri is { IsAbsoluteUri: true } target && target.Host == EolentHttpClientServiceCollectionExtensions.Placeholder.Host)
@@ -185,6 +186,19 @@ internal sealed class OutgoingFailureHandler(string client, bool hasBaseAddress)
             throw new OutgoingCallException(OutgoingCallFailureKind.NotConfigured, $"The client \"{client}\" has no base address, and the request names a relative path; the call was not sent.", null, client);
         }
 
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>
+/// The handler just outside the resilience pipeline: what the pipeline and the connection inside it throw becomes <see cref="OutgoingCallException"/> of one kind, with the library's exception
+/// inside. Only the pipeline (its timeouts and its circuit), the handlers the application adds after the client's registration, and the connection run inside it; the handlers that read settings
+/// (the base address, the credentials) run outside it, so a failure of the settings store is never taken for a call without an answer. The caller's cancellation passes as it is.
+/// </summary>
+internal sealed class ConnectionFailureHandler(string client) : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
         try
         {
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
