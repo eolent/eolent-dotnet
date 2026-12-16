@@ -44,7 +44,7 @@ services.AddEolentHttpClient<IOctoClient, OctoClient>("Booking.Octo", o =>
 ```
 
 - The credential (and any secret header setting) goes **only to the origin** (scheme, host and port) of the base address, and outside Development only over `https`; a request to another address gets no credential, and a warning says so once.
-- **A tenant that sets the base address gets only its own credential there** (ADR 0022 decision 5): when the tenant (or a user) set the base address setting, a secret the kernel would send must be set by that tenant too; the deployment's value is never sent to a tenant's address, and the call stops with `OutgoingCredentialMissingException` instead.
+- **A tenant that sets the base address gets only its own credential there** (ADR 0022 decision 5): when the tenant (or a user) set the base address setting, every setting of `Authentication` (a plain one too, such as Basic's user) and every secret header setting must be set by that tenant too; the deployment's value is never sent to a tenant's address, and the call stops with `OutgoingCredentialMissingException` instead.
 - A setting without a value **stops the call before it is sent** with `OutgoingCredentialMissingException`, which names the setting and never a value.
 - A header the request already carries **wins**: the kernel adds nothing under that name and does not read its setting. A client written before this option, which adds its own header, keeps working; to move it, set the option and delete the line that adds the header.
 - `eolent client add <Module> <Service> --auth key|bearer|basic` (tool `add_client`) declares the settings and writes the option; the generated client does not touch the credential.

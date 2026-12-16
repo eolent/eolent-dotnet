@@ -205,7 +205,8 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
             var values = new List<string>();
             foreach (var setting in options.Authentication.Settings)
             {
-                if (tenantAddress && IsSecret(setting))
+                // Every setting of the authentication is a credential, whatever its declared type (Basic's user is a plain string).
+                if (tenantAddress)
                 {
                     await RequireTenantsOwnAsync(settings, setting, cancellationToken).ConfigureAwait(false);
                 }

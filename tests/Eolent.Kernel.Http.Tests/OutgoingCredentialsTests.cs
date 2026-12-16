@@ -273,6 +273,21 @@ public sealed class OutgoingCredentialsTests
     }
 
     [Fact]
+    public async Task A_tenant_address_gets_no_setting_of_the_authentication_from_the_deployment_even_a_plain_one()
+    {
+        var recorder = new Recorder();
+        var (provider, _) = Host(recorder, static o => o.Authentication = OutgoingAuthentication.Basic("Booking.Supplier.User", "Booking.Supplier.ApiKey"));
+        await using var _ = provider;
+        await SetAsync(provider, "Booking.Supplier.User", "deployment-user");
+        await SetAsync(provider, "Booking.Supplier.ApiKey", Key, TenantA);
+        await SetAsync(provider, "Booking.Supplier.BaseAddress", "https://tenant-host.example.com/octo", TenantA);
+
+        var error = await Assert.ThrowsAsync<OutgoingCredentialMissingException>(() => GetAsync(provider, "products", TenantA));
+        Assert.Equal("Booking.Supplier.User", error.Setting);
+        Assert.Empty(recorder.Seen);
+    }
+
+    [Fact]
     public void A_credential_without_a_base_address_is_refused_when_the_client_is_registered()
     {
         var services = new ServiceCollection();
