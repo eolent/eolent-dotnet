@@ -117,7 +117,7 @@ builder.Services.AddEolentOutbox(options => builder.Configuration.GetSection("Ou
 // use case with IOwnTokenIssuer.Issue(accountId, tenantId).
 #endif
 builder.AddEolentOwnTokens(options => options.Issuer = "AppPrefix");
-// What an account may do: read it from your own tables (OwnGrantStore grants nothing until you do).
+// What an account may do: the accounts of Accounts:Administrators hold every permission, anyone else nothing until OwnGrantStore reads your own tables.
 builder.Services.AddSingleton<IGrantStore, OwnGrantStore>();
 #else
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>

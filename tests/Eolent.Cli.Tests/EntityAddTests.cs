@@ -111,7 +111,7 @@ public sealed class EntityAddTests : IDisposable
     [InlineData("status:string:default=Open", "is not one of its values")]
     [InlineData("status:string:values=Open|Closed:default=Pending", "is not one of its values")]
     [InlineData("status:string:5:values=Open|InProgress", "is longer than the field")]
-    [InlineData("status:string:values=Open:values=Closed", "is not required, a length")]
+    [InlineData("status:string:values=Open:values=Closed", "is not required, server, a length")]
     public void Values_that_cannot_work_are_refused_with_the_reason(string text, string reason)
     {
         var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);

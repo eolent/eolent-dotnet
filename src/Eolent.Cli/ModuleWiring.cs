@@ -129,6 +129,21 @@ internal static class ModuleWiring
         return json.EndsWith('\n') ? text + "\n" : text;
     }
 
+    /// <summary>Adds a line at the end of the generated block of a module's <c>AGENTS.md</c> (before <c>&lt;!-- eolent:end --&gt;</c>); a guide that has the line is left alone.</summary>
+    public static string AddGuideLine(string text, string line)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (text.Contains(line, StringComparison.Ordinal))
+        {
+            return text;
+        }
+
+        var end = text.IndexOf(CliApp.GuideBlockEnd, StringComparison.Ordinal);
+        return end < 0
+            ? throw new InvalidOperationException("the module's AGENTS.md has no generated block; add this line by hand: " + line)
+            : text.Insert(end, line + "\n");
+    }
+
     /// <summary>Gives the module's test host a key ring, which an entity with a secret needs; a host that has one is left alone.</summary>
     public static string AddTestKeyRing(string code)
     {
@@ -146,10 +161,12 @@ internal static class ModuleWiring
     }
 
     /// <summary>Adds <c>endpoints.Map{Entity}Operations();</c> before the return of <c>MapEolent{Module}</c>.</summary>
-    public static string AddEndpointMapping(string code, string entity, string module)
+    public static string AddEndpointMapping(string code, string entity, string module) => AddEndpointCall(code, $"endpoints.Map{entity}Operations();", module);
+
+    /// <summary>Adds a call (<c>endpoints.Map...();</c>) before the return of <c>MapEolent{Module}</c>; a module that has it is left alone.</summary>
+    public static string AddEndpointCall(string code, string call, string module)
     {
         ArgumentNullException.ThrowIfNull(code);
-        var call = $"endpoints.Map{entity}Operations();";
         if (code.Contains(call, StringComparison.Ordinal))
         {
             return code;

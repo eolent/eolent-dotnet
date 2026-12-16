@@ -158,6 +158,9 @@ for tenancy in single multi; do
     # The room an application has for its own rules (docs/plans/agents-md-size.md): the generated file stays 4 KiB under its limit, and its own text says so.
     (( root_size <= 18432 )) || { echo "The AGENTS.md of the $tenancy/$auth application is $root_size bytes: over 18 KiB, which leaves the application less than 4 KiB of its 22 KiB. Move reference parts to docs/agents/."; exit 1; }
     (( module_size <= 8192 )) || { echo "The AGENTS.md of a generated module is over 8 KiB."; exit 1; }
+    # The generated block of a module's guide (between the eolent:generated and eolent:end markers) stays within 2 KiB: the 8 KiB of the guide count only the module's own text, and 22 + 2 + 8 stays within 32.
+    block_size=$(sed -n '/<!-- eolent:generated/,/<!-- eolent:end -->/p' Acme/src/Acme.Billing/AGENTS.md | wc -c)
+    (( block_size > 0 && block_size <= 2048 )) || { echo "The generated block of a module's AGENTS.md is $block_size bytes: missing, or over 2 KiB (move reference parts to the module's docs/agents/module-guide.md)."; exit 1; }
     (( root_size + module_size <= 30720 )) || { echo "The AGENTS.md of the $tenancy/$auth application and a module's are over 30 KiB together."; exit 1; }
     for doc in $(grep -oh 'docs/agents/[a-z-]*\.md' "$app/AGENTS.md" "$app/llms.txt" "$app/DEPLOYMENT.md" "$app"/docs/agents/*.md | sort -u); do
       test -f "$app/$doc" || { echo "The $tenancy/$auth application names $doc, which it does not have."; exit 1; }

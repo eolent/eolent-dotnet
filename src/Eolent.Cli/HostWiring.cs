@@ -124,6 +124,96 @@ internal static class HostWiring
 
     private static string Indent(string line) => new(line.TakeWhile(char.IsWhiteSpace).Where(static c => c is ' ' or '\t').ToArray());
 
+    /// <summary>Adds <c>&lt;PackageReference Include="Eolent.Jobs" /&gt;</c> after the host's last Eolent package (central package management gives the version).</summary>
+    public static string AddJobsReference(string csproj)
+    {
+        ArgumentNullException.ThrowIfNull(csproj);
+        if (csproj.Contains("\"Eolent.Jobs\"", StringComparison.Ordinal))
+        {
+            return csproj;
+        }
+
+        var lines = csproj.Split('\n').ToList();
+        var index = lines.FindLastIndex(static l => l.Contains("<PackageReference Include=\"Eolent.", StringComparison.Ordinal));
+        if (index < 0)
+        {
+            throw new InvalidOperationException("the host references no Eolent package; add <PackageReference Include=\"Eolent.Jobs\" /> by hand.");
+        }
+
+        var indent = lines[index][..(lines[index].Length - lines[index].TrimStart().Length)];
+        lines.Insert(index + 1, indent + "<PackageReference Include=\"Eolent.Jobs\" />");
+        return string.Join('\n', lines);
+    }
+
+    /// <summary>Adds <c>Eolent.Jobs</c> at the Eolent version to central package management, after the other Eolent packages.</summary>
+    public static string AddJobsVersion(string xml)
+    {
+        ArgumentNullException.ThrowIfNull(xml);
+        if (xml.Contains("\"Eolent.Jobs\"", StringComparison.Ordinal))
+        {
+            return xml;
+        }
+
+        var lines = xml.Split('\n').ToList();
+        var index = lines.FindLastIndex(static l => l.Contains("<PackageVersion Include=\"Eolent.", StringComparison.Ordinal));
+        if (index < 0)
+        {
+            throw new InvalidOperationException("Directory.Packages.props names no Eolent package; add <PackageVersion Include=\"Eolent.Jobs\" Version=\"$(EolentVersion)\" /> by hand.");
+        }
+
+        var indent = lines[index][..(lines[index].Length - lines[index].TrimStart().Length)];
+        lines.Insert(index + 1, indent + "<PackageVersion Include=\"Eolent.Jobs\" Version=\"$(EolentVersion)\" />");
+        return string.Join('\n', lines);
+    }
+
+    /// <summary>
+    /// Puts the jobs module into a host of the template: <c>modules.AddModule(new JobsModule());</c>, <c>builder.Services.AddEolentJobs();</c> after the outbox, <c>app.MapEolentJobs();</c> and the usings.
+    /// </summary>
+    public static string AddJobs(string code)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        if (code.Contains("AddEolentJobs", StringComparison.Ordinal))
+        {
+            return code;
+        }
+
+        var lines = code.Split('\n').ToList();
+        var outbox = lines.FindIndex(static l => l.TrimStart().StartsWith("builder.Services.AddEolentOutbox(", StringComparison.Ordinal));
+        if (outbox < 0)
+        {
+            throw new InvalidOperationException("no builder.Services.AddEolentOutbox(...) line found; add builder.Services.AddEolentJobs(); after the outbox by hand, with modules.AddModule(new JobsModule()); and app.MapEolentJobs();.");
+        }
+
+        var newline = code.Contains("\r\n", StringComparison.Ordinal) ? "\r" : string.Empty;
+        lines.Insert(outbox + 1, "// The scheduler of the modules' jobs (spec/jobs.md): one runner per host instance, the runs in the database, their operations under /api/v1/jobs and /api/v1/job-runs." + newline);
+        lines.Insert(outbox + 2, "builder.Services.AddEolentJobs();" + newline);
+        code = string.Join('\n', lines);
+        code = InsertStatement(code, "modules.AddModule(new JobsModule());", ModulesAnchor, "modules.AddModule(");
+        code = InsertStatement(code, "app.MapEolentJobs();", OperationsAnchor, "app.MapEolent");
+        code = AddUsing(code, "Eolent.Jobs.Api");
+        return AddUsing(code, "Eolent.Kernel.Jobs");
+    }
+
+    /// <summary>Adds a row to the table of <c>THIRD-PARTY.md</c> (package, licence, what it is for) after its last row; a package that is listed is left alone.</summary>
+    public static string AddLicenceRow(string text, string package, string licence, string purpose)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (text.Contains("| " + package + " |", StringComparison.Ordinal))
+        {
+            return text;
+        }
+
+        var lines = text.Split('\n').ToList();
+        var last = lines.FindLastIndex(static l => l.TrimStart().StartsWith('|'));
+        if (last < 0)
+        {
+            throw new InvalidOperationException($"THIRD-PARTY.md has no table; add {package} ({licence}) by hand.");
+        }
+
+        lines.Insert(last + 1, $"| {package} | {licence} | {purpose} |");
+        return string.Join('\n', lines);
+    }
+
     /// <summary>Finds the host project: the one named <c>*.Host</c> under <c>src</c>. Returns null when there is none or more than one.</summary>
     public static string? FindHostProject(string root, out string? problem)
     {

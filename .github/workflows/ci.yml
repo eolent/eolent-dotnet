@@ -180,6 +180,31 @@ jobs:
           dotnet build -c Release
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
+      # A mirror of an outside service (hub plan client-of-an-outside-service, decisions 1, 2, 3, 7, 9): a module whose first entity has a key and server fields, a child keyed within its parent, an action
+      # with a request and one with a record of its own, and a job; the module builds, passes dotnet format and its tests.
+      - name: Add a mirror with keys, server fields, actions and a job, and test and format the module
+        run: |
+          cli="dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll"
+          $cli module add Supply --entity Supplier --plural Suppliers --prefix Eolent --field code:string:required --field name:string:required \
+            --field 'status:string:server:values=Pending|Confirmed:default=Pending' --field lastError:string:300:server --key code --no-create --no-update --json | tee supply-module.json
+          grep -q '"ok": true' supply-module.json
+          dotnet restore
+          $cli entity add Offer --module Supply --prefix Eolent --plural Offers --field supplierId:guid:required:ref=Supplier --field sku:string:required \
+            --field syncedAt:datetime --server syncedAt --key sku --key-within supplierId --no-create --no-update --delete --json | tee supply-offer.json
+          grep -q '"ok": true' supply-offer.json
+          grep -q 'new { e.TenantId, e.SupplierId, e.Sku }).IsUnique()' src/Eolent.Supply/Eolent.Supply.Infrastructure/OfferStore.cs
+          $cli action add Supply Supplier refresh --request note:string,force:bool --prefix Eolent --json | tee supply-action.json
+          grep -q '"ok": true' supply-action.json
+          $cli action add Supply Offer re-price --response RepriceResult --prefix Eolent --json | tee supply-action2.json
+          grep -q '"ok": true' supply-action2.json
+          grep -q '"operationId": "supplySuppliersRefresh"' src/Eolent.Supply/Eolent.Supply.Api/module.json
+          $cli job add Supply Offers.Refresh --cron '0 * * * *' --prefix Eolent --json | tee supply-job.json
+          grep -q '"ok": true' supply-job.json
+          dotnet build -c Release
+          dotnet format whitespace Eolent.sln --verify-no-changes --no-restore --include src/Eolent.Supply/ tests/Eolent.Supply.Tests/
+          dotnet format style Eolent.sln --verify-no-changes --no-restore --include src/Eolent.Supply/ tests/Eolent.Supply.Tests/
+          dotnet test tests/Eolent.Supply.Tests --no-build -c Release
+          dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
 
   # The Eolent.Architecture package seen from outside (plan item P0): installed into a made-up application with its own prefix, a banned namespace fails the build and the rules library finds a bad reference.
   architecture-package:
@@ -211,6 +236,9 @@ jobs:
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore -c Release
       - run: build/check-templates-external.sh
+      # What the command line writes into an application of its own (an --auth own application whose prefix sorts after Microsoft): a mirror with keys and server fields, actions, a job that wires the
+      # jobs module into the host, and a client; built with warnings as errors, dotnet format --verify-no-changes on the whole solution, its tests and the host's manifest check.
+      - run: build/check-generator-output.sh
       # The recipe of a host that issues its own tokens (the application guide, docs/plans/own-token-host.md): generated, changed as the guide says, built, its manifest check run, its key checks and its development token tried (not the first tenant at startup, which needs a database).
       - run: build/check-own-tokens.sh
       # The same for an application that `eolent new --auth own` generates: nothing is changed by hand.

@@ -126,6 +126,22 @@ public sealed partial class CliApp
         {
             session.WriteFile(classFile, JobCode(ns, job));
         }
+        // The test shows how a test builds a JobContext; it is the author's once it exists, and a module without a test project gets none.
+        var tests = Path.Combine(root, "tests", ns + ".Tests");
+        var testFile = Path.Combine(tests, className + "Tests.cs");
+        if (!Directory.Exists(tests))
+        {
+            session.Skip("create", testFile, "the module has no test project: no test was written");
+        }
+        else if (File.Exists(testFile))
+        {
+            session.Skip("create", testFile, "the job's test exists and is kept as it is");
+        }
+        else
+        {
+            session.WriteFile(testFile, JobTestCode(ns, job));
+        }
+
         session.Edit(moduleClass, "register " + className + " as the job " + name, code => AddJobRegistration(code, ns, className));
         session.Edit(manifest, "the job " + name + (job.RunPermission ? " and its run permission" : string.Empty), json => AddJobToManifest(json, module, job));
         if (session.Failed)
@@ -133,18 +149,73 @@ public sealed partial class CliApp
             return null;
         }
 
-        session.Next.Add("write what the job does in " + Path.Combine(application, className + ".cs") + ": through the module's services and the unit of work, safe to run again for the same occurrence");
-        if (HostWiring.FindHostProject(root, out _) is { } host && !File.ReadAllText(Path.Combine(Path.GetDirectoryName(host)!, "Program.cs")).Contains("AddEolentJobs", StringComparison.Ordinal))
+        var wired = WireJobsIntoHost(session, root);
+        if (session.Failed)
         {
-            session.Next.Add("the host runs no jobs yet: add the jobs module (modules.AddModule(new JobsModule()), package Eolent.Jobs), services.AddEolentJobs() and app.MapEolentJobs(), then eolent migrations add AddJobs");
+            return null;
         }
 
+        session.Next.Add("write what the job does in " + Path.Combine(application, className + ".cs") + " (ItemsAsync and RunItemAsync): through the module's services and the unit of work, safe to run again for the same occurrence");
+        if (wired)
+        {
+            session.Next.Add("eolent migrations add AddJobs   (the tables of the jobs module), then dotnet restore and commit the packages.lock.json files that change");
+        }
+
+        var host = tenancy == "host";
         if (job.RunPermission)
         {
-            session.Next.Add("grant " + RunPermissionOf(module, tenancy) + " to the roles that may start the job by hand (POST /api/v1/" + (tenancy == "host" ? "host-jobs" : "jobs") + "/" + name + "/actions/run)");
+            session.Next.Add("grant " + RunPermissionOf(module, tenancy) + " to the roles that may start the job by hand: POST /api/v1/" + (host ? "host-jobs" : "jobs") + "/" + name + "/actions/run with an Idempotency-Key header (a new UUID per start; a repeat with the same key answers the same run), which answers 202 with the run");
         }
 
+        session.Next.Add("read a run with GET /api/v1/" + (host ? "host-job-runs/{hostJobRunId}" : "job-runs/{jobRunId}") + " (the id of the run that the start answered) and list them with GET /api/v1/" + (host ? "host-job-runs" : "job-runs") + "; both need Jobs." + (host ? "HostRuns" : "Runs") + ".Read");
         return null;
+    }
+
+    /// <summary>
+    /// Wires the jobs module into the host the first time a job is added (hub plan client-of-an-outside-service, decision 3): the package reference of the host and its version, the module line, the scheduler, the
+    /// mapping of its operations, the usings and the licence row in <c>THIRD-PARTY.md</c>. A host that has <c>AddEolentJobs</c> is left alone; no host (the eolent-dotnet repository) is reported. True when
+    /// the host was wired by this run (so a migration follows).
+    /// </summary>
+    private static bool WireJobsIntoHost(Session session, string root)
+    {
+        if (HostWiring.FindHostProject(root, out _) is not { } host)
+        {
+            session.Skip("edit", "host project", "no *.Host project under src: the host that runs the jobs needs the jobs module (modules.AddModule(new JobsModule()), services.AddEolentJobs(), app.MapEolentJobs(); package Eolent.Jobs)");
+            return false;
+        }
+
+        var program = Path.Combine(Path.GetDirectoryName(host)!, "Program.cs");
+        if (!File.Exists(program))
+        {
+            session.Skip("edit", program, "the host has no Program.cs: add the jobs module, services.AddEolentJobs() and app.MapEolentJobs() by hand");
+            return false;
+        }
+
+        if (File.ReadAllText(program).Contains("AddEolentJobs", StringComparison.Ordinal))
+        {
+            session.Skip("edit", program, "the host runs jobs already");
+            return false;
+        }
+
+        session.Edit(host, "reference Eolent.Jobs", HostWiring.AddJobsReference);
+        var props = Path.Combine(root, "Directory.Packages.props");
+        if (File.Exists(props) && File.ReadAllText(props).Contains("<PackageVersion Include=\"Eolent.", StringComparison.Ordinal))
+        {
+            session.Edit(props, "the version of Eolent.Jobs", HostWiring.AddJobsVersion);
+        }
+
+        session.Edit(program, "the jobs module, the scheduler and the jobs' operations", HostWiring.AddJobs);
+        var notice = Path.Combine(root, "THIRD-PARTY.md");
+        if (File.Exists(notice))
+        {
+            session.Edit(notice, "the licence of Eolent.Jobs", text => HostWiring.AddLicenceRow(text, "Eolent.Jobs", "Apache-2.0", "the jobs module: the scheduler's runs and their operations"));
+        }
+        else
+        {
+            session.Skip("edit", notice, "the application has no THIRD-PARTY.md (an application made before the template wrote one): list Eolent.Jobs (Apache-2.0) in your licence list");
+        }
+
+        return !session.Failed;
     }
 
     private sealed record JobRequest(string Name, string ClassName, string Tenancy, string? Cron, string? TimeZone, string? Calendar, bool RunPermission);
@@ -164,6 +235,7 @@ public sealed partial class CliApp
             : $"It runs on the schedule \"{job.Cron}\" ({job.TimeZone ?? "UTC"}{(job.Calendar is null ? string.Empty : ", calendar " + job.Calendar)}).";
         return $$"""
             using System;
+            using System.Collections.Generic;
             using System.Threading;
             using System.Threading.Tasks;
             using Eolent.Kernel.Jobs;
@@ -176,7 +248,8 @@ public sealed partial class CliApp
             /// <remarks>
             /// Do the work through the module's services and save through the unit of work, so validation, events and audit apply (the changes are audited with the <c>system</c> actor naming the job).
             /// The work must be safe to run again for the same occurrence (upsert on a natural key, pass an outside service's idempotency key): an attempt that was interrupted runs again. Observe the
-            /// cancellation token: it is cancelled at the job's timeout and when the application stops.
+            /// cancellation token: it is cancelled at the job's timeout and when the application stops. One item that fails does not stop the others: the run goes on, and fails at the end, so the scheduler
+            /// records it as failed (and tries it again while attempts are left) and the items that succeeded keep their work.
             /// </remarks>
             public sealed class {{job.ClassName}} : IJob
             {
@@ -184,12 +257,76 @@ public sealed partial class CliApp
                 public const string Name = "{{job.Name}}";
 
                 /// <inheritdoc />
-                public Task RunAsync(JobContext context, CancellationToken cancellationToken)
+                public async Task RunAsync(JobContext context, CancellationToken cancellationToken)
                 {
                     ArgumentNullException.ThrowIfNull(context);
+                    var items = await ItemsAsync(cancellationToken).ConfigureAwait(false);
+                    var failures = new List<Exception>();
+                    foreach (var item in items)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        try
+                        {
+                            await RunItemAsync(item, cancellationToken).ConfigureAwait(false);
+                        }
+            #pragma warning disable CA1031 // One item's failure, whatever it is, must not stop the others; it fails the run at the end.
+                        catch (Exception exception) when (exception is not OperationCanceledException)
+            #pragma warning restore CA1031
+                        {
+                            failures.Add(exception);
+                        }
+                    }
 
-                    // The work of the job goes here: ask for the module's services in the constructor (the job is resolved from a scope of its own for every attempt).
-                    return Task.CompletedTask;
+                    if (failures.Count > 0)
+                    {
+                        // The run is recorded as failed with this message; each item's failure is kept as an inner exception for the log.
+                        throw new AggregateException($"{failures.Count} of {items.Count} items of {Name} failed; the others were done.", failures);
+                    }
+                }
+
+                // The items of one run (the rows to refresh, the pages of the other side): ask for the module's services in the constructor (the job is resolved from a scope of its own for every attempt).
+                private static Task<IReadOnlyList<string>> ItemsAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
+
+                // The work of one item, committed on its own through the unit of work, so a later failure does not undo it.
+                private static Task RunItemAsync(string item, CancellationToken cancellationToken) => Task.CompletedTask;
+            }
+
+            """.Replace("\r\n", "\n", StringComparison.Ordinal);
+    }
+
+    private static string JobTestCode(string ns, JobRequest job)
+    {
+        var tenant = job.Tenancy == "host" ? "null" : "Guid.Parse(\"aaaaaaaa-0000-4000-8000-000000000001\")";
+        return $$"""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Eolent.Kernel.Jobs;
+            using {{ns}}.Application;
+
+            namespace {{ns}}.Tests;
+
+            /// <summary>The job <c>{{job.Name}}</c> run directly, the way the scheduler runs one attempt: a test builds the <see cref="JobContext"/> itself.</summary>
+            public sealed class {{job.ClassName}}Tests
+            {
+                // What the scheduler passes: the job's name, the run, the tenant ({{(job.Tenancy == "host" ? "none for a host job" : "the run's tenant; set it with AmbientTenantContext.Use when the work reads tenant data")}}), the occurrence, how it was started, and the attempt of the attempts allowed.
+                private static JobContext Context(int attempt = 1) => new({{job.ClassName}}.Name, Guid.CreateVersion7(), {{tenant}}, DateTimeOffset.UtcNow, JobTrigger.Manual, attempt, 3);
+
+                [Fact]
+                public async Task A_run_with_nothing_to_do_succeeds()
+                {
+                    var job = new {{job.ClassName}}();
+                    await job.RunAsync(Context(), CancellationToken.None);
+                    Assert.True(Context(attempt: 3).IsLastAttempt);
+                }
+
+                [Fact]
+                public async Task A_cancelled_run_stops()
+                {
+                    using var cancelled = new CancellationTokenSource();
+                    await cancelled.CancelAsync();
+                    var job = new {{job.ClassName}}();
+                    await job.RunAsync(Context(), cancelled.Token);
                 }
             }
 
