@@ -260,6 +260,8 @@ public sealed partial class CliApp
                 public async Task RunAsync(JobContext context, CancellationToken cancellationToken)
                 {
                     ArgumentNullException.ThrowIfNull(context);
+                    // A run cancelled before it starts (the timeout, the application stopping) does no work at all.
+                    cancellationToken.ThrowIfCancellationRequested();
                     var items = await ItemsAsync(cancellationToken).ConfigureAwait(false);
                     var failures = new List<Exception>();
                     foreach (var item in items)
@@ -316,8 +318,8 @@ public sealed partial class CliApp
                 public async Task A_run_with_nothing_to_do_succeeds()
                 {
                     var job = new {{job.ClassName}}();
+                    // Completes without an exception: a failed item would make the run fail (AggregateException).
                     await job.RunAsync(Context(), CancellationToken.None);
-                    Assert.True(Context(attempt: 3).IsLastAttempt);
                 }
 
                 [Fact]
@@ -326,7 +328,7 @@ public sealed partial class CliApp
                     using var cancelled = new CancellationTokenSource();
                     await cancelled.CancelAsync();
                     var job = new {{job.ClassName}}();
-                    await job.RunAsync(Context(), cancelled.Token);
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => job.RunAsync(Context(), cancelled.Token));
                 }
             }
 
