@@ -200,7 +200,7 @@ CI generates a module in this repository from the template and builds and tests 
 
 ### The files module
 
-- `Eolent.Files` (Domain, Application, Infrastructure, Api, package; `src/Eolent.Files/AGENTS.md`) stores the files that other modules attach to their records (`spec/files.md`): `IRecordFiles` in the caller's unit of work, content in a folder behind `IFileStore`, a `read` audit entry for every opening, and the cleanup of removed content after 7 days. It has no endpoints: the module of the record declares them.
+- `Eolent.Files` (Domain, Application, Infrastructure, Api, package; `src/Eolent.Files/AGENTS.md`) stores the files that other modules attach to their records (`spec/files.md`): `IRecordFiles` in the caller's unit of work, content in a folder behind `IFileStore`, a `read` audit entry for every opening, and the cleanup of removed content after 7 days. The module of the record maps the operations with `MapRecordFiles` (the minimal sample: widgets).
 
 ### The settings module (I3)
 

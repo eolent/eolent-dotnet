@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Audit.Api;
+using Eolent.Files.Api;
 using Eolent.Identity.Api;
 using Eolent.Identity.Application;
 using Eolent.Jobs.Api;
@@ -47,6 +48,7 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new SettingsModule());
     modules.AddModule(new WebhooksModule());
     modules.AddModule(new MailModule());
+    modules.AddModule(new FilesModule(builder.Configuration));
     modules.AddModule(new WidgetsModule());
     if (bench)
     {
@@ -147,6 +149,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 await Development.EnsureTenantsAsync(app.Services);
 await IncomingHooks.SeedSecretAsync(app.Services, app.Configuration);
 await MailConformance.SeedAsync(app.Services, app.Configuration);
+await Development.SeedFileLimitAsync(app.Services, app.Configuration);
 Development.WriteTokens(issuer, providerTokens);
 
 await app.RunAsync();

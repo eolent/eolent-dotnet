@@ -90,6 +90,33 @@ public sealed record FileOwner
 /// <param name="AddedByName">The display name of the person who adds it, when there is one.</param>
 public sealed record FileUpload(string? Name, Stream Content, string? AddedByName = null);
 
+/// <summary>The order of a list of files.</summary>
+public enum FileSort
+{
+    /// <summary>By the time they were added.</summary>
+    CreatedAt,
+
+    /// <summary>By name.</summary>
+    Name,
+
+    /// <summary>By size.</summary>
+    Size,
+}
+
+/// <summary>A page of the files of a record.</summary>
+/// <param name="Sort">The order; the id decides between equal values.</param>
+/// <param name="Descending">Whether the order is reversed.</param>
+/// <param name="Limit">The most files of the page.</param>
+/// <param name="After">The last file of the page before, or null for the first page.</param>
+public sealed record FilePage(FileSort Sort = FileSort.CreatedAt, bool Descending = true, int Limit = 50, FilePosition? After = null);
+
+/// <summary>A place in an order of files.</summary>
+/// <param name="Id">The file.</param>
+/// <param name="CreatedAt">When it was added.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="Size">Its size.</param>
+public sealed record FilePosition(Guid Id, DateTimeOffset CreatedAt = default, string Name = "", long Size = 0);
+
 /// <summary>An opened file. Dispose it: it holds the content open.</summary>
 public sealed class OpenedFile(StoredFile file, Stream content) : IAsyncDisposable
 {
@@ -109,6 +136,12 @@ public sealed class OpenedFile(StoredFile file, Stream content) : IAsyncDisposab
 /// </summary>
 public interface IRecordFiles
 {
+    /// <summary>A page of the files of <paramref name="owner"/>.</summary>
+    Task<IReadOnlyList<StoredFile>> ListAsync(FileOwner owner, FilePage page, CancellationToken cancellationToken = default);
+
+    /// <summary>How many files <paramref name="owner"/> has.</summary>
+    Task<int> CountAsync(FileOwner owner, CancellationToken cancellationToken = default);
+
     /// <summary>The file <paramref name="fileId"/> of <paramref name="owner"/>, or null.</summary>
     Task<StoredFile?> FindAsync(FileOwner owner, Guid fileId, CancellationToken cancellationToken = default);
 

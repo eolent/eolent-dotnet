@@ -240,4 +240,17 @@ public sealed class OpenApiChecksTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public void A_file_in_and_out_is_described_as_binary_content()
+    {
+        var operation = new EolentOperationAttribute("demo", "demoThingFilesCreate", Tenancy.TenantScoped, null, null);
+        var endpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/api/v1/things/{id}/files"), 0,
+            new EndpointMetadataCollection(operation, new HttpMethodMetadata(["POST"]), new Microsoft.AspNetCore.Http.Metadata.AcceptsMetadata(["multipart/form-data"], typeof(Microsoft.AspNetCore.Http.IFormFile)), new ProducesResponseTypeMetadata(200, typeof(System.IO.Stream))), null);
+        var described = OpenApiDocument.Build([new DefaultEndpointDataSource(endpoint)], new OpenApiOptions())["paths"]!["/api/v1/things/{id}/files"]!["post"]!;
+
+        var body = described["requestBody"]!["content"]!["multipart/form-data"]!["schema"]!;
+        Assert.Equal("""{"type":"object","required":["file"],"properties":{"file":{"type":"string","format":"binary"}}}""", body.ToJsonString());
+        Assert.Equal("""{"*/*":{"schema":{"type":"string","format":"binary"}}}""", described["responses"]!["200"]!["content"]!.ToJsonString());
+    }
 }

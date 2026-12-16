@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
+using Eolent.Files.Api;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Audit;
 using Eolent.Kernel.Data;
@@ -21,6 +22,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Widgets.Domain
 {
@@ -170,6 +172,22 @@ namespace Eolent.Samples.Minimal
                 .RequiresIfMatch()
                 .EmitsETag()
                 .Produces<WidgetResponse>(StatusCodes.Status200OK);
+
+            // The files of a widget: the files module does the work, and this module says which record they belong to and who may.
+            endpoints.MapRecordFiles(new RecordFilesOperations
+            {
+                Module = Module,
+                Entity = "Widget",
+                RecordPath = "/api/v1/widgets/{widgetId}",
+                OperationPrefix = "widgetsWidgetFiles",
+                ReadPermission = "Widgets.Widgets.Read",
+                UpdatePermission = "Widgets.Widgets.Update",
+                FindRecord = static async (context, widgetId) =>
+                {
+                    var db = context.RequestServices.GetRequiredService<SampleContext>();
+                    return Guid.TryParse(widgetId, out var id) && await db.Widgets.AsNoTracking().AnyAsync(w => w.Id == id, context.RequestAborted).ConfigureAwait(false) ? id.ToString("D") : null;
+                },
+            });
             return endpoints;
         }
 

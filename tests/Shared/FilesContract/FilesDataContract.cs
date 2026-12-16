@@ -161,6 +161,12 @@ public abstract class FilesDataContract
 
         public async Task<List<JsonElement>> AuditAsync(string kind) => [.. (await EventsAsync("audit.entry.recorded")).Where(e => e.GetProperty("kind").GetString() == kind)];
 
+        public async Task ForgetContentsAsync()
+        {
+            await using var scope = _services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<EolentDbContext>().Set<FileContentRow>().ExecuteDeleteAsync();
+        }
+
         public Task<int> CleanAsync() => _services.GetRequiredService<FileCleanup>().RunAsync(CancellationToken.None);
 
         public string[] Stored() => Directory.Exists(Folder) ? Directory.GetFiles(Folder, "*", SearchOption.AllDirectories) : [];
@@ -395,5 +401,51 @@ public abstract class FilesDataContract
 
         Assert.Equal(0, await app.CleanAsync());
         Assert.Single(app.Stored());
+    }
+
+    [Fact]
+    public async Task A_file_whose_content_row_is_missing_is_still_removed_and_cleaned_up()
+    {
+        await using var app = new App(this);
+        var added = await app.AddAsync();
+        await app.ForgetContentsAsync();
+
+        Assert.True(await app.RunAsync(TenantA, files => files.RemoveAsync(Contract, added.Id)));
+        app.Clock.Advance(TimeSpan.FromDays(8));
+        Assert.Equal(1, await app.CleanAsync());
+        Assert.Empty(app.Stored());
+    }
+
+    [Theory]
+    [InlineData(FileSort.CreatedAt)]
+    [InlineData(FileSort.Name)]
+    [InlineData(FileSort.Size)]
+    public async Task A_list_is_paged_in_every_order_without_a_gap_or_a_repeat(FileSort sort)
+    {
+        await using var app = new App(this);
+        await app.AddAsync(owner: Other);
+        foreach (var name in new[] { "b.txt", "B.txt", "č.txt", "a.txt", "a.txt" })
+        {
+            await app.AddAsync(name, name == "č.txt" ? "longer" : "x");
+            app.Clock.Advance(TimeSpan.FromSeconds(name == "a.txt" ? 0 : 1));
+        }
+
+        foreach (var descending in new[] { false, true })
+        {
+            var all = await app.RunAsync(TenantA, files => files.ListAsync(Contract, new FilePage(sort, descending)));
+            Assert.Equal(5, all.Count);
+            var paged = new List<Guid>();
+            FilePosition? after = null;
+            while (await app.RunAsync(TenantA, files => files.ListAsync(Contract, new FilePage(sort, descending, 1, after))) is [var next])
+            {
+                paged.Add(next.Id);
+                after = new FilePosition(next.Id, next.CreatedAt, next.Name, next.Size);
+            }
+
+            Assert.Equal(all.Select(static f => f.Id), paged);
+        }
+
+        Assert.Equal(5, await app.RunAsync(TenantA, files => files.CountAsync(Contract)));
+        Assert.Empty(await app.RunAsync(TenantB, files => files.ListAsync(Contract, new FilePage())));
     }
 }

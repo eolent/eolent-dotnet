@@ -4,9 +4,12 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Files.Application;
 using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Settings;
 using Eolent.Kernel.Testing;
 using Eolent.Tenants.Application;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Samples.Minimal;
@@ -55,6 +58,16 @@ internal static class Development
         store.Set(ConformanceFixture.HostSwitch.Subject, null, false, switching);
         store.Set(ConformanceFixture.Host.Subject, null, false, "Jobs.HostRuns.Read", "Widgets.HostJobs.Run", "Settings.HostSettings.Read", "Settings.HostSettings.Manage", "Webhooks.HostSubscriptions.Manage", "Tenants.Tenants.Read", "Identity.GroupMapping.Read");
         return store;
+    }
+
+    /// <summary>The largest file of the conformance run (<c>EOLENT_FILES_MAX_BYTES</c>, the <c>maxBytes</c> of the fixtures): the suite sends a file of exactly that size and one byte more.</summary>
+    public static async Task SeedFileLimitAsync(IServiceProvider services, IConfiguration configuration)
+    {
+        if (long.TryParse(configuration["EOLENT_FILES_MAX_BYTES"], System.Globalization.CultureInfo.InvariantCulture, out var limit))
+        {
+            await using var scope = services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ISettings>().SetAsync(FileSettings.MaxBytes, SettingLevel.Global, limit);
+        }
     }
 
     /// <summary>The grants of the host: tenant principals from the identity module (its own grants, or the external source's), the host principal of the fixtures from memory.</summary>

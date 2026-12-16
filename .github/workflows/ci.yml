@@ -472,7 +472,7 @@ jobs:
     name: conformance (sample)
     runs-on: ubuntu-latest
     env:
-      HUB_REF: 2aafcde30a9c4c8d9c00edc2f0ab9f6eb03d5652
+      HUB_REF: 7ebeead44c4386d08438b17af8702e173771406e
       SAMPLE: samples/minimal/Eolent.Samples.Minimal
     services:
       postgres:
@@ -529,6 +529,7 @@ jobs:
           EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample" \
           EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/tokens.env" \
           EOLENT_MAIL_SMTP_PORT=8025 \
+          EOLENT_FILES_MAX_BYTES=65536 \
           EOLENT_GROUP_TOKENS_PORT=8091 \
           ASPNETCORE_URLS=http://localhost:8080 \
           nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/sample.log" 2>&1 &

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -197,8 +198,16 @@ public static class OpenApiDocument
         return content;
     }
 
+    private static JsonObject Binary() => new() { ["type"] = "string", ["format"] = "binary" };
+
     private static JsonNode BodySchemaOf(Type type, bool mergePatch)
     {
+        // Accepts<IFormFile>("multipart/form-data"): one file in the part "file".
+        if (type == typeof(IFormFile))
+        {
+            return new JsonObject { ["type"] = "object", ["required"] = new JsonArray("file"), ["properties"] = new JsonObject { ["file"] = Binary() } };
+        }
+
         var schema = SchemaOf(type);
         if (mergePatch && schema is JsonObject patch)
         {
@@ -357,7 +366,12 @@ public static class OpenApiDocument
         foreach (var response in produced)
         {
             var entry = new JsonObject { ["description"] = operation.Summary ?? "Success" };
-            if (response.Type is { } type && type != typeof(void))
+            if (response.Type == typeof(Stream))
+            {
+                // Content as it is stored (a download): the media type is that of the content, so the description names none unless the endpoint does.
+                entry["content"] = new JsonObject { [response.ContentTypes.FirstOrDefault() ?? "*/*"] = new JsonObject { ["schema"] = Binary() } };
+            }
+            else if (response.Type is { } type && type != typeof(void))
             {
                 entry["content"] = new JsonObject { ["application/json"] = new JsonObject { ["schema"] = SchemaOf(type) } };
             }

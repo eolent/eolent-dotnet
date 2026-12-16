@@ -83,6 +83,8 @@ public sealed class IdempotencyPipelineTests
 
         public int Runs { get; set; }
 
+        public string? LastBody { get; set; }
+
         public Func<HttpContext, Task<IResult>>? Handler { get; set; }
 
         public IHost Host { get; private set; } = null!;
@@ -117,11 +119,21 @@ public sealed class IdempotencyPipelineTests
                     });
                     app.UseRouting();
                     app.UseEolentTenancy();
-                    app.UseEndpoints(endpoints => endpoints.MapPost("/api/v1/things", async (HttpContext context) =>
+                    app.UseEndpoints(endpoints =>
+                    {
+                        // The same content in other bytes: the first line of the body is a boundary that means nothing.
+                        endpoints.MapPost("/api/v1/messages", async (HttpContext context) =>
+                        {
+                            fixture.Runs++;
+                            fixture.LastBody = await new StreamReader(context.Request.Body).ReadToEndAsync();
+                            return Created(context, fixture.Store);
+                        }).Idempotent(static async context => (await new StreamReader(context.Request.Body, leaveOpen: true).ReadToEndAsync()).Split('\n', 2)[1]);
+                        endpoints.MapPost("/api/v1/things", async (HttpContext context) =>
                     {
                         fixture.Runs++;
                         return fixture.Handler is null ? Created(context, fixture.Store) : await fixture.Handler(context);
-                    }).Idempotent());
+                    }).Idempotent();
+                    });
                 })).StartAsync();
             fixture.Client = fixture.Host.GetTestClient();
             return fixture;
@@ -134,9 +146,9 @@ public sealed class IdempotencyPipelineTests
             Host.Dispose();
         }
 
-        public async Task<HttpResponseMessage> PostAsync(string body, string? key = "k-1", Action<HttpRequestMessage>? configure = null)
+        public async Task<HttpResponseMessage> PostAsync(string body, string? key = "k-1", Action<HttpRequestMessage>? configure = null, string path = "/api/v1/things")
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/things") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
             request.Headers.Add("X-Eolent-Tenant", Tenant.ToString());
             if (key is not null)
             {
@@ -162,6 +174,18 @@ public sealed class IdempotencyPipelineTests
         store.Commit("user-1", context.Request.Headers["Idempotency-Key"].ToString());
         context.Response.Headers.ETag = "\"v1\"";
         return Results.Created("/api/v1/things/1", new { id = 1 });
+    }
+
+    [Fact]
+    public async Task With_a_fingerprint_two_bodies_of_the_same_meaning_are_one_request_and_the_operation_gets_the_whole_body()
+    {
+        await using var fixture = await Fixture.StartAsync();
+        const string Path = "/api/v1/messages";
+        Assert.Equal(HttpStatusCode.Created, (await fixture.PostAsync("boundary-1\nhello", path: Path)).StatusCode);
+        Assert.Equal("boundary-1\nhello", fixture.LastBody);
+        Assert.Equal(HttpStatusCode.Created, (await fixture.PostAsync("boundary-2\nhello", path: Path)).StatusCode);
+        Assert.Equal(1, fixture.Runs);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await fixture.PostAsync("boundary-1\nother", path: Path)).StatusCode);
     }
 
     [Fact]

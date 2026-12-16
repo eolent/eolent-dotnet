@@ -6,6 +6,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
     <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
     <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
     <ProjectReference Include="..\Eolent.Files.Application\Eolent.Files.Application.csproj" />
@@ -15,6 +17,10 @@
   <ItemGroup>
     <EmbeddedResource Include="module.json" />
     <EmbeddedResource Include="i18n\*.json" LogicalName="i18n/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Eolent.Files.Tests" />
   </ItemGroup>
 
 </Project>
