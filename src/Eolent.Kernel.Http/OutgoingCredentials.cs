@@ -101,7 +101,18 @@ public sealed class OutgoingCredentialMissingException : InvalidOperationExcepti
 {
     /// <summary>Creates the exception for the client <paramref name="client"/> and the setting <paramref name="setting"/>.</summary>
     public OutgoingCredentialMissingException(string client, string setting)
-        : base($"The client \"{client}\" needs the setting \"{setting}\", which has no value; the call was not sent.")
+        : this(client, setting, false)
+    {
+    }
+
+    /// <summary>
+    /// Creates the exception for the client <paramref name="client"/> and the setting <paramref name="setting"/>; <paramref name="tenantAddress"/> says that the tenant set the base
+    /// address, so only the tenant's own value of the setting may go there (hub ADR 0022 decision 5).
+    /// </summary>
+    public OutgoingCredentialMissingException(string client, string setting, bool tenantAddress)
+        : base(tenantAddress
+            ? $"The base address of the client \"{client}\" is set by the tenant, so it gets only the tenant's own value of the setting \"{setting}\", and the tenant has none; the call was not sent."
+            : $"The client \"{client}\" needs the setting \"{setting}\", which has no value; the call was not sent.")
     {
         Client = client;
         Setting = setting;
@@ -169,6 +180,8 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
             LogOtherOrigin(logger, client);
         }
 
+        // A tenant that set the base address gets only its own credential there, never the deployment's (hub ADR 0022 decision 5).
+        var tenantAddress = ownOrigin && await SetByTenantAsync(settings, options.BaseAddressSetting, cancellationToken).ConfigureAwait(false);
         var carriesCredential = false;
         foreach (var (name, setting) in settingHeaders)
         {
@@ -176,6 +189,11 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
             if (secret && !ownOrigin)
             {
                 continue;
+            }
+
+            if (secret && tenantAddress)
+            {
+                await RequireTenantsOwnAsync(settings, setting, cancellationToken).ConfigureAwait(false);
             }
 
             request.Headers.TryAddWithoutValidation(name, await RequireAsync(settings, setting, cancellationToken).ConfigureAwait(false));
@@ -187,6 +205,11 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
             var values = new List<string>();
             foreach (var setting in options.Authentication.Settings)
             {
+                if (tenantAddress && IsSecret(setting))
+                {
+                    await RequireTenantsOwnAsync(settings, setting, cancellationToken).ConfigureAwait(false);
+                }
+
                 values.Add(await RequireAsync(settings, setting, cancellationToken).ConfigureAwait(false));
             }
 
@@ -214,6 +237,38 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
         }
 
         return root is not null && target.IsAbsoluteUri && Uri.Compare(root, target, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0;
+    }
+
+    // True when the tenant (or a user in it) set the base address setting, rather than the deployment.
+    private static async Task<bool> SetByTenantAsync(ISettings settings, string? setting, CancellationToken cancellationToken)
+    {
+        if (setting is null)
+        {
+            return false;
+        }
+
+        foreach (var level in new[] { SettingLevel.User, SettingLevel.Tenant })
+        {
+            if (!string.IsNullOrWhiteSpace(await settings.GetStringAtLevelAsync(setting, level, null, cancellationToken).ConfigureAwait(false)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private async Task RequireTenantsOwnAsync(ISettings settings, string setting, CancellationToken cancellationToken)
+    {
+        foreach (var level in new[] { SettingLevel.User, SettingLevel.Tenant })
+        {
+            if (!string.IsNullOrWhiteSpace(await settings.GetStringAtLevelAsync(setting, level, null, cancellationToken).ConfigureAwait(false)))
+            {
+                return;
+            }
+        }
+
+        throw new OutgoingCredentialMissingException(client, setting, true);
     }
 
     private async Task<string> RequireAsync(ISettings settings, string setting, CancellationToken cancellationToken)

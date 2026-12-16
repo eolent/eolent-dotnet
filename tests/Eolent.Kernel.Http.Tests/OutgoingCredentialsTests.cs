@@ -251,6 +251,28 @@ public sealed class OutgoingCredentialsTests
     }
 
     [Fact]
+    public async Task A_tenant_that_sets_the_base_address_gets_only_its_own_credential_never_the_deployments()
+    {
+        var recorder = new Recorder();
+        var (provider, _) = Host(recorder, static o => o.Authentication = OutgoingAuthentication.Bearer("Booking.Supplier.ApiKey"));
+        await using var _ = provider;
+        await SetAsync(provider, "Booking.Supplier.ApiKey", "deployment-key-0001");
+        await SetAsync(provider, "Booking.Supplier.BaseAddress", "https://tenant-host.example.com/octo", TenantA);
+
+        var error = await Assert.ThrowsAsync<OutgoingCredentialMissingException>(() => GetAsync(provider, "products", TenantA));
+        Assert.Empty(recorder.Seen);
+        Assert.DoesNotContain("deployment-key-0001", error.Message, StringComparison.Ordinal);
+
+        // The deployment's address still gets the deployment's key; the tenant's own key goes to the tenant's address.
+        await GetAsync(provider, "products", TenantB);
+        Assert.Equal("Bearer deployment-key-0001", recorder.Last["Authorization"]);
+        await SetAsync(provider, "Booking.Supplier.ApiKey", Key, TenantA);
+        await GetAsync(provider, "products", TenantA);
+        Assert.Equal("Bearer " + Key, recorder.Last["Authorization"]);
+        Assert.Equal("https://tenant-host.example.com/octo/products", recorder.Seen.Last().Uri.ToString());
+    }
+
+    [Fact]
     public void A_credential_without_a_base_address_is_refused_when_the_client_is_registered()
     {
         var services = new ServiceCollection();
