@@ -1,11 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Polly;
 using Polly.CircuitBreaker;
+using Polly.Retry;
 using Polly.Timeout;
 
 namespace Eolent.Kernel.Http;
@@ -19,7 +22,10 @@ public enum OutgoingCallFailureKind
     /// </summary>
     NotConfigured,
 
-    /// <summary>The circuit breaker of the client is open and rejected the call before it was sent: the other side did nothing. Try again after the break.</summary>
+    /// <summary>
+    /// The circuit breaker of the client is open and rejected the call before it was sent: the other side did nothing. Try again after the break. Only a refused first attempt is this kind: when
+    /// the circuit opens between the retries of a call, the call ends with the outcome of the attempt before (its <c>5xx</c> answer, returned as the response, or <see cref="NoAnswer"/>).
+    /// </summary>
     CircuitOpen,
 
     /// <summary>
@@ -213,17 +219,105 @@ internal sealed class ConnectionFailureHandler(string client) : DelegatingHandle
         }
         catch (BrokenCircuitException exception)
         {
-            throw new OutgoingCallException(OutgoingCallFailureKind.CircuitOpen, $"The circuit of the client \"{client}\" is open after repeated failures; the call was not sent.", exception, client);
+            // Only a refused first attempt sent nothing. A later one ends the call with the attempt before it, which reached the service: its answer, or the failure that left it without one.
+            switch (PreviousAttempt.Take(request))
+            {
+                case HttpResponseMessage answer:
+                    return answer;
+                case Exception lost:
+                    throw NoAnswer(lost);
+                default:
+                    throw new OutgoingCallException(OutgoingCallFailureKind.CircuitOpen, $"The circuit of the client \"{client}\" is open after repeated failures; the call was not sent.", exception, client);
+            }
         }
         catch (HttpRequestException exception) when (exception.InnerException is OutgoingAddressRefusedException refused)
         {
             // Refused by the guard at connection time: nothing was sent.
             throw new OutgoingAddressRefusedException(refused.Message, exception, client);
         }
-        catch (Exception exception) when (exception is TimeoutRejectedException or HttpRequestException or OperationCanceledException or IOException)
+        catch (Exception exception) when (IsNoAnswer(exception))
         {
-            var what = exception is TimeoutRejectedException or OperationCanceledException ? "timed out" : "lost its connection or could not make one";
-            throw new OutgoingCallException(OutgoingCallFailureKind.NoAnswer, $"The call of the client \"{client}\" {what}; the other side may have done the work.", exception, client);
+            throw NoAnswer(exception);
         }
+        finally
+        {
+            PreviousAttempt.Discard(request);
+        }
+    }
+
+    private static bool IsNoAnswer(Exception exception) => exception is TimeoutRejectedException or HttpRequestException or OperationCanceledException or IOException;
+
+    private OutgoingCallException NoAnswer(Exception exception)
+    {
+        var what = exception is TimeoutRejectedException or OperationCanceledException ? "timed out" : "lost its connection or could not make one";
+        return new OutgoingCallException(OutgoingCallFailureKind.NoAnswer, $"The call of the client \"{client}\" {what}; the other side may have done the work.", exception, client);
+    }
+}
+
+/// <summary>
+/// The outcome of the attempt before the next one of a retried call, kept on the request until the call ends: when the circuit refuses the next attempt, <see cref="ConnectionFailureHandler"/>
+/// ends the call with it (the last answer, or <see cref="OutgoingCallFailureKind.NoAnswer"/>), since that attempt reached the service and CircuitOpen says nothing was sent.
+/// </summary>
+internal static class PreviousAttempt
+{
+    private static readonly HttpRequestOptionsKey<object> Key = new("Eolent.PreviousAttempt");
+
+    /// <summary>
+    /// The retry's <c>OnRetry</c>, which runs before the retry disposes the outcome: an answer is kept as a copy that owns its content (the original is disposed without it), a failure as its
+    /// exception. What was kept for an earlier attempt is disposed.
+    /// </summary>
+    public static ValueTask Keep(OnRetryArguments<HttpResponseMessage> args)
+    {
+        if (args.Context.GetRequestMessage() is not { } request)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        Discard(request);
+        object? kept = args.Outcome.Result is { } response ? Detach(response) : args.Outcome.Exception;
+        if (kept is not null)
+        {
+            request.Options.Set(Key, kept);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>The kept outcome, which the caller now owns; null when nothing is kept.</summary>
+    public static object? Take(HttpRequestMessage request)
+    {
+        if (!request.Options.TryGetValue(Key, out var kept))
+        {
+            return null;
+        }
+
+        ((IDictionary<string, object?>)request.Options).Remove(Key.Key);
+        return kept;
+    }
+
+    /// <summary>Disposes a kept answer that the call did not return.</summary>
+    public static void Discard(HttpRequestMessage request) => (Take(request) as IDisposable)?.Dispose();
+
+    private static HttpResponseMessage Detach(HttpResponseMessage response)
+    {
+        var copy = new HttpResponseMessage(response.StatusCode)
+        {
+            ReasonPhrase = response.ReasonPhrase,
+            Version = response.Version,
+            RequestMessage = response.RequestMessage,
+            Content = response.Content,
+        };
+        foreach (var header in response.Headers)
+        {
+            copy.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        }
+
+        foreach (var header in response.TrailingHeaders)
+        {
+            copy.TrailingHeaders.TryAddWithoutValidation(header.Key, header.Value);
+        }
+
+        response.Content = null;
+        return copy;
     }
 }
