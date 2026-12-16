@@ -69,6 +69,11 @@ public sealed partial class CliApp
             return keyProblem;
         }
 
+        if (EntityDefinition.CheckServerDefaults(fields, !args.Flag("no-create")) is { } serverProblem)
+        {
+            return serverProblem;
+        }
+
         if (fields.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
         {
             return $"the field \"{name}\" has the name of the entity, which C# does not allow for a member; choose another name";

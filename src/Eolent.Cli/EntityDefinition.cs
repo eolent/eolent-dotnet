@@ -233,6 +233,18 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return ([.. fields.Select(f => names.Any(n => string.Equals(n, f.Name, StringComparison.OrdinalIgnoreCase)) ? f with { Server = true } : f)], null);
     }
 
+    /// <summary>
+    /// A required server field of an entity with the native create needs <c>default=</c>: the create takes no value for it from the request, so without one the new row
+    /// would have none. A mirror (no native create) is written by its sync, which sets every field.
+    /// </summary>
+    public static string? CheckServerDefaults(IReadOnlyList<EntityField> fields, bool create)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        return create && fields.FirstOrDefault(static f => f.Server && f.Required && f.Default is null) is { } field
+            ? $"the server field {field.Name} is required but the native create takes no value for it: give it values and a default (--field {char.ToLowerInvariant(field.Name[0])}{field.Name[1..]}:string:server:values=A|B:default=A), make it optional, or leave out the native create (--no-create) when a sync writes the rows"
+            : null;
+    }
+
     /// <summary>The fields of a lookup, in this order on both stacks: name first, so that it names a row.</summary>
     public static IReadOnlyList<EntityField> LookupFields { get; } =
     [

@@ -404,6 +404,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return keyProblem;
         }
 
+        if (EntityDefinition.CheckServerDefaults(fields, !args.Flag("no-create")) is { } serverProblem)
+        {
+            return serverProblem;
+        }
+
         if (args.GetAll("server").Count > 0 || key is not null)
         {
             // These shape the generated entity, as --field does: they count as given.

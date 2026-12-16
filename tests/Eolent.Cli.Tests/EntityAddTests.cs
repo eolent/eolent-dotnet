@@ -89,6 +89,20 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public void A_required_server_field_without_a_default_is_refused_only_when_the_entity_has_the_native_create()
+    {
+        var (fields, _) = EntityDefinition.ParseFields(["code:string:required", "lastError:string:required:server", "status:string:required:server:values=Pending|Done:default=Pending"]);
+
+        var problem = EntityDefinition.CheckServerDefaults(fields, create: true);
+
+        Assert.NotNull(problem);
+        Assert.Contains("LastError", problem, StringComparison.Ordinal);
+        Assert.Contains("--no-create", problem, StringComparison.Ordinal);
+        Assert.Null(EntityDefinition.CheckServerDefaults(fields, create: false));
+        Assert.Null(EntityDefinition.CheckServerDefaults([.. fields.Where(static f => f.Name != "LastError")], create: true));
+    }
+
+    [Fact]
     public void Values_and_a_default_are_read_from_the_field_text()
     {
         var (fields, problem) = EntityDefinition.ParseFields(["title:string:required", "status:string:values=Open|InProgress|Closed:default=Open"]);
