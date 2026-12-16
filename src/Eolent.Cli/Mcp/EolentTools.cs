@@ -99,6 +99,37 @@ public sealed class FieldInput
     }
 }
 
+/// <summary>A field of the request body of <c>add_action</c> (<c>--request name:type[:option],...</c>): a plain value, so it has none of a record field's reference, codes or server options.</summary>
+public sealed class ActionFieldInput
+{
+    /// <summary>The field name (letters and digits, camelCase or PascalCase).</summary>
+    [Description("The field name: letters and digits, starting with a letter.")]
+    public required string Name { get; init; }
+
+    /// <summary>The type.</summary>
+    [Description("One of string, int, long, decimal, bool, date, datetime, guid: a value the client sends with the action. A credential the action needs is a setting of the module, never a field of the request.")]
+    public required string Type { get; init; }
+
+    /// <summary>Whether a value is required.</summary>
+    [Description("True when the request must carry a value (default false).")]
+    public bool? Required { get; init; }
+
+    /// <summary>The length of a string.</summary>
+    [Description("The longest text, for a string field (default 100).")]
+    public int? Length { get; init; }
+
+    /// <summary>The digits of a decimal.</summary>
+    [Description("The number of digits of a decimal field (default 18).")]
+    public int? Precision { get; init; }
+
+    /// <summary>The digits after the point of a decimal.</summary>
+    [Description("The number of digits after the decimal point, for a decimal field (default 4).")]
+    public int? Scale { get; init; }
+
+    /// <summary>The <c>--request</c> item of the command line for this field.</summary>
+    internal string ToCommandLineText() => new FieldInput { Name = Name, Type = Type, Required = Required, Length = Length, Precision = Precision, Scale = Scale }.ToCommandLineText();
+}
+
 /// <summary>A starting row of a lookup for <c>add_entity</c> and <c>add_module</c> (<c>--row Code=Name</c>).</summary>
 public sealed class RowInput
 {
@@ -402,20 +433,24 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The module of the entity.")] string module,
         [Description("The entity the action runs on; it must exist (add_entity).")] string entity,
         [Description("The verb: one word or words joined by hyphens (confirm, refresh-availability or RefreshAvailability); the route takes the hyphenated form, the permission and the classes the PascalCase one. Not Read, Create, Update or Delete.")] string verb,
-        [Description("The fields of the request body, as for add_entity's fields (name, type, required, length, precision, scale; no secret, reference, values or server); omit for an action without a body.")] FieldInput[]? request = null,
+        [Description("The fields of the request body (name, type, required, length, precision, scale); omit for an action without a body.")] ActionFieldInput[]? request = null,
         [Description("entity (the default: the entity as it is after the action, with its ETag) or the name of a record of its own, PascalCase (for example RefreshResult), written beside the action with the entity's id to start from.")] string? response = null,
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
-        if (FieldProblem(request) is { } fieldProblem)
+        foreach (var field in request ?? [])
         {
-            return Task.FromResult(Failed(fieldProblem));
-        }
+            // Name and Type are required in the schema, but a client may still send a null field, name or type; a ':' or ',' would add an option or a field the caller did not set as one.
+            if (field is null || string.IsNullOrEmpty(field.Name) || string.IsNullOrEmpty(field.Type))
+            {
+                return Task.FromResult(Failed("every field of request needs a name and a type"));
+            }
 
-        if (request?.Any(static f => f.Name.Contains(',', StringComparison.Ordinal) || f.Type.Contains(',', StringComparison.Ordinal)) ?? false)
-        {
-            return Task.FromResult(Failed("a field of request has a ',' in its name or type; each is one word"));
+            if (field.Name.IndexOfAny([':', ',']) >= 0 || field.Type.IndexOfAny([':', ',']) >= 0)
+            {
+                return Task.FromResult(Failed($"the field \"{field.Name}\" of request has a ':' or ',' in its name or type; each is one word (required, length, precision and scale are properties of the field)"));
+            }
         }
 
         var words = new List<string> { "action", "add", module, entity, verb };
