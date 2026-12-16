@@ -654,6 +654,7 @@
           "Eolent.Files.Application": "[0.2.0-alpha.11, )",
           "Eolent.Files.Infrastructure": "[0.2.0-alpha.11, )",
           "Eolent.Kernel": "[0.2.0-alpha.11, )",
+          "Eolent.Kernel.AspNetCore": "[0.2.0-alpha.11, )",
           "Eolent.Kernel.Data": "[0.2.0-alpha.11, )"
         }
       },

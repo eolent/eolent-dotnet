@@ -39,6 +39,48 @@ public sealed partial class EfRecordFiles(
     private const string Pointer = "/file";
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<StoredFile>> ListAsync(FileOwner owner, FilePage page, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        ArgumentOutOfRangeException.ThrowIfLessThan(page.Limit, 1, nameof(page));
+        var files = Of(owner);
+        var down = page.Descending;
+        if (page.After is { } after)
+        {
+            var id = after.Id;
+            files = page.Sort switch
+            {
+                FileSort.Name => down
+                    ? files.Where(f => f.Name.CompareTo(after.Name) < 0 || (f.Name == after.Name && f.Id.CompareTo(id) < 0))
+                    : files.Where(f => f.Name.CompareTo(after.Name) > 0 || (f.Name == after.Name && f.Id.CompareTo(id) > 0)),
+                FileSort.Size => down
+                    ? files.Where(f => f.Size < after.Size || (f.Size == after.Size && f.Id.CompareTo(id) < 0))
+                    : files.Where(f => f.Size > after.Size || (f.Size == after.Size && f.Id.CompareTo(id) > 0)),
+                _ => down
+                    ? files.Where(f => f.CreatedAt < after.CreatedAt || (f.CreatedAt == after.CreatedAt && f.Id.CompareTo(id) < 0))
+                    : files.Where(f => f.CreatedAt > after.CreatedAt || (f.CreatedAt == after.CreatedAt && f.Id.CompareTo(id) > 0)),
+            };
+        }
+
+        var ordered = page.Sort switch
+        {
+            FileSort.Name => down ? files.OrderByDescending(static f => f.Name) : files.OrderBy(static f => f.Name),
+            FileSort.Size => down ? files.OrderByDescending(static f => f.Size) : files.OrderBy(static f => f.Size),
+            _ => down ? files.OrderByDescending(static f => f.CreatedAt) : files.OrderBy(static f => f.CreatedAt),
+        };
+        return await (down ? ordered.ThenByDescending(static f => f.Id) : ordered.ThenBy(static f => f.Id)).Take(page.Limit).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public Task<int> CountAsync(FileOwner owner, CancellationToken cancellationToken = default) => Of(owner).CountAsync(cancellationToken);
+
+    private IQueryable<StoredFile> Of(FileOwner owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        return context.Set<StoredFile>().AsNoTracking().Where(f => f.OwnerType == owner.Type && f.OwnerId == owner.Id);
+    }
+
+    /// <inheritdoc />
     public Task<StoredFile?> FindAsync(FileOwner owner, Guid fileId, CancellationToken cancellationToken = default)
         => FindAsync(context.Set<StoredFile>().AsNoTracking(), owner, fileId, cancellationToken);
 
@@ -204,7 +246,16 @@ public sealed partial class EfRecordFiles(
             var contents = await context.Set<FileContentRow>().Where(c => keys.Contains(c.StorageKey)).ToDictionaryAsync(static c => c.StorageKey, cancellationToken).ConfigureAwait(false);
             foreach (var file in batch)
             {
-                contents[file.StorageKey].RemovedAt = now;
+                if (contents.TryGetValue(file.StorageKey, out var content))
+                {
+                    content.RemovedAt = now;
+                }
+                else
+                {
+                    // Only after a repair of the database by hand. The removal is recorded all the same, so the content waits its days and then goes.
+                    context.Add(new FileContentRow { StorageKey = file.StorageKey, RemovedAt = now });
+                }
+
                 context.Remove(file);
                 Record(file, AuditKind.Delete, static (path, value) => AuditChange.Removed(path, value), "files.file.removed");
             }

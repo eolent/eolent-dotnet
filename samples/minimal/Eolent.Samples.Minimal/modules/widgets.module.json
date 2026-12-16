@@ -4,6 +4,12 @@
   "version": "0.2.0-alpha.11",
   "displayName": "Widgets",
   "description": "The sample module: one tenant-scoped entity with create, read, list and update.",
+  "dependencies": [
+    {
+      "name": "files",
+      "versionRange": ">=0.2.0-alpha.11"
+    }
+  ],
   "permissions": [
     {
       "name": "Widgets.Widgets",
@@ -192,6 +198,42 @@
       "path": "/api/v1/widgets/{widgetId}",
       "description": "Change a widget (JSON Merge Patch).",
       "permission": "Widgets.Widgets.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Widget"
+    },
+    {
+      "operationId": "widgetsWidgetFilesList",
+      "method": "GET",
+      "path": "/api/v1/widgets/{widgetId}/files",
+      "description": "The files of the record.",
+      "permission": "Widgets.Widgets.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Widget"
+    },
+    {
+      "operationId": "widgetsWidgetFilesCreate",
+      "method": "POST",
+      "path": "/api/v1/widgets/{widgetId}/files",
+      "description": "Add a file to the record.",
+      "permission": "Widgets.Widgets.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Widget"
+    },
+    {
+      "operationId": "widgetsWidgetFilesDelete",
+      "method": "DELETE",
+      "path": "/api/v1/widgets/{widgetId}/files/{fileId}",
+      "description": "Remove a file from the record.",
+      "permission": "Widgets.Widgets.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Widget"
+    },
+    {
+      "operationId": "widgetsWidgetFilesDownload",
+      "method": "GET",
+      "path": "/api/v1/widgets/{widgetId}/files/{fileId}/content",
+      "description": "The content of a file of the record.",
+      "permission": "Widgets.Widgets.Read",
       "tenancy": "tenantScoped",
       "entity": "Widget"
     }

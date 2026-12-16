@@ -44,7 +44,24 @@ public static class EolentIdempotency
         return builder;
     }
 
-    private static async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
+    /// <summary>
+    /// Like <see cref="Idempotent{TBuilder}(TBuilder)"/> for an operation whose body can be the same content in other bytes, such as a multipart message, whose boundary is new each time.
+    /// <paramref name="fingerprint"/> returns a text that is equal for two bodies with the same meaning. It runs only when the request has a key, before the operation, and may read the body: the body is
+    /// buffered first and starts over for the operation. It must stop reading at the limit of the operation itself.
+    /// </summary>
+    public static TBuilder Idempotent<TBuilder>(this TBuilder builder, Func<HttpContext, Task<string>> fingerprint)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(fingerprint);
+        builder.WithMetadata(new EolentIdempotentAttribute());
+        builder.AddEndpointFilter((invocation, next) => InvokeAsync(invocation, next, fingerprint));
+        return builder;
+    }
+
+    private static ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next) => InvokeAsync(invocation, next, null);
+
+    private static async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next, Func<HttpContext, Task<string>>? fingerprint)
     {
         var http = invocation.HttpContext;
         if (!http.Request.Headers.TryGetValue(KeyHeader, out var values))
@@ -64,7 +81,7 @@ public static class EolentIdempotency
             ?? throw new InvalidOperationException("An operation is declared Idempotent but no IIdempotencyStore is registered; call AddEolentData.");
         var subject = http.User.FindFirst(EolentClaims.Subject)?.Value ?? throw EolentException.Unauthenticated();
         var cancellation = http.RequestAborted;
-        var hash = await HashAsync(http.Request, cancellation).ConfigureAwait(false);
+        var hash = fingerprint is null ? await HashAsync(http.Request, cancellation).ConfigureAwait(false) : await HashAsync(http, fingerprint).ConfigureAwait(false);
 
         var existing = await store.FindAsync(subject, key!, cancellation).ConfigureAwait(false);
         if (existing is null)
@@ -128,6 +145,14 @@ public static class EolentIdempotency
 
         request.Body.Position = 0;
         return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    private static async Task<string> HashAsync(HttpContext http, Func<HttpContext, Task<string>> fingerprint)
+    {
+        http.Request.EnableBuffering();
+        var body = await fingerprint(http).ConfigureAwait(false);
+        http.Request.Body.Position = 0;
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{http.Request.Method}\n{http.Request.Path}{http.Request.QueryString}\n{body}"))));
     }
 
     // Executes the result into a buffer so that the response can be both sent and stored.
