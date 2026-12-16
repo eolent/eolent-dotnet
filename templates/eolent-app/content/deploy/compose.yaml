@@ -36,12 +36,15 @@ services:
       # The key ring that encrypts secrets (secret settings, webhook secrets) and list cursors: kept on the volume `keys`, backed up with the database by backup.sh.
       Eolent__DataProtection__ApplicationName: eolent-app-slug
       Eolent__DataProtection__KeysPath: /keys
+      # The files that people attach to records (the files module, when the application has it): on the volume `files`, backed up with the database by backup.sh.
+      Eolent__Files__Folder: /files
       #if (AuthOwn)
       # --migrate runs the host's start-up, and a host with its own tokens checks its signing key there (it does not start without a good one): the same secret as the host's.
       Tokens__SigningKey: ${TOKENS_SIGNINGKEY:?set TOKENS_SIGNINGKEY in .env}
       #endif
     volumes:
       - keys:/keys
+      - files:/files
     depends_on:
       postgres:
         condition: service_healthy
@@ -54,6 +57,8 @@ services:
       # The key ring that encrypts secrets (secret settings, webhook secrets) and list cursors: kept on the volume `keys`, backed up with the database by backup.sh.
       Eolent__DataProtection__ApplicationName: eolent-app-slug
       Eolent__DataProtection__KeysPath: /keys
+      # The files that people attach to records (the files module, when the application has it): on the volume `files`, backed up with the database by backup.sh.
+      Eolent__Files__Folder: /files
       #if (AuthOwn)
       # The key the host signs and checks its tokens with: at least 32 bytes, random, a secret of this deployment (the host does not start without it).
       Tokens__SigningKey: ${TOKENS_SIGNINGKEY:?set TOKENS_SIGNINGKEY in .env}
@@ -84,6 +89,7 @@ services:
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-}
     volumes:
       - keys:/keys
+      - files:/files
     depends_on:
       postgres:
         condition: service_healthy
@@ -169,5 +175,6 @@ services:
 volumes:
   postgres-data:
   keys:
+  files:
   caddy-data:
   caddy-config:

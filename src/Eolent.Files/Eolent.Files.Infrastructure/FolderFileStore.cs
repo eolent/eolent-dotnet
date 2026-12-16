@@ -12,7 +12,7 @@ namespace Eolent.Files.Infrastructure;
 
 /// <summary>
 /// Content in a folder: <c>tenant/first two characters/name</c>, all from the key, which the module makes itself. Content is written straight to its place: until the row of the file is committed nobody
-/// knows the key, so a half-written one is only something for the cleanup.
+/// knows the key, so a half-written one is only something for the cleanup. The backup scripts of the application template (deploy/lib.sh) know this layout and the columns Checksum and StorageKey.
 /// </summary>
 public sealed class FolderFileStore(FilesOptions options, IHostEnvironment environment) : IFileStore
 {

@@ -43,6 +43,21 @@ verify_dump() {
   [ "$(sha256_of "$dump")" = "$(cut -d' ' -f1 < "$dump.sha256")" ] || { echo "The checksum of $dump does not match $dump.sha256: the file was changed or damaged." >&2; return 1; }
 }
 
+# The files of records (the files module, when the application has it): their content is on the volume `files`, as <tenant>/<first two characters>/<name>, and the rows are in the dump.
+# The copies are in the folder `files` next to the dumps, one copy for all of them, because a file never changes. <dump>.files lists the files of a dump in the format of sha256sum.
+FILES_SQL="SELECT \"Checksum\" || '  ' || split_part(\"StorageKey\", '/', 1) || '/' || left(split_part(\"StorageKey\", '/', 2), 2) || '/' || split_part(\"StorageKey\", '/', 2) FROM public.eolent_files ORDER BY 1;"
+FILE_LINE='^[0-9a-f]{64}  [0-9a-f]{32}/[0-9a-f]{2}/[0-9a-f]{32}$'
+files_folder() { printf '%s/files\n' "$(dirname "$1")"; }
+file_paths() { cut -c67- "$1" | LC_ALL=C sort -u; }
+# A list is used only when every line is a checksum and a path of our own making.
+valid_list() { ! grep -Evq "$FILE_LINE" "$1"; }
+# The paths of a list whose copy in the folder is missing or is not what was stored. A path counts as good only when the checksum tool says so, so a tool that fails makes everything bad.
+bad_files() {
+  [ -s "$1" ] || return 0
+  LC_ALL=C comm -23 <(file_paths "$1") <( { cd "$2" 2>/dev/null && if command -v sha256sum >/dev/null 2>&1; then LC_ALL=C sha256sum -c - ; else LC_ALL=C shasum -a 256 -c - ; fi; } < "$1" 2>/dev/null | sed -n 's/: OK$//p' | LC_ALL=C sort -u)
+}
+count_lines() { grep -c . "$1" || true; }
+
 # What a restore is checked against: the rows of every table of the public schema and the latest migration, as one text (lines `migration|<id>` and `table|<name>|<rows>`), read in the session of the caller.
 COUNTS_SQL="SELECT 'migration|' || CASE WHEN to_regclass('public.__eolent_migrations') IS NULL THEN 'none' ELSE (SELECT coalesce(max(\"MigrationId\"), 'none') FROM public.__eolent_migrations) END;
 SELECT 'table|' || table_name || '|' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name;"
