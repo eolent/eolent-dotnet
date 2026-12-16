@@ -4,6 +4,8 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **Added: a notice that a new version of the web project was deployed** (hub plan `new-version-prompt`). Not in a release yet: it arrives with the kit release that carries the shell's `versionCheck` and the web template's build id, `version.json` and cache headers. A proxy or CDN of your own in front of the site must pass `Cache-Control` of `index.html` and `version.json` as it is or revalidate them, and never cache them; `eolent-web upgrade` moves the four template files you have not edited (`Caddyfile`, `vite.config.ts`, `src/App.tsx`, `src/vite-env.d.ts`) and lists the others. See section 6 of the application's `DEPLOYMENT.md`.
+
 ### Changed
 
 - **The .NET packages move from 10.0.15 to 10.0.16** (ASP.NET Core, EF Core and `Microsoft.Extensions.Logging`). An application with central package management must raise the ones it pins in `Directory.Packages.props` (`Microsoft.AspNetCore.Authentication.JwtBearer`, `Microsoft.AspNetCore.TestHost`, `Microsoft.EntityFrameworkCore.Design`, `Microsoft.EntityFrameworkCore.InMemory`, `Microsoft.Extensions.Logging`) to at least 10.0.16, otherwise the restore stops with `NU1109` (package downgrade). A new application has them.
