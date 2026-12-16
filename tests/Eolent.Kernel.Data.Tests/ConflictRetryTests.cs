@@ -319,4 +319,64 @@ public sealed class ConflictRetryTests
         Assert.Contains("ConflictRetry", again.Message, StringComparison.Ordinal);
         Assert.Contains("new DI scope", again.Message, StringComparison.Ordinal);
     }
+    // The Application layer cannot use this package: it runs the same through IConflictRetry, which AddEolentData registers with the configured options. The shape is the one of a use case
+    // that commits "in flight", calls out with no transaction open, and commits the result: the second commit loses a race and is repeated without repeating the call.
+    [Fact]
+    public async Task The_application_layer_repeats_a_lost_race_through_the_interface_the_data_layer_registers()
+    {
+        var services = new ServiceCollection();
+        var database = Guid.NewGuid().ToString();
+        services.AddLogging();
+        services.AddEolent(_ => { });
+        services.AddEolentTenancy();
+        services.AddEolentData<ThingContext>((_, options) => options.UseInMemoryDatabase(database));
+        services.Configure<ConflictRetryOptions>(static o =>
+        {
+            o.MaxAttempts = 3;
+            o.InitialDelay = TimeSpan.Zero;
+            o.MaxDelay = TimeSpan.Zero;
+        });
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var tenant = AmbientTenantContext.Use(Tenant);
+        var retry = provider.GetRequiredService<IConflictRetry>();
+
+        var id = await retry.RunAsync(static async (scope, token) =>
+        {
+            var thing = new Thing();
+            thing.Rename("in flight");
+            scope.GetRequiredService<ThingContext>().Things.Add(thing);
+            await scope.GetRequiredService<IUnitOfWork>().CommitAsync(token);
+            return thing.Id;
+        });
+
+        // Here the use case calls the outside service, once, with no transaction open; then it commits the result.
+        var attempts = 0;
+        await retry.RunAsync(async (scope, token) =>
+        {
+            attempts++;
+            var thing = await scope.GetRequiredService<ThingContext>().Things.SingleAsync(t => t.Id == id, token);
+            if (attempts == 1)
+            {
+                // Another writer changes the row after this attempt read it.
+                await using var rival = provider.CreateAsyncScope();
+                (await rival.ServiceProvider.GetRequiredService<ThingContext>().Things.SingleAsync(t => t.Id == id, token)).Rename("rival");
+                await rival.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(token);
+            }
+
+            thing.Rename("confirmed");
+            await scope.GetRequiredService<IUnitOfWork>().CommitAsync(token);
+        });
+
+        Assert.Equal(2, attempts);
+        await using var check = provider.CreateAsyncScope();
+        Assert.Equal("confirmed", (await check.ServiceProvider.GetRequiredService<ThingContext>().Things.AsNoTracking().SingleAsync(t => t.Id == id)).Name);
+
+        var exhausted = 0;
+        await Assert.ThrowsAsync<EolentUnavailableException>(() => retry.RunAsync((_, _) =>
+        {
+            exhausted++;
+            throw Lost();
+        }));
+        Assert.Equal(3, exhausted);
+    }
 }

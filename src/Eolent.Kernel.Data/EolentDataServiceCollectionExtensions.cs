@@ -16,8 +16,8 @@ namespace Eolent.Kernel.Data;
 public static class EolentDataServiceCollectionExtensions
 {
     /// <summary>
-    /// Adds <typeparamref name="TContext"/> (scoped), <see cref="IUnitOfWork"/> over it, and the <see cref="IOutboxStore"/> the outbox
-    /// dispatcher reads. Call <c>AddEolent</c> first. The provider is chosen in <paramref name="configure"/>, for example
+    /// Adds <typeparamref name="TContext"/> (scoped), <see cref="IUnitOfWork"/> over it, the <see cref="IOutboxStore"/> the outbox
+    /// dispatcher reads, and <see cref="IConflictRetry"/> (<see cref="ConflictRetry"/> for the Application layer). Call <c>AddEolent</c> first. The provider is chosen in <paramref name="configure"/>, for example
     /// <c>options.UseEolentPostgreSql(connectionString)</c>.
     /// </summary>
     public static IServiceCollection AddEolentData<TContext>(this IServiceCollection services, Action<IServiceProvider, DbContextOptionsBuilder> configure)
@@ -34,6 +34,9 @@ public static class EolentDataServiceCollectionExtensions
         services.TryAddScoped<EfIdempotencyStore<TContext>>();
         services.TryAddScoped<Eolent.Kernel.Idempotency.IIdempotencyStore>(static sp => sp.GetRequiredService<EfIdempotencyStore<TContext>>());
         services.TryAddSingleton<IOutboxWriter, EfOutboxWriter<TContext>>();
+        // ConflictRetry for the Application layer, with the attempts of services.Configure<ConflictRetryOptions>(...).
+        services.AddOptions();
+        services.TryAddSingleton<IConflictRetry, ConflictRetryService>();
         // The database is one of the things GET /health/ready asks about.
         services.TryAddEnumerable(ServiceDescriptor.Scoped<Eolent.Kernel.Health.IReadinessCheck, DatabaseReadinessCheck<TContext>>());
         // Warns at start-up while a registered secret column holds values on a legacy purpose; without columns it does nothing.
