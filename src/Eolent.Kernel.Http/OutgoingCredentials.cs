@@ -175,7 +175,7 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
         var settings = scope.ServiceProvider.GetRequiredService<ISettings>();
         var target = request.RequestUri!;
         var ownOrigin = await IsOwnOriginAsync(target, settings, cancellationToken).ConfigureAwait(false);
-        if (!ownOrigin && (authHeader is not null || settingHeaders.Any(h => IsSecret(h.Value))) && warned.First(client))
+        if (!ownOrigin && (authHeader is not null || settingHeaders.Count > 0) && warned.First(client))
         {
             LogOtherOrigin(logger, client);
         }
@@ -185,8 +185,9 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
         var carriesCredential = false;
         foreach (var (name, setting) in settingHeaders)
         {
+            // A header setting may hold a token whatever its declared type: it goes only where the credential goes.
             var secret = IsSecret(setting);
-            if (secret && !ownOrigin)
+            if (!ownOrigin)
             {
                 continue;
             }

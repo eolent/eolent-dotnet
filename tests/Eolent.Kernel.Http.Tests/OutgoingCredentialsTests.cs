@@ -183,6 +183,7 @@ public sealed class OutgoingCredentialsTests
             o.Authentication = OutgoingAuthentication.Bearer("Booking.Supplier.ApiKey");
             o.Headers["Octo-Env"] = "test";
             o.HeaderSettings["X-Secret-Echo"] = "Booking.Supplier.ApiKey";
+            o.HeaderSettings["Octo-Capabilities"] = "Booking.Supplier.Capabilities";
         });
         await using var _ = provider;
         await SetAsync(provider, "Booking.Supplier.ApiKey", Key);
@@ -192,6 +193,7 @@ public sealed class OutgoingCredentialsTests
             await GetAsync(provider, other);
             Assert.False(recorder.Last.ContainsKey("Authorization"), other);
             Assert.False(recorder.Last.ContainsKey("X-Secret-Echo"), other);
+            Assert.False(recorder.Last.ContainsKey("Octo-Capabilities"), other);
             Assert.Equal("test", recorder.Last["Octo-Env"]);
         }
 

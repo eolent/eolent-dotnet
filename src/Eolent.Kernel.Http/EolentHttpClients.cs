@@ -88,7 +88,7 @@ public sealed class EolentHttpClientOptions
     public IDictionary<string, string> Headers { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Headers every request gets, each with the value of a setting read for the request (header name to setting name). A secret setting is sent only where the credential is; a header the
+    /// Headers every request gets, each with the value of a setting read for the request (header name to setting name). Sent only where the credential is (the origin of the base address), whatever the setting's type; a header the
     /// request already carries wins; a setting without a value stops the call with <see cref="OutgoingCredentialMissingException"/>.
     /// </summary>
     public IDictionary<string, string> HeaderSettings { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
