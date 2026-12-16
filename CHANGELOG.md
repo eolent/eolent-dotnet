@@ -4,6 +4,9 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **Added: `module add --no-create --no-update`** (tool `add_module`: `noCreate`, `noUpdate`), as `entity add` has them: a new module's first entity without the native create or update (a mirror that a sync writes), with their permissions, operations and pinned test names left out. Found by the OCTO client's agent spike.
+- **Fixed: the API reference that the command line serves (`search_docs`, `read_doc`) has `Eolent.Kernel.Http`**: `AddEolentHttpClient`, `EolentHttpClientOptions` (`Authentication`, `Headers`, `HeaderSettings`) and `OutgoingAuthentication` were missing.
+
 ## 0.2.0-alpha.11 (outgoing client authentication in the kernel, the new-version notice)
 
 Released with eolent-react and eolent-kotlin at the same version. The kernel now authenticates an application's outgoing calls (API key header, bearer token, basic), with the credential read per request from the tenant's settings and sent only to the client's own base address; a web project tells an open page that a new version was deployed.
