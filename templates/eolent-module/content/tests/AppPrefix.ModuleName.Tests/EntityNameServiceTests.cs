@@ -27,10 +27,10 @@ public sealed class EntityNameServiceTests
         public Task<IReadOnlyList<EntityName>> SearchAsync(string text, int limit, CancellationToken cancellationToken)
             => Task.FromResult<IReadOnlyList<EntityName>>([.. Rows.Where(r => r.Name.Contains(text, StringComparison.Ordinal)).Take(limit)]);
 
-        public Task<EntityNamePage> ListAsync(int limit, EntityNamePosition? after, CancellationToken cancellationToken)
+        public Task<EntityNamePage> ListAsync(int limit, EntityNamePosition? after, IReadOnlyCollection<Guid>? ids, CancellationToken cancellationToken)
             => Task.FromResult(new EntityNamePage([.. Rows.OrderByDescending(static r => r.CreatedAt).Take(limit)], Rows.Count > limit));
 
-        public Task<int> CountAsync(CancellationToken cancellationToken) => Task.FromResult(Rows.Count);
+        public Task<int> CountAsync(IReadOnlyCollection<Guid>? ids, CancellationToken cancellationToken) => Task.FromResult(Rows.Count);
 
         public void Add(EntityName entity) => Rows.Add(entity);
     }
@@ -130,7 +130,7 @@ public sealed class EntityNameServiceTests
         var (service, _, _) = Create();
         await service.CreateAsync(new CreateEntityName("A"), CancellationToken.None);
         await service.CreateAsync(new CreateEntityName("B"), CancellationToken.None);
-        Assert.Equal(2, await service.CountAsync(CancellationToken.None));
+        Assert.Equal(2, await service.CountAsync(null, CancellationToken.None));
     }
 
     [Fact]

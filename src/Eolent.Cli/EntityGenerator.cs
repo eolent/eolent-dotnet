@@ -133,26 +133,22 @@ internal static class EntityGenerator
     private static string LookupField(string target) => "_" + char.ToLowerInvariant(target[0]) + target[1..] + "Lookup";
 
     private static string FilterDocs(EntityDefinition entity)
-        => string.Concat(References(entity).Select(static f => $"/// <param name=\"{f.Name}\">The ids of the {f.Reference} one of which <c>{f.Wire}</c> holds, or null.</param>\n"));
+        => "/// <param name=\"Id\">The ids one of which the row has (the names of many rows are read at once this way), or null.</param>\n" + string.Concat(References(entity).Select(static f => $"/// <param name=\"{f.Name}\">The ids of the {f.Reference} one of which <c>{f.Wire}</c> holds, or null.</param>\n"));
 
     private static string FilterParams(EntityDefinition entity)
-        => string.Join(", ", References(entity).Select(static f => $"IReadOnlyCollection<Guid>? {f.Name} = null"));
+        => string.Join(", ", References(entity).Select(static f => f.Name).Prepend("Id").Select(static name => $"IReadOnlyCollection<Guid>? {name} = null"));
 
     private static string FilterArgs(EntityDefinition entity)
-        => string.Join(", ", References(entity).Select(static f => $"Ids(request, \"{f.Wire}\")"));
+        => string.Join(", ", References(entity).Select(static f => f.Wire).Prepend("id").Select(static name => $"Ids(request, \"{name}\")"));
 
     private static string FilterableLine(EntityDefinition entity)
-        => References(entity).Any()
-            ? "        Filterable = [" + string.Join(", ", References(entity).Select(static f => $"new ListFilterSpec(\"{f.Wire}\", ListFilterType.Uuid)")) + "],"
-            : string.Empty;
+        => "        Filterable = [" + string.Join(", ", References(entity).Select(static f => f.Wire).Prepend("id").Select(static name => $"new ListFilterSpec(\"{name}\", ListFilterType.Uuid)")) + "],";
 
-    private static string IdsHelper(EntityDefinition entity)
-        => References(entity).Any()
-            ? "    // The ids of a filter of a reference field (filter[ticketId]=a,b), or null when it is not given; the parser has already checked that each is a UUID.\n    private static Guid[]? Ids(ListRequest request, string name)\n        => request.Equal.TryGetValue(name, out var values) ? [.. values.Cast<Guid>()] : null;\n"
-            : string.Empty;
+    private const string IdsHelper =
+        "    // The ids of a filter (filter[id]=a,b, or that of a reference field), or null when it is not given; the parser has already checked that each is a UUID.\n    private static Guid[]? Ids(ListRequest request, string name)\n        => request.Equal.TryGetValue(name, out var values) ? [.. values.Cast<Guid>()] : null;\n";
 
     private static string FilterWheres(EntityDefinition entity)
-        => string.Join("\n", References(entity).Select(static f => f.Required
+        => "        if (filter.Id is { } ids)\n        {\n            var wanted = ids.ToList();\n            items = items.Where(e => wanted.Contains(e.Id));\n        }\n\n" + string.Join("\n", References(entity).Select(static f => f.Required
             ? $"        if (filter.{f.Name} is {{ }} {f.Wire}s)\n        {{\n            var wanted = {f.Wire}s.ToList();\n            items = items.Where(e => wanted.Contains(e.{f.Name}));\n        }}\n"
             : $"        if (filter.{f.Name} is {{ }} {f.Wire}s)\n        {{\n            var wanted = {f.Wire}s.ToList();\n            items = items.Where(e => e.{f.Name} != null && wanted.Contains(e.{f.Name}.Value));\n        }}\n"));
 
@@ -466,7 +462,7 @@ internal static class EntityGenerator
         /// <param name="Id">Its identifier, which breaks ties between items of the same instant.</param>
         public sealed record @Entity@Position(DateTimeOffset CreatedAt, Guid Id);
 
-        /// <summary>The filters of a list: for each reference field, the ids one of which the row must hold, or null for no filter (<c>filter[ticketId]</c>).</summary>
+        /// <summary>The filters of a list: the ids one of which the row must have (<c>filter[id]</c>) or, for a reference field, hold (<c>filter[ticketId]</c>); null is no filter.</summary>
         {{FilterDocs(entity)}}public sealed record @Entity@Filter({{FilterParams(entity)}});
 
         @LookupBegin@
@@ -498,7 +494,7 @@ internal static class EntityGenerator
         @LookupBegin@
 
             /// <summary>A page of the current tenant's rows in the lookup's order (sortOrder, then id), after <paramref name="after"/> when given.</summary>
-            Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, CancellationToken cancellationToken);
+            Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, @Entity@Filter filter, CancellationToken cancellationToken);
 
             /// <summary>Whether a row of the current tenant other than <paramref name="except"/> has the code.</summary>
             Task<bool> CodeTakenAsync(string code, Guid? except, CancellationToken cancellationToken);
@@ -664,8 +660,8 @@ internal static class EntityGenerator
             @LookupBegin@
 
                 /// <summary>A page of the list in the lookup's order: what a select of all its rows shows.</summary>
-                public Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, CancellationToken cancellationToken)
-                    => _store.ListInOrderAsync(limit, after, cancellationToken);
+                public Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, @Entity@Filter filter, CancellationToken cancellationToken)
+                    => _store.ListInOrderAsync(limit, after, filter, cancellationToken);
             @LookupEnd@
 
                 /// <inheritdoc />
@@ -854,10 +850,10 @@ internal static class EntityGenerator
 
             @LookupBegin@
                 /// <inheritdoc />
-                public async Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, CancellationToken cancellationToken)
+                public async Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, @Entity@Filter filter, CancellationToken cancellationToken)
                 {
                     // Keyset paging in the lookup's order; the id breaks ties between rows of the same place.
-                    IQueryable<@Entity@> items = _context.Set<@Entity@>().AsNoTracking();
+                    var items = Filtered(_context.Set<@Entity@>().AsNoTracking(), filter);
                     if (after is not null)
                     {
                         var (order, id) = (after.SortOrder, after.Id);
@@ -880,7 +876,7 @@ internal static class EntityGenerator
                 /// <inheritdoc />
                 public Task<int> CountAsync(@Entity@Filter filter, CancellationToken cancellationToken) => Filtered(_context.Set<@Entity@>(), filter).CountAsync(cancellationToken);
 
-                // A filter of a reference field keeps the rows that hold one of its ids.
+                // A filter keeps the rows that have, or in a reference field hold, one of its ids.
                 private static IQueryable<@Entity@> Filtered(IQueryable<@Entity@> items, @Entity@Filter filter)
                 {
                     ArgumentNullException.ThrowIfNull(filter);
@@ -1148,7 +1144,7 @@ internal static class EntityGenerator
                     return Results.Json(new @Entity@ListResponse([.. page.Items.Select(Show)], next, total));
                 }
 
-            {{IdsHelper(entity)}}
+            {{IdsHelper}}
             @LookupBegin@
                 // The lookup's order (sort=sortOrder): what a select of all its rows asks for, page by page.
                 private static async Task<IResult> ListInOrderAsync(HttpContext context, @Entity@Service service, ListCursorCodec codec, ListRequest request)
@@ -1165,8 +1161,9 @@ internal static class EntityGenerator
                         after = new @Entity@OrderPosition(order, id);
                     }
 
-                    int? total = request.IncludeTotal ? await service.CountAsync(new @Entity@Filter(), context.RequestAborted).ConfigureAwait(false) : null;
-                    var page = await service.ListInOrderAsync(request.Limit, after, context.RequestAborted).ConfigureAwait(false);
+                    var filter = new @Entity@Filter({{FilterArgs(entity)}});
+                    int? total = request.IncludeTotal ? await service.CountAsync(filter, context.RequestAborted).ConfigureAwait(false) : null;
+                    var page = await service.ListInOrderAsync(request.Limit, after, filter, context.RequestAborted).ConfigureAwait(false);
                     string? next = null;
                     if (page.HasMore)
                     {
@@ -1315,7 +1312,7 @@ internal static class EntityGenerator
                     public Task<int> CountAsync(@Entity@Filter filter, CancellationToken cancellationToken) => Task.FromResult(Rows.Count);
             @LookupBegin@
 
-                    public Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, CancellationToken cancellationToken)
+                    public Task<@Entity@Page> ListInOrderAsync(int limit, @Entity@OrderPosition? after, @Entity@Filter filter, CancellationToken cancellationToken)
                         => Task.FromResult(new @Entity@Page([.. Rows.OrderBy(static r => r.SortOrder).Take(limit)], Rows.Count > limit));
 
                     public Task<bool> CodeTakenAsync(string code, Guid? except, CancellationToken cancellationToken)
@@ -1616,6 +1613,36 @@ internal static class EntityGenerator
                 Assert.Equal(["Ticket 1", "ticket 2"], (await store.SearchAsync("TICK", 10, CancellationToken.None)).Select(static e => e.@Display@));
                 Assert.Equal(["Ticket 1"], (await store.SearchAsync("tick", 1, CancellationToken.None)).Select(static e => e.@Display@));
                 Assert.Empty(await store.SearchAsync("nothing like it", 10, CancellationToken.None));
+            }
+
+            [Fact]
+            public async Task A_filter_of_id_keeps_the_rows_of_the_tenant_with_one_of_the_ids()
+            {
+                var database = Guid.NewGuid().ToString();
+                var now = DateTimeOffset.UtcNow;
+                foreach (var name in new[] { "One", "Two", "Three" })
+                {
+                    await AddAsync(database, TenantA, name, now);
+                }
+
+                await AddAsync(database, TenantB, "Other", now);
+                Guid other;
+                using (AmbientTenantContext.Use(TenantB))
+                {
+                    await using var theirs = Create(database);
+                    other = (await theirs.Set<@Entity@>().SingleAsync()).Id;
+                }
+
+                using var scope = AmbientTenantContext.Use(TenantA);
+                await using var context = Create(database);
+                var store = new Ef@Entity@Store(context);
+                var rows = (await store.ListAsync(10, null, new @Entity@Filter(), CancellationToken.None)).Items;
+                var filter = new @Entity@Filter(Id: [.. rows.Where(static e => e.@Display@ != "Two").Select(static e => e.Id), other]);
+                Assert.Equal(["One", "Three"], (await store.ListAsync(10, null, filter, CancellationToken.None)).Items.Select(static e => e.@Display@).Order(StringComparer.Ordinal));
+                Assert.Equal(2, await store.CountAsync(filter, CancellationToken.None));
+        @LookupBegin@
+                Assert.Equal(2, (await store.ListInOrderAsync(10, null, filter, CancellationToken.None)).Items.Count);
+        @LookupEnd@
             }
         {{FilterStoreTest(entity)}}
         @DeleteStoreTest@

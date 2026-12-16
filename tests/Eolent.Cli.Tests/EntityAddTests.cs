@@ -204,8 +204,8 @@ public sealed class EntityAddTests : IDisposable
         Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "number:string:required", "--field", "customerId:guid:required:ref=Customer", "--field", "payerId:guid:ref=Customer"));
         var module = Path.Combine(_root, "src", "Acme.Billing");
         var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "OrderEndpoints.cs"));
-        Assert.Contains("Filterable = [new ListFilterSpec(\"customerId\", ListFilterType.Uuid), new ListFilterSpec(\"payerId\", ListFilterType.Uuid)],", endpoints, StringComparison.Ordinal);
-        Assert.Contains("var filter = new OrderFilter(Ids(request, \"customerId\"), Ids(request, \"payerId\"));", endpoints, StringComparison.Ordinal);
+        Assert.Contains("Filterable = [new ListFilterSpec(\"id\", ListFilterType.Uuid), new ListFilterSpec(\"customerId\", ListFilterType.Uuid), new ListFilterSpec(\"payerId\", ListFilterType.Uuid)],", endpoints, StringComparison.Ordinal);
+        Assert.Contains("var filter = new OrderFilter(Ids(request, \"id\"), Ids(request, \"customerId\"), Ids(request, \"payerId\"));", endpoints, StringComparison.Ordinal);
         var service = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "OrderService.cs"));
         Assert.Contains("ICustomerLookup customerLookup)", service, StringComparison.Ordinal);
         Assert.Contains("if (request.CustomerId is { } customerId && await _customerLookup.GetAsync(customerId, cancellationToken).ConfigureAwait(false) is null)", service, StringComparison.Ordinal);
@@ -214,9 +214,9 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("A_customerId_the_tenant_does_not_have_is_refused_at_its_pointer", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "OrderServiceTests.cs")), StringComparison.Ordinal);
         Assert.Contains("A_filter_of_customerId_keeps_the_rows_that_hold_one_of_its_ids", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "OrderStoreTests.cs")), StringComparison.Ordinal);
 
-        // An entity that refers to nothing has no filter and no lookup.
+        // An entity that refers to nothing is filtered only by its own id, which is how the names of many rows are read at once.
         var customer = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
-        Assert.DoesNotContain("Filterable", customer, StringComparison.Ordinal);
+        Assert.Contains("Filterable = [new ListFilterSpec(\"id\", ListFilterType.Uuid)],", customer, StringComparison.Ordinal);
         Assert.DoesNotContain("\n\n\n", customer, StringComparison.Ordinal);
     }
 

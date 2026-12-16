@@ -65,10 +65,10 @@ public sealed class EfEntityNameStore : IEntityNameStore
     }
 
     /// <inheritdoc />
-    public async Task<EntityNamePage> ListAsync(int limit, EntityNamePosition? after, CancellationToken cancellationToken)
+    public async Task<EntityNamePage> ListAsync(int limit, EntityNamePosition? after, IReadOnlyCollection<Guid>? ids, CancellationToken cancellationToken)
     {
         // Keyset paging: stable under inserts, no offset to skip. The id breaks ties between items of the same instant.
-        IQueryable<EntityName> items = _context.Set<EntityName>().AsNoTracking();
+        var items = Filtered(_context.Set<EntityName>().AsNoTracking(), ids);
         if (after is not null)
         {
             var (at, id) = (after.CreatedAt, after.Id);
@@ -82,7 +82,19 @@ public sealed class EfEntityNameStore : IEntityNameStore
     }
 
     /// <inheritdoc />
-    public Task<int> CountAsync(CancellationToken cancellationToken) => _context.Set<EntityName>().CountAsync(cancellationToken);
+    public Task<int> CountAsync(IReadOnlyCollection<Guid>? ids, CancellationToken cancellationToken) => Filtered(_context.Set<EntityName>(), ids).CountAsync(cancellationToken);
+
+    // filter[id]: the rows that have one of the ids.
+    private static IQueryable<EntityName> Filtered(IQueryable<EntityName> items, IReadOnlyCollection<Guid>? ids)
+    {
+        if (ids is null)
+        {
+            return items;
+        }
+
+        var wanted = ids.ToList();
+        return items.Where(e => wanted.Contains(e.Id));
+    }
 
     /// <inheritdoc />
     public void Add(EntityName entity)

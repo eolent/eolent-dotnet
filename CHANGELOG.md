@@ -4,6 +4,9 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Added
+
+- **Added: a generated list takes `filter[id]`** (`eolent module add`, `eolent entity add`, the `eolent-module` template): up to 100 ids, separated by commas, answer the rows of the tenant that have one of them. It is there so that a client can read the names of many linked records in one call; the export to Excel of the `@eolent/shell` of the same release does. The order of a lookup (`sort=sortOrder`) now applies the filters of the request. An entity made earlier keeps working; to add it, declare `new ListFilterSpec("id", ListFilterType.Uuid)` in its `ListQuerySpec` and give its store the ids, as a newly generated entity does.
 - **Added: `module add --no-create --no-update`** (tool `add_module`: `noCreate`, `noUpdate`), as `entity add` has them: a new module's first entity without the native create or update (a mirror that a sync writes), with their permissions, operations and pinned test names left out. Found by the OCTO client's agent spike.
 - **Fixed: the API reference that the command line serves (`search_docs`, `read_doc`) has `Eolent.Kernel.Http`**: `AddEolentHttpClient`, `EolentHttpClientOptions` (`Authentication`, `Headers`, `HeaderSettings`) and `OutgoingAuthentication` were missing.
 
