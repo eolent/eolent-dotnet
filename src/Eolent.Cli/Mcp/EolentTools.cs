@@ -398,12 +398,12 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         return RunCliAsync(words, dryRun, cancellationToken);
     }
 
-    [Description("Adds a typed client of an outside service to a module (docs/integrations.md): its interface in the Application layer, its implementation in the Infrastructure layer, its registration with timeouts, safe retries and a circuit breaker, the setting of its base address (and with auth key a secret setting for its API key) and a test against recorded answers. The calls are then written in the client.")]
+    [Description("Adds a typed client of an outside service to a module (docs/integrations.md): its interface in the Application layer, its implementation in the Infrastructure layer, its registration with timeouts, safe retries and a circuit breaker, the setting of its base address, with auth the settings of its credential, which the kernel sends to the base address only (the client's code never touches it), and a test against recorded answers. The calls are then written in the client.")]
     private Task<CallToolResult> AddClient(
         [Description("The module to add the client to.")] string module,
         [Description("The outside service: one PascalCase word, for example Cnb.")] string service,
         [Description("The default base address of the service, an absolute https address; the setting <Module>.<Service>.BaseAddress changes it per deployment or tenant.")] string? baseAddress = null,
-        [Description("none, or key: an API key in the secret setting <Module>.<Service>.ApiKey, sent in a header.")] string auth = "none",
+        [Description("none; key: an API key in the secret setting <Module>.<Service>.ApiKey, sent as it is in a header; bearer: the same key sent as Authorization: Bearer; basic: the user in the setting <Module>.<Service>.User and the password in the secret setting <Module>.<Service>.Password, sent as Authorization: Basic.")] string auth = "none",
         [Description("The header the API key is sent in (with auth key); X-Api-Key when omitted.")] string? header = null,
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
         [Description("List the steps without doing them.")] bool dryRun = false,

@@ -1,0 +1,235 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Settings;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Eolent.Kernel.Http;
+
+/// <summary>
+/// How a typed client authenticates its calls (hub plan <c>docs/plans/outgoing-client-auth.md</c>): the kernel reads the named settings for every request, in the tenant context of the call,
+/// and adds the header only to requests to the client's own origin. A header the request already carries wins: the kernel then adds nothing under that name.
+/// </summary>
+public abstract record OutgoingAuthentication
+{
+    private protected OutgoingAuthentication()
+    {
+    }
+
+    /// <summary>No credential (the default).</summary>
+    public static OutgoingAuthentication None { get; } = new NoAuthentication();
+
+    /// <summary>The value of the secret setting <paramref name="setting"/> as it is, in the header <paramref name="header"/>.</summary>
+    public static OutgoingAuthentication ApiKeyHeader(string setting, string header = "X-Api-Key")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(setting);
+        ArgumentException.ThrowIfNullOrWhiteSpace(header);
+        return new ApiKeyHeaderAuthentication(header, setting);
+    }
+
+    /// <summary><c>Authorization: Bearer</c> with the value of the secret setting <paramref name="setting"/>.</summary>
+    public static OutgoingAuthentication Bearer(string setting)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(setting);
+        return new BearerAuthentication(setting);
+    }
+
+    /// <summary><c>Authorization: Basic</c> with the user of the setting <paramref name="userSetting"/> and the password of the secret setting <paramref name="passwordSetting"/>.</summary>
+    public static OutgoingAuthentication Basic(string userSetting, string passwordSetting)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userSetting);
+        ArgumentException.ThrowIfNullOrWhiteSpace(passwordSetting);
+        return new BasicAuthentication(userSetting, passwordSetting);
+    }
+
+    /// <summary>The header this authentication sets, or null for <see cref="None"/>.</summary>
+    internal abstract string? Header { get; }
+
+    /// <summary>The settings it reads.</summary>
+    internal abstract IReadOnlyList<string> Settings { get; }
+
+    /// <summary>The header value made of the settings' values, in the order of <see cref="Settings"/>.</summary>
+    internal abstract string Value(IReadOnlyList<string> values);
+
+    private sealed record NoAuthentication : OutgoingAuthentication
+    {
+        internal override string? Header => null;
+
+        internal override IReadOnlyList<string> Settings => [];
+
+        internal override string Value(IReadOnlyList<string> values) => string.Empty;
+    }
+
+    private sealed record ApiKeyHeaderAuthentication(string HeaderName, string Setting) : OutgoingAuthentication
+    {
+        internal override string? Header => HeaderName;
+
+        internal override IReadOnlyList<string> Settings => [Setting];
+
+        internal override string Value(IReadOnlyList<string> values) => values[0];
+    }
+
+    private sealed record BearerAuthentication(string Setting) : OutgoingAuthentication
+    {
+        internal override string? Header => "Authorization";
+
+        internal override IReadOnlyList<string> Settings => [Setting];
+
+        internal override string Value(IReadOnlyList<string> values) => "Bearer " + values[0];
+    }
+
+    private sealed record BasicAuthentication(string UserSetting, string PasswordSetting) : OutgoingAuthentication
+    {
+        internal override string? Header => "Authorization";
+
+        internal override IReadOnlyList<string> Settings => [UserSetting, PasswordSetting];
+
+        internal override string Value(IReadOnlyList<string> values) => "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(values[0] + ":" + values[1]));
+    }
+}
+
+/// <summary>A setting that a client's authentication or one of its header settings names has no value: the call was not sent. The message names the setting, never a value.</summary>
+public sealed class OutgoingCredentialMissingException : InvalidOperationException
+{
+    /// <summary>Creates the exception for the client <paramref name="client"/> and the setting <paramref name="setting"/>.</summary>
+    public OutgoingCredentialMissingException(string client, string setting)
+        : base($"The client \"{client}\" needs the setting \"{setting}\", which has no value; the call was not sent.")
+    {
+        Client = client;
+        Setting = setting;
+    }
+
+    /// <summary>Creates the exception with a message.</summary>
+    public OutgoingCredentialMissingException(string message)
+        : base(message)
+    {
+        Client = string.Empty;
+        Setting = string.Empty;
+    }
+
+    /// <summary>Creates the exception with a message and its cause.</summary>
+    public OutgoingCredentialMissingException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+        Client = string.Empty;
+        Setting = string.Empty;
+    }
+
+    /// <summary>Creates the exception.</summary>
+    public OutgoingCredentialMissingException()
+        : this("A setting that an outgoing client needs has no value; the call was not sent.")
+    {
+    }
+
+    /// <summary>The client's name.</summary>
+    public string Client { get; }
+
+    /// <summary>The setting without a value.</summary>
+    public string Setting { get; }
+}
+
+/// <summary>
+/// Adds the client's authentication, fixed headers and header settings to a request (hub plan <c>docs/plans/outgoing-client-auth.md</c>): a header the request already carries wins; the
+/// credential and the secret header settings go only to the origin (scheme, host and port) of the client's base address, and outside Development only over <c>https</c>.
+/// </summary>
+internal sealed partial class OutgoingCredentialsHandler(string client, EolentHttpClientOptions options, IServiceScopeFactory scopes, IModuleCatalog modules, bool development, OtherOriginWarning warned, ILogger logger) : DelegatingHandler
+{
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        foreach (var (name, value) in options.Headers)
+        {
+            if (!request.Headers.Contains(name))
+            {
+                request.Headers.TryAddWithoutValidation(name, value);
+            }
+        }
+
+        var authHeader = options.Authentication.Header is { } header && !request.Headers.Contains(header) ? header : null;
+        var settingHeaders = options.HeaderSettings.Where(h => !request.Headers.Contains(h.Key)).ToList();
+        if (authHeader is null && settingHeaders.Count == 0)
+        {
+            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
+        var settings = scope.ServiceProvider.GetRequiredService<ISettings>();
+        var target = request.RequestUri!;
+        var ownOrigin = await IsOwnOriginAsync(target, settings, cancellationToken).ConfigureAwait(false);
+        if (!ownOrigin && (authHeader is not null || settingHeaders.Any(h => IsSecret(h.Value))) && warned.First(client))
+        {
+            LogOtherOrigin(logger, client);
+        }
+
+        var carriesCredential = false;
+        foreach (var (name, setting) in settingHeaders)
+        {
+            var secret = IsSecret(setting);
+            if (secret && !ownOrigin)
+            {
+                continue;
+            }
+
+            request.Headers.TryAddWithoutValidation(name, await RequireAsync(settings, setting, cancellationToken).ConfigureAwait(false));
+            carriesCredential |= secret;
+        }
+
+        if (authHeader is not null && ownOrigin)
+        {
+            var values = new List<string>();
+            foreach (var setting in options.Authentication.Settings)
+            {
+                values.Add(await RequireAsync(settings, setting, cancellationToken).ConfigureAwait(false));
+            }
+
+            request.Headers.TryAddWithoutValidation(authHeader, options.Authentication.Value(values));
+            carriesCredential = true;
+        }
+
+        if (carriesCredential && !development && !string.Equals(target.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new OutgoingAddressRefusedException($"The client \"{client}\" sends a credential only over https outside Development.");
+        }
+
+        return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
+    private bool IsSecret(string setting) => modules.Manifests.SelectMany(static m => m.Settings).Any(s => s.Name == setting && s.ValueType == ManifestValueType.Secret);
+
+    private async Task<bool> IsOwnOriginAsync(Uri target, ISettings settings, CancellationToken cancellationToken)
+    {
+        Uri? root = options.BaseAddress;
+        if (root is null && options.BaseAddressSetting is { } setting)
+        {
+            var value = await settings.GetAsync<string>(setting, null, cancellationToken).ConfigureAwait(false);
+            Uri.TryCreate(value, UriKind.Absolute, out root);
+        }
+
+        return root is not null && target.IsAbsoluteUri && Uri.Compare(root, target, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0;
+    }
+
+    private async Task<string> RequireAsync(ISettings settings, string setting, CancellationToken cancellationToken)
+    {
+        var value = await settings.GetAsync<string>(setting, null, cancellationToken).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(value) ? throw new OutgoingCredentialMissingException(client, setting) : value;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Outgoing client {Client} called an address outside its base address: its credential was not sent there")]
+    private static partial void LogOtherOrigin(ILogger logger, string client);
+}
+
+/// <summary>Remembers which clients were already warned that a request went outside their base address.</summary>
+internal sealed class OtherOriginWarning
+{
+    private readonly ConcurrentDictionary<string, bool> _warned = new(StringComparer.Ordinal);
+
+    public bool First(string client) => _warned.TryAdd(client, true);
+}

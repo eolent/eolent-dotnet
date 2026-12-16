@@ -75,6 +75,10 @@ done
 again=$("$eolent" client add Orders Cnb --base-address https://api.cnb.example.com/v1/ --auth key --header X-Cnb-Key --json) || { echo "The second client add failed: $again"; exit 1; }
 if echo "$again" | grep -q '"status": "done"'; then echo "The second client add changed something."; exit 1; fi
 test -f tests/Acme.Orders.Tests/CnbClientTests.cs || { echo "client add wrote no test."; exit 1; }
+# A client whose key the kernel sends as Authorization: Bearer (hub plan docs/plans/outgoing-client-auth.md): the registration carries the option and the client's code never touches the key.
+"$eolent" client add Orders Octo --base-address https://api.example.com/octo/ --auth bearer >/dev/null || { echo "eolent client add --auth bearer failed."; exit 1; }
+grep -q 'o.Authentication = OutgoingAuthentication.Bearer(OctoClient.ApiKeySetting);' src/Acme.Orders/Acme.Orders.Api/OrdersModule.cs || { echo "The bearer client's registration has no Authentication option."; exit 1; }
+if grep -q 'request.Headers' src/Acme.Orders/Acme.Orders.Infrastructure/OctoClient.cs; then echo "The bearer client sets a header itself."; exit 1; fi
 
 echo "2. The module is wired into the host (by eolent module add)."
 grep -qE '^[[:space:]]*modules\.AddModule\(new BillingModule\(\)\);' src/Acme.Host/Program.cs || { echo "The host was not wired."; exit 1; }

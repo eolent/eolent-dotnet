@@ -12,9 +12,39 @@ public sealed partial class CliApp
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9-]*$")]
     private static partial Regex HeaderName();
 
-    private sealed record ClientRequest(string Module, string Service, string BaseAddressSetting, string? BaseAddress, string? ApiKeySetting, string Header);
+    private sealed record ClientRequest(string Module, string Service, string BaseAddressSetting, string? BaseAddress, string Auth, string Header)
+    {
+        /// <summary>The secret setting of the key (auth key or bearer) or the password (auth basic); null without a credential.</summary>
+        public string? SecretSetting => Auth switch
+        {
+            "key" or "bearer" => $"{Module}.{Service}.ApiKey",
+            "basic" => $"{Module}.{Service}.Password",
+            _ => null,
+        };
 
-    // eolent client add <Module> <Service> [--base-address <url>] [--auth none|key] [--header <name>] [--prefix <Prefix>]
+        /// <summary>The setting of the user (auth basic).</summary>
+        public string? UserSetting => Auth == "basic" ? $"{Module}.{Service}.User" : null;
+
+        /// <summary>The option of the registration that authenticates the calls (hub plan docs/plans/outgoing-client-auth.md), or null.</summary>
+        public string? AuthenticationOption => Auth switch
+        {
+            "key" => $"OutgoingAuthentication.ApiKeyHeader({Service}Client.ApiKeySetting, \"{Header}\")",
+            "bearer" => $"OutgoingAuthentication.Bearer({Service}Client.ApiKeySetting)",
+            "basic" => $"OutgoingAuthentication.Basic({Service}Client.UserSetting, {Service}Client.PasswordSetting)",
+            _ => null,
+        };
+
+        /// <summary>How the credential is sent, for descriptions.</summary>
+        public string Sent => Auth switch
+        {
+            "key" => $"sent in the header {Header}",
+            "bearer" => "sent as Authorization: Bearer",
+            "basic" => "sent with the user as Authorization: Basic",
+            _ => string.Empty,
+        };
+    }
+
+    // eolent client add <Module> <Service> [--base-address <url>] [--auth none|key|bearer|basic] [--header <name>] [--prefix <Prefix>]
     private static string? ClientAdd(Session session, Args args)
     {
         var problem = Check(args, ["base-address", "auth", "header", "prefix"], 4);
@@ -31,15 +61,15 @@ public sealed partial class CliApp
         }
 
         var auth = args.Get("auth") ?? "none";
-        if (auth is not ("none" or "key"))
+        if (auth is not ("none" or "key" or "bearer" or "basic"))
         {
-            return "--auth is none (the default) or key (an API key in a secret setting, sent in a header)";
+            return "--auth is none (the default), key (an API key in a secret setting, sent as it is in a header), bearer (sent as Authorization: Bearer) or basic (a user and a secret password, sent as Authorization: Basic)";
         }
 
         var header = args.Get("header") ?? "X-Api-Key";
-        if (!HeaderName().IsMatch(header) || (auth == "none" && args.Get("header") is not null))
+        if (!HeaderName().IsMatch(header) || (auth != "key" && args.Get("header") is not null))
         {
-            return auth == "none" ? "--header belongs to --auth key" : "--header is an HTTP header name, for example X-Api-Key";
+            return auth != "key" ? "--header belongs to --auth key" : "--header is an HTTP header name, for example X-Api-Key";
         }
 
         var baseAddress = args.Get("base-address");
@@ -73,7 +103,7 @@ public sealed partial class CliApp
             return null;
         }
 
-        var request = new ClientRequest(module, service, $"{module}.{service}.BaseAddress", baseAddress, auth == "key" ? $"{module}.{service}.ApiKey" : null, header);
+        var request = new ClientRequest(module, service, $"{module}.{service}.BaseAddress", baseAddress, auth, header);
 
         // A setting of that name with another definition stops the command before anything is written.
         try
@@ -105,7 +135,7 @@ public sealed partial class CliApp
             preChecks.Add((props, AddKernelHttpVersion));
         }
 
-        preChecks.Add((moduleClass, code => AddClientRegistration(code, ns, service)));
+        preChecks.Add((moduleClass, code => AddClientRegistration(code, ns, service, request.AuthenticationOption)));
         foreach (var (path, edit) in preChecks)
         {
             if (!File.Exists(path))
@@ -148,8 +178,8 @@ public sealed partial class CliApp
             session.Edit(props, "the version of Eolent.Kernel.Http", AddKernelHttpVersion);
         }
 
-        session.Edit(moduleClass, $"register the client {service}Client", code => AddClientRegistration(code, ns, service));
-        session.Edit(manifest, "the settings of the client" + (request.ApiKeySetting is null ? string.Empty : " and its API key"), json => AddClientSettings(json, request));
+        session.Edit(moduleClass, $"register the client {service}Client", code => AddClientRegistration(code, ns, service, request.AuthenticationOption));
+        session.Edit(manifest, "the settings of the client" + (request.SecretSetting is null ? string.Empty : " and its credential"), json => AddClientSettings(json, request));
         if (session.Failed)
         {
             return null;
@@ -159,9 +189,10 @@ public sealed partial class CliApp
         session.Next.Add(baseAddress is null
             ? $"set the setting {request.BaseAddressSetting} (PUT /api/v1/host-settings/{request.BaseAddressSetting}), or run again with --base-address for its default"
             : $"a test or a staging deployment points the client elsewhere with the setting {request.BaseAddressSetting}");
-        if (request.ApiKeySetting is not null)
+        if (request.SecretSetting is not null)
         {
-            session.Next.Add($"the API key is the secret setting {request.ApiKeySetting}: an operator sets it (PUT /api/v1/settings/{request.ApiKeySetting}); it never goes into code or a configuration file");
+            var user = request.UserSetting is null ? string.Empty : $" and the user the setting {request.UserSetting}";
+            session.Next.Add($"the credential is the secret setting {request.SecretSetting}{user}: an operator sets it (PUT /api/v1/settings/{request.SecretSetting}); it never goes into code or a configuration file. The kernel sends it ({request.Sent}) only to the base address; the client's code does not touch it");
         }
 
         session.Next.Add("dotnet restore, then commit the packages.lock.json files that change");
@@ -222,10 +253,12 @@ public sealed partial class CliApp
     }
 
     /// <summary>Adds the registration of the typed client at the end of <c>ConfigureServices</c>, with its usings.</summary>
-    internal static string AddClientRegistration(string code, string ns, string service)
+    internal static string AddClientRegistration(string code, string ns, string service, string? authentication = null)
     {
         ArgumentNullException.ThrowIfNull(code);
-        var call = $"services.AddEolentHttpClient<I{service}Client, {service}Client>({service}Client.Name, static o => o.BaseAddressSetting = {service}Client.BaseAddressSetting);";
+        var call = authentication is null
+            ? $"services.AddEolentHttpClient<I{service}Client, {service}Client>({service}Client.Name, static o => o.BaseAddressSetting = {service}Client.BaseAddressSetting);"
+            : $"services.AddEolentHttpClient<I{service}Client, {service}Client>({service}Client.Name, static o =>\n        {{\n            o.BaseAddressSetting = {service}Client.BaseAddressSetting;\n            o.Authentication = {authentication};\n        }});";
         if (code.Contains(call, StringComparison.Ordinal))
         {
             return code;
@@ -261,7 +294,7 @@ public sealed partial class CliApp
         return code;
     }
 
-    /// <summary>Adds the base address setting (and the secret setting of the API key) to the manifest; a setting of that name with the same definition is left as it is.</summary>
+    /// <summary>Adds the base address setting (and the settings of the credential) to the manifest; a setting of that name with the same definition is left as it is.</summary>
     private static string AddClientSettings(string json, ClientRequest request)
     {
         JsonNode? parsed;
@@ -294,13 +327,25 @@ public sealed partial class CliApp
         }
 
         wanted.Add(address);
-        if (request.ApiKeySetting is not null)
+        if (request.UserSetting is not null)
         {
             wanted.Add(new JsonObject
             {
-                ["name"] = request.ApiKeySetting,
-                ["displayName"] = $"API key of {request.Service}",
-                ["description"] = $"The API key of {request.Service}, sent in the header {request.Header}; encrypted, never returned by the API.",
+                ["name"] = request.UserSetting,
+                ["displayName"] = $"User at {request.Service}",
+                ["description"] = $"The user the application signs in to {request.Service} with; its password is the secret setting {request.SecretSetting}.",
+                ["valueType"] = "string",
+                ["scope"] = "tenant",
+            });
+        }
+
+        if (request.SecretSetting is not null)
+        {
+            wanted.Add(new JsonObject
+            {
+                ["name"] = request.SecretSetting,
+                ["displayName"] = request.Auth == "basic" ? $"Password at {request.Service}" : $"API key of {request.Service}",
+                ["description"] = $"The {(request.Auth == "basic" ? "password" : "API key")} of {request.Service}, {request.Sent} by the kernel to the base address only; encrypted, never returned by the API.",
                 ["valueType"] = "secret",
                 ["scope"] = "tenant",
             });
@@ -380,37 +425,39 @@ public sealed partial class CliApp
 
     private static string ClientCode(string ns, ClientRequest request)
     {
-        var key = request.ApiKeySetting is not null;
-        var parameters = key ? "HttpClient http, ISettings settings" : "HttpClient http";
-        var keyConst = key ? $"\n\n    /// <summary>The secret setting with the API key, sent in the header <c>{request.Header}</c>.</summary>\n    public const string ApiKeySetting = \"{request.ApiKeySetting}\";" : string.Empty;
-        var keyHeader = key ? $"\n        request.Headers.Add(\"{request.Header}\", await settings.GetAsync<string>(ApiKeySetting, null, cancellationToken).ConfigureAwait(false));" : string.Empty;
-        var settingsUsing = key ? "\nusing Eolent.Kernel.Settings;" : string.Empty;
+        var constants = request.Auth switch
+        {
+            "key" or "bearer" => $"\n\n    /// <summary>The secret setting with the API key; the kernel sends it ({request.Sent}) to the base address only.</summary>\n    public const string ApiKeySetting = \"{request.SecretSetting}\";",
+            "basic" => $"\n\n    /// <summary>The setting with the user; the kernel sends it with the password ({request.Sent}) to the base address only.</summary>\n    public const string UserSetting = \"{request.UserSetting}\";\n\n    /// <summary>The secret setting with the password.</summary>\n    public const string PasswordSetting = \"{request.SecretSetting}\";",
+            _ => string.Empty,
+        };
+        var credential = request.SecretSetting is null ? string.Empty : "\n/// The credential is added by the kernel (the registration's <c>Authentication</c> option): this code never reads or sends it.";
         return $$"""
             using System;
             using System.Net.Http;
             using System.Threading;
-            using System.Threading.Tasks;{{settingsUsing}}
+            using System.Threading.Tasks;
             using {{ns}}.Application;
 
             namespace {{ns}}.Infrastructure;
 
             /// <summary>
             /// The client of {{request.Service}}, registered with <c>AddEolentHttpClient</c>: timeouts, retries of safe calls, a circuit breaker and logs without headers come from there (docs/integrations.md).
-            /// The base address is the setting <c>{{request.BaseAddressSetting}}</c>, read for each request.
+            /// The base address is the setting <c>{{request.BaseAddressSetting}}</c>, read for each request.{{credential}}
             /// </summary>
-            public sealed class {{request.Service}}Client({{parameters}}) : I{{request.Service}}Client
+            public sealed class {{request.Service}}Client(HttpClient http) : I{{request.Service}}Client
             {
                 /// <summary>The client's name in logs and metrics.</summary>
                 public const string Name = "{{request.Module}}.{{request.Service}}";
 
                 /// <summary>The setting with the base address.</summary>
-                public const string BaseAddressSetting = "{{request.BaseAddressSetting}}";{{keyConst}}
+                public const string BaseAddressSetting = "{{request.BaseAddressSetting}}";{{constants}}
 
                 /// <inheritdoc />
                 public async Task<string> GetTextAsync(string path, CancellationToken cancellationToken)
                 {
                     ArgumentException.ThrowIfNullOrEmpty(path);
-                    using var request = new HttpRequestMessage(HttpMethod.Get, path);{{keyHeader}}
+                    using var request = new HttpRequestMessage(HttpMethod.Get, path);
                     using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
                     response.EnsureSuccessStatusCode();
                     return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -422,40 +469,10 @@ public sealed partial class CliApp
 
     private static string ClientTestCode(string ns, ClientRequest request)
     {
-        var key = request.ApiKeySetting is not null;
-        var create = key
-            ? $"new {request.Service}Client(http, new FixedKey())"
-            : $"new {request.Service}Client(http)";
-        var keyFake = key ? $$"""
-
-
-                // The secret setting, as the module's code reads it; the value is the test's own.
-                private sealed class FixedKey : Eolent.Kernel.Settings.ISettings
-                {
-                    public Task<T> GetAsync<T>(string name, Eolent.Kernel.Settings.SettingContext? context = null, CancellationToken cancellationToken = default)
-                        => Task.FromResult((T)(object)"test-key");
-
-                    public Task<T?> GetAtLevelAsync<T>(string name, Eolent.Kernel.Settings.SettingLevel level, Eolent.Kernel.Settings.SettingContext? context = null, CancellationToken cancellationToken = default)
-                        where T : struct => throw new NotSupportedException();
-
-                    public Task<string?> GetStringAtLevelAsync(string name, Eolent.Kernel.Settings.SettingLevel level, Eolent.Kernel.Settings.SettingContext? context = null, CancellationToken cancellationToken = default)
-                        => throw new NotSupportedException();
-
-                    public Task SetAsync(string name, Eolent.Kernel.Settings.SettingLevel level, object value, Eolent.Kernel.Settings.SettingContext? context = null, CancellationToken cancellationToken = default)
-                        => throw new NotSupportedException();
-
-                    public Task RemoveAsync(string name, Eolent.Kernel.Settings.SettingLevel level, Eolent.Kernel.Settings.SettingContext? context = null, CancellationToken cancellationToken = default)
-                        => throw new NotSupportedException();
-
-                    public Task<Eolent.Kernel.Settings.SettingState> GetStateAsync(string name, Eolent.Kernel.Settings.SettingLevel level, Eolent.Kernel.Settings.SettingContext? context = null, CancellationToken cancellationToken = default)
-                        => throw new NotSupportedException();
-                }
-            """ : string.Empty;
-        var linq = key ? "\nusing System.Linq;" : string.Empty;
-        var keyAssert = key ? $"\n        Assert.Equal(\"test-key\", Assert.Single(stub.Requests).Headers.GetValues(\"{request.Header}\").Single());" : string.Empty;
+        var create = $"new {request.Service}Client(http)";
         return $$"""
             using System;
-            using System.Collections.Concurrent;{{linq}}
+            using System.Collections.Concurrent;
             using System.Net;
             using System.Net.Http;
             using System.Threading;
@@ -483,7 +500,7 @@ public sealed partial class CliApp
                         var (status, body) = answers[Math.Min(Interlocked.Increment(ref _next) - 1, answers.Length - 1)];
                         return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
                     }
-                }{{keyFake}}
+                }
 
                 [Fact]
                 public async Task A_recorded_answer_is_read()
@@ -494,7 +511,7 @@ public sealed partial class CliApp
                     var body = await {{create}}.GetTextAsync("status", CancellationToken.None);
 
                     Assert.Equal("recorded body", body);
-                    Assert.Equal("https://service.test/status", Assert.Single(stub.Requests).RequestUri!.ToString());{{keyAssert}}
+                    Assert.Equal("https://service.test/status", Assert.Single(stub.Requests).RequestUri!.ToString());
                 }
 
                 [Fact]

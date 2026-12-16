@@ -31,7 +31,24 @@ An API key, a password or a client secret of an outside service is a **secret se
 { "name": "Rates.Cnb.ApiKey", "valueType": "secret", "scope": "tenant" }
 ```
 
-The module reads it with `ISettings.GetAsync<string>(name)` in the tenant context of the call and puts it into the request it builds (for example a header). An operator sets it through `PUT /api/v1/settings/Rates.Cnb.ApiKey` (or the host operation for a global one); the API never returns it. The value is encrypted with the Data Protection key ring of the deployment (`Eolent:DataProtection:KeysPath`), which the deployment kit keeps on a volume and backs up into a folder of its own.
+**The kernel sends it, not the module's code** (hub plan `docs/plans/outgoing-client-auth.md`). The client's registration names how the service authenticates, and `Eolent.Kernel.Http` reads the settings for every request, in the tenant context of the call:
+
+```csharp
+services.AddEolentHttpClient<IOctoClient, OctoClient>("Booking.Octo", o =>
+{
+    o.BaseAddressSetting = "Booking.Octo.BaseAddress";
+    o.Authentication = OutgoingAuthentication.Bearer("Booking.Octo.ApiKey");   // or ApiKeyHeader(setting, "X-Api-Key"), Basic(userSetting, passwordSetting)
+    o.Headers["Octo-Env"] = "test";                                             // a fixed header every call gets (never a secret)
+    o.HeaderSettings["Octo-Capabilities"] = "Booking.Octo.Capabilities";        // a header whose value is a setting, read per call
+});
+```
+
+- The credential (and any secret header setting) goes **only to the origin** (scheme, host and port) of the base address, and outside Development only over `https`; a request to another address gets no credential, and a warning says so once.
+- A setting without a value **stops the call before it is sent** with `OutgoingCredentialMissingException`, which names the setting and never a value.
+- A header the request already carries **wins**: the kernel adds nothing under that name and does not read its setting. A client written before this option, which adds its own header, keeps working; to move it, set the option and delete the line that adds the header.
+- `eolent client add <Module> <Service> --auth key|bearer|basic` (tool `add_client`) declares the settings and writes the option; the generated client does not touch the credential.
+
+An operator sets it through `PUT /api/v1/settings/Rates.Cnb.ApiKey` (or the host operation for a global one); the API never returns it. The value is encrypted with the Data Protection key ring of the deployment (`Eolent:DataProtection:KeysPath`), which the deployment kit keeps on a volume and backs up into a folder of its own.
 
 ## 3. Addresses a tenant or an operator can set
 

@@ -65,11 +65,13 @@ public sealed class ClientAddTests : IDisposable
         Assert.Equal(0, code);
         Assert.Contains("public interface ICnbClient", File.ReadAllText(Module("Acme.Rates.Application/ICnbClient.cs")), StringComparison.Ordinal);
         var client = File.ReadAllText(Module("Acme.Rates.Infrastructure/CnbClient.cs"));
-        Assert.Contains("public sealed class CnbClient(HttpClient http, ISettings settings) : ICnbClient", client, StringComparison.Ordinal);
+        Assert.Contains("public sealed class CnbClient(HttpClient http) : ICnbClient", client, StringComparison.Ordinal);
         Assert.Contains("public const string ApiKeySetting = \"Rates.Cnb.ApiKey\";", client, StringComparison.Ordinal);
-        Assert.Contains("request.Headers.Add(\"X-Cnb-Key\"", client, StringComparison.Ordinal);
+        Assert.DoesNotContain("request.Headers", client, StringComparison.Ordinal);
+        Assert.DoesNotContain("ISettings", client, StringComparison.Ordinal);
         var registration = File.ReadAllText(Module("Acme.Rates.Api/RatesModule.cs"));
-        Assert.Contains("services.AddEolentHttpClient<ICnbClient, CnbClient>(CnbClient.Name, static o => o.BaseAddressSetting = CnbClient.BaseAddressSetting);", registration, StringComparison.Ordinal);
+        Assert.Contains("o.BaseAddressSetting = CnbClient.BaseAddressSetting;", registration, StringComparison.Ordinal);
+        Assert.Contains("o.Authentication = OutgoingAuthentication.ApiKeyHeader(CnbClient.ApiKeySetting, \"X-Cnb-Key\");", registration, StringComparison.Ordinal);
         Assert.Contains("using Eolent.Kernel.Http;", registration, StringComparison.Ordinal);
         Assert.Contains("using Acme.Rates.Infrastructure;", registration, StringComparison.Ordinal);
         using var manifest = JsonDocument.Parse(File.ReadAllText(Module("Acme.Rates.Api/module.json")));
@@ -82,8 +84,31 @@ public sealed class ClientAddTests : IDisposable
         Assert.Contains("<PackageReference Include=\"Eolent.Kernel.Http\" />", File.ReadAllText(Module("Acme.Rates.Api/Acme.Rates.Api.csproj")), StringComparison.Ordinal);
         Assert.Contains("<PackageVersion Include=\"Eolent.Kernel.Http\" Version=\"$(EolentVersion)\" />", File.ReadAllText(Path.Combine(_root, "Directory.Packages.props")), StringComparison.Ordinal);
         var test = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Rates.Tests", "CnbClientTests.cs"));
-        Assert.Contains("new CnbClient(http, new FixedKey())", test, StringComparison.Ordinal);
-        Assert.Contains("using System.Linq;", test, StringComparison.Ordinal);
+        Assert.Contains("new CnbClient(http)", test, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Bearer_and_basic_are_options_of_the_registration_with_their_settings()
+    {
+        Assert.Equal(0, await RunAsync("client", "add", "Rates", "Octo", "--base-address", "https://api.example.com/octo/", "--auth", "bearer"));
+        Assert.Equal(0, await RunAsync("client", "add", "Rates", "Bank", "--base-address", "https://bank.example.com/", "--auth", "basic"));
+
+        var registration = File.ReadAllText(Module("Acme.Rates.Api/RatesModule.cs"));
+        Assert.Contains("o.Authentication = OutgoingAuthentication.Bearer(OctoClient.ApiKeySetting);", registration, StringComparison.Ordinal);
+        Assert.Contains("o.Authentication = OutgoingAuthentication.Basic(BankClient.UserSetting, BankClient.PasswordSetting);", registration, StringComparison.Ordinal);
+        var bank = File.ReadAllText(Module("Acme.Rates.Infrastructure/BankClient.cs"));
+        Assert.Contains("public const string UserSetting = \"Rates.Bank.User\";", bank, StringComparison.Ordinal);
+        Assert.Contains("public const string PasswordSetting = \"Rates.Bank.Password\";", bank, StringComparison.Ordinal);
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Module("Acme.Rates.Api/module.json")));
+        var settings = manifest.RootElement.GetProperty("settings").EnumerateArray().ToDictionary(static s => s.GetProperty("name").GetString()!, static s => s.GetProperty("valueType").GetString());
+        Assert.Equal("secret", settings["Rates.Octo.ApiKey"]);
+        Assert.Equal("string", settings["Rates.Bank.User"]);
+        Assert.Equal("secret", settings["Rates.Bank.Password"]);
+
+        // A repeat changes nothing.
+        var before = File.ReadAllText(Module("Acme.Rates.Api/RatesModule.cs"));
+        Assert.Equal(0, await RunAsync("client", "add", "Rates", "Octo", "--base-address", "https://api.example.com/octo/", "--auth", "bearer"));
+        Assert.Equal(before, File.ReadAllText(Module("Acme.Rates.Api/RatesModule.cs")));
     }
 
     [Fact]
@@ -103,7 +128,8 @@ public sealed class ClientAddTests : IDisposable
 
     [Theory]
     [InlineData("client", "add", "rates", "Cnb")]
-    [InlineData("client", "add", "Rates", "Cnb", "--auth", "basic")]
+    [InlineData("client", "add", "Rates", "Cnb", "--auth", "digest")]
+    [InlineData("client", "add", "Rates", "Cnb", "--auth", "bearer", "--header", "X-Key")]
     [InlineData("client", "add", "Rates", "Cnb", "--header", "X-Key")]
     [InlineData("client", "add", "Rates", "Cnb", "--base-address", "http://api.example.com/")]
     public async Task A_wrong_command_line_is_refused_before_anything_is_written(params string[] words)
