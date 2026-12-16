@@ -30,7 +30,8 @@ public sealed class OutgoingFailureTests
 
     /// <summary>
     /// A stub HTTP/1.1 server on loopback: it reads the head of each request, records it and answers with the script's text. The script returns <see cref="Close"/> to close the connection
-    /// without answering, <see cref="Hang"/> to answer never.
+    /// without answering, <see cref="Hang"/> to answer never. With <c>waitForClose</c> it keeps the connection after an answer until the client closes it, and records when
+    /// (<see cref="Closed"/>).
     /// </summary>
     private sealed class StubServer : IAsyncDisposable
     {
@@ -41,15 +42,21 @@ public sealed class OutgoingFailureTests
         private readonly CancellationTokenSource _stop = new();
         private readonly Func<string, string> _answer;
         private readonly Task _loop;
+        private readonly bool _waitForClose;
 
-        public StubServer(Func<string, string> answer)
+        public StubServer(Func<string, string> answer, bool waitForClose = false)
         {
             _answer = answer;
+            _waitForClose = waitForClose;
             _listener.Start();
             _loop = Task.Run(AcceptAsync);
         }
 
         public ConcurrentQueue<string> Requests { get; } = new();
+
+        public ConcurrentQueue<long> Arrived { get; } = new();
+
+        public ConcurrentQueue<long> Closed { get; } = new();
 
         public string Address => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/supplier";
 
@@ -99,6 +106,7 @@ public sealed class OutgoingFailureTests
 
                     var request = head.ToString();
                     Requests.Enqueue(request);
+                    Arrived.Enqueue(System.Diagnostics.Stopwatch.GetTimestamp());
                     var answer = _answer(request);
                     if (answer == Hang)
                     {
@@ -107,6 +115,21 @@ public sealed class OutgoingFailureTests
                     else if (answer != Close)
                     {
                         await socket.SendAsync(Encoding.UTF8.GetBytes(answer), SocketFlags.None, _stop.Token);
+                        if (_waitForClose)
+                        {
+                            try
+                            {
+                                while (await socket.ReceiveAsync(buffer, SocketFlags.None, _stop.Token) > 0)
+                                {
+                                }
+                            }
+                            catch (SocketException)
+                            {
+                                // a reset
+                            }
+
+                            Closed.Enqueue(System.Diagnostics.Stopwatch.GetTimestamp());
+                        }
                     }
                 }
                 catch (Exception exception) when (exception is OperationCanceledException or SocketException)
@@ -302,6 +325,25 @@ public sealed class OutgoingFailureTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, error.StatusCode);
         Assert.Equal(Body, error.ResponseBody);
         Assert.Equal(2, server.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_kept_answer_releases_its_connection_before_the_wait_for_the_next_attempt()
+    {
+        await using var server = new StubServer(static _ => StubServer.Status(503, """{"error":"BUSY"}"""), waitForClose: true);
+        await using var provider = Host(static o =>
+        {
+            o.MaxRetries = 1;
+            o.RetryDelay = TimeSpan.FromMilliseconds(300);
+        });
+        await SetAsync(provider, "Supplier.Api.BaseAddress", server.Address);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await GetAsync(provider));
+
+        // The first connection was closed before the second attempt was sent, not held through the wait until the call ended.
+        Assert.Equal(2, server.Arrived.Count);
+        Assert.True(server.Closed.TryPeek(out var firstClosed));
+        Assert.True(firstClosed < server.Arrived.ToArray()[1]);
     }
 
     [Fact]

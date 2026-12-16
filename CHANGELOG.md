@@ -28,6 +28,7 @@ The library's exception stays the `InnerException`, so a log or a test that read
 ### Fixed
 
 - **Fixed: a circuit that opens between retries no longer hides a sent attempt** (`Eolent.Kernel.Http`). When an attempt's `5xx` or timeout opened the circuit, the next attempt was refused and the call threw `CircuitOpen`, which says nothing was sent. Now only a refused first attempt is `CircuitOpen`; a refused later attempt ends the call with the outcome of the attempt before: its `5xx` answer, returned as the response (`EnsureSuccessOrThrowAsync` makes it `Refused` with its status and body), or `NoAnswer`.
+- **Fixed: a kept answer releases its connection before the retry's wait** (`Eolent.Kernel.Http`). The `5xx` answer kept for the next attempt held its content stream, and so its pooled connection, through the wait and until the call ended. It is now read into memory (its status, its headers and at most 1 MiB of its body) and the original disposed before the wait.
 
 ### Added
 

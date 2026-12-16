@@ -260,27 +260,44 @@ internal sealed class ConnectionFailureHandler(string client) : DelegatingHandle
 /// </summary>
 internal static class PreviousAttempt
 {
+    /// <summary>The most of a kept answer's body that is held in memory; a longer body is cut there (its <c>Content-Length</c> says what was kept).</summary>
+    internal const int MaxKeptBody = 1024 * 1024;
+
     private static readonly HttpRequestOptionsKey<object> Key = new("Eolent.PreviousAttempt");
 
     /// <summary>
-    /// The retry's <c>OnRetry</c>, which runs before the retry disposes the outcome: an answer is kept as a copy that owns its content (the original is disposed without it), a failure as its
-    /// exception. What was kept for an earlier attempt is disposed.
+    /// The retry's <c>OnRetry</c>, which runs before the retry disposes the outcome and waits: an answer is kept as a copy in memory (its status, headers and at most <see cref="MaxKeptBody"/>
+    /// bytes of its body) and the original disposed, so its connection is released before the wait; a connection lost while the body is read leaves the attempt without an answer, and that
+    /// failure is kept. A failure is kept as its exception. What was kept for an earlier attempt is disposed.
     /// </summary>
-    public static ValueTask Keep(OnRetryArguments<HttpResponseMessage> args)
+    public static async ValueTask Keep(OnRetryArguments<HttpResponseMessage> args)
     {
         if (args.Context.GetRequestMessage() is not { } request)
         {
-            return ValueTask.CompletedTask;
+            return;
         }
 
         Discard(request);
-        object? kept = args.Outcome.Result is { } response ? Detach(response) : args.Outcome.Exception;
+        object? kept = args.Outcome.Exception;
+        if (args.Outcome.Result is { } response)
+        {
+            using (response)
+            {
+                try
+                {
+                    kept = await BufferAsync(response, args.Context.CancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is HttpRequestException or IOException)
+                {
+                    kept = exception;
+                }
+            }
+        }
+
         if (kept is not null)
         {
             request.Options.Set(Key, kept);
         }
-
-        return ValueTask.CompletedTask;
     }
 
     /// <summary>The kept outcome, which the caller now owns; null when nothing is kept.</summary>
@@ -298,14 +315,35 @@ internal static class PreviousAttempt
     /// <summary>Disposes a kept answer that the call did not return.</summary>
     public static void Discard(HttpRequestMessage request) => (Take(request) as IDisposable)?.Dispose();
 
-    private static HttpResponseMessage Detach(HttpResponseMessage response)
+    private static async Task<HttpResponseMessage> BufferAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
+        using var body = new MemoryStream();
+        var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using (stream.ConfigureAwait(false))
+        {
+            var buffer = new byte[16 * 1024];
+            int read;
+            while (body.Length < MaxKeptBody && (read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, MaxKeptBody - body.Length)), cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                body.Write(buffer, 0, read);
+            }
+        }
+
+        var content = new ByteArrayContent(body.ToArray());
+        foreach (var header in response.Content.Headers)
+        {
+            if (!header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+            {
+                content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+        }
+
         var copy = new HttpResponseMessage(response.StatusCode)
         {
             ReasonPhrase = response.ReasonPhrase,
             Version = response.Version,
             RequestMessage = response.RequestMessage,
-            Content = response.Content,
+            Content = content,
         };
         foreach (var header in response.Headers)
         {
@@ -317,7 +355,6 @@ internal static class PreviousAttempt
             copy.TrailingHeaders.TryAddWithoutValidation(header.Key, header.Value);
         }
 
-        response.Content = null;
         return copy;
     }
 }
