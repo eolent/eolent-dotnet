@@ -65,14 +65,33 @@ public sealed class EntityNameStoreTests
         using var scope = AmbientTenantContext.Use(TenantA);
         await using var context = Create(database);
         var store = new EfEntityNameStore(context);
-        var first = await store.ListAsync(2, null, CancellationToken.None);
+        var first = await store.ListAsync(2, null, null, CancellationToken.None);
         Assert.Equal(["Item 4", "Item 3"], first.Items.Select(static e => e.Name));
         Assert.True(first.HasMore);
         var last = first.Items[^1];
-        var second = await store.ListAsync(2, new AppPrefix.ModuleName.Application.EntityNamePosition(last.CreatedAt, last.Id), CancellationToken.None);
+        var second = await store.ListAsync(2, new AppPrefix.ModuleName.Application.EntityNamePosition(last.CreatedAt, last.Id), null, CancellationToken.None);
         Assert.Equal(["Item 2", "Item 1"], second.Items.Select(static e => e.Name));
-        var third = await store.ListAsync(2, new AppPrefix.ModuleName.Application.EntityNamePosition(second.Items[^1].CreatedAt, second.Items[^1].Id), CancellationToken.None);
+        var third = await store.ListAsync(2, new AppPrefix.ModuleName.Application.EntityNamePosition(second.Items[^1].CreatedAt, second.Items[^1].Id), null, CancellationToken.None);
         Assert.Equal(["Item 0"], third.Items.Select(static e => e.Name));
         Assert.False(third.HasMore);
+    }
+
+    [Fact]
+    public async Task A_filter_of_id_keeps_the_rows_with_one_of_the_ids()
+    {
+        var database = Guid.NewGuid().ToString();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var name in new[] { "One", "Two", "Three" })
+        {
+            await AddAsync(database, TenantA, name, now);
+        }
+
+        using var scope = AmbientTenantContext.Use(TenantA);
+        await using var context = Create(database);
+        var store = new EfEntityNameStore(context);
+        var rows = (await store.ListAsync(10, null, null, CancellationToken.None)).Items;
+        Guid[] ids = [.. rows.Where(static e => e.Name != "Two").Select(static e => e.Id), Guid.NewGuid()];
+        Assert.Equal(["One", "Three"], (await store.ListAsync(10, null, ids, CancellationToken.None)).Items.Select(static e => e.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(2, await store.CountAsync(ids, CancellationToken.None));
     }
 }

@@ -64,12 +64,12 @@ public sealed class EntityNameService : IEntityNameLookup
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>How many entities the current tenant has.</summary>
-    public Task<int> CountAsync(CancellationToken cancellationToken) => _store.CountAsync(cancellationToken);
+    /// <summary>How many entities the current tenant has, or how many of <paramref name="ids"/> when given.</summary>
+    public Task<int> CountAsync(IReadOnlyCollection<Guid>? ids, CancellationToken cancellationToken) => _store.CountAsync(ids, cancellationToken);
 
-    /// <summary>A page of the list.</summary>
-    public Task<EntityNamePage> ListAsync(int limit, EntityNamePosition? after, CancellationToken cancellationToken)
-        => _store.ListAsync(limit, after, cancellationToken);
+    /// <summary>A page of the list; only the entities with one of <paramref name="ids"/> when given.</summary>
+    public Task<EntityNamePage> ListAsync(int limit, EntityNamePosition? after, IReadOnlyCollection<Guid>? ids, CancellationToken cancellationToken)
+        => _store.ListAsync(limit, after, ids, cancellationToken);
 
     /// <inheritdoc />
     public async Task<EntityNameInfo?> GetAsync(Guid id, CancellationToken cancellationToken)

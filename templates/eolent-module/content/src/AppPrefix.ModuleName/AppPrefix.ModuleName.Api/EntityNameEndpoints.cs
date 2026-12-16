@@ -34,6 +34,7 @@ public static class EntityNameEndpoints
     private static readonly ListQuerySpec Spec = new()
     {
         Sortable = ["createdAt"],
+        Filterable = [new ListFilterSpec("id", ListFilterType.Uuid)],
         DefaultSort = new ListSort("createdAt", Descending: true),
     };
 
@@ -135,8 +136,10 @@ public static class EntityNameEndpoints
             after = new EntityNamePosition(created, id);
         }
 
-        int? total = request.IncludeTotal ? await service.CountAsync(context.RequestAborted).ConfigureAwait(false) : null;
-        var page = await service.ListAsync(request.Limit, after, context.RequestAborted).ConfigureAwait(false);
+        // filter[id]=a,b: the names of many rows are read at once this way. The parser has already checked that each is a UUID.
+        Guid[]? ids = request.Equal.TryGetValue("id", out var values) ? [.. values.Cast<Guid>()] : null;
+        int? total = request.IncludeTotal ? await service.CountAsync(ids, context.RequestAborted).ConfigureAwait(false) : null;
+        var page = await service.ListAsync(request.Limit, after, ids, context.RequestAborted).ConfigureAwait(false);
         string? next = null;
         if (page.HasMore)
         {
