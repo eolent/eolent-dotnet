@@ -293,10 +293,12 @@ public sealed class OutgoingAddressTests
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         await using var provider = ListedHost(Networks("Partner.Hooks", "10.20.0.0/16"), resolver: new ChangingResolver(Addresses("10.20.0.5"), Addresses(second)));
 
-        var error = await Assert.ThrowsAnyAsync<HttpRequestException>(
+        // Refused at connection time, inside the connection's own exception: the caller gets the refusal itself, with that exception inside it.
+        var error = await Assert.ThrowsAsync<OutgoingAddressRefusedException>(
             () => provider.GetRequiredService<EolentHttpClientTests.IRates>().Http.GetAsync(new Uri($"https://rebind.example.test:{port}/")));
 
-        Assert.IsType<OutgoingAddressRefusedException>(error.InnerException);
+        Assert.Equal(OutgoingCallFailureKind.NotConfigured, error.Kind);
+        Assert.IsType<OutgoingAddressRefusedException>(Assert.IsAssignableFrom<HttpRequestException>(error.InnerException).InnerException);
         Assert.False(listener.Pending());
     }
 

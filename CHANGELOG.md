@@ -4,8 +4,34 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+**Breaking for code that catches the HTTP library's exceptions of a kernel client** (hub plan `client-of-an-outside-service`, decision 4). A client registered with `AddEolentHttpClient` now throws one type, `OutgoingCallException`, with a `Kind`: `NotConfigured`, `CircuitOpen`, `NoAnswer` or `Refused`; Polly's `TimeoutRejectedException` and `BrokenCircuitException` and the connection's `HttpRequestException` no longer reach the caller. A catch site that names them changes to the kernel's type and switches on the kind:
+
+```csharp
+// before
+catch (Exception e) when (e is HttpRequestException or TimeoutRejectedException or BrokenCircuitException) { ... }
+
+// after
+catch (OutgoingCallException e)
+{
+    switch (e.Kind)
+    {
+        case OutgoingCallFailureKind.NotConfigured: ... // nothing was sent: a setting is missing
+        case OutgoingCallFailureKind.CircuitOpen: ...   // nothing was sent: try again after the break
+        case OutgoingCallFailureKind.NoAnswer: ...      // the other side may have done the work
+        case OutgoingCallFailureKind.Refused: ...       // e.StatusCode, e.ResponseBody
+    }
+}
+```
+
+The library's exception stays the `InnerException`, so a log or a test that reads it keeps its detail. `OutgoingCallException` derives from `HttpRequestException`, so a catch of `HttpRequestException` alone still catches every kind. `OutgoingCredentialMissingException` and `OutgoingAddressRefusedException` keep their names and are caught as before; both now derive from `OutgoingCallException` (kind `NotConfigured`), so `OutgoingCredentialMissingException` is no longer an `InvalidOperationException`. The caller's own cancellation is still an `OperationCanceledException`. An answer that is not a success is still returned as it is: `await response.EnsureSuccessOrThrowAsync()` (in place of `EnsureSuccessStatusCode()`) makes it `Refused`. An address refused when the connection is made is now thrown as `OutgoingAddressRefusedException` itself, no longer inside an `HttpRequestException`.
+
 ### Added
 
+- **Added: outgoing failures have four kinds** (`Eolent.Kernel.Http`, see the note above and `docs/integrations.md` section 1): `OutgoingCallException` with `Kind`, `Client`, `StatusCode` and `ResponseBody`, and `OutgoingResponses.EnsureSuccessOrThrowAsync`. A client with no base address, or whose base address setting has no absolute address, now fails as `NotConfigured` before anything is sent. The webhooks module records a failed delivery by its kind.
+- **Added: optional and conditional headers of an outgoing client** (`docs/integrations.md` section 2). `EolentHttpClientOptions.OptionalHeaderSettings` works like `HeaderSettings` but sends the header empty when its setting has no value, instead of stopping the call; `ConditionalHeaders` (`new ConditionalHeader("Octo-Env", "test", "Booking.Octo.TestMode")`) sends a fixed header while a `boolean` setting is true. Both are read per request, in the tenant context of the call. A header named twice across the header options is refused when the client is registered.
+- **Added: `IConflictRetry`** (`Eolent.Kernel.Persistence`, registered by `AddEolentData`): `ConflictRetry` for the Application layer, which may not reference `Eolent.Kernel.Data`. Its attempts and waits are `services.Configure<ConflictRetryOptions>(...)`. A use case that commits, calls an outside service with no transaction open, and commits the result runs each commit through it, so a lost version race repeats the commit and not the call.
+- **Added: `search_docs` indexes the manifest's JSON schema** (the copy this version checks `module.json` against): `eolent-docs/schema/module.schema.md`, one section per definition (`setting`, `error`, `localization` ...) with its properties and its JSON.
+- **Added: `docs/agents/module-manifest.md` in a new application** (`eolent-app` template, listed in its `llms.txt`): the manifest's `errors` and `localization` blocks with an example (a `409` with an argument), the setting value types and the .NET type each is read as, and how to keep an outside service's local date-time with its offset.
 - **Added: a generated list takes `filter[id]`** (`eolent module add`, `eolent entity add`, the `eolent-module` template): up to 100 ids, separated by commas, answer the rows of the tenant that have one of them. It is there so that a client can read the names of many linked records in one call; the export to Excel of the `@eolent/shell` of the same release does. The order of a lookup (`sort=sortOrder`) now applies the filters of the request. An entity made earlier keeps working; to add it, declare `new ListFilterSpec("id", ListFilterType.Uuid)` in its `ListQuerySpec` and give its store the ids, as a newly generated entity does.
 - **Added: `module add --no-create --no-update`** (tool `add_module`: `noCreate`, `noUpdate`), as `entity add` has them: a new module's first entity without the native create or update (a mirror that a sync writes), with their permissions, operations and pinned test names left out. Found by the OCTO client's agent spike.
 - **Added: natural keys and server fields** (`eolent entity add --key <field> [--key-within <parent>]`, the field option `server` or `--server <field>`; tool `add_entity`: `key`, `keyWithin`, a field's `server`; hub plan client-of-an-outside-service, decision 1). A key gives a unique index on (tenant, [parent,] key) instead of the plain one and the store `FindByKeyAsync` and `RemoveAsync`; a key without native create or update is a mirror, named in the module's `AGENTS.md`. A server field is in the answer and in no request, validator, generated sample body or web definition.
@@ -13,6 +39,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 - **Changed: `eolent job add` wires the jobs module into the host the first time** (decision 3): the package and its version, the module, the scheduler, the operations, the usings and the row of `THIRD-PARTY.md`. The generated job goes on past a failed item and fails the run at the end; a test shows how to build a `JobContext`; the answer names the migration, the `Idempotency-Key` header of the run and the endpoint that reads a run.
 - **Added: an administrator in development for `--auth own`** (decision 6): `OwnGrantStore` gives the accounts of `Accounts:Administrators` every permission (a tenant's administrator; at host level every host permission). `appsettings.Development.json` lists the account the guide mints a token for, so it can set settings; `appsettings.json` lists nobody. An application made earlier keeps its own `OwnGrantStore`.
 - **Added: `THIRD-PARTY.md` in the `eolent-app` template**, the licences of the host's direct packages.
+- **Changed: the client that `eolent client add` writes checks an answer with `EnsureSuccessOrThrowAsync`** (tool `add_client`): a status that is not a success is an `OutgoingCallException` of the kind `Refused`, with the status and the start of the body, and the generated test asserts that kind instead of `HttpRequestException`. A client made earlier keeps `EnsureSuccessStatusCode()`; change that one line to `await response.EnsureSuccessOrThrowAsync(cancellationToken).ConfigureAwait(false);` (with `using Eolent.Kernel.Http;`).
 - **Changed: what the command line writes passes `dotnet format --verify-no-changes`** (decision 7): the usings of every file it writes or edits are sorted System first, also for a prefix that sorts after `Microsoft`; `module add` sorts those of the template's files.
 - **Changed: the use-case tests of an entity share one store in memory** (`Memory<Entity>Store` in the test project, decision 9) instead of a private class in each test file. Tests made earlier keep theirs.
 - **Changed: a module's `AGENTS.md` is short** (decision 10): a generated block of at most 2 KiB and the module's own text, which alone counts against its 8 KiB; the reference part moved to the module's `docs/agents/module-guide.md` (linked from its `llms.txt`, returned by `get_module_guide`).

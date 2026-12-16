@@ -22,6 +22,11 @@
     <None Include="$(EolentHubPath)/SOURCE.txt" Link="docs/SOURCE.txt" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(EolentHubPath)/SOURCE.txt')" />
   </ItemGroup>
 
+  <!-- The manifest's JSON schema, the copy this version of the kernel checks module.json against: search_docs indexes it as eolent-docs/schema/module.schema.md, a section per definition. -->
+  <ItemGroup>
+    <None Include="..\Eolent.Kernel\Manifests\Schema\module.schema.json" Link="docs/schema/module.schema.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- The API reference: the XML documentation of the packages an application codes against travels in the tool, under docs/api/, and search_docs / read_doc answer from it (docs/plans/agent-api-reference.md).
        Only the documentation files are taken. The tool references none of these projects (the architecture tests forbid it, and a tool that references the SQL Server package or the test token issuer would carry their
        licences and risks): this target builds them, as the solution does, and names the xml file beside each dll. -->

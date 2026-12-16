@@ -116,6 +116,11 @@ public sealed class GeneratorOutputTests : IDisposable
 
         Assert.Equal(0, await RunAsync("client", "add", "Supply", "Catalog", "--base-address", "https://catalog.example.com", "--auth", "key"));
         await AssertFormattedAsync("client add");
+
+        // The client checks an answer with the kernel's helper, and its test asserts the kind of the failure.
+        Assert.Contains("await response.EnsureSuccessOrThrowAsync(cancellationToken).ConfigureAwait(false);", File.ReadAllText(Module("Octo.Supply.Infrastructure/CatalogClient.cs")), StringComparison.Ordinal);
+        Assert.DoesNotContain("EnsureSuccessStatusCode", File.ReadAllText(Module("Octo.Supply.Infrastructure/CatalogClient.cs")), StringComparison.Ordinal);
+        Assert.Contains("Assert.Equal(OutgoingCallFailureKind.Refused, failure.Kind);", File.ReadAllText(Tests("CatalogClientTests.cs")), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -17,9 +17,55 @@ The client then has:
 
 - **Timeouts, always.** 10 seconds per attempt and 30 seconds for the whole call with its retries (`AttemptTimeout`, `TotalTimeout`). The `HttpClient`'s own 100-second timeout is turned off, so the pipeline decides.
 - **Retries only when they are safe.** A transient failure (a timeout, a connection error, `408`, `429`, `5xx`) of a `GET`, `HEAD` or `OPTIONS` is tried again twice, with jittered exponential waits (`MaxRetries`, `RetryDelay`). A `POST`, `PUT`, `PATCH` or `DELETE` is **never repeated**, because a repeat could create something twice, unless the request carries the service's own idempotency key and is marked so: `request.SetRetryable()`.
-- **A circuit breaker** per client: when half the calls of the last minute failed (with at least 10 calls), the circuit opens for 30 seconds and calls fail at once with `BrokenCircuitException`, so a service that is down does not hold every job run for its full timeout. A job that meets it fails its attempt and is retried by the scheduler later.
+- **A circuit breaker** per client: when half the calls of the last minute failed (with at least 10 calls), the circuit opens for 30 seconds and calls fail at once (kind `CircuitOpen`, below), so a service that is down does not hold every job run for its full timeout. A job that meets it fails its attempt and is retried by the scheduler later.
 - **One log line per attempt**: client, method, path **without the query**, status or failure, duration, attempt. No header and no body is ever logged; the factory's default loggers, which write headers, are removed. The span of each call comes from OpenTelemetry's HTTP client instrumentation (the template turns it on with `OTEL_EXPORTER_OTLP_ENDPOINT`), under the trace of the request or of the job run that made it. Calls are not stored in the database.
 - **No redirects followed.** A redirect is returned to the caller as it is.
+
+### How a call fails: four kinds
+
+A call that fails throws `OutgoingCallException` with a `Kind`, whatever went wrong inside: the application switches on the kind and never names the exceptions of Polly or of the connection (they stay inside it, as its `InnerException`, for the log).
+
+| `Kind` | What happened | What the other side did | What the caller usually does |
+| --- | --- | --- | --- |
+| `NotConfigured` | No base address, a credential or a required header setting without a value, or a target the client may not reach (`OutgoingCredentialMissingException`, `OutgoingAddressRefusedException` are this kind). | Nothing: the call was not sent. | Fail the operation, `503` or a message to the operator: a setting is missing. |
+| `CircuitOpen` | The circuit breaker rejected the call before it was sent, after repeated failures. | Nothing. | Try again after the break; a job fails its attempt and the scheduler retries it. |
+| `NoAnswer` | A timeout, or a connection that could not be made or was lost (`HttpRequestError` says which). | Maybe the work: the request may have arrived. | Read the other side's state before repeating, or repeat only a call that carries its idempotency key. |
+| `Refused` | The answer's status is not a success (`StatusCode`, `ResponseBody`: the start of the body). | Answered and refused. | Map it to a problem of the module (a `404`, a `409` of your own); never pass the body to a browser. |
+
+- **An answer is returned, as `HttpClient` does.** `NotConfigured`, `CircuitOpen` and `NoAnswer` are thrown by the call; a `4xx` or `5xx` answer (after the retries of a safe call) comes back as the response. `await response.EnsureSuccessOrThrowAsync(cancellationToken)` (in place of `EnsureSuccessStatusCode()`) throws it as `Refused` with the status and the body. The helpers of `HttpClient` that check the status themselves (`GetStringAsync`, `GetFromJsonAsync`) throw a plain `HttpRequestException` for an answer that is not a success; use `GetAsync` or `SendAsync` and `EnsureSuccessOrThrowAsync` instead.
+- **Only the call's own failures are mapped.** A settings store that fails while the kernel reads the base address or a credential reaches the caller as it is (it is not `NoAnswer`: nothing was sent).
+- **The caller's own cancellation stays an `OperationCanceledException`**, so a request that the client of your API aborted, or a job that is stopping, is not reported as a failure of the other side.
+- `OutgoingCallException` derives from `HttpRequestException`, and `Client` names the client. A connection that SocketsHttpHandler closes before any byte of an answer may be sent again by the handler itself on a new connection; that is the connection's own behaviour, not a retry of the pipeline.
+
+```csharp
+try
+{
+    using var response = await http.PostAsync("bookings/" + id + "/confirm", content, cancellationToken);
+    await response.EnsureSuccessOrThrowAsync(cancellationToken);
+    return await response.Content.ReadFromJsonAsync<Booking>(cancellationToken);
+}
+catch (OutgoingCallException failure)
+{
+    throw failure.Kind switch
+    {
+        OutgoingCallFailureKind.Refused when failure.StatusCode == HttpStatusCode.Conflict => EolentException.Of("Booking.Bookings.Unavailable", 409),
+        OutgoingCallFailureKind.NoAnswer => new EolentUnavailableException("The supplier did not answer; the booking is checked by the next refresh.", failure),
+        _ => new EolentUnavailableException("The supplier cannot be reached.", failure),
+    };
+}
+```
+
+### A call between two commits
+
+A use case that changes a row because of the call (confirm a booking at the supplier, then store its answer) never holds a transaction open across the call. It commits that the call is in flight, makes the call, then loads the row again and commits the result. Another writer can change the row in between (a refresh job, a second request), so each commit runs through `IConflictRetry` (`Eolent.Kernel.Persistence`, registered by the data layer): a lost version race repeats that commit in a new scope, not the call.
+
+```csharp
+await retry.RunAsync(async (scope, token) => { /* load, mark in flight, commit */ }, cancellationToken);
+var answer = await supplier.ConfirmAsync(reference, cancellationToken);           // no transaction open; may throw OutgoingCallException
+await retry.RunAsync(async (scope, token) => { /* load again, store the answer, commit */ }, cancellationToken);
+```
+
+Resolve the unit of work and the stores from `scope`, not from the use case's own constructor: a unit of work whose commit failed cannot be used again.
 
 ## 2. Credentials are secret settings
 
@@ -40,14 +86,20 @@ services.AddEolentHttpClient<IOctoClient, OctoClient>("Booking.Octo", o =>
     o.Authentication = OutgoingAuthentication.Bearer("Booking.Octo.ApiKey");   // or ApiKeyHeader(setting, "X-Api-Key"), Basic(userSetting, passwordSetting)
     o.Headers["Octo-Env"] = "test";                                             // a fixed header every call gets (never a secret)
     o.HeaderSettings["Octo-Capabilities"] = "Booking.Octo.Capabilities";        // a header whose value is a setting, read per call
+    o.OptionalHeaderSettings["Octo-Reseller"] = "Booking.Octo.Reseller";        // the same, sent empty when the setting has no value
+    o.ConditionalHeaders.Add(new ConditionalHeader("Octo-Env", "test", "Booking.Octo.TestMode"));   // a fixed header while a boolean setting is true
 });
 ```
 
 - `HeaderSettings` are treated as credentials whatever their declared type (a token may be declared as a plain string); a value every call needs that is not a credential belongs in `Headers`. The credential and every header setting go **only to the origin** (scheme, host and port) of the base address, and outside Development only over `https`; a request to another address gets no credential, and a warning says so once.
 - **A tenant that sets the base address gets only its own credential there** (ADR 0022 decision 5): when the tenant (or a user) set the base address setting, every setting of `Authentication` (a plain one too, such as Basic's user) and every header setting must be set by that tenant too; the deployment's value is never sent to a tenant's address, and the call stops with `OutgoingCredentialMissingException` instead.
-- A setting without a value **stops the call before it is sent** with `OutgoingCredentialMissingException`, which names the setting and never a value.
+- A setting without a value **stops the call before it is sent** with `OutgoingCredentialMissingException` (kind `NotConfigured`), which names the setting and never a value.
+- **An optional header setting** (`OptionalHeaderSettings`) is for a header the service accepts empty: a setting without a value sends the header empty instead of stopping the call. It is otherwise a header setting: only to the base address's origin, and on an address the tenant set only the tenant's own value (without one, the header is empty).
+- **A conditional header** (`ConditionalHeaders`) is a fixed header, like `Headers`, that is sent only while the `boolean` setting it names reads true for the call, for example a test-mode header while the tenant's test mode is on. A header the request carries itself wins here too.
+- The setting of a conditional header must be a declared `boolean`: a client registered in a module's `ConfigureServices` (or after `AddEolent`) is refused at registration otherwise, one registered earlier fails its calls as `NotConfigured`, naming the setting.
+- Both are read for every request in the tenant context of the call, so a changed setting applies to the next call. A header name may appear only once across `Headers`, `HeaderSettings`, `OptionalHeaderSettings` and `ConditionalHeaders`; the registration refuses a repeat.
 - A header the request already carries **wins**: the kernel adds nothing under that name and does not read its setting. A client written before this option, which adds its own header, keeps working; to move it, set the option and delete the line that adds the header.
-- `eolent client add <Module> <Service> --auth key|bearer|basic` (tool `add_client`) declares the settings and writes the option; the generated client does not touch the credential.
+- `eolent client add <Module> <Service> --auth key|bearer|basic` (tool `add_client`) declares the settings and writes the option; the generated client does not touch the credential. Its sample call checks the answer with `EnsureSuccessOrThrowAsync`, and its test asserts `OutgoingCallException` of the kind `Refused` for a `5xx`.
 
 An operator sets it through `PUT /api/v1/settings/Rates.Cnb.ApiKey` (or the host operation for a global one); the API never returns it. The value is encrypted with the Data Protection key ring of the deployment (`Eolent:DataProtection:KeysPath`), which the deployment kit keeps on a volume and backs up into a folder of its own.
 
@@ -94,7 +146,7 @@ services.AddEolentHttpClient<IRatesClient, CnbRatesClient>("Rates.Cnb", o => o.B
     .ConfigurePrimaryHttpMessageHandler(() => new ScriptedHandler(Recorded("cnb-2026-12-08.txt")));
 ```
 
-Keep the recorded answers next to the tests (an answer of the real service, with any personal data or credential removed). Write one test for each thing the caller must survive: a normal answer, a timeout, a `5xx`, a malformed body, an empty answer (a holiday with no rates), and, for a job, a run that is repeated. `tests/Eolent.Kernel.Http.Tests` shows the pattern. WireMock.Net was considered and not adopted: its dependency tree brings a licence outside the allow-list (hub ADR 0005).
+Keep the recorded answers next to the tests (an answer of the real service, with any personal data or credential removed). Write one test for each thing the caller must survive: a normal answer, a timeout, a `5xx`, a malformed body, an empty answer (a holiday with no rates), and, for a job, a run that is repeated. Assert on the kind (`Assert.ThrowsAsync<OutgoingCallException>` and its `Kind`), not on the library's exception. `tests/Eolent.Kernel.Http.Tests` shows the pattern, `OutgoingFailureTests` against a stub server on loopback. WireMock.Net was considered and not adopted: its dependency tree brings a licence outside the allow-list (hub ADR 0005).
 
 ## 5. Webhooks
 
@@ -107,7 +159,7 @@ When a screen needs an address lookup, a register entry or a status from an outs
 
 - **One operation per use, with its own permission.** `GET /api/v1/vat-checks/{number}`, not "call this address". The request names what to look up and never where to call or what to forward; an operation that passes on a URL, a header or a body of its caller is an open relay with the application's credentials, and the platform has none (ADR 0022 decision 6).
 - **A screen waits only for a short call.** Give the client a total time of about 5 seconds, with an attempt time under it (`o.AttemptTimeout = TimeSpan.FromSeconds(2); o.TotalTimeout = TimeSpan.FromSeconds(5);`, the total may not be shorter than one attempt), so the form answers instead of hanging for the 30 seconds of section 1. Work that takes longer is a background job: the operation starts it and answers `202`, and the screen reads the run, see the hub's `spec/jobs.md`.
-- **Errors are the module's own.** A call that cannot be answered (a timeout, a connection error, a `5xx` after the retries, an open circuit) becomes `503 Eolent.Unavailable`, which the problem details carry with `Retry-After`; the client throws an exception of its own when the call fails, and the application code that uses it catches that and rethrows `EolentUnavailableException(message, cause)`, as `ExternalGrants` in `Eolent.Identity.Application` does with `ExternalGrantsUnavailableException` for the permission service. A `4xx` of the service is mapped to a problem of the module (not found, invalid input). The service's own error body is never passed to the browser (ADR 0022 decision 7), and the log line of the client has no body either.
+- **Errors are the module's own.** A call that cannot be answered (kinds `NoAnswer`, `CircuitOpen` and `NotConfigured`, or a `5xx` after the retries) becomes `503 Eolent.Unavailable`, which the problem details carry with `Retry-After`; the client throws an exception of its own when the call fails, and the application code that uses it catches that and rethrows `EolentUnavailableException(message, cause)`, as `ExternalGrants` in `Eolent.Identity.Application` does with `ExternalGrantsUnavailableException` for the permission service. A `4xx` of the service is mapped to a problem of the module (not found, invalid input). The service's own error body is never passed to the browser (ADR 0022 decision 7), and the log line of the client has no body either.
 - **Whose credential.** *B1*, the application's own: a secret setting (section 2). A `global` credential goes only to an address that tenants cannot change; an address that a tenant sets is used only with that tenant's own `tenant` credential (section 3 and ADR 0022 decision 5). If the service decides by person, B1 is wrong: do not send the key and a user id you choose. *B3*, a connection the user made once at a service that does not trust your identity provider: a row of the module per user and service, with the refresh token in an encrypted column ([secrets](secrets.md)), the scopes and the time of the last use, which the user can see and delete; the connect flow runs through the server, so the refresh token never reaches the browser; deleting the row also calls the provider's revocation endpoint when it has one. A secret setting is never user-scoped. *B2*, a token for the service issued on behalf of the user (RFC 8693 token exchange), is not built yet; until it is, use B1 or B3.
 - **Audit and idempotency as for any operation.** A stored result is an audited change; an operation with a side effect at the service takes an `Idempotency-Key` and passes one to the service when it accepts it (`request.SetRetryable()` only then, section 1). An answer that does not depend on the person (a register entry for a VAT number) may be cached per tenant for a configured time, so a busy form does not reach the service's limit.
 - **Test it like any client** (section 4), and add the test of the failure the screen sees: the operation answers `503` when the stub times out.
