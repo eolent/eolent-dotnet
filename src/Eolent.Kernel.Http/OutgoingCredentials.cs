@@ -6,8 +6,6 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Eolent.Kernel.Manifests;
-using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -149,9 +147,9 @@ public sealed class OutgoingCredentialMissingException : InvalidOperationExcepti
 
 /// <summary>
 /// Adds the client's authentication, fixed headers and header settings to a request (hub plan <c>docs/plans/outgoing-client-auth.md</c>): a header the request already carries wins; the
-/// credential and the secret header settings go only to the origin (scheme, host and port) of the client's base address, and outside Development only over <c>https</c>.
+/// credential and the header settings go only to the origin (scheme, host and port) of the client's base address, and outside Development only over <c>https</c>.
 /// </summary>
-internal sealed partial class OutgoingCredentialsHandler(string client, EolentHttpClientOptions options, IServiceScopeFactory scopes, IModuleCatalog modules, bool development, OtherOriginWarning warned, ILogger logger) : DelegatingHandler
+internal sealed partial class OutgoingCredentialsHandler(string client, EolentHttpClientOptions options, IServiceScopeFactory scopes, bool development, OtherOriginWarning warned, ILogger logger) : DelegatingHandler
 {
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -183,22 +181,17 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
         // A tenant that set the base address gets only its own credential there, never the deployment's (hub ADR 0022 decision 5).
         var tenantAddress = ownOrigin && await SetByTenantAsync(settings, options.BaseAddressSetting, cancellationToken).ConfigureAwait(false);
         var carriesCredential = false;
-        foreach (var (name, setting) in settingHeaders)
+        // A header setting may hold a token whatever its declared type, so it is a credential: only to the base address's origin, the tenant's own value
+        // on an address the tenant set, and outside Development only over https. A value every call needs that is not a credential belongs in Headers.
+        foreach (var (name, setting) in ownOrigin ? settingHeaders : [])
         {
-            // A header setting may hold a token whatever its declared type: it goes only where the credential goes.
-            var secret = IsSecret(setting);
-            if (!ownOrigin)
-            {
-                continue;
-            }
-
-            if (secret && tenantAddress)
+            if (tenantAddress)
             {
                 await RequireTenantsOwnAsync(settings, setting, cancellationToken).ConfigureAwait(false);
             }
 
             request.Headers.TryAddWithoutValidation(name, await RequireAsync(settings, setting, cancellationToken).ConfigureAwait(false));
-            carriesCredential |= secret;
+            carriesCredential = true;
         }
 
         if (authHeader is not null && ownOrigin)
@@ -226,8 +219,6 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
 
         return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
     }
-
-    private bool IsSecret(string setting) => modules.Manifests.SelectMany(static m => m.Settings).Any(s => s.Name == setting && s.ValueType == ManifestValueType.Secret);
 
     private async Task<bool> IsOwnOriginAsync(Uri target, ISettings settings, CancellationToken cancellationToken)
     {

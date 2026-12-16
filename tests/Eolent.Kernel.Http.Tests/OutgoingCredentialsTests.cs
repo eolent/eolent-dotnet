@@ -290,6 +290,23 @@ public sealed class OutgoingCredentialsTests
     }
 
     [Fact]
+    public async Task A_plain_header_setting_is_a_credential_on_a_tenant_address_and_over_http()
+    {
+        var recorder = new Recorder();
+        var (provider, _) = Host(recorder, static o => o.HeaderSettings["X-Token"] = "Booking.Supplier.User");
+        await using var _ = provider;
+        await SetAsync(provider, "Booking.Supplier.User", "deployment-token");
+        await SetAsync(provider, "Booking.Supplier.BaseAddress", "https://tenant-host.example.com/octo", TenantA);
+        await SetAsync(provider, "Booking.Supplier.BaseAddress", "http://plain.example.com/octo", TenantB);
+
+        var tenant = await Assert.ThrowsAsync<OutgoingCredentialMissingException>(() => GetAsync(provider, "products", TenantA));
+        Assert.Equal("Booking.Supplier.User", tenant.Setting);
+        await SetAsync(provider, "Booking.Supplier.User", "tenant-b-token", TenantB);
+        await Assert.ThrowsAsync<OutgoingAddressRefusedException>(() => GetAsync(provider, "products", TenantB));
+        Assert.Empty(recorder.Seen);
+    }
+
+    [Fact]
     public void A_credential_without_a_base_address_is_refused_when_the_client_is_registered()
     {
         var services = new ServiceCollection();

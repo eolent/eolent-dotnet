@@ -6,7 +6,6 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
-using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -197,7 +196,6 @@ public static class EolentHttpClientServiceCollectionExtensions
                 name,
                 options,
                 provider.GetRequiredService<IServiceScopeFactory>(),
-                provider.GetRequiredService<IModuleCatalog>(),
                 provider.GetService<IHostEnvironment>()?.IsDevelopment() == true,
                 provider.GetRequiredService<OtherOriginWarning>(),
                 provider.GetRequiredService<ILoggerFactory>().CreateLogger("Eolent.Http")));
