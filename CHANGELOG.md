@@ -4,8 +4,20 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+## 0.2.0-alpha.11 (outgoing client authentication in the kernel, the new-version notice)
+
+Released with eolent-react and eolent-kotlin at the same version. The kernel now authenticates an application's outgoing calls (API key header, bearer token, basic), with the credential read per request from the tenant's settings and sent only to the client's own base address; a web project tells an open page that a new version was deployed.
+
+**Upgrade from `0.2.0-alpha.10`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.11`. Raise the Microsoft packages you pin to at least 10.0.16 (see _Changed_ below). Restore, and commit the `packages.lock.json` files it changes.
+- A client made by `eolent client add --auth key` before this release keeps working: it adds its header itself. To let the kernel do it (per tenant, only to the base address), move it to the option; `docs/integrations.md` section 2 shows the one-line move.
+- A web project: `npx --yes --package @eolent/web@0.2.0-alpha.11 eolent-web upgrade --web web --eolent-version 0.2.0-alpha.11`. A proxy or CDN of your own in front of the site must pass the `Cache-Control` of `index.html` and `version.json` (see _Added_).
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.11`.
+
+### Added
+
 - **Added: the kernel authenticates outgoing calls** (hub plan `outgoing-client-auth`). `EolentHttpClientOptions.Authentication` (`OutgoingAuthentication.ApiKeyHeader`, `Bearer`, `Basic`), `Headers` and `HeaderSettings`: the settings are read per request in the tenant context of the call, the credential goes only to the base address's origin (and outside Development only over `https`), a missing setting stops the call with `OutgoingCredentialMissingException`, and a header the request sets itself wins. `eolent client add --auth` (tool `add_client`) takes `bearer` and `basic` besides `key`, and the generated client no longer adds the header: the registration sets the option. A client made earlier keeps working; `docs/integrations.md` section 2 shows the one-line move.
-- **Added: a notice that a new version of the web project was deployed** (hub plan `new-version-prompt`). Not in a release yet: it arrives with the kit release that carries the shell's `versionCheck` and the web template's build id, `version.json` and cache headers. A proxy or CDN of your own in front of the site must pass `Cache-Control` of `index.html` and `version.json` as it is or revalidate them, and never cache them; `eolent-web upgrade` moves the four template files you have not edited (`Caddyfile`, `vite.config.ts`, `src/App.tsx`, `src/vite-env.d.ts`) and lists the others. See section 6 of the application's `DEPLOYMENT.md`.
+- **Added: a notice that a new version of the web project was deployed** (hub plan `new-version-prompt`). It comes with the kit at the same version: the shell's `versionCheck` and the web template's build id, `version.json` and cache headers. A proxy or CDN of your own in front of the site must pass `Cache-Control` of `index.html` and `version.json` as it is or revalidate them, and never cache them; `eolent-web upgrade` moves the four template files you have not edited (`Caddyfile`, `vite.config.ts`, `src/App.tsx`, `src/vite-env.d.ts`) and lists the others. See section 6 of the application's `DEPLOYMENT.md`.
 
 ### Changed
 
