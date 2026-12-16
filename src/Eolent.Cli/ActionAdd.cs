@@ -295,7 +295,7 @@ public sealed partial class CliApp
         var operationId = action.Module.ToLowerInvariant() + action.Plural + action.Verb;
         var produces = action.Record is null ? $"{action.Entity}Response" : action.Record;
         var read = hasRequest
-            ? $"\n        // A body that is not JSON is a Malformed validation error (the problem-details middleware); one that is JSON but not valid is the validator's.\n        var request = await context.Request.ReadFromJsonAsync<{action.RequestName}>(context.RequestAborted).ConfigureAwait(false)\n            ?? throw new EolentValidationException([new ValidationItem(\"Eolent.Validation.Malformed\")]);\n"
+            ? $"\n        // An empty body, null or a body that is not JSON is a Malformed validation error (JsonBody); one that is JSON but not valid is the validator's.\n        var request = await context.Request.ReadJsonBodyAsync<{action.RequestName}>(context.RequestAborted).ConfigureAwait(false);\n"
             : string.Empty;
         var answer = action.Record is null
             ? "        context.Response.SetETag(entity);\n        return Results.Ok(" + action.Entity + "Endpoints.Show(entity));"

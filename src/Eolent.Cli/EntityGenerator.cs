@@ -999,9 +999,8 @@ internal static class EntityGenerator
             @CreateBegin@
                 private static async Task<IResult> CreateAsync(HttpContext context, @Entity@Service service)
                 {
-                    // A body that is not JSON is a Malformed validation error (the problem-details middleware); a body that is JSON but not valid is the validator's.
-                    var request = await context.Request.ReadFromJsonAsync<Create@Entity@>(context.RequestAborted).ConfigureAwait(false)
-                        ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+                    // An empty body, null or a body that is not JSON is a Malformed validation error (JsonBody); a body that is JSON but not valid is the validator's.
+                    var request = await context.Request.ReadJsonBodyAsync<Create@Entity@>(context.RequestAborted).ConfigureAwait(false);
                     var entity = await service.CreateAsync(request, context.RequestAborted).ConfigureAwait(false);
                     context.Response.SetETag(entity);
                     return Results.Created($"/api/v1/@plural@/{entity.Id}", Show(entity));
@@ -1023,7 +1022,7 @@ internal static class EntityGenerator
                     // The precondition comes before the body is looked at: a stale or missing If-Match is 412 or 428 whatever the body says.
                     context.Request.CheckIfMatch(entity);
 
-                    var patch = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+                    var patch = await context.Request.ReadJsonBodyAsync<JsonElement>(context.RequestAborted).ConfigureAwait(false);
                     if (patch.ValueKind != JsonValueKind.Object)
                     {
                         throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);

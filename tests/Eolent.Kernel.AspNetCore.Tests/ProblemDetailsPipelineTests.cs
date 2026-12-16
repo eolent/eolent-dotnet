@@ -116,6 +116,7 @@ public sealed class ProblemDetailsPipelineTests
                     endpoints.MapPost("/api/v1/orders", (HttpContext _) => Results.Ok());
                     endpoints.MapGet("/api/v1/orders/denied", (HttpContext _) => Results.StatusCode(StatusCodes.Status403Forbidden));
                     endpoints.MapPost("/api/v1/orders/numbers", async (HttpContext context) => Results.Ok((await context.Request.ReadFromJsonAsync<int[]>())!.Length));
+                    endpoints.MapPost("/api/v1/orders/body", async (HttpContext context) => Results.Ok((await context.Request.ReadJsonBodyAsync<int[]>(context.RequestAborted)).Length));
                     endpoints.MapPost("/api/v1/orders/json", async (HttpContext context) =>
                     {
                         using var document = await JsonDocument.ParseAsync(context.Request.Body);
@@ -299,6 +300,42 @@ public sealed class ProblemDetailsPipelineTests
 
         AssertProblem(response, body, 400, "Eolent.Validation");
         Assert.Equal("Eolent.Validation.Malformed", body.GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Theory]
+    [InlineData("application/json")]
+    [InlineData(null)]
+    public async Task An_empty_body_read_by_the_kernel_is_a_validation_error_with_a_malformed_item(string? contentType)
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Post, "/api/v1/orders/body", r =>
+        {
+            r.Content = new ByteArrayContent([]);
+            if (contentType is not null)
+            {
+                r.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+            }
+        });
+
+        AssertProblem(response, body, 400, "Eolent.Validation");
+        Assert.Equal("Eolent.Validation.Malformed", body.GetProperty("errors")[0].GetProperty("code").GetString());
+    }
+
+    [Theory]
+    [InlineData("null", "Eolent.Validation.Malformed", null)]
+    [InlineData("{ not json", "Eolent.Validation.Malformed", null)]
+    [InlineData("[1, \"x\"]", "Eolent.Validation.Invalid", "/1")]
+    public async Task A_body_read_by_the_kernel_that_is_null_or_unreadable_is_a_validation_error(string content, string code, string? at)
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Post, "/api/v1/orders/body", content: content);
+
+        AssertProblem(response, body, 400, "Eolent.Validation");
+        var item = body.GetProperty("errors")[0];
+        Assert.Equal(code, item.GetProperty("code").GetString());
+        Assert.Equal(at, item.TryGetProperty("pointer", out var p) ? p.GetString() : null);
     }
 
     [Fact]
