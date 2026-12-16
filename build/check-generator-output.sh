@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Proves that what the eolent command line writes into an application of your own builds with warnings as errors, passes `dotnet format --verify-no-changes` and its tests (hub plan
+# client-of-an-outside-service, decisions 1, 2, 3 and 7): an application with its own tokens and a prefix that sorts after Microsoft (Octo), a module whose first entity is a mirror with a key and server fields,
+# a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two actions, a job (which wires the jobs module into the host) and a client.
+# Usage: build/check-generator-output.sh   (run from the repository root, after a restore and a Release build)
+set -euo pipefail
+
+root="$(pwd)"
+work="$(mktemp -d)"
+uninstall() { dotnet new uninstall Eolent.Templates >/dev/null 2>&1 || true; }
+trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
+uninstall
+feed="$work/feed"
+mkdir -p "$feed"
+# A cache of its own: the packages of this run have the same version as an earlier run, and the global cache would hand out the old ones.
+export NUGET_PACKAGES="$work/packages"
+version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
+dotnet pack Eolent.sln -c Release -o "$feed" --no-build >/dev/null
+dotnet new install "$feed/Eolent.Templates.$version.nupkg" >/dev/null
+dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$feed" --version "$version" >/dev/null
+eolent="$work/tools/eolent"
+
+cd "$work"
+"$eolent" new Octo --auth own >/dev/null
+cd Octo
+cat > nuget.config <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="feed" value="$feed" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="feed"><package pattern="Eolent.*" /></packageSource>
+    <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+  </packageSourceMapping>
+</configuration>
+EOF
+
+run() { echo "   eolent $*"; "$eolent" "$@" --json > "$work/step.json" || { cat "$work/step.json"; echo "eolent $* failed."; exit 1; }; }
+echo "1. A module whose first entity is a mirror: a key, server fields, no native create or update."
+run module add Supply --entity Supplier --plural Suppliers --field code:string:required --field name:string:required \
+  --field 'status:string:server:values=Pending|Confirmed:default=Pending' --field lastError:string:300:server --key code --no-create --no-update
+dotnet restore Octo.slnx >/dev/null
+grep -q 'IsUnique()' src/Octo.Supply/Octo.Supply.Infrastructure/SupplierStore.cs || { echo "The key of Supplier has no unique index."; exit 1; }
+grep -q 'is a mirror' src/Octo.Supply/AGENTS.md || { echo "The module's guide does not say how the mirror is written."; exit 1; }
+test -f tests/Octo.Supply.Tests/MemorySupplierStore.cs || { echo "The shared store in memory of Supplier was not written."; exit 1; }
+
+echo "2. A child mirror whose key is unique within its parent, an entity with a server field and native create and update, two actions, a job and a client."
+run entity add Offer --module Supply --plural Offers --field supplierId:guid:required:ref=Supplier --field sku:string:required --field price:decimal:precision=18,2 \
+  --field syncedAt:datetime --server syncedAt --key sku --key-within supplierId --no-create --no-update --delete
+run entity add Order --module Supply --plural Orders --field number:string:required --field 'state:string:server:values=Draft|Sent:default=Draft' --field remoteId:string:server
+! grep -q 'remoteId\|"state"' src/Octo.Supply/entities/Order.json || { echo "A server field of Order is in its web definition."; exit 1; }
+run action add Supply Supplier refresh --request note:string,force:bool
+run action add Supply Offer re-price --response RepriceResult
+grep -q '"Supply.Offers.RePrice"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The permission of the action is not in module.json."; exit 1; }
+run job add Supply Offers.Refresh --cron '0 * * * *'
+grep -q 'AddEolentJobs' src/Octo.Host/Program.cs || { echo "The first job did not wire the jobs module into the host."; exit 1; }
+grep -q '| Eolent.Jobs |' THIRD-PARTY.md || { echo "The jobs module is not in THIRD-PARTY.md."; exit 1; }
+grep -q 'Idempotency-Key' "$work/step.json" || { echo "The answer of job add does not name the Idempotency-Key header."; exit 1; }
+run client add Supply Catalog --base-address https://catalog.example.com --auth key
+
+echo "3. Restore, build with warnings as errors, format, test."
+dotnet restore Octo.slnx >/dev/null
+dotnet build Octo.slnx --no-restore -c Release -warnaserror >/dev/null || { dotnet build Octo.slnx --no-restore -c Release -warnaserror | grep -E 'error' | sort -u | head -40; exit 1; }
+dotnet format Octo.slnx --verify-no-changes --no-restore || { echo "What the generator wrote does not pass dotnet format."; exit 1; }
+dotnet test tests/Octo.Supply.Tests --no-build -c Release
+dotnet test tests/Octo.Architecture.Tests --no-build -c Release
+ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Octo.Host --no-build -c Release -- --manifests=check
+
+echo "What the generator writes builds, is formatted and passes its tests."

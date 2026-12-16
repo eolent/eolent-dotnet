@@ -87,7 +87,7 @@ public sealed partial class ProblemDetailsMiddleware
 
     // System.Text.Json reports a value that does not convert with an inner exception of the conversion (or none) and the path to it ("$.roleIds[1]"); a syntax error carries a
     // JsonException of the reader.
-    private static ValidationItem UnreadableBody(JsonException exception)
+    internal static ValidationItem UnreadableBody(JsonException exception)
         => exception.InnerException is FormatException or InvalidOperationException && Pointer(exception.Path) is { } pointer
             ? new ValidationItem("Eolent.Validation.Invalid", pointer)
             : new ValidationItem("Eolent.Validation.Malformed");

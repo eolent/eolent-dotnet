@@ -42,7 +42,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--no-create] [--no-update] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project. --no-create / --no-update make its first entity without the native create or update, as for `entity add` (a mirror that a sync writes).
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update]
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]...
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
             values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is a lookup: --lookup makes an entity with the fields name, code and sortOrder, a list that sorts by sortOrder and starting rows (--row Low --row 'Urgent=Very urgent', sortOrder 10, 20, ...) that the module adds to every tenant, and a ref= to it is a select of all its rows.
@@ -53,6 +53,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             --no-create / --no-update leave out the native create (POST) or update (PATCH) of an entity whose rows are made or changed by something else (an account made by registration, a comment that is never edited): the endpoint, its permission and manifest row,
             and with --ui the create form and the menu entry, or the edit form of the detail (a read-only view). The service still has CreateAsync and UpdateAsync, for the application's own code.
         eolent client add <Module> <Service> [--base-address <https url>] [--auth none|key|bearer|basic] [--header <name>] [--prefix <Prefix>]
+        eolent action add <Module> <Entity> <verb> [--request name:type[:required|:<length>],...] [--response entity|<Record>] [--prefix <Prefix>]
+            Adds POST /api/v1/<plural>/{id}/actions/<verb> to an entity: its request and answer, the permission <Module>.<Plural>.<Verb> after the entity's own, the use case <Entity><Verb>Action to fill in,
+            its registration and mapping, and a test with and without the permission; then runs the module's tests so module.json gets the operation. The answer is the entity unless --response names a record.
         eolent job add <Module> <Name> [--tenancy perTenant|host|boundTenant] [--cron "<minute hour day month weekday>" [--time-zone <IANA zone>] [--calendar <name>]] [--no-run-permission] [--prefix <Prefix>]
             Adds a background job to a module (spec/jobs.md): its class in the Application layer (<Name> without dots + Job, implementing IJob), its registration and its manifest entry, with the run permission
             <Module>.Jobs.Run (<Module>.HostJobs.Run for a host job) that lets a person start it, unless --no-run-permission. <Name> is PascalCase segments, the module prefix added (Cnb.Load gives <Module>.Cnb.Load).
@@ -112,6 +115,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             "entity add" => await EntityAddAsync(session, args).ConfigureAwait(false),
             "client add" => ClientAdd(session, args),
             "job add" => JobAdd(session, args),
+            "action add" => await ActionAddAsync(session, args).ConfigureAwait(false),
             "web add" => await WebAddAsync(session, args).ConfigureAwait(false),
             "web sync" => await WebSyncAsync(session, args).ConfigureAwait(false),
             "migrations add" => await MigrationsAddAsync(session, args).ConfigureAwait(false),
@@ -344,7 +348,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
     private static async Task<string?> ModuleAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row", "no-create", "no-update"], 3);
+        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row", "no-create", "no-update", "key", "key-within", "server"], 3);
         if (problem is not null)
         {
             return problem;
@@ -388,7 +392,30 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return fieldProblem;
         }
 
-        var first = new EntityDefinition(entity, plural, fields, Create: !args.Flag("no-create"), Update: !args.Flag("no-update"), Lookup: lookup, Rows: lookup ? rows : null);
+        (fields, fieldProblem) = EntityDefinition.MarkServer(fields, args.GetAll("server"));
+        if (fieldProblem is not null)
+        {
+            return fieldProblem;
+        }
+
+        var (key, keyWithin, keyProblem) = EntityDefinition.CheckKey(fields, args.Get("key"), args.Get("key-within"), lookup);
+        if (keyProblem is not null)
+        {
+            return keyProblem;
+        }
+
+        if (EntityDefinition.CheckServerDefaults(fields, !args.Flag("no-create")) is { } serverProblem)
+        {
+            return serverProblem;
+        }
+
+        if (args.GetAll("server").Count > 0 || key is not null)
+        {
+            // These shape the generated entity, as --field does: they count as given.
+            givenFields = [.. givenFields, "server-or-key"];
+        }
+
+        var first = new EntityDefinition(entity, plural, fields, Create: !args.Flag("no-create"), Update: !args.Flag("no-update"), Lookup: lookup, Rows: lookup ? rows : null, Key: key, KeyWithin: keyWithin);
 
         if (fields.Any(f => string.Equals(f.Name, entity, StringComparison.OrdinalIgnoreCase)))
         {
@@ -471,6 +498,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return null;
         }
 
+        // The template's files have the module's usings where a prefix that sorts before Microsoft puts them; dotnet format wants them in order for any prefix.
+        if (created)
+        {
+            SortUsings(session, [projectFolder, Path.Combine(root, "tests", prefix + "." + module + ".Tests")]);
+        }
+
         // The template gives its first entity the one field name and a list without search. The generator of `entity add` writes the entity it was given (the one field name when none is given) over the files the template has just written, so
         // that the first entity is the same as every later one: its list searches (a picker of it works) and its fields are the ones asked for. For a module that exists, they must already be so when fields are given.
         // --no-create and --no-update shape the first entity of a new module; the operations of an existing one are changed by hand.
@@ -500,6 +533,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
                     session.Edit(pins, "the pinned operations of " + first.Name, code => ModuleWiring.UnpinNativeOperations(code, module, first.Plural, first.Create, first.Update));
                 }
             }
+        }
+
+        if (givenFields.Count > 0 || created)
+        {
+            AddMirrorNote(session, projectFolder, first);
         }
 
         // A lookup's starting rows: the template's module class registers its first entity, and the seed is added to it.
@@ -571,6 +609,22 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         }
 
         return null;
+    }
+
+    /// <summary>Puts the usings of every C# file under the folders in the order of <c>dotnet format</c> (<see cref="CSharpUsings"/>); a file already in order is not touched or reported.</summary>
+    private static void SortUsings(Session session, IEnumerable<string> folders)
+    {
+        foreach (var folder in folders.Where(Directory.Exists))
+        {
+            foreach (var file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Where(static f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal)).Order(StringComparer.Ordinal))
+            {
+                var text = File.ReadAllText(file);
+                if (CSharpUsings.Sort(text) != text)
+                {
+                    session.Edit(file, "the usings in the order of dotnet format", CSharpUsings.Sort);
+                }
+            }
+        }
     }
 
     /// <summary>What follows a module: more entities, its migration, the manifest check. (The web steps of <c>--ui</c> are added after them.)</summary>

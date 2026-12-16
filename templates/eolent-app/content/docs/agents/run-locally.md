@@ -9,9 +9,19 @@ Run it locally: a PostgreSQL database (`docker run -d -e POSTGRES_PASSWORD=postg
 
 ```bash
 ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host    # listens on http://localhost:5000; creates the tables from the model while there is no migration
+<!--#if (Single)-->
 TOKEN=$(ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host --no-build -- --mint-token sub=11111111-1111-4111-8111-111111111111 tenant=none)
-curl -H "Authorization: Bearer $TOKEN" http://localhost:5000/api/v1/tenants    # 403 until OwnGrantStore grants that principal the tenants permissions; 401 without the token
+curl -H "Authorization: Bearer $TOKEN" http://localhost:5000/api/v1/settings    # the settings of the modules and their values; 401 without the token
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"value": "..."}' http://localhost:5000/api/v1/settings/<Module>.<Name>    # set one (Settings.Settings.Manage)
+<!--#else-->
+TOKEN=$(ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host --no-build -- --mint-token sub=11111111-1111-4111-8111-111111111111 tenant=none)
+curl -H "Authorization: Bearer $TOKEN" http://localhost:5000/api/v1/tenants    # a principal of the host; 401 without the token
+TENANT_TOKEN=$(ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host --no-build -- --mint-token sub=11111111-1111-4111-8111-111111111111 tenant=<the id of a tenant>)
+curl -X PUT -H "Authorization: Bearer $TENANT_TOKEN" -H "Content-Type: application/json" -d '{"value": "..."}' http://localhost:5000/api/v1/settings/<Module>.<Name>    # set one setting of that tenant (Settings.Settings.Manage)
+<!--#endif-->
 ```
+
+The account `11111111-1111-4111-8111-111111111111` is in `Accounts:Administrators` of `appsettings.Development.json`, so `OwnGrantStore` gives it every permission: as the administrator of a tenant (settings, audit and every module's permissions), and at host level every permission of scope host. Any other account holds nothing (403) until your own grants say otherwise. `appsettings.json` lists nobody: do not put the development account into a deployment.
 <!--#else-->
 <!--#if (Single)-->
 You need an application (this one, from `dotnet new install Eolent.Templates` and `dotnet new eolent-app -n <Name>`, or `eolent new <Name>`), a PostgreSQL database and an identity provider. The quickest way is the **reference identity provider** (a local ZITADEL):

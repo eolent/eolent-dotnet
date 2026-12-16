@@ -109,7 +109,11 @@ public sealed class McpTests : IDisposable
 
             Assert.Equal(File.ReadAllText(approved), text);
             Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
-            Assert.Equal(14, tools.Count);
+            Assert.Equal(15, tools.Count);
+            // The request fields of an action are plain values: no reference, codes, default or server, and no secret among the types.
+            var request = snapshot.Single(static t => t!["name"]!.GetValue<string>() == "add_action")!["inputSchema"]!["properties"]!["request"]!["items"]!;
+            Assert.Equal(["name", "type", "required", "length", "precision", "scale"], request["properties"]!.AsObject().Select(static p => p.Key).ToArray());
+            Assert.DoesNotContain("secret", request["properties"]!["type"]!["description"]!.GetValue<string>(), StringComparison.Ordinal);
             Assert.All(tools.Where(static t => t.Name is "list_modules" or "get_manifest" or "list_operations" or "get_module_guide" or "search_docs" or "read_doc"), static t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint));
         }
         finally
@@ -388,7 +392,7 @@ public sealed class McpTests : IDisposable
             var dry = await client.CallToolAsync("add_module", arguments);
             Assert.False(dry.IsError);
             var report = Json(dry)!;
-            Assert.Equal(10, report["steps"]!.AsArray().Count(static s => s!["action"]!.GetValue<string>() == "replace"));
+            Assert.Equal(11, report["steps"]!.AsArray().Count(static s => s!["action"]!.GetValue<string>() == "replace"));
             var next = report["next"]!.AsArray().Select(static n => n!.GetValue<string>()).ToList();
             Assert.Contains(next, static n => n.StartsWith("eolent entity add", StringComparison.Ordinal) && n.EndsWith("[tool: add_entity]", StringComparison.Ordinal));
             Assert.Contains(next, static n => n.StartsWith("eolent migrations add AddAccounts", StringComparison.Ordinal) && n.EndsWith("[tool: add_migration]", StringComparison.Ordinal));

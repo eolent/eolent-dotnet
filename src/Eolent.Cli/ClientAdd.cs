@@ -437,6 +437,7 @@ public sealed partial class CliApp
             using System.Net.Http;
             using System.Threading;
             using System.Threading.Tasks;
+            using Eolent.Kernel.Http;
             using {{ns}}.Application;
 
             namespace {{ns}}.Infrastructure;
@@ -459,7 +460,8 @@ public sealed partial class CliApp
                     ArgumentException.ThrowIfNullOrEmpty(path);
                     using var request = new HttpRequestMessage(HttpMethod.Get, path);
                     using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-                    response.EnsureSuccessStatusCode();
+                    // An answer that is not a success is an OutgoingCallException of the kind Refused, with the status and the start of the body (docs/integrations.md).
+                    await response.EnsureSuccessOrThrowAsync(cancellationToken).ConfigureAwait(false);
                     return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -477,6 +479,7 @@ public sealed partial class CliApp
             using System.Net.Http;
             using System.Threading;
             using System.Threading.Tasks;
+            using Eolent.Kernel.Http;
             using {{ns}}.Infrastructure;
 
             namespace {{ns}}.Tests;
@@ -520,7 +523,9 @@ public sealed partial class CliApp
                     var stub = new Recorded((HttpStatusCode.ServiceUnavailable, string.Empty));
                     using var http = new HttpClient(stub) { BaseAddress = new Uri("https://service.test/") };
 
-                    await Assert.ThrowsAsync<HttpRequestException>(() => {{create}}.GetTextAsync("status", CancellationToken.None));
+                    var failure = await Assert.ThrowsAsync<OutgoingCallException>(() => {{create}}.GetTextAsync("status", CancellationToken.None));
+                    Assert.Equal(OutgoingCallFailureKind.Refused, failure.Kind);
+                    Assert.Equal(HttpStatusCode.ServiceUnavailable, failure.StatusCode);
                 }
             }
 

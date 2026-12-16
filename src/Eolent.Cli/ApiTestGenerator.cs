@@ -172,7 +172,8 @@ internal static class ApiTestGenerator
             """));
         // The referred rows are locals named after their field with a prefix no other local of the generated methods has (a field may be called tenant or client).
         static string Local(EntityField f) => "referred" + f.Name;
-        string Body(string? foreign) => string.Join(", ", entity.Fields.Select(f => $"[\"{f.Wire}\"] = {(f.Reference is not null ? (foreign is not null && f == references[0] ? foreign : Local(f)) : f.Sample)}"));
+        // A server field is never in a request: the module writes it.
+        string Body(string? foreign) => string.Join(", ", entity.ClientFields.Select(f => $"[\"{f.Wire}\"] = {(f.Reference is not null ? (foreign is not null && f == references[0] ? foreign : Local(f)) : f.Sample)}"));
         var referred = string.Concat(references.Select(static f => $"        var {Local(f)} = await Add{f.Reference}Async(host, tenant);\n"));
         var create = entity.Create
             ? $$"""

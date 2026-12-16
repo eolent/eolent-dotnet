@@ -31,8 +31,15 @@ internal enum FieldType
 /// <param name="Reference">The entity of the same module whose id this guid field holds (<c>ref=Ticket</c>), or null: the screens then offer a picker of that entity instead of a text box.</param>
 /// <param name="Values">The codes a string field takes (<c>values=Open|InProgress|Closed</c>), a fixed list the code relies on, or null for free text.</param>
 /// <param name="Default">The value a new row takes when the create does not name one (<c>default=Open</c>): one of <paramref name="Values"/>, or null.</param>
-internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null)
+/// <param name="Server">
+/// Whether only the module writes the field (<c>server</c>): it is left out of the create and change requests, their validators, the generated tests' sample bodies and the screens' forms,
+/// and it is in the answer (a booking's status, a supplier's reference, the last error).
+/// </param>
+internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false)
 {
+    /// <summary>Whether a client writes the field: it is in the create and change requests.</summary>
+    public bool Client => !Server;
+
     /// <summary>The name on the wire (camelCase).</summary>
     public string Wire => char.ToLowerInvariant(Name[0]) + Name[1..];
 
@@ -124,8 +131,120 @@ internal sealed record LookupRow(string Code, string Name);
 /// The entity <c>eolent entity add</c> generates: its names and its fields. A lookup (<c>--lookup</c>, plan SQ2: a list a tenant manages, such as priorities) has the fields name, code and sortOrder,
 /// a list that sorts by sortOrder, and starting rows the module adds to every tenant.
 /// </summary>
-internal sealed partial record EntityDefinition(string Name, string Plural, IReadOnlyList<EntityField> Fields, bool Delete = false, string DeletePermission = "Delete", bool Create = true, bool Update = true, bool Lookup = false, IReadOnlyList<LookupRow>? Rows = null)
+/// <remarks>
+/// A key (<c>--key</c>, with <c>--key-within</c> for a child) is the natural key of a row: the key the other side of a mirror names it by. The table gets a unique index on (tenant, [parent,] key) and the store
+/// <c>FindByKeyAsync</c> and <c>RemoveAsync</c>; an entity with a key and without the native create and update is a mirror that a sync writes through the store.
+/// </remarks>
+internal sealed partial record EntityDefinition(string Name, string Plural, IReadOnlyList<EntityField> Fields, bool Delete = false, string DeletePermission = "Delete", bool Create = true, bool Update = true, bool Lookup = false, IReadOnlyList<LookupRow>? Rows = null, string? Key = null, string? KeyWithin = null)
 {
+    /// <summary>The fields a client writes (all but the <see cref="EntityField.Server"/> ones), in their order.</summary>
+    public IReadOnlyList<EntityField> ClientFields => [.. Fields.Where(static f => f.Client)];
+
+    /// <summary>The key field, or null.</summary>
+    public EntityField? KeyField => Key is null ? null : Fields.First(f => f.Name == Key);
+
+    /// <summary>The parent field the key is unique within, or null.</summary>
+    public EntityField? KeyWithinField => KeyWithin is null ? null : Fields.First(f => f.Name == KeyWithin);
+
+    /// <summary>Whether the entity is a mirror: it has a key and neither the native create nor the native update, so a sync writes it through the store.</summary>
+    public bool Mirror => Key is not null && !Create && !Update;
+
+    /// <summary>
+    /// Checks <c>--key</c>, <c>--key-within</c> and the server fields against the fields; the names are the command line's (any case of the first letter). Returns the problem for a command line that cannot
+    /// work, or null, with the key names as the fields have them.
+    /// </summary>
+    public static (string? Key, string? KeyWithin, string? Problem) CheckKey(IReadOnlyList<EntityField> fields, string? key, string? keyWithin, bool lookup)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        if (fields.FirstOrDefault(static f => f.Server && f.IsSecret) is { } serverSecret)
+        {
+            return (null, null, $"{serverSecret.Name} is a secret, which a client writes and nobody reads: it cannot be server as well");
+        }
+
+        if (fields.FirstOrDefault(static f => f.Server && f.Reference is not null) is { } serverReference)
+        {
+            return (null, null, $"{serverReference.Name} is ref={serverReference.Reference} and server: a reference is checked where a client writes it, and a server field is never written by a client; leave out ref= (a plain guid the module fills) or server");
+        }
+
+        var display = DisplayOf(fields);
+        if (display.Server)
+        {
+            return (null, null, $"{display.Name} names a row (the first required text field) and cannot be server: give a text field that a client writes first, or make {display.Name} a field a client writes");
+        }
+
+        if (keyWithin is not null && key is null)
+        {
+            return (null, null, "--key-within names the parent field the key is unique within: give --key too");
+        }
+
+        if (key is null)
+        {
+            return (null, null, null);
+        }
+
+        if (lookup)
+        {
+            return (null, null, "a lookup's key is its code (unique in the tenant already): leave out --key");
+        }
+
+        var keyField = Find(fields, key);
+        if (keyField is null)
+        {
+            return (null, null, $"--key {key} names no field of the entity; give the field with --field too");
+        }
+
+        if (keyField.Type is not (FieldType.String or FieldType.Int or FieldType.Long or FieldType.Guid) || !keyField.Required || keyField.Values is not null || keyField.Server)
+        {
+            return (null, null, $"the key {keyField.Name} must be a required string, int, long or guid field without values= that a client or the sync writes (not server): it names the row on the other side");
+        }
+
+        if (keyWithin is null)
+        {
+            return (keyField.Name, null, null);
+        }
+
+        var parent = Find(fields, keyWithin);
+        if (parent is null || parent == keyField)
+        {
+            return (null, null, $"--key-within {keyWithin} names no other field of the entity; give the parent's id field (a required guid, usually ref=<Parent>) with --field too");
+        }
+
+        if (parent.Type != FieldType.Guid || !parent.Required || parent.Server)
+        {
+            return (null, null, $"the parent field {parent.Name} of --key-within must be a required guid field (usually ref=<Parent>) that is not server");
+        }
+
+        return (keyField.Name, parent.Name, null);
+    }
+
+    private static EntityField? Find(IReadOnlyList<EntityField> fields, string name)
+        => fields.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Marks the fields named by <c>--server &lt;field&gt;</c> as server fields; the problem names one that is not a field.</summary>
+    public static (IReadOnlyList<EntityField> Fields, string? Problem) MarkServer(IReadOnlyList<EntityField> fields, IReadOnlyList<string> names)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(names);
+        if (names.FirstOrDefault(n => Find(fields, n) is null) is { } unknown)
+        {
+            return ([], $"--server {unknown} names no field of the entity; give the field with --field too (or mark it with the field option server: --field {unknown}:string:server)");
+        }
+
+        return ([.. fields.Select(f => names.Any(n => string.Equals(n, f.Name, StringComparison.OrdinalIgnoreCase)) ? f with { Server = true } : f)], null);
+    }
+
+    /// <summary>
+    /// A required server field of an entity with the native create needs <c>default=</c>: the create takes no value for it from the request, so without one the new row
+    /// would have none. A mirror (no native create) is written by its sync, which sets every field.
+    /// </summary>
+    public static string? CheckServerDefaults(IReadOnlyList<EntityField> fields, bool create)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        return create && fields.FirstOrDefault(static f => f.Server && f.Required && f.Default is null) is { } field
+            ? $"the server field {field.Name} is required but the native create takes no value for it: give it values and a default (--field {char.ToLowerInvariant(field.Name[0])}{field.Name[1..]}:string:server:values=A|B:default=A), make it optional, or leave out the native create (--no-create) when a sync writes the rows"
+            : null;
+    }
+
     /// <summary>The fields of a lookup, in this order on both stacks: name first, so that it names a row.</summary>
     public static IReadOnlyList<EntityField> LookupFields { get; } =
     [
@@ -225,7 +344,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return fields.Any(static f => f.Type == FieldType.String) ? (fields, null) : ([], "give at least one text field (string): the first one names a row in lookups and searches");
     }
 
-    private static (EntityField? Field, string? Problem) ParseField(string text)
+    internal static (EntityField? Field, string? Problem) ParseField(string text)
     {
         var parts = text.Split(':');
         if (parts.Length < 2 || !Identifier().IsMatch(parts[0]))
@@ -276,11 +395,16 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         string? reference = null;
         IReadOnlyList<string>? values = null;
         string? defaultValue = null;
+        var server = false;
         foreach (var option in parts.Skip(2))
         {
             if (option.Equals("required", StringComparison.OrdinalIgnoreCase) && !required)
             {
                 required = true;
+            }
+            else if (option.Equals("server", StringComparison.OrdinalIgnoreCase) && !server)
+            {
+                server = true;
             }
             else if (length is null && type == FieldType.String && LooksLikeLength(option) && !TryLength(option, out _))
             {
@@ -336,11 +460,11 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             }
             else
             {
-                return (null, $"the option \"{option}\" of \"{name}\" is not required, a length, precision=P,S, ref=Entity, values=A|B|C or default=A (each once)");
+                return (null, $"the option \"{option}\" of \"{name}\" is not required, server, a length, precision=P,S, ref=Entity, values=A|B|C or default=A (each once)");
             }
         }
 
-        var field = new EntityField(name, type.Value, required, length ?? 100, precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue);
+        var field = new EntityField(name, type.Value, required, length ?? 100, precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server);
         if (defaultValue is not null && (values is null || !values.Contains(defaultValue, StringComparer.Ordinal)))
         {
             return (null, $"default={defaultValue} of \"{name}\" is not one of its values; a default needs values=A|B|C and names one of them");
