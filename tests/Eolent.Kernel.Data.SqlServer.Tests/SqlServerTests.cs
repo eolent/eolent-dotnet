@@ -205,3 +205,11 @@ public sealed class SqlServerMailTests(SqlServerFixture fixture) : Eolent.Mail.D
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
+
+/// <summary>The files of records on a real SQL Server: added and removed in the unit of work, opened only with an audit entry, cleaned up seven days later.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerFilesTests(SqlServerFixture fixture) : Eolent.Files.DataContract.FilesDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}

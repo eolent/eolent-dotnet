@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Files</RootNamespace>
+    <Description>The Eolent Files module: install this package and add FilesModule.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Files.Api\Eolent.Files.Api.csproj" />
+    <ProjectReference Include="..\Eolent.Files.Application\Eolent.Files.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Files.Domain\Eolent.Files.Domain.csproj" />
+    <ProjectReference Include="..\Eolent.Files.Infrastructure\Eolent.Files.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
