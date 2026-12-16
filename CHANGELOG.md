@@ -25,6 +25,10 @@ catch (OutgoingCallException e)
 
 The library's exception stays the `InnerException`, so a log or a test that reads it keeps its detail. `OutgoingCallException` derives from `HttpRequestException`, so a catch of `HttpRequestException` alone still catches every kind. `OutgoingCredentialMissingException` and `OutgoingAddressRefusedException` keep their names and are caught as before; both now derive from `OutgoingCallException` (kind `NotConfigured`), so `OutgoingCredentialMissingException` is no longer an `InvalidOperationException`. The caller's own cancellation is still an `OperationCanceledException`. An answer that is not a success is still returned as it is: `await response.EnsureSuccessOrThrowAsync()` (in place of `EnsureSuccessStatusCode()`) makes it `Refused`. An address refused when the connection is made is now thrown as `OutgoingAddressRefusedException` itself, no longer inside an `HttpRequestException`.
 
+### Fixed
+
+- **Fixed: a circuit that opens between retries no longer hides a sent attempt** (`Eolent.Kernel.Http`). When an attempt's `5xx` or timeout opened the circuit, the next attempt was refused and the call threw `CircuitOpen`, which says nothing was sent. Now only a refused first attempt is `CircuitOpen`; a refused later attempt ends the call with the outcome of the attempt before: its `5xx` answer, returned as the response (`EnsureSuccessOrThrowAsync` makes it `Refused` with its status and body), or `NoAnswer`.
+
 ### Added
 
 - **Added: `Idempotent(fingerprint)`** (`Eolent.Kernel.AspNetCore`): an `Idempotency-Key` for an operation whose body can be the same content in other bytes, such as a multipart message. The description now shows `Accepts<IFormFile>("multipart/form-data")` and a `Stream` response as binary content; before, a `Stream` response was described as JSON.

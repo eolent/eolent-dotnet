@@ -277,6 +277,67 @@ public sealed class OutgoingFailureTests
         Assert.Equal(before, server.Requests.Count);
     }
 
+    // A client that retries and whose circuit opens on the second failed attempt, so it opens between the retries of one call.
+    private static void Touchy(EolentHttpClientOptions o)
+    {
+        o.MaxRetries = 2;
+        o.RetryDelay = TimeSpan.FromMilliseconds(10);
+        o.BreakMinimumCalls = 2;
+        o.BreakDuration = TimeSpan.FromMinutes(1);
+    }
+
+    [Fact]
+    public async Task A_circuit_that_opens_after_an_attempts_5xx_returns_that_answer_never_CircuitOpen()
+    {
+        const string Body = """{"error":"BUSY"}""";
+        await using var server = new StubServer(static _ => StubServer.Status(503, Body));
+        await using var provider = Host(Touchy);
+        await SetAsync(provider, "Supplier.Api.BaseAddress", server.Address);
+
+        using var response = await Client(provider).GetAsync("products");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var error = await Assert.ThrowsAsync<OutgoingCallException>(() => response.EnsureSuccessOrThrowAsync());
+        Assert.Equal(OutgoingCallFailureKind.Refused, error.Kind);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, error.StatusCode);
+        Assert.Equal(Body, error.ResponseBody);
+        Assert.Equal(2, server.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_circuit_that_opens_after_an_attempts_timeout_is_NoAnswer_never_CircuitOpen()
+    {
+        await using var server = new StubServer(static _ => StubServer.Hang);
+        await using var provider = Host(static o =>
+        {
+            Touchy(o);
+            o.AttemptTimeout = TimeSpan.FromMilliseconds(300);
+        });
+        await SetAsync(provider, "Supplier.Api.BaseAddress", server.Address);
+
+        var error = await Assert.ThrowsAsync<OutgoingCallException>(() => GetAsync(provider));
+
+        Assert.Equal(OutgoingCallFailureKind.NoAnswer, error.Kind);
+        Assert.IsType<TimeoutRejectedException>(error.InnerException);
+        Assert.Equal(2, server.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_circuit_already_open_before_the_call_is_CircuitOpen_and_the_server_gets_no_request()
+    {
+        await using var server = new StubServer(static _ => StubServer.Status(500));
+        await using var provider = Host(Touchy);
+        await SetAsync(provider, "Supplier.Api.BaseAddress", server.Address);
+        Assert.Equal(HttpStatusCode.InternalServerError, await GetAsync(provider));
+        var before = server.Requests.Count;
+
+        var error = await Assert.ThrowsAsync<OutgoingCallException>(() => GetAsync(provider));
+
+        Assert.Equal(OutgoingCallFailureKind.CircuitOpen, error.Kind);
+        Assert.IsAssignableFrom<BrokenCircuitException>(error.InnerException);
+        Assert.Equal(before, server.Requests.Count);
+    }
+
     [Fact]
     public async Task A_server_that_does_not_answer_in_time_is_NoAnswer_after_the_request_left()
     {

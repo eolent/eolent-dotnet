@@ -28,7 +28,7 @@ A call that fails throws `OutgoingCallException` with a `Kind`, whatever went wr
 | `Kind` | What happened | What the other side did | What the caller usually does |
 | --- | --- | --- | --- |
 | `NotConfigured` | No base address, a credential or a required header setting without a value, or a target the client may not reach (`OutgoingCredentialMissingException`, `OutgoingAddressRefusedException` are this kind). | Nothing: the call was not sent. | Fail the operation, `503` or a message to the operator: a setting is missing. |
-| `CircuitOpen` | The circuit breaker rejected the call before it was sent, after repeated failures. | Nothing. | Try again after the break; a job fails its attempt and the scheduler retries it. |
+| `CircuitOpen` | The circuit breaker rejected the call before it was sent, after repeated failures. Only a refused first attempt is `CircuitOpen`: when the circuit opens between the retries of a call, the call ends with the outcome of the attempt before (its `5xx` answer, returned as the response, or `NoAnswer`). | Nothing. | Try again after the break; a job fails its attempt and the scheduler retries it. |
 | `NoAnswer` | A timeout, or a connection that could not be made or was lost (`HttpRequestError` says which). | Maybe the work: the request may have arrived. | Read the other side's state before repeating, or repeat only a call that carries its idempotency key. |
 | `Refused` | The answer's status is not a success (`StatusCode`, `ResponseBody`: the start of the body). | Answered and refused. | Map it to a problem of the module (a `404`, a `409` of your own); never pass the body to a browser. |
 
