@@ -73,6 +73,7 @@ dc run --rm --no-deps -T --entrypoint tar host -C /keys -cf - . > "$keys" 2>/dev
 sha256_of "$keys" > "$keys.sha256"
 
 # The files that are not in the folder yet. They arrive in a folder of their own and move to their place only when the checksum is right, so an interrupted run never leaves half a file that looks like a copy.
+# The copies that are there already are not read again: the drill, which runs after every backup, checks all of them.
 files="$dir/files"
 if [ -f "$dump.files" ]; then
   incoming="$files/.incoming"
