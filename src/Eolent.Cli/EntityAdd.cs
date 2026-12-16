@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "delete-permission", "no-create", "no-update", "lookup", "row"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server"], 3);
         if (problem is not null)
         {
             return problem;
@@ -57,6 +57,23 @@ public sealed partial class CliApp
             return fieldProblem;
         }
 
+        (fields, fieldProblem) = EntityDefinition.MarkServer(fields, args.GetAll("server"));
+        if (fieldProblem is not null)
+        {
+            return fieldProblem;
+        }
+
+        var (key, keyWithin, keyProblem) = EntityDefinition.CheckKey(fields, args.Get("key"), args.Get("key-within"), lookup);
+        if (keyProblem is not null)
+        {
+            return keyProblem;
+        }
+
+        if (EntityDefinition.CheckServerDefaults(fields, !args.Flag("no-create")) is { } serverProblem)
+        {
+            return serverProblem;
+        }
+
         if (fields.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
         {
             return $"the field \"{name}\" has the name of the entity, which C# does not allow for a member; choose another name";
@@ -101,7 +118,7 @@ public sealed partial class CliApp
             return null;
         }
 
-        var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null);
+        var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null, key, keyWithin);
         // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
         IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
         if (fields.Any(static f => f.Reference is not null))
@@ -172,6 +189,7 @@ public sealed partial class CliApp
         session.Edit(endpoints, "map the operations of " + name, code => ModuleWiring.AddEndpointMapping(code, name, module));
         session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update));
         AddSecrets(session, moduleClass, manifest, entity);
+        AddMirrorNote(session, moduleFolder, entity);
         if (session.Failed)
         {
             return null;
@@ -180,21 +198,7 @@ public sealed partial class CliApp
         // The definition for the web project once the entity is wired in, so a failed edit leaves none without the backend it describes.
         WriteDefinition(session, moduleFolder, module, entity, targets);
 
-        // The operations of the manifest come from the endpoints: the manifest test rewrites them (and fails by design when it did), a build makes the module carry the new manifest, and the tests decide.
-        var tests = Path.Combine(root, "tests", ns + ".Tests", ns + ".Tests.csproj");
-        if (!File.Exists(tests))
-        {
-            session.Skip("run", tests, "the module's test project was not found: run its tests with EOLENT_UPDATE_MANIFESTS=1, build, and run them again to write the operations into module.json");
-        }
-        else
-        {
-            var environment = new Dictionary<string, string> { ["EOLENT_UPDATE_MANIFESTS"] = "1" };
-            if (await session.RunExpectingAsync(root, "dotnet", environment, "module.json was rewritten", "test", tests).ConfigureAwait(false)
-                && await session.RunAsync(root, "dotnet", "build", tests).ConfigureAwait(false))
-            {
-                await session.RunAsync(root, "dotnet", "test", tests, "--no-build").ConfigureAwait(false);
-            }
-        }
+        await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
 
         if (!session.Failed)
         {
@@ -209,6 +213,27 @@ public sealed partial class CliApp
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The operations of the manifest come from the endpoints: the module's manifest test rewrites them (and fails by design when it did), a build makes the module carry the new manifest, and the tests
+    /// decide. A module without its test project is reported, not failed.
+    /// </summary>
+    internal static async Task RunModuleTestsAsync(Session session, string root, string ns)
+    {
+        var tests = Path.Combine(root, "tests", ns + ".Tests", ns + ".Tests.csproj");
+        if (!File.Exists(tests))
+        {
+            session.Skip("run", tests, "the module's test project was not found: run its tests with EOLENT_UPDATE_MANIFESTS=1, build, and run them again to write the operations into module.json");
+            return;
+        }
+
+        var environment = new Dictionary<string, string> { ["EOLENT_UPDATE_MANIFESTS"] = "1" };
+        if (await session.RunExpectingAsync(root, "dotnet", environment, "module.json was rewritten", "test", tests).ConfigureAwait(false)
+            && await session.RunAsync(root, "dotnet", "build", tests).ConfigureAwait(false))
+        {
+            await session.RunAsync(root, "dotnet", "test", tests, "--no-build").ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -258,6 +283,38 @@ public sealed partial class CliApp
         {
             session.Edit(props, "the versions of the test packages", ModuleWiring.AddTestPackageVersions);
         }
+    }
+
+    /// <summary>The marker that ends the generated block of a module's <c>AGENTS.md</c>: what the command line adds to the guide goes before it.</summary>
+    internal const string GuideBlockEnd = "<!-- eolent:end -->";
+
+    /// <summary>
+    /// For a mirror (a key, no native create or update), a line in the generated block of the module's <c>AGENTS.md</c> that says how the entity is written: by a sync, through its store, in one unit of work.
+    /// A guide without the block (a module made before it) is left alone and the report says what to add.
+    /// </summary>
+    internal static void AddMirrorNote(Session session, string moduleFolder, EntityDefinition entity)
+    {
+        if (!entity.Mirror)
+        {
+            return;
+        }
+
+        var guide = Path.Combine(moduleFolder, "AGENTS.md");
+        var within = entity.KeyWithinField is { } parent ? $" within `{parent.Wire}`" : string.Empty;
+        var line = $"- `{entity.Name}` is a mirror of the other side (key `{entity.KeyField!.Wire}`{within}): a sync writes it through `I{entity.Name}Store` (`FindByKeyAsync`, `Add`, `RemoveAsync`) in one unit of work; it has no create or update operation.";
+        if (!File.Exists(guide) || !File.ReadAllText(guide).Contains(GuideBlockEnd, StringComparison.Ordinal))
+        {
+            if (session.DryRun && !File.Exists(guide))
+            {
+                session.Record(new ReportStep("edit", guide, "planned", "the mirror " + entity.Name + " in the module's guide"));
+                return;
+            }
+
+            session.Skip("edit", guide, "the module's guide has no generated block (" + GuideBlockEnd + "): add this line to it by hand: " + line);
+            return;
+        }
+
+        session.Edit(guide, "the mirror " + entity.Name + " in the module's guide", text => ModuleWiring.AddGuideLine(text, line));
     }
 
     /// <summary>Why <c>--ui</c> is refused for an entity with a secret.</summary>

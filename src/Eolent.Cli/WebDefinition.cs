@@ -60,7 +60,8 @@ internal static class WebDefinition
             json.WriteString("idParam", IdParam(entity.Name));
             json.WriteString("operationPrefix", char.ToLowerInvariant(module[0]) + module[1..] + entity.Plural);
             json.WriteStartArray("fields");
-            foreach (var field in entity.Fields)
+            // A server field is left out: the definition (version 2) has no read-only field yet, and the screens would put it into the create and edit forms. The API still answers it.
+            foreach (var field in entity.ClientFields)
             {
                 json.WriteStartObject();
                 json.WriteString("name", field.Wire);

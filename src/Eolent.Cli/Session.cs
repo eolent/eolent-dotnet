@@ -102,11 +102,19 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
     }
 
     /// <summary>Whether a file exists with other text than <paramref name="text"/>.</summary>
-    public static bool Differs(string path, string text) => File.Exists(path) && File.ReadAllText(path) != text;
+    public static bool Differs(string path, string text) => File.Exists(path) && File.ReadAllText(path) != Normalize(path, text);
+
+    /// <summary>
+    /// The text as the command line writes it: a C# file has its usings in the order <c>dotnet format</c> asks for (<see cref="CSharpUsings"/>), so that everything the command line writes or edits passes
+    /// <c>dotnet format --verify-no-changes</c> whatever the application's prefix is.
+    /// </summary>
+    public static string Normalize(string path, string text)
+        => path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ? CSharpUsings.Sort(text) : text;
 
     /// <summary>Writes a file that does not exist yet; one that exists is never overwritten.</summary>
     public FileOutcome WriteFile(string path, string text)
     {
+        text = Normalize(path, text);
         if (File.Exists(path))
         {
             if (File.ReadAllText(path) == text)
@@ -132,6 +140,7 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
     /// <summary>Writes a file over one that this run has just written (the template's), or plans to (in a dry run it does not exist yet).</summary>
     public void ReplaceFile(string path, string text, string description)
     {
+        text = Normalize(path, text);
         if (!DryRun)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -162,6 +171,8 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
             Skip("edit", path, description + ": already so");
             return true;
         }
+
+        updated = Normalize(path, updated);
 
         if (!DryRun)
         {

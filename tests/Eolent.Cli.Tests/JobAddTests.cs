@@ -118,7 +118,7 @@ public sealed class JobAddTests : IDisposable
         Assert.Equal(0, await RunAsync("job", "add", "Rates", "Cnb.Load"));
 
         var lines = File.ReadAllLines(Module("Acme.Rates.Application/CnbLoadJob.cs"));
-        Assert.Equal(["using System;", "using System.Threading;", "using System.Threading.Tasks;", "using Eolent.Kernel.Jobs;"], lines.TakeWhile(static l => l.Length > 0));
+        Assert.Equal(["using System;", "using System.Collections.Generic;", "using System.Threading;", "using System.Threading.Tasks;", "using Eolent.Kernel.Jobs;"], lines.TakeWhile(static l => l.Length > 0));
     }
 
     [Fact]

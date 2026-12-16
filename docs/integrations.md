@@ -99,7 +99,7 @@ services.AddEolentHttpClient<IOctoClient, OctoClient>("Booking.Octo", o =>
 - The setting of a conditional header must be a declared `boolean`: a client registered in a module's `ConfigureServices` (or after `AddEolent`) is refused at registration otherwise, one registered earlier fails its calls as `NotConfigured`, naming the setting.
 - Both are read for every request in the tenant context of the call, so a changed setting applies to the next call. A header name may appear only once across `Headers`, `HeaderSettings`, `OptionalHeaderSettings` and `ConditionalHeaders`; the registration refuses a repeat.
 - A header the request already carries **wins**: the kernel adds nothing under that name and does not read its setting. A client written before this option, which adds its own header, keeps working; to move it, set the option and delete the line that adds the header.
-- `eolent client add <Module> <Service> --auth key|bearer|basic` (tool `add_client`) declares the settings and writes the option; the generated client does not touch the credential.
+- `eolent client add <Module> <Service> --auth key|bearer|basic` (tool `add_client`) declares the settings and writes the option; the generated client does not touch the credential. Its sample call checks the answer with `EnsureSuccessOrThrowAsync`, and its test asserts `OutgoingCallException` of the kind `Refused` for a `5xx`.
 
 An operator sets it through `PUT /api/v1/settings/Rates.Cnb.ApiKey` (or the host operation for a global one); the API never returns it. The value is encrypted with the Data Protection key ring of the deployment (`Eolent:DataProtection:KeysPath`), which the deployment kit keeps on a volume and backs up into a folder of its own.
 
