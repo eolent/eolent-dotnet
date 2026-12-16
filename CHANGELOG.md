@@ -4,6 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+### Added
+
+- **Added: a generated list takes `filter[id]`** (`eolent module add`, `eolent entity add`, the `eolent-module` template): up to 100 ids, separated by commas, answer the rows of the tenant that have one of them. It is there so that a client can read the names of many linked records in one call; the export to Excel of the `@eolent/shell` of the same release does. The order of a lookup (`sort=sortOrder`) now applies the filters of the request. An entity made earlier keeps working; to add it, declare `new ListFilterSpec("id", ListFilterType.Uuid)` in its `ListQuerySpec` and give its store the ids, as a newly generated entity does.
+
 ## 0.2.0-alpha.11 (outgoing client authentication in the kernel, the new-version notice)
 
 Released with eolent-react and eolent-kotlin at the same version. The kernel now authenticates an application's outgoing calls (API key header, bearer token, basic), with the credential read per request from the tenant's settings and sent only to the client's own base address; a web project tells an open page that a new version was deployed.

@@ -28,11 +28,11 @@ public interface IEntityNameStore
     /// <summary>The entities whose name contains the text, at most <paramref name="limit"/>.</summary>
     Task<IReadOnlyList<EntityName>> SearchAsync(string text, int limit, CancellationToken cancellationToken);
 
-    /// <summary>A page of the current tenant's entities, newest first, after <paramref name="after"/> when given.</summary>
-    Task<EntityNamePage> ListAsync(int limit, EntityNamePosition? after, CancellationToken cancellationToken);
+    /// <summary>A page of the current tenant's entities, newest first, after <paramref name="after"/> when given; only those with one of <paramref name="ids"/> when given.</summary>
+    Task<EntityNamePage> ListAsync(int limit, EntityNamePosition? after, IReadOnlyCollection<Guid>? ids, CancellationToken cancellationToken);
 
-    /// <summary>How many entities the current tenant has: the total of a list that was asked for it.</summary>
-    Task<int> CountAsync(CancellationToken cancellationToken);
+    /// <summary>How many entities the current tenant has, or how many of <paramref name="ids"/> when given: the total of a list that was asked for it.</summary>
+    Task<int> CountAsync(IReadOnlyCollection<Guid>? ids, CancellationToken cancellationToken);
 
     /// <summary>Starts tracking a new entity; the unit of work saves it.</summary>
     void Add(EntityName entity);
