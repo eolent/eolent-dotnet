@@ -165,7 +165,6 @@ internal static class ModuleWiring
         return code.Insert(ret, "        " + call + "\n");
     }
 
-    /// <summary>Adds the entity and its four permissions to the manifest (the operations come from the endpoints, by the manifest test).</summary>
     /// <summary>
     /// Removes from a module's manifest the native create or update of an entity the template wrote with both: their permissions and the
     /// operations those permissions gate (module add --no-create / --no-update).
@@ -223,6 +222,7 @@ internal static class ModuleWiring
         return code;
     }
 
+    /// <summary>Adds the entity and its four permissions to the manifest (the operations come from the endpoints, by the manifest test).</summary>
     public static string AddToManifest(string json, string module, string entity, string plural, bool delete = false, string deletePermission = "Delete", bool create = true, bool update = true)
     {
         ArgumentNullException.ThrowIfNull(json);
