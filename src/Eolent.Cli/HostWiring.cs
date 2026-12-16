@@ -124,46 +124,37 @@ internal static class HostWiring
 
     private static string Indent(string line) => new(line.TakeWhile(char.IsWhiteSpace).Where(static c => c is ' ' or '\t').ToArray());
 
-    /// <summary>Adds <c>&lt;PackageReference Include="Eolent.Jobs" /&gt;</c> after the host's last Eolent package (central package management gives the version).</summary>
-    public static string AddJobsReference(string csproj)
-    {
-        ArgumentNullException.ThrowIfNull(csproj);
-        if (csproj.Contains("\"Eolent.Jobs\"", StringComparison.Ordinal))
-        {
-            return csproj;
-        }
+    /// <summary>Adds <c>&lt;PackageReference Include="..." /&gt;</c> after the project's last Eolent package (central package management gives the version).</summary>
+    public static string AddPackageReference(string csproj, string package) => AddAfterLastEolent(csproj, "PackageReference", package, string.Empty, "the project");
 
-        var lines = csproj.Split('\n').ToList();
-        var index = lines.FindLastIndex(static l => l.Contains("<PackageReference Include=\"Eolent.", StringComparison.Ordinal));
-        if (index < 0)
-        {
-            throw new InvalidOperationException("the host references no Eolent package; add <PackageReference Include=\"Eolent.Jobs\" /> by hand.");
-        }
+    /// <summary>Adds an Eolent package at the Eolent version to central package management, after the other Eolent packages.</summary>
+    public static string AddPackageVersion(string xml, string package) => AddAfterLastEolent(xml, "PackageVersion", package, " Version=\"$(EolentVersion)\"", "Directory.Packages.props");
 
-        var indent = lines[index][..(lines[index].Length - lines[index].TrimStart().Length)];
-        lines.Insert(index + 1, indent + "<PackageReference Include=\"Eolent.Jobs\" />");
-        return string.Join('\n', lines);
-    }
-
-    /// <summary>Adds <c>Eolent.Jobs</c> at the Eolent version to central package management, after the other Eolent packages.</summary>
-    public static string AddJobsVersion(string xml)
+    private static string AddAfterLastEolent(string xml, string element, string package, string attributes, string where)
     {
         ArgumentNullException.ThrowIfNull(xml);
-        if (xml.Contains("\"Eolent.Jobs\"", StringComparison.Ordinal))
+        if (xml.Contains($"<{element} Include=\"{package}\"", StringComparison.Ordinal))
         {
             return xml;
         }
 
+        var line = $"<{element} Include=\"{package}\"{attributes} />";
         var lines = xml.Split('\n').ToList();
-        var index = lines.FindLastIndex(static l => l.Contains("<PackageVersion Include=\"Eolent.", StringComparison.Ordinal));
+        var index = lines.FindLastIndex(l => l.Contains($"<{element} Include=\"Eolent.", StringComparison.Ordinal));
         if (index < 0)
         {
-            throw new InvalidOperationException("Directory.Packages.props names no Eolent package; add <PackageVersion Include=\"Eolent.Jobs\" Version=\"$(EolentVersion)\" /> by hand.");
+            throw new InvalidOperationException($"{where} names no Eolent package; add {line} by hand.");
         }
 
-        var indent = lines[index][..(lines[index].Length - lines[index].TrimStart().Length)];
-        lines.Insert(index + 1, indent + "<PackageVersion Include=\"Eolent.Jobs\" Version=\"$(EolentVersion)\" />");
+        lines.Insert(index + 1, Indent(lines[index]) + line + (lines[index].EndsWith('\r') ? "\r" : string.Empty));
         return string.Join('\n', lines);
+    }
+
+    /// <summary>Puts the files module into a host of the template. It maps nothing: the operations are those of the modules whose records have files.</summary>
+    public static string AddFiles(string code)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        return AddUsing(InsertStatement(code, "modules.AddModule(new FilesModule(builder.Configuration));", ModulesAnchor, "modules.AddModule("), "Eolent.Files.Api");
     }
 
     /// <summary>

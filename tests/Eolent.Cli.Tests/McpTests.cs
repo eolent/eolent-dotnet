@@ -109,7 +109,7 @@ public sealed class McpTests : IDisposable
 
             Assert.Equal(File.ReadAllText(approved), text);
             Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
-            Assert.Equal(15, tools.Count);
+            Assert.Equal(16, tools.Count);
             // The request fields of an action are plain values: no reference, codes, default or server, and no secret among the types.
             var request = snapshot.Single(static t => t!["name"]!.GetValue<string>() == "add_action")!["inputSchema"]!["properties"]!["request"]!["items"]!;
             Assert.Equal(["name", "type", "required", "length", "precision", "scale"], request["properties"]!.AsObject().Select(static p => p.Key).ToArray());

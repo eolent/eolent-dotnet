@@ -10,7 +10,7 @@ namespace Eolent.Cli.Tests;
 /// <summary>
 /// What the generator writes into an application of your own (hub plan client-of-an-outside-service, decisions 1, 2, 3, 6, 7 and 9): an application named Octo, a prefix that sorts after Microsoft, made of the
 /// files of the repository's templates (a <c>dotnet new eolent-module</c> is played by copying the template). Every file the commands write or edit passes <c>dotnet format whitespace --verify-no-changes</c>
-/// (which also sorts the usings), after module add, entity add, action add, job add and client add.
+/// (which also sorts the usings), after module add, entity add, action add, attachments add, job add and client add.
 /// </summary>
 public sealed class GeneratorOutputTests : IDisposable
 {
@@ -37,7 +37,7 @@ public sealed class GeneratorOutputTests : IDisposable
 
     public void Dispose() => Directory.Delete(_root, true);
 
-    private static string Templates()
+    internal static string Templates()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
@@ -110,6 +110,12 @@ public sealed class GeneratorOutputTests : IDisposable
         Assert.Equal(0, await RunAsync("action", "add", "Supply", "Supplier", "refresh", "--request", "note:string,force:bool"));
         Assert.Equal(0, await RunAsync("action", "add", "Supply", "Offer", "re-price", "--response", "RepriceResult"));
         await AssertFormattedAsync("action add");
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Contract", "--module", "Supply", "--field", "name:string:required", "--delete", "--attachments"));
+        await AssertFormattedAsync("entity add --attachments");
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Supply", "--field", "number:string:required"));
+        Assert.Equal(0, await RunAsync("attachments", "add", "Supply", "Order"));
+        await AssertFormattedAsync("attachments add");
 
         Assert.Equal(0, await RunAsync("job", "add", "Supply", "Offers.Refresh", "--cron", "0 * * * *"));
         await AssertFormattedAsync("job add");
@@ -270,7 +276,7 @@ public sealed class GeneratorOutputTests : IDisposable
     }
 
     /// <summary>Plays <c>dotnet new eolent-module</c> by copying the template's files with its names replaced; every other command succeeds and is recorded.</summary>
-    private sealed class TemplateRunner(string root) : IProcessRunner
+    internal sealed class TemplateRunner(string root) : IProcessRunner
     {
         public List<string> Commands { get; } = [];
 

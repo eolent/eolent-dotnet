@@ -197,11 +197,11 @@ public sealed partial class CliApp
             return false;
         }
 
-        session.Edit(host, "reference Eolent.Jobs", HostWiring.AddJobsReference);
+        session.Edit(host, "reference Eolent.Jobs", static xml => HostWiring.AddPackageReference(xml, "Eolent.Jobs"));
         var props = Path.Combine(root, "Directory.Packages.props");
         if (File.Exists(props) && File.ReadAllText(props).Contains("<PackageVersion Include=\"Eolent.", StringComparison.Ordinal))
         {
-            session.Edit(props, "the version of Eolent.Jobs", HostWiring.AddJobsVersion);
+            session.Edit(props, "the version of Eolent.Jobs", static xml => HostWiring.AddPackageVersion(xml, "Eolent.Jobs"));
         }
 
         session.Edit(program, "the jobs module, the scheduler and the jobs' operations", HostWiring.AddJobs);

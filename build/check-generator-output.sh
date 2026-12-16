@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves that what the eolent command line writes into an application of your own builds with warnings as errors, passes `dotnet format --verify-no-changes` and its tests (hub plan
 # client-of-an-outside-service, decisions 1, 2, 3 and 7): an application with its own tokens and a prefix that sorts after Microsoft (Octo), a module whose first entity is a mirror with a key and server fields,
-# a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two actions, a job (which wires the jobs module into the host) and a client.
+# a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two actions, an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host) and a client.
 # Usage: build/check-generator-output.sh   (run from the repository root, after a restore and a Release build)
 set -euo pipefail
 
@@ -42,7 +42,7 @@ run() { echo "   eolent $*"; "$eolent" "$@" --json > "$work/step.json" || { cat 
 echo "1. A module whose first entity is a mirror: a key, server fields, no native create or update."
 run module add Supply --entity Supplier --plural Suppliers --field code:string:required --field name:string:required \
   --field 'status:string:server:values=Pending|Confirmed:default=Pending' --field lastError:string:300:server --key code --no-create --no-update
-dotnet restore Octo.slnx >/dev/null
+{ dotnet restore Octo.slnx > "$work/restore.log" 2>&1 || { cat "$work/restore.log"; exit 1; }; }
 grep -q 'IsUnique()' src/Octo.Supply/Octo.Supply.Infrastructure/SupplierStore.cs || { echo "The key of Supplier has no unique index."; exit 1; }
 grep -q 'is a mirror' src/Octo.Supply/AGENTS.md || { echo "The module's guide does not say how the mirror is written."; exit 1; }
 test -f tests/Octo.Supply.Tests/MemorySupplierStore.cs || { echo "The shared store in memory of Supplier was not written."; exit 1; }
@@ -55,6 +55,11 @@ run entity add Order --module Supply --plural Orders --field number:string:requi
 run action add Supply Supplier refresh --request note:string,force:bool
 run action add Supply Offer re-price --response RepriceResult
 grep -q '"Supply.Offers.RePrice"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The permission of the action is not in module.json."; exit 1; }
+run entity add Contract --module Supply --plural Contracts --field name:string:required --delete --attachments
+grep -q 'eolent migrations add AddFiles' "$work/step.json" || { echo "The first entity with files does not name the migration."; exit 1; }
+grep -q 'new FilesModule(builder.Configuration)' src/Octo.Host/Program.cs || { echo "The first entity with files did not wire the files module into the host."; exit 1; }
+run attachments add Supply Order
+for id in supplyContractFilesCreate supplyOrderFilesDownload; do grep -q "\"$id\"" src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The manifest has no operation $id."; exit 1; }; done
 run job add Supply Offers.Refresh --cron '0 * * * *'
 grep -q 'AddEolentJobs' src/Octo.Host/Program.cs || { echo "The first job did not wire the jobs module into the host."; exit 1; }
 grep -q '| Eolent.Jobs |' THIRD-PARTY.md || { echo "The jobs module is not in THIRD-PARTY.md."; exit 1; }
@@ -62,7 +67,7 @@ grep -q 'Idempotency-Key' "$work/step.json" || { echo "The answer of job add doe
 run client add Supply Catalog --base-address https://catalog.example.com --auth key
 
 echo "3. Restore, build with warnings as errors, format, test."
-dotnet restore Octo.slnx >/dev/null
+{ dotnet restore Octo.slnx > "$work/restore.log" 2>&1 || { cat "$work/restore.log"; exit 1; }; }
 dotnet build Octo.slnx --no-restore -c Release -warnaserror >/dev/null || { dotnet build Octo.slnx --no-restore -c Release -warnaserror | grep -E 'error' | sort -u | head -40; exit 1; }
 dotnet format Octo.slnx --verify-no-changes --no-restore || { echo "What the generator wrote does not pass dotnet format."; exit 1; }
 dotnet test tests/Octo.Supply.Tests --no-build -c Release

@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments"], 3);
         if (problem is not null)
         {
             return problem;
@@ -88,6 +88,17 @@ public sealed partial class CliApp
         if (args.Flag("ui") && fields.Any(static f => f.IsSecret))
         {
             return SecretUiProblem;
+        }
+
+        var attachments = args.Flag("attachments");
+        if (attachments && args.Flag("no-update"))
+        {
+            return "--attachments with --no-update: " + AttachmentsNeedUpdate;
+        }
+
+        if (attachments && AttachmentsProblem(root) is { } attachmentsProblem)
+        {
+            return attachmentsProblem;
         }
 
         string? web = null;
@@ -190,6 +201,8 @@ public sealed partial class CliApp
         session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update));
         AddSecrets(session, moduleClass, manifest, entity);
         AddMirrorNote(session, moduleFolder, entity);
+        var owner = new FilesOwner(prefix, module, name, plural, entity.Delete);
+        var wiredFiles = attachments && !session.Failed && AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
         {
             return null;
@@ -205,6 +218,11 @@ public sealed partial class CliApp
             session.Next.Add(existed
                 ? "eolent migrations add Add" + name + "   (only if " + name + " has no migration yet: its files were already there, so this run cannot tell)"
                 : "eolent migrations add Add" + name + "   (when you add several entities one after the other, one migration can hold them all: name it after the module, as the tutorial does)");
+        }
+
+        if (attachments && !session.Failed)
+        {
+            AttachmentsNext(session, root, owner, wiredFiles);
         }
 
         if (web is not null && !session.Failed)
