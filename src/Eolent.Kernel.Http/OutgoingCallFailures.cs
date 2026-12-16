@@ -260,17 +260,17 @@ internal sealed class ConnectionFailureHandler(string client) : DelegatingHandle
 /// </summary>
 internal static class PreviousAttempt
 {
-    /// <summary>The most of a kept answer's body that is held in memory; a longer body is cut there (its <c>Content-Length</c> says what was kept).</summary>
+    /// <summary>The most of a kept answer's body that is held in memory; a longer body is cut there, and its <c>Content-Length</c> is then the length kept, not the one the service declared.</summary>
     internal const int MaxKeptBody = 1024 * 1024;
 
     private static readonly HttpRequestOptionsKey<object> Key = new("Eolent.PreviousAttempt");
 
     /// <summary>
     /// The retry's <c>OnRetry</c>, which runs before the retry disposes the outcome and waits: an answer is kept as a copy in memory (its status, headers and at most <see cref="MaxKeptBody"/>
-    /// bytes of its body) and the original disposed, so its connection is released before the wait; a connection lost while the body is read leaves the attempt without an answer, and that
-    /// failure is kept. A failure is kept as its exception. What was kept for an earlier attempt is disposed.
+    /// bytes of its body) and the original disposed, so its connection is released before the wait; a connection lost while the body is read, or a body that does not arrive within <paramref name="readTimeout"/> (the attempt timeout), leaves the attempt without an
+    /// answer, and that failure is kept. A failure is kept as its exception. What was kept for an earlier attempt is disposed.
     /// </summary>
-    public static async ValueTask Keep(OnRetryArguments<HttpResponseMessage> args)
+    public static async ValueTask Keep(OnRetryArguments<HttpResponseMessage> args, TimeSpan readTimeout)
     {
         if (args.Context.GetRequestMessage() is not { } request)
         {
@@ -283,13 +283,20 @@ internal static class PreviousAttempt
         {
             using (response)
             {
+                // The attempt's own timeout ended with its head, so the body's read has a bound of its own: the attempt timeout again.
+                using var read = CancellationTokenSource.CreateLinkedTokenSource(args.Context.CancellationToken);
+                read.CancelAfter(readTimeout);
                 try
                 {
-                    kept = await BufferAsync(response, args.Context.CancellationToken).ConfigureAwait(false);
+                    kept = await BufferAsync(response, read.Token).ConfigureAwait(false);
                 }
                 catch (Exception exception) when (exception is HttpRequestException or IOException)
                 {
                     kept = exception;
+                }
+                catch (OperationCanceledException exception) when (!args.Context.CancellationToken.IsCancellationRequested)
+                {
+                    kept = new HttpRequestException($"The body of the answer did not arrive within {readTimeout.TotalSeconds:0.###} s.", exception);
                 }
             }
         }

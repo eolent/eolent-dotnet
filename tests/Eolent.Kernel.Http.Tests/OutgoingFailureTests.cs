@@ -347,6 +347,33 @@ public sealed class OutgoingFailureTests
     }
 
     [Fact]
+    public async Task A_kept_answer_whose_body_stalls_is_read_no_longer_than_the_attempt_timeout()
+    {
+        // The head of a 503 arrives, then its body stops after a few bytes and the connection stays open.
+        await using var server = new StubServer(static _ => "HTTP/1.1 503 Status\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{\"err", waitForClose: true);
+        await using var provider = Host(static o =>
+        {
+            o.MaxRetries = 1;
+            o.RetryDelay = TimeSpan.FromMilliseconds(50);
+            o.AttemptTimeout = TimeSpan.FromMilliseconds(300);
+            o.TotalTimeout = TimeSpan.FromSeconds(20);
+        });
+        await SetAsync(provider, "Supplier.Api.BaseAddress", server.Address);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        // The last attempt's answer is returned at its head: only the kept one's body is read by the kernel.
+        using (AmbientTenantContext.Use(null))
+        using (var response = await Client(provider).GetAsync("products", HttpCompletionOption.ResponseHeadersRead))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        }
+
+        // The second attempt was sent after the kept body's read gave up, not after the total timeout.
+        Assert.Equal(2, server.Arrived.Count);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"took {watch.Elapsed}");
+    }
+
+    [Fact]
     public async Task A_circuit_that_opens_after_an_attempts_timeout_is_NoAnswer_never_CircuitOpen()
     {
         await using var server = new StubServer(static _ => StubServer.Hang);

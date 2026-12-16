@@ -272,7 +272,7 @@ public static class EolentHttpClientServiceCollectionExtensions
                     ShouldHandle = static args => ValueTask.FromResult(!IsRefusedAddress(args.Outcome.Exception) && EolentHttpRequests.IsRetryable(args.Context.GetRequestMessage()) && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
 
                     // The attempt before the next one reached the service: when the circuit refuses the next attempt, the call ends with this outcome, not with CircuitOpen (ConnectionFailureHandler).
-                    OnRetry = options.CircuitBreaker ? PreviousAttempt.Keep : null,
+                    OnRetry = options.CircuitBreaker ? args => PreviousAttempt.Keep(args, options.AttemptTimeout) : null,
                 });
             }
 
