@@ -385,3 +385,11 @@ public sealed class PostgreSqlMailTests(PostgreSqlFixture fixture) : Eolent.Mail
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
+
+/// <summary>The files of records on a real PostgreSQL: added and removed in the unit of work, opened only with an audit entry, cleaned up seven days later.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlFilesTests(PostgreSqlFixture fixture) : Eolent.Files.DataContract.FilesDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}

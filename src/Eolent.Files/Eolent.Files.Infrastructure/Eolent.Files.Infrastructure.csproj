@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Files.Infrastructure</RootNamespace>
+    <Description>The Files module's store over EF Core and its folder storage.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <ProjectReference Include="..\Eolent.Files.Application\Eolent.Files.Application.csproj" />
+    <ProjectReference Include="..\Eolent.Files.Domain\Eolent.Files.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Eolent.Kernel.Data.PostgreSql.Tests" />
+    <InternalsVisibleTo Include="Eolent.Kernel.Data.SqlServer.Tests" />
+    <InternalsVisibleTo Include="Eolent.Files.Tests" />
+  </ItemGroup>
+
+</Project>
