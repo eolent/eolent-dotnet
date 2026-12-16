@@ -150,6 +150,8 @@ jobs:
           dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll module add Mirror --entity Item --plural Items --prefix Eolent \
             --field supplierId:string:required --field name:string:required --no-create --no-update --json | tee module-mirror.json
           grep -q '"ok": true' module-mirror.json
+          test -f src/Eolent.Mirror/Eolent.Mirror.Api/module.json
+          test -f src/Eolent.Mirror/Eolent.Mirror.Api/ItemEndpoints.cs
           ! grep -q 'Mirror.Items.Create\|Mirror.Items.Update' src/Eolent.Mirror/Eolent.Mirror.Api/module.json
           ! grep -q 'MapPost\|MapPatch' src/Eolent.Mirror/Eolent.Mirror.Api/ItemEndpoints.cs
           dotnet test tests/Eolent.Mirror.Tests -c Release
