@@ -6,7 +6,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ### Added
 
-- **Added: a generated list takes `filter[id]`** (`eolent module add`, `eolent entity add`, the `eolent-module` template): up to 100 ids, separated by commas, answer the rows of the tenant that have one of them. The export to Excel of `@eolent/shell` reads the names of linked records this way, in batches instead of one by one. An entity made earlier keeps working; to add it, declare `new ListFilterSpec("id", ListFilterType.Uuid)` in its `ListQuerySpec` and give its store the ids, as a newly generated entity does.
+- **Added: a generated list takes `filter[id]`** (`eolent module add`, `eolent entity add`, the `eolent-module` template): up to 100 ids, separated by commas, answer the rows of the tenant that have one of them. It is there so that a client can read the names of many linked records in one call; the export to Excel of the `@eolent/shell` of the same release does. The order of a lookup (`sort=sortOrder`) now applies the filters of the request. An entity made earlier keeps working; to add it, declare `new ListFilterSpec("id", ListFilterType.Uuid)` in its `ListQuerySpec` and give its store the ids, as a newly generated entity does.
 
 ## 0.2.0-alpha.11 (outgoing client authentication in the kernel, the new-version notice)
 
