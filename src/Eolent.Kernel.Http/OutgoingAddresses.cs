@@ -66,24 +66,32 @@ public sealed record OutgoingAddressCheck(bool Allowed, string? Reason, IReadOnl
     internal static OutgoingAddressCheck Refuse(string reason) => new(false, reason, []);
 }
 
-/// <summary>A request was refused because its target address is not allowed (ADR 0021 decision 5). The message says why and holds no resolved internal address.</summary>
-public sealed class OutgoingAddressRefusedException : HttpRequestException
+/// <summary>
+/// A request was refused because its target address is not allowed (ADR 0021 decision 5): an <see cref="OutgoingCallException"/> of the kind <see cref="OutgoingCallFailureKind.NotConfigured"/>,
+/// since nothing was sent. The message says why and holds no resolved internal address.
+/// </summary>
+public sealed class OutgoingAddressRefusedException : OutgoingCallException
 {
     /// <summary>Creates the exception.</summary>
     public OutgoingAddressRefusedException(string message)
-        : base(message)
+        : base(OutgoingCallFailureKind.NotConfigured, message)
     {
     }
 
     /// <summary>Creates the exception.</summary>
     public OutgoingAddressRefusedException()
-        : base("The target address of the request is not allowed.")
+        : base(OutgoingCallFailureKind.NotConfigured, "The target address of the request is not allowed.")
     {
     }
 
     /// <summary>Creates the exception.</summary>
     public OutgoingAddressRefusedException(string message, Exception innerException)
-        : base(message, innerException)
+        : base(OutgoingCallFailureKind.NotConfigured, message, innerException)
+    {
+    }
+
+    internal OutgoingAddressRefusedException(string message, Exception innerException, string client)
+        : base(OutgoingCallFailureKind.NotConfigured, message, innerException, client)
     {
     }
 }

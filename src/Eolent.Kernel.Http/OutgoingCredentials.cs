@@ -94,8 +94,11 @@ public abstract record OutgoingAuthentication
     }
 }
 
-/// <summary>A setting that a client's authentication or one of its header settings names has no value: the call was not sent. The message names the setting, never a value.</summary>
-public sealed class OutgoingCredentialMissingException : InvalidOperationException
+/// <summary>
+/// A setting that a client's authentication or one of its header settings names has no value: the call was not sent. An <see cref="OutgoingCallException"/> of the kind
+/// <see cref="OutgoingCallFailureKind.NotConfigured"/>. The message names the setting, never a value.
+/// </summary>
+public sealed class OutgoingCredentialMissingException : OutgoingCallException
 {
     /// <summary>Creates the exception for the client <paramref name="client"/> and the setting <paramref name="setting"/>.</summary>
     public OutgoingCredentialMissingException(string client, string setting)
@@ -108,27 +111,28 @@ public sealed class OutgoingCredentialMissingException : InvalidOperationExcepti
     /// address, so only the tenant's own value of the setting may go there (hub ADR 0022 decision 5).
     /// </summary>
     public OutgoingCredentialMissingException(string client, string setting, bool tenantAddress)
-        : base(tenantAddress
-            ? $"The base address of the client \"{client}\" is set by the tenant, so it gets only the tenant's own value of the setting \"{setting}\", and the tenant has none; the call was not sent."
-            : $"The client \"{client}\" needs the setting \"{setting}\", which has no value; the call was not sent.")
+        : base(
+            OutgoingCallFailureKind.NotConfigured,
+            tenantAddress
+                ? $"The base address of the client \"{client}\" is set by the tenant, so it gets only the tenant's own value of the setting \"{setting}\", and the tenant has none; the call was not sent."
+                : $"The client \"{client}\" needs the setting \"{setting}\", which has no value; the call was not sent.",
+            null,
+            client)
     {
-        Client = client;
         Setting = setting;
     }
 
     /// <summary>Creates the exception with a message.</summary>
     public OutgoingCredentialMissingException(string message)
-        : base(message)
+        : base(OutgoingCallFailureKind.NotConfigured, message)
     {
-        Client = string.Empty;
         Setting = string.Empty;
     }
 
     /// <summary>Creates the exception with a message and its cause.</summary>
     public OutgoingCredentialMissingException(string message, Exception innerException)
-        : base(message, innerException)
+        : base(OutgoingCallFailureKind.NotConfigured, message, innerException)
     {
-        Client = string.Empty;
         Setting = string.Empty;
     }
 
@@ -138,15 +142,12 @@ public sealed class OutgoingCredentialMissingException : InvalidOperationExcepti
     {
     }
 
-    /// <summary>The client's name.</summary>
-    public string Client { get; }
-
     /// <summary>The setting without a value.</summary>
     public string Setting { get; }
 }
 
 /// <summary>
-/// Adds the client's authentication, fixed headers and header settings to a request (hub plan <c>docs/plans/outgoing-client-auth.md</c>): a header the request already carries wins; the
+/// Adds the client's authentication, fixed and conditional headers and header settings to a request (hub plan <c>docs/plans/outgoing-client-auth.md</c>): a header the request already carries wins; the
 /// credential and the header settings go only to the origin (scheme, host and port) of the client's base address, and outside Development only over <c>https</c>.
 /// </summary>
 internal sealed partial class OutgoingCredentialsHandler(string client, EolentHttpClientOptions options, IServiceScopeFactory scopes, bool development, OtherOriginWarning warned, ILogger logger) : DelegatingHandler
@@ -163,14 +164,32 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
         }
 
         var authHeader = options.Authentication.Header is { } header && !request.Headers.Contains(header) ? header : null;
-        var settingHeaders = options.HeaderSettings.Where(h => !request.Headers.Contains(h.Key)).ToList();
-        if (authHeader is null && settingHeaders.Count == 0)
+        var settingHeaders = options.HeaderSettings.Select(static h => (Name: h.Key, Setting: h.Value, Optional: false))
+            .Concat(options.OptionalHeaderSettings.Select(static h => (Name: h.Key, Setting: h.Value, Optional: true)))
+            .Where(h => !request.Headers.Contains(h.Name))
+            .ToList();
+        var conditional = options.ConditionalHeaders.Where(h => !request.Headers.Contains(h.Header)).ToList();
+        if (authHeader is null && settingHeaders.Count == 0 && conditional.Count == 0)
         {
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
         await using var scope = scopes.CreateAsyncScope();
         var settings = scope.ServiceProvider.GetRequiredService<ISettings>();
+
+        // A fixed value, like Headers: sent to any target, while its setting reads true for this call.
+        foreach (var turnedOn in conditional)
+        {
+            if (await settings.GetAsync<bool>(turnedOn.WhenSetting, null, cancellationToken).ConfigureAwait(false))
+            {
+                request.Headers.TryAddWithoutValidation(turnedOn.Header, turnedOn.Value);
+            }
+        }
+
+        if (authHeader is null && settingHeaders.Count == 0)
+        {
+            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
         var target = request.RequestUri!;
         var ownOrigin = await IsOwnOriginAsync(target, settings, cancellationToken).ConfigureAwait(false);
         if (!ownOrigin && (authHeader is not null || settingHeaders.Count > 0) && warned.First(client))
@@ -183,15 +202,28 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
         var carriesCredential = false;
         // A header setting may hold a token whatever its declared type, so it is a credential: only to the base address's origin, the tenant's own value
         // on an address the tenant set, and outside Development only over https. A value every call needs that is not a credential belongs in Headers.
-        foreach (var (name, setting) in ownOrigin ? settingHeaders : [])
+        // An optional one without a value (on a tenant's address: without the tenant's own value) is sent empty.
+        foreach (var (name, setting, optional) in ownOrigin ? settingHeaders : [])
         {
-            if (tenantAddress)
+            string value;
+            if (optional)
             {
-                await RequireTenantsOwnAsync(settings, setting, cancellationToken).ConfigureAwait(false);
+                value = tenantAddress && !await HasTenantsOwnAsync(settings, setting, cancellationToken).ConfigureAwait(false)
+                    ? string.Empty
+                    : await settings.GetAsync<string>(setting, null, cancellationToken).ConfigureAwait(false) ?? string.Empty;
+            }
+            else
+            {
+                if (tenantAddress)
+                {
+                    await RequireTenantsOwnAsync(settings, setting, cancellationToken).ConfigureAwait(false);
+                }
+
+                value = await RequireAsync(settings, setting, cancellationToken).ConfigureAwait(false);
             }
 
-            request.Headers.TryAddWithoutValidation(name, await RequireAsync(settings, setting, cancellationToken).ConfigureAwait(false));
-            carriesCredential = true;
+            request.Headers.TryAddWithoutValidation(name, value);
+            carriesCredential |= value.Length > 0;
         }
 
         if (authHeader is not null && ownOrigin)
@@ -253,15 +285,23 @@ internal sealed partial class OutgoingCredentialsHandler(string client, EolentHt
 
     private async Task RequireTenantsOwnAsync(ISettings settings, string setting, CancellationToken cancellationToken)
     {
+        if (!await HasTenantsOwnAsync(settings, setting, cancellationToken).ConfigureAwait(false))
+        {
+            throw new OutgoingCredentialMissingException(client, setting, true);
+        }
+    }
+
+    private static async Task<bool> HasTenantsOwnAsync(ISettings settings, string setting, CancellationToken cancellationToken)
+    {
         foreach (var level in new[] { SettingLevel.User, SettingLevel.Tenant })
         {
             if (!string.IsNullOrWhiteSpace(await settings.GetStringAtLevelAsync(setting, level, null, cancellationToken).ConfigureAwait(false)))
             {
-                return;
+                return true;
             }
         }
 
-        throw new OutgoingCredentialMissingException(client, setting, true);
+        return false;
     }
 
     private async Task<string> RequireAsync(ISettings settings, string setting, CancellationToken cancellationToken)
