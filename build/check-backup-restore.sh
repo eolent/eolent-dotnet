@@ -214,9 +214,9 @@ latest="$(deploy backup.sh --to "$backups" --keys-to "$keyring" --keep 0 | tail 
 [ -e "$backups/files/$file_a" ] && [ ! -e "$backups/files/$file_b" ] && [ -e "$backups/files/$file_c" ] || { echo "The copies of the files do not follow the kept dump: $(find "$backups/files")"; exit 1; }
 deploy restore-drill.sh "$latest" --keys-from "$keyring" | grep '^PASS:.*all 2 file(s)' >/dev/null || { echo "The drill did not pass for the last backup."; exit 1; }
 (cd "$app" && git init -q . && mkdir -p deploy/backups && : > deploy/backups/app-x.dump && git check-ignore -q deploy/backups/app-x.dump) || { echo "deploy/backups is not ignored by git."; exit 1; }
-# --without-files: the database and the good files come back, the damaged one does not.
+# --without-files: the database and the good files come back, the damaged one does not. (Retention removed the key copy of this dump above; the volume still has the keys.)
 compose exec -T host rm "/files/$file_a" "/files/$file_b"
-deploy restore.sh "$work/changed/$(basename "$dump")" --keys-from "$keyring" --without-files --yes > "$work/restore.log" 2>&1 && grep -q '^WARNING: 1 of the 2 files' "$work/restore.log" || { cat "$work/restore.log"; echo "restore.sh --without-files failed."; exit 1; }
+deploy restore.sh "$work/changed/$(basename "$dump")" --without-keys --without-files --yes > "$work/restore.log" 2>&1 && grep -q '^WARNING: 1 of the 2 files' "$work/restore.log" || { cat "$work/restore.log"; echo "restore.sh --without-files failed."; exit 1; }
 ready || { echo "The host did not become ready after the restore without a file."; exit 1; }
 [ "$(compose exec -T host cat "/files/$file_b")" = 'the second file' ] && ! compose exec -T host test -e "/files/$file_a" || { echo "restore.sh --without-files did not put back exactly the good files."; exit 1; }
 echo "Backup, the restore drill and the restore work."
