@@ -207,6 +207,22 @@ internal static class ModuleWiring
         return json.EndsWith('\n') ? text + "\n" : text;
     }
 
+    /// <summary>Removes the create or update of an entity from the operations the template's manifest test pins by name.</summary>
+    public static string UnpinNativeOperations(string code, string module, string plural, bool create, bool update)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        var key = module.ToLowerInvariant() + plural;
+        foreach (var (keep, name) in new[] { (create, "Create"), (update, "Update") })
+        {
+            if (!keep)
+            {
+                code = code.Replace("\"" + key + name + "\", ", "", StringComparison.Ordinal).Replace(", \"" + key + name + "\"", "", StringComparison.Ordinal);
+            }
+        }
+
+        return code;
+    }
+
     public static string AddToManifest(string json, string module, string entity, string plural, bool delete = false, string deletePermission = "Delete", bool create = true, bool update = true)
     {
         ArgumentNullException.ThrowIfNull(json);

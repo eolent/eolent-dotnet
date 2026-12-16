@@ -493,6 +493,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             if (!first.Create || !first.Update)
             {
                 session.Edit(Path.Combine(api, "module.json"), "without the native create or update of " + first.Name, json => ModuleWiring.RemoveNativeOperations(json, module, first.Plural, first.Create, first.Update));
+                // The template's test pins the first entity's four operations by name; the ones left out are not pinned.
+                var pins = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Path.Combine(projectFolder, ApiTestGenerator.HostFile(prefix, module).Path)))!, "ManifestOperationsTests.cs");
+                if (File.Exists(pins))
+                {
+                    session.Edit(pins, "the pinned operations of " + first.Name, code => ModuleWiring.UnpinNativeOperations(code, module, first.Plural, first.Create, first.Update));
+                }
             }
         }
 
