@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -56,6 +58,16 @@ internal sealed partial class DocIndex
             {
                 _hasSnapshot = true;
                 Add("eolent-docs/" + Path.GetRelativePath(snapshot, path).Replace('\\', '/'), path);
+            }
+
+            // the JSON schemas the tool ships under docs/schema (the manifest's, as this version of the kernel checks it), one section per definition
+            var schemas = Path.Combine(snapshot, "schema");
+            if (Directory.Exists(schemas))
+            {
+                foreach (var file in Directory.EnumerateFiles(schemas, "*.schema.json").OrderBy(static f => f, StringComparer.Ordinal))
+                {
+                    AddSchema(file);
+                }
             }
 
             // the API reference of the kernel packages: the XML documentation files the tool ships under docs/api
@@ -165,6 +177,113 @@ internal sealed partial class DocIndex
         if (markdown.Length > 0)
         {
             AddText("eolent-docs/api/" + name + ".md", markdown);
+        }
+    }
+
+    // A JSON schema as Markdown: its description, the top-level properties, then a section per definition with its properties and its JSON, so that search_docs finds "valueType" or
+    // "arguments" in the section of the definition and read_doc returns the exact rules. Indexed as eolent-docs/schema/<name>.md.
+    private void AddSchema(string file)
+    {
+        if (new FileInfo(file).Length > MaxBytes)
+        {
+            return;
+        }
+
+        JsonObject schema;
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(file)) is not JsonObject parsed)
+            {
+                return;
+            }
+
+            schema = parsed;
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        var name = Path.GetFileName(file);
+        var title = Text(schema["title"]) ?? "JSON schema";
+        var text = new StringBuilder();
+        text.Append("# ").Append(title).Append(" (").Append(name).Append(")\n\n");
+        if (Text(schema["description"]) is { } description)
+        {
+            text.Append(description).Append("\n\n");
+        }
+
+        text.Append("The JSON schema that this version checks the file against; each definition below has a section of its own with its JSON.\n\n");
+        text.Append("## ").Append(title).Append(": top-level properties (").Append(name).Append(")\n\n");
+        Properties(text, schema);
+        foreach (var (definition, node) in (schema["$defs"] as JsonObject ?? []).OrderBy(static d => d.Key, StringComparer.Ordinal))
+        {
+            if (node is not JsonObject body)
+            {
+                continue;
+            }
+
+            text.Append("## ").Append(title).Append(": ").Append(definition).Append(" (").Append(name).Append(" $defs/").Append(definition).Append(")\n\n");
+            if (Text(body["description"]) is { } about)
+            {
+                text.Append(about).Append("\n\n");
+            }
+
+            var users = (schema["properties"] as JsonObject ?? []).Where(p => p.Value is JsonObject rule && (Text(rule["$ref"]) ?? Text((rule["items"] as JsonObject)?["$ref"])) == "#/$defs/" + definition).Select(static p => "`" + p.Key + "`").ToList();
+            if (users.Count > 0)
+            {
+                text.Append("The top-level property ").Append(string.Join(", ", users)).Append(" holds it.\n\n");
+            }
+
+            Properties(text, body);
+            text.Append("```json\n").Append(body.ToJsonString(new JsonSerializerOptions { WriteIndented = true })).Append("\n```\n\n");
+        }
+
+        AddText("eolent-docs/schema/" + Path.GetFileNameWithoutExtension(file) + ".md", text.ToString());
+
+        static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+        static void Properties(StringBuilder text, JsonObject owner)
+        {
+            if (owner["properties"] is not JsonObject properties)
+            {
+                return;
+            }
+
+            var required = (owner["required"] as JsonArray ?? []).Select(static r => r?.ToString()).ToHashSet(StringComparer.Ordinal);
+            foreach (var (property, node) in properties)
+            {
+                if (node is not JsonObject rule)
+                {
+                    continue;
+                }
+
+                text.Append("- `").Append(property).Append("` (").Append(Kind(rule)).Append(required.Contains(property) ? ", required" : string.Empty).Append(')');
+                if (Text(rule["description"]) is { } about)
+                {
+                    text.Append(": ").Append(about);
+                }
+
+                text.Append('\n');
+            }
+
+            text.Append('\n');
+        }
+
+        static string Kind(JsonObject rule)
+        {
+            if (rule["enum"] is JsonArray values)
+            {
+                return "one of " + string.Join(", ", values.Select(static v => v?.ToJsonString()));
+            }
+
+            if (Text(rule["$ref"]) is { } reference)
+            {
+                return "see " + reference.Split('/')[^1];
+            }
+
+            var type = rule["type"] is JsonArray types ? string.Join(" or ", types.Select(static t => t?.ToString())) : Text(rule["type"]) ?? "any";
+            return type == "array" && rule["items"] is JsonObject items ? "array of " + Kind(items) : type;
         }
     }
 

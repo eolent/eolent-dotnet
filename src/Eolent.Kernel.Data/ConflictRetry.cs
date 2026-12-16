@@ -3,7 +3,9 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Errors;
+using Eolent.Kernel.Persistence;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Eolent.Kernel.Data;
 
@@ -40,6 +42,10 @@ public sealed class ConflictRetryOptions
 /// <para>
 /// What a repeat repeats: domain event handlers run before the save, so a lost race runs every handler of the failed attempt again; their in-process side effects (a call, a message, a counter) are not rolled back.
 /// Keep handlers free of side effects that cannot be repeated, or make them idempotent. The rows and the outbox messages of a failed attempt are rolled back with its transaction.
+/// </para>
+/// <para>
+/// Code of the Application layer, which may not use this package, uses the same through <see cref="IConflictRetry"/>, which <c>AddEolentData</c> registers with the options of
+/// <c>services.Configure&lt;ConflictRetryOptions&gt;(...)</c>.
 /// </para>
 /// <para>
 /// The ambient tenant, caller and event context are <c>AsyncLocal</c> values and flow into the new scope. When the attempts are used up the call throws <see cref="EolentUnavailableException"/> (<c>503
@@ -120,4 +126,14 @@ public static class ConflictRetry
         var jitter = 0.5 + (RandomNumberGenerator.GetInt32(0, 1001) / 2000.0);
         return TimeSpan.FromMilliseconds(capped * jitter);
     }
+}
+
+/// <summary><see cref="IConflictRetry"/> over <see cref="ConflictRetry"/>, with the options the application configured.</summary>
+internal sealed class ConflictRetryService(IServiceScopeFactory scopes, IOptions<ConflictRetryOptions> options) : IConflictRetry
+{
+    public Task<T> RunAsync<T>(Func<IServiceProvider, CancellationToken, Task<T>> work, CancellationToken cancellationToken = default)
+        => ConflictRetry.RunAsync(scopes, work, options.Value, cancellationToken);
+
+    public Task RunAsync(Func<IServiceProvider, CancellationToken, Task> work, CancellationToken cancellationToken = default)
+        => ConflictRetry.RunAsync(scopes, work, options.Value, cancellationToken);
 }

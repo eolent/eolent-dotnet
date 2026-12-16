@@ -6,6 +6,8 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -88,16 +90,35 @@ public sealed class EolentHttpClientOptions
 
     /// <summary>
     /// Headers every request gets, each with the value of a setting read for the request (header name to setting name). Sent only where the credential is (the origin of the base address), whatever the setting's type; a header the
-    /// request already carries wins; a setting without a value stops the call with <see cref="OutgoingCredentialMissingException"/>.
+    /// request already carries wins; a setting without a value stops the call with <see cref="OutgoingCredentialMissingException"/>. A header the service accepts empty is in <see cref="OptionalHeaderSettings"/>.
     /// </summary>
     public IDictionary<string, string> HeaderSettings { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Like <see cref="HeaderSettings"/> (header name to setting name, read for every request, sent only to the origin of the base address), except that a setting without a value sends the header
+    /// empty instead of stopping the call. On a base address the tenant set, only the tenant's own value is sent; without one the header is empty.
+    /// </summary>
+    public IDictionary<string, string> OptionalHeaderSettings { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Fixed headers that a <c>boolean</c> setting turns on: each is sent, with its fixed value, on a request for which its setting reads true (read for every request, in the tenant context of the
+    /// call), for example <c>Octo-Env: test</c> while a test-mode setting is true. Like <see cref="Headers"/>, never a secret, and a header the request already carries wins.
+    /// </summary>
+    public IList<ConditionalHeader> ConditionalHeaders { get; } = [];
 }
+
+/// <summary>A fixed header that is sent only while the <c>boolean</c> setting <paramref name="WhenSetting"/> is true (<see cref="EolentHttpClientOptions.ConditionalHeaders"/>).</summary>
+/// <param name="Header">The header's name.</param>
+/// <param name="Value">Its fixed value; never a secret.</param>
+/// <param name="WhenSetting">The name of a declared <c>boolean</c> setting that turns the header on.</param>
+public sealed record ConditionalHeader(string Header, string Value, string WhenSetting);
 
 /// <summary>Marks requests for the clients of <see cref="EolentHttpClientServiceCollectionExtensions.AddEolentHttpClient{TClient, TImplementation}"/>.</summary>
 public static class EolentHttpRequests
 {
     internal static readonly HttpRequestOptionsKey<bool> Retryable = new("Eolent.Retryable");
     internal static readonly HttpRequestOptionsKey<int> Attempt = new("Eolent.Attempt");
+    internal static readonly HttpRequestOptionsKey<string> Client = new("Eolent.Client");
 
     /// <summary>
     /// Allows the request to be repeated after a transient failure although its method is not safe: only when the request carries the outside service's own idempotency key (or the service
@@ -140,6 +161,11 @@ public static class EolentHttpClientServiceCollectionExtensions
     /// <see cref="EolentHttpClientOptions"/> (a total timeout, retries of safe calls, a circuit breaker, a timeout per attempt), one structured log line per attempt with no headers, no query and no
     /// body, the base address from a setting, and with <see cref="EolentHttpClientOptions.CheckAddresses"/> the check of the target address. The span of each call comes from the HTTP client
     /// instrumentation of OpenTelemetry when the host turns it on.
+    /// <para>
+    /// A call that fails throws <see cref="OutgoingCallException"/> with its <see cref="OutgoingCallException.Kind"/> (not configured, circuit open, no answer); the library's exception is inside it.
+    /// An answer that is not a success is returned, as <see cref="HttpClient"/> does: <see cref="OutgoingResponses.EnsureSuccessOrThrowAsync"/> makes it the kind <see cref="OutgoingCallFailureKind.Refused"/>.
+    /// The caller's own cancellation stays an <see cref="OperationCanceledException"/>.
+    /// </para>
     /// </summary>
     public static IHttpClientBuilder AddEolentHttpClient<TClient, TImplementation>(this IServiceCollection services, string name, Action<EolentHttpClientOptions>? configure = null)
         where TClient : class
@@ -150,6 +176,13 @@ public static class EolentHttpClientServiceCollectionExtensions
         var options = new EolentHttpClientOptions();
         configure?.Invoke(options);
         Validate(name, options);
+
+        // AddEolent registers the catalog before the modules' ConfigureServices, so a client registered there (or after AddEolent) is checked against the declared settings now.
+        if (services.LastOrDefault(static d => d.ServiceType == typeof(IModuleCatalog))?.ImplementationInstance is IModuleCatalog catalog
+            && ConditionalHeaderCheck.Problem(catalog, options.ConditionalHeaders) is { } problem)
+        {
+            throw new ArgumentException($"The client \"{name}\": {problem}", nameof(configure));
+        }
         services.AddEolentOutgoingAddresses();
         services.Configure<OutgoingAddressOptions>(addresses =>
         {
@@ -179,14 +212,17 @@ public static class EolentHttpClientServiceCollectionExtensions
         // The factory's default loggers write the request headers: an Authorization header or an API key would end up in the log.
         builder.RemoveAllLoggers();
 
-        // Handlers run in the order they are added: the base address first, so the check of the scheme sees the real target.
+        // Handlers run in the order they are added. First the one that names the client on the request and refuses a relative path without a base address.
+        builder.AddHttpMessageHandler(() => new OutgoingFailureHandler(name, options.BaseAddress is not null || options.BaseAddressSetting is not null));
+
+        // Then the base address, so the check of the scheme sees the real target.
         if (options.BaseAddressSetting is { } setting)
         {
-            builder.AddHttpMessageHandler(provider => new SettingBaseAddressHandler(setting, provider.GetRequiredService<IServiceScopeFactory>()));
+            builder.AddHttpMessageHandler(provider => new SettingBaseAddressHandler(name, setting, provider.GetRequiredService<IServiceScopeFactory>()));
         }
 
-        var credentialHeaders = options.HeaderSettings.Keys.Append(options.Authentication.Header).OfType<string>().ToArray();
-        if (credentialHeaders.Length > 0 || options.Headers.Count > 0)
+        var credentialHeaders = options.HeaderSettings.Keys.Concat(options.OptionalHeaderSettings.Keys).Append(options.Authentication.Header).OfType<string>().ToArray();
+        if (credentialHeaders.Length > 0 || options.Headers.Count > 0 || options.ConditionalHeaders.Count > 0)
         {
             services.TryAddSingleton<OtherOriginWarning>();
 
@@ -219,6 +255,8 @@ public static class EolentHttpClientServiceCollectionExtensions
             builder.ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) });
         }
 
+        // The failures of the pipeline and the connection become one of the kinds here, just outside the pipeline: the handlers above read settings, and their failures are not the call's.
+        builder.AddHttpMessageHandler(() => new ConnectionFailureHandler(name));
         builder.AddResilienceHandler("eolent", pipeline =>
         {
             pipeline.AddTimeout(options.TotalTimeout);
@@ -231,7 +269,7 @@ public static class EolentHttpClientServiceCollectionExtensions
                     BackoffType = DelayBackoffType.Exponential,
                     UseJitter = true,
                     // A refused target stays refused: it is never tried again.
-                    ShouldHandle = static args => ValueTask.FromResult(args.Outcome.Exception is not OutgoingAddressRefusedException && EolentHttpRequests.IsRetryable(args.Context.GetRequestMessage()) && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
+                    ShouldHandle = static args => ValueTask.FromResult(!IsRefusedAddress(args.Outcome.Exception) && EolentHttpRequests.IsRetryable(args.Context.GetRequestMessage()) && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
                 });
             }
 
@@ -245,7 +283,7 @@ public static class EolentHttpClientServiceCollectionExtensions
                     BreakDuration = options.BreakDuration,
 
                     // A refused target is a decision about that one address, not a sign that the service is down: it never counts towards opening the circuit.
-                    ShouldHandle = static args => ValueTask.FromResult(args.Outcome.Exception is not OutgoingAddressRefusedException && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
+                    ShouldHandle = static args => ValueTask.FromResult(!IsRefusedAddress(args.Outcome.Exception) && HttpClientResiliencePredicates.IsTransient(args.Outcome)),
                 });
             }
 
@@ -287,6 +325,9 @@ public static class EolentHttpClientServiceCollectionExtensions
         return services;
     }
 
+    // Refused by the scheme check, or by the guard at connection time (the connection's exception then holds it).
+    private static bool IsRefusedAddress(Exception? exception) => exception is OutgoingAddressRefusedException || exception?.InnerException is OutgoingAddressRefusedException;
+
     private static void Validate(string name, EolentHttpClientOptions options)
     {
         if (options.AttemptTimeout <= TimeSpan.Zero || options.TotalTimeout < options.AttemptTimeout)
@@ -305,7 +346,24 @@ public static class EolentHttpClientServiceCollectionExtensions
         }
 
         ArgumentNullException.ThrowIfNull(options.Authentication);
-        if ((options.Authentication.Header is not null || options.HeaderSettings.Count > 0) && options.BaseAddress is null && options.BaseAddressSetting is null)
+        var headers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var header in options.Headers.Keys.Concat(options.HeaderSettings.Keys).Concat(options.OptionalHeaderSettings.Keys).Concat(options.ConditionalHeaders.Select(static h => h?.Header!)))
+        {
+            if (string.IsNullOrWhiteSpace(header) || !headers.Add(header))
+            {
+                throw new ArgumentException($"The client \"{name}\" names the header \"{header}\" twice, or one without a name, in Headers, HeaderSettings, OptionalHeaderSettings and ConditionalHeaders.", nameof(options));
+            }
+        }
+
+        foreach (var conditional in options.ConditionalHeaders)
+        {
+            if (conditional.Value is null || string.IsNullOrWhiteSpace(conditional.WhenSetting))
+            {
+                throw new ArgumentException($"The conditional header \"{conditional.Header}\" of the client \"{name}\" needs a value and the name of the boolean setting that turns it on.", nameof(options));
+            }
+        }
+
+        if ((options.Authentication.Header is not null || options.HeaderSettings.Count > 0 || options.OptionalHeaderSettings.Count > 0) && options.BaseAddress is null && options.BaseAddressSetting is null)
         {
             throw new ArgumentException($"The client \"{name}\" sends a credential or header settings, so it needs a base address (fixed or from a setting): a credential goes only to that origin.", nameof(options));
         }
@@ -392,7 +450,7 @@ internal sealed partial class IgnoredProxyWarning(ILoggerFactory? loggers = null
 }
 
 /// <summary>Puts the base address of a setting in front of the request's relative path, read in the tenant context of the call.</summary>
-internal sealed class SettingBaseAddressHandler(string setting, IServiceScopeFactory scopes) : DelegatingHandler
+internal sealed class SettingBaseAddressHandler(string client, string setting, IServiceScopeFactory scopes) : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -404,9 +462,9 @@ internal sealed class SettingBaseAddressHandler(string setting, IServiceScopeFac
                 value = await scope.ServiceProvider.GetRequiredService<ISettings>().GetAsync<string>(setting, null, cancellationToken).ConfigureAwait(false);
             }
 
-            if (!Uri.TryCreate(value.EndsWith('/') ? value : value + "/", UriKind.Absolute, out var root))
+            if (string.IsNullOrWhiteSpace(value) || !Uri.TryCreate(value.EndsWith('/') ? value : value + "/", UriKind.Absolute, out var root))
             {
-                throw new InvalidOperationException($"The setting \"{setting}\" does not hold an absolute address.");
+                throw new OutgoingCallException(OutgoingCallFailureKind.NotConfigured, $"The setting \"{setting}\" does not hold an absolute address; the call was not sent.", null, client);
             }
 
             request.RequestUri = new Uri(root, uri.PathAndQuery.TrimStart('/'));
@@ -446,4 +504,28 @@ internal sealed partial class EolentHttpLoggingHandler(string client, ILogger lo
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Outgoing call {Client} {Method} {Path} failed with {Failure} after {DurationMs} ms (attempt {Attempt})")]
     private static partial void LogFailure(ILogger logger, string client, string method, string path, string failure, double durationMs, int attempt);
+}
+
+/// <summary>A conditional header names a setting that must be a declared <c>boolean</c>.</summary>
+internal static class ConditionalHeaderCheck
+{
+    /// <summary>What is wrong with the settings of <paramref name="headers"/>, naming the setting; null when they are all declared booleans.</summary>
+    public static string? Problem(IModuleCatalog catalog, IEnumerable<ConditionalHeader> headers)
+    {
+        foreach (var header in headers)
+        {
+            var setting = catalog.Manifests.SelectMany(static m => m.Settings).FirstOrDefault(s => s.Name == header.WhenSetting);
+            if (setting is null)
+            {
+                return $"the conditional header \"{header.Header}\" names the setting \"{header.WhenSetting}\", which no installed module declares.";
+            }
+
+            if (setting.ValueType != ManifestValueType.Boolean)
+            {
+                return $"the conditional header \"{header.Header}\" names the setting \"{header.WhenSetting}\", which is not a boolean setting.";
+            }
+        }
+
+        return null;
+    }
 }

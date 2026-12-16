@@ -177,7 +177,10 @@ public sealed class EolentHttpClientTests
         await using var _ = provider;
         var started = DateTimeOffset.UtcNow;
 
-        await Assert.ThrowsAnyAsync<TimeoutRejectedException>(() => provider.GetRequiredService<IRates>().Http.GetAsync("daily"));
+        var error = await Assert.ThrowsAsync<OutgoingCallException>(() => provider.GetRequiredService<IRates>().Http.GetAsync("daily"));
+
+        Assert.Equal(OutgoingCallFailureKind.NoAnswer, error.Kind);
+        Assert.IsType<TimeoutRejectedException>(error.InnerException);
 
         Assert.True(DateTimeOffset.UtcNow - started < TimeSpan.FromSeconds(5));
         Assert.True(stub.Calls >= 2, $"only {stub.Calls} attempt(s)");
@@ -202,14 +205,17 @@ public sealed class EolentHttpClientTests
             {
                 using var response = await client.GetAsync("daily");
             }
-            catch (BrokenCircuitException)
+            catch (OutgoingCallException open) when (open.Kind == OutgoingCallFailureKind.CircuitOpen)
             {
                 break;
             }
         }
 
         var before = stub.Calls;
-        await Assert.ThrowsAsync<BrokenCircuitException>(() => client.GetAsync("daily"));
+        var error = await Assert.ThrowsAsync<OutgoingCallException>(() => client.GetAsync("daily"));
+        Assert.Equal(OutgoingCallFailureKind.CircuitOpen, error.Kind);
+        Assert.IsAssignableFrom<BrokenCircuitException>(error.InnerException);
+        Assert.Equal("Shop.Rates", error.Client);
         Assert.Equal(before, stub.Calls);
     }
 

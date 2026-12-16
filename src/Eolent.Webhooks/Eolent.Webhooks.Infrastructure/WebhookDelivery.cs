@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Events;
+using Eolent.Kernel.Http;
 using Eolent.Kernel.Identifiers;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
@@ -115,9 +116,10 @@ public sealed class WebhookTransport(HttpClient http)
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             return ((int)response.StatusCode, null);
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or TimeoutException or Polly.Timeout.TimeoutRejectedException && !cancellationToken.IsCancellationRequested)
+        catch (OutgoingCallException exception) when (!cancellationToken.IsCancellationRequested)
         {
-            return (null, exception.GetType().Name + ": " + exception.Message.Split('\n')[0]);
+            // Every failure of the kernel's client is one of its kinds (the library's exception is inside it); the receiver's answer, whatever its status, is returned above.
+            return (null, exception.Kind + ": " + exception.Message.Split('\n')[0]);
         }
     }
 }

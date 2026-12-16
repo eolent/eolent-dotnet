@@ -594,6 +594,9 @@ public sealed class McpTests : IDisposable
     [InlineData("ConcurrencyConflictException", "ConcurrencyConflictException")]
     [InlineData("HeaderSettings", "EolentHttpClientOptions.HeaderSettings")]
     [InlineData("OutgoingAuthentication", "OutgoingAuthentication")]
+    [InlineData("OutgoingCallException", "OutgoingCallException")]
+    [InlineData("EnsureSuccessOrThrowAsync", "OutgoingResponses.EnsureSuccessOrThrowAsync")]
+    [InlineData("IConflictRetry", "IConflictRetry")]
     public void The_kernel_types_the_brief_names_are_found_in_the_api_reference_the_tool_ships(string query, string heading)
     {
         // the tool ships the XML documentation of the kernel packages under docs/api (Eolent.Cli.csproj); a build without it fails here
@@ -604,6 +607,23 @@ public sealed class McpTests : IDisposable
         var path = first["path"]!.GetValue<string>();
         Assert.Contains("### " + heading, index.Read(path, null), StringComparison.Ordinal);
         Assert.False(string.IsNullOrWhiteSpace(index.Read(path, first["heading"]!.GetValue<string>())));
+    }
+
+    [Theory]
+    [InlineData("manifest error arguments", "error")]
+    [InlineData("manifest localization defaultCulture resources", "localization")]
+    [InlineData("setting valueType", "setting")]
+    public void The_manifest_schema_the_tool_ships_is_searched_one_section_per_definition(string query, string definition)
+    {
+        // the tool ships the kernel's copy of the manifest schema under docs/schema (Eolent.Cli.csproj)
+        var index = new DocIndex(null, Path.Combine(AppContext.BaseDirectory, "docs"));
+        var results = index.Search(query, 5)["results"]!.AsArray();
+        var hit = results.Select(static r => r!).FirstOrDefault(r => r["path"]!.GetValue<string>() == "eolent-docs/schema/module.schema.md");
+        Assert.True(hit is not null, results.ToJsonString());
+        Assert.Equal($"Eolent module manifest: {definition} (module.schema.json $defs/{definition})", hit["heading"]!.GetValue<string>());
+        var section = index.Read("eolent-docs/schema/module.schema.md", hit["heading"]!.GetValue<string>());
+        Assert.Contains("```json", section, StringComparison.Ordinal);
+        Assert.Contains("top-level properties", index.Read("eolent-docs/schema/module.schema.md", null), StringComparison.Ordinal);
     }
 
     [Fact]
