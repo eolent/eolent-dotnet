@@ -4,6 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **Added: the kernel authenticates outgoing calls** (hub plan `outgoing-client-auth`). `EolentHttpClientOptions.Authentication` (`OutgoingAuthentication.ApiKeyHeader`, `Bearer`, `Basic`), `Headers` and `HeaderSettings`: the settings are read per request in the tenant context of the call, the credential goes only to the base address's origin (and outside Development only over `https`), a missing setting stops the call with `OutgoingCredentialMissingException`, and a header the request sets itself wins. `eolent client add --auth` (tool `add_client`) takes `bearer` and `basic` besides `key`, and the generated client no longer adds the header: the registration sets the option. A client made earlier keeps working; `docs/integrations.md` section 2 shows the one-line move.
 - **Added: a notice that a new version of the web project was deployed** (hub plan `new-version-prompt`). Not in a release yet: it arrives with the kit release that carries the shell's `versionCheck` and the web template's build id, `version.json` and cache headers. A proxy or CDN of your own in front of the site must pass `Cache-Control` of `index.html` and `version.json` as it is or revalidate them, and never cache them; `eolent-web upgrade` moves the four template files you have not edited (`Caddyfile`, `vite.config.ts`, `src/App.tsx`, `src/vite-env.d.ts`) and lists the others. See section 6 of the application's `DEPLOYMENT.md`.
 
 ### Changed

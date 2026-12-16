@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -74,6 +75,22 @@ public sealed class EolentHttpClientOptions
     /// never one from a setting, an entity or a request. Needs <see cref="CheckAddresses"/>; the host does not start with an entry that is not allowed.
     /// </summary>
     public IList<string> AllowedNetworks { get; } = [];
+
+    /// <summary>
+    /// How the client authenticates (hub plan <c>docs/plans/outgoing-client-auth.md</c>): <see cref="OutgoingAuthentication.ApiKeyHeader"/>, <see cref="OutgoingAuthentication.Bearer"/> or
+    /// <see cref="OutgoingAuthentication.Basic"/>, with the names of the settings that hold the credential, read for every request in the tenant context of the call. The credential goes
+    /// only to the origin of the base address, and outside Development only over <c>https</c>; a request that carries the header itself keeps its own value. Needs a base address.
+    /// </summary>
+    public OutgoingAuthentication Authentication { get; set; } = OutgoingAuthentication.None;
+
+    /// <summary>Headers every request gets, with fixed values set in code (never a secret). A header the request already carries wins.</summary>
+    public IDictionary<string, string> Headers { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Headers every request gets, each with the value of a setting read for the request (header name to setting name). Sent only where the credential is (the origin of the base address), whatever the setting's type; a header the
+    /// request already carries wins; a setting without a value stops the call with <see cref="OutgoingCredentialMissingException"/>.
+    /// </summary>
+    public IDictionary<string, string> HeaderSettings { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>Marks requests for the clients of <see cref="EolentHttpClientServiceCollectionExtensions.AddEolentHttpClient{TClient, TImplementation}"/>.</summary>
@@ -166,6 +183,22 @@ public static class EolentHttpClientServiceCollectionExtensions
         if (options.BaseAddressSetting is { } setting)
         {
             builder.AddHttpMessageHandler(provider => new SettingBaseAddressHandler(setting, provider.GetRequiredService<IServiceScopeFactory>()));
+        }
+
+        var credentialHeaders = options.HeaderSettings.Keys.Append(options.Authentication.Header).OfType<string>().ToArray();
+        if (credentialHeaders.Length > 0 || options.Headers.Count > 0)
+        {
+            services.TryAddSingleton<OtherOriginWarning>();
+
+            // Should a host turn the factory's logging on again, these headers are redacted there.
+            builder.RedactLoggedHeaders(credentialHeaders);
+            builder.AddHttpMessageHandler(provider => new OutgoingCredentialsHandler(
+                name,
+                options,
+                provider.GetRequiredService<IServiceScopeFactory>(),
+                provider.GetService<IHostEnvironment>()?.IsDevelopment() == true,
+                provider.GetRequiredService<OtherOriginWarning>(),
+                provider.GetRequiredService<ILoggerFactory>().CreateLogger("Eolent.Http")));
         }
 
         if (options.CheckAddresses)
@@ -269,6 +302,12 @@ public static class EolentHttpClientServiceCollectionExtensions
         if (options.BaseAddress is not null && options.BaseAddressSetting is not null)
         {
             throw new ArgumentException($"The client \"{name}\" names both a fixed base address and a setting for it; choose one.", nameof(options));
+        }
+
+        ArgumentNullException.ThrowIfNull(options.Authentication);
+        if ((options.Authentication.Header is not null || options.HeaderSettings.Count > 0) && options.BaseAddress is null && options.BaseAddressSetting is null)
+        {
+            throw new ArgumentException($"The client \"{name}\" sends a credential or header settings, so it needs a base address (fixed or from a setting): a credential goes only to that origin.", nameof(options));
         }
     }
 }
