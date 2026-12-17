@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -111,13 +113,26 @@ public sealed class MailKitTransport(OutgoingAddressGuard guard, MailOptions opt
         }
     }
 
-    private static MimeMessage Build(OutgoingMail mail)
+    internal static MimeMessage Build(OutgoingMail mail)
     {
         var message = new MimeMessage { MessageId = mail.MessageId, Subject = mail.Subject };
         message.From.Add(new MailboxAddress(mail.FromName ?? string.Empty, mail.FromAddress));
-        foreach (var to in mail.To)
+        // An address that is in two lists is sent once: the first list that has it keeps it (ADR 0032).
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var to in mail.To.Where(seen.Add))
         {
             message.To.Add(MailboxAddress.Parse(to));
+        }
+
+        foreach (var cc in (mail.Cc ?? []).Where(seen.Add))
+        {
+            message.Cc.Add(MailboxAddress.Parse(cc));
+        }
+
+        // A blind copy is written to no header: MailKit sends the Bcc recipients in the transfer and removes the header.
+        foreach (var bcc in (mail.Bcc ?? []).Where(seen.Add))
+        {
+            message.Bcc.Add(MailboxAddress.Parse(bcc));
         }
 
         if (mail.ReplyTo is not null)
@@ -126,6 +141,16 @@ public sealed class MailKitTransport(OutgoingAddressGuard guard, MailOptions opt
         }
 
         var body = new BodyBuilder { TextBody = mail.Text, HtmlBody = mail.Html };
+        foreach (var attachment in mail.Attachments ?? [])
+        {
+            // A name that is not plain ASCII is written as RFC 2231 requires; base64 lines are 76 characters.
+            var part = body.Attachments.Add(attachment.Name, attachment.Content, ContentType.Parse(attachment.ContentType));
+            foreach (var parameter in part.ContentDisposition!.Parameters.Concat(part.ContentType.Parameters))
+            {
+                parameter.EncodingMethod = ParameterEncodingMethod.Rfc2231;
+            }
+        }
+
         message.Body = body.ToMessageBody();
         return message;
     }

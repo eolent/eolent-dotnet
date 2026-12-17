@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Mail;
@@ -24,7 +26,10 @@ internal static class MailConformance
     public const string Path = "/conformance/mail";
 
     /// <summary>The body of the test-only operation.</summary>
-    internal sealed record QueueRequest(string[]? To, string? Subject, string? Text, string? Key, bool Rollback);
+    internal sealed record QueueRequest(string[]? To, string? Subject, string? Text, string? Key, bool Rollback, string[]? Cc = null, string[]? Bcc = null, AttachmentRequest[]? Attachments = null);
+
+    /// <summary>An attachment of the test-only operation: the content is Base64.</summary>
+    internal sealed record AttachmentRequest(string? Name, string? ContentType, string? ContentBase64);
 
     public static void Map(IEndpointRouteBuilder endpoints, IHostEnvironment environment)
     {
@@ -36,7 +41,7 @@ internal static class MailConformance
         endpoints.MapPost(Path, async (HttpContext context, IMailSender sender, IUnitOfWork unit) =>
         {
             var body = await context.Request.ReadFromJsonAsync<QueueRequest>(context.RequestAborted) ?? throw new BadHttpRequestException("A body is needed.");
-            await sender.QueueAsync(new MailMessage(body.Key ?? string.Empty, body.To ?? [], body.Subject ?? string.Empty, body.Text ?? string.Empty), context.RequestAborted);
+            await sender.QueueAsync(new MailMessage(body.Key ?? string.Empty, body.To ?? [], body.Subject ?? string.Empty, body.Text ?? string.Empty, Cc: body.Cc, Bcc: body.Bcc, Attachments: Attachments(body.Attachments)), context.RequestAborted);
             if (!body.Rollback)
             {
                 await unit.CommitAsync(context.RequestAborted);
@@ -45,6 +50,13 @@ internal static class MailConformance
             return Results.Accepted();
         }).RequireAuthenticatedCaller();
     }
+
+    // A Base64 text that cannot be decoded is a refused attachment, as a bad attachment is (400).
+    private static List<MailAttachment>? Attachments(AttachmentRequest[]? requested)
+        => requested?.Select(static a => new MailAttachment(a.Name ?? string.Empty, a.ContentType ?? string.Empty, Decode(a.ContentBase64))).ToList();
+
+    private static byte[] Decode(string? text)
+        => text is not null && Convert.TryFromBase64String(text, new byte[(text.Length * 3 / 4) + 3], out _) ? Convert.FromBase64String(text) : throw new BadHttpRequestException("An attachment's content is not Base64.");
 
     /// <summary>Points the mail relay at the catcher (port from <c>EOLENT_MAIL_SMTP_PORT</c>) and gives tenant A its sender. Nothing happens without the variable.</summary>
     public static async Task SeedAsync(IServiceProvider services, IConfiguration configuration)

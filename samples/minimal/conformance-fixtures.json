@@ -112,7 +112,7 @@
       "secretSettings",
       "incomingWebhooks",
       "webhooks",
-      "mail",
+      "mail", "mailRich",
       "describedResponses",
       "files"
     ],

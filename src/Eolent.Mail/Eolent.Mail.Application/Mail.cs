@@ -102,7 +102,10 @@ public sealed record SmtpSettings(string Host, int Port, bool StartTls, string? 
 /// <param name="Text">The plain-text body.</param>
 /// <param name="Html">The HTML body, or null.</param>
 /// <param name="ReplyTo">The reply-to address, or null.</param>
-public sealed record OutgoingMail(string MessageId, string FromAddress, string? FromName, IReadOnlyList<string> To, string Subject, string Text, string? Html, string? ReplyTo);
+/// <param name="Cc">The copies, shown in the <c>Cc</c> header.</param>
+/// <param name="Bcc">The blind copies: recipients of the transfer, written to no header.</param>
+/// <param name="Attachments">The attachments.</param>
+public sealed record OutgoingMail(string MessageId, string FromAddress, string? FromName, IReadOnlyList<string> To, string Subject, string Text, string? Html, string? ReplyTo, IReadOnlyList<string>? Cc = null, IReadOnlyList<string>? Bcc = null, IReadOnlyList<Eolent.Kernel.Mail.MailAttachment>? Attachments = null);
 
 /// <summary>The outcome of one delivery attempt.</summary>
 /// <param name="Sent">True when the relay accepted the message.</param>
