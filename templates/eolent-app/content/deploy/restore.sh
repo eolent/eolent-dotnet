@@ -49,7 +49,9 @@ lists="$(mktemp -d)"
 trap 'rm -rf "$lists"' EXIT
 : > "$lists/good"
 files="$(files_folder "$dump")"
-if [ -f "$dump.files" ]; then
+if files_in_bucket; then
+  echo "NOTE: the files of records are in the bucket (FILES_S3_BUCKET), not in this backup: this restore does not touch them. The rows must match the objects of the bucket at the time of the backup (versioning, 7 days)." >&2
+elif [ -f "$dump.files" ]; then
   valid_list "$dump.files" || die "The list $dump.files is not what was written: nothing was changed."
   bad_files "$dump.files" "$files" > "$lists/bad"
   LC_ALL=C comm -23 <(file_paths "$dump.files") "$lists/bad" > "$lists/good"

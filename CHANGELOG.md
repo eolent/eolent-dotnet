@@ -4,6 +4,8 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **Files in an S3-compatible bucket.** `Eolent:Files:S3:Bucket` (with `Endpoint`, `Region`, `Prefix`, `PathStyle`, `AccessKey`, `SecretKey`) selects `S3FileStore` instead of the folder; naming both stops the start. The files are then not in the database backup: the generated scripts say so, and the deployment guide shows the bucket versioning that keeps removed content 7 days. Adds the package AWSSDK.S3 to `Eolent.Files`.
+
 ## 0.2.0-alpha.12 (outgoing failure kinds in the kernel, files on a record, natural keys and row actions, Excel export)
 
 Released with eolent-react and eolent-kotlin at the same version. An outside service's failure has one exception with four kinds, in the core kernel so a use case can decide; the Application layer may no longer use `Eolent.Kernel.Http`. The files module keeps files on the records of an entity, and the kit's record page shows them. The command line writes mirrors of an outside service (natural keys, server fields, `--no-create --no-update`) and row actions. Every list of the kit exports to Excel, with the names of linked records.

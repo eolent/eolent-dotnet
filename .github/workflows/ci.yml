@@ -83,6 +83,8 @@ jobs:
             project: tests/Eolent.Kernel.Data.PostgreSql.Tests
           - database: sqlserver
             project: tests/Eolent.Kernel.Data.SqlServer.Tests
+          - database: s3 (files store)
+            project: tests/Eolent.Files.Tests
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6

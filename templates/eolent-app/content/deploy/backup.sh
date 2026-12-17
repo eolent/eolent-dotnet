@@ -60,7 +60,9 @@ if dc exec -T postgres test -f /tmp/eolent-backup.failed; then cleanup_container
 dc exec -T postgres pg_restore --list /tmp/eolent-backup.dump >/dev/null 2>&1 || { cleanup_container; die "The dump is not a readable archive: no backup was made (older backups are untouched)."; }
 dc cp postgres:/tmp/eolent-backup.dump "$dump" >/dev/null 2>&1 || die "Could not copy the dump out of the database container."
 dc cp postgres:/tmp/eolent-backup.counts "$dump.counts" >/dev/null 2>&1 || { rm -f "$dump"; die "Could not copy the manifest out of the database container."; }
-if dc exec -T postgres test -f /tmp/eolent-backup.files; then
+if files_in_bucket; then
+  echo "NOTE: the files of records are in the bucket (FILES_S3_BUCKET), not in this backup. Turn on versioning of the bucket and keep removed versions for at least 7 days: see DEPLOYMENT.md." >&2
+elif dc exec -T postgres test -f /tmp/eolent-backup.files; then
   dc cp postgres:/tmp/eolent-backup.files "$dump.files" >/dev/null 2>&1 && valid_list "$dump.files" || { rm -f "$dump" "$dump.counts" "$dump.files"; cleanup_container; die "Could not read the list of the files out of the database: no backup was made."; }
 fi
 cleanup_container

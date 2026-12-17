@@ -37,7 +37,15 @@ services:
       Eolent__DataProtection__ApplicationName: eolent-app-slug
       Eolent__DataProtection__KeysPath: /keys
       # The files that people attach to records (the files module, when the application has it): on the volume `files`, backed up with the database by backup.sh.
-      Eolent__Files__Folder: /files
+      # With FILES_S3_BUCKET set in .env the files go to that S3-compatible bucket instead, and FILES_FOLDER is set empty there: they are then NOT in the backup (see DEPLOYMENT.md).
+      Eolent__Files__Folder: ${FILES_FOLDER-/files}
+      Eolent__Files__S3__Bucket: ${FILES_S3_BUCKET:-}
+      Eolent__Files__S3__Endpoint: ${FILES_S3_ENDPOINT:-}
+      Eolent__Files__S3__Region: ${FILES_S3_REGION:-}
+      Eolent__Files__S3__Prefix: ${FILES_S3_PREFIX:-}
+      Eolent__Files__S3__PathStyle: ${FILES_S3_PATHSTYLE:-false}
+      Eolent__Files__S3__AccessKey: ${FILES_S3_ACCESSKEY:-}
+      Eolent__Files__S3__SecretKey: ${FILES_S3_SECRETKEY:-}
       #if (AuthOwn)
       # --migrate runs the host's start-up, and a host with its own tokens checks its signing key there (it does not start without a good one): the same secret as the host's.
       Tokens__SigningKey: ${TOKENS_SIGNINGKEY:?set TOKENS_SIGNINGKEY in .env}
@@ -58,7 +66,15 @@ services:
       Eolent__DataProtection__ApplicationName: eolent-app-slug
       Eolent__DataProtection__KeysPath: /keys
       # The files that people attach to records (the files module, when the application has it): on the volume `files`, backed up with the database by backup.sh.
-      Eolent__Files__Folder: /files
+      # With FILES_S3_BUCKET set in .env the files go to that S3-compatible bucket instead, and FILES_FOLDER is set empty there: they are then NOT in the backup (see DEPLOYMENT.md).
+      Eolent__Files__Folder: ${FILES_FOLDER-/files}
+      Eolent__Files__S3__Bucket: ${FILES_S3_BUCKET:-}
+      Eolent__Files__S3__Endpoint: ${FILES_S3_ENDPOINT:-}
+      Eolent__Files__S3__Region: ${FILES_S3_REGION:-}
+      Eolent__Files__S3__Prefix: ${FILES_S3_PREFIX:-}
+      Eolent__Files__S3__PathStyle: ${FILES_S3_PATHSTYLE:-false}
+      Eolent__Files__S3__AccessKey: ${FILES_S3_ACCESSKEY:-}
+      Eolent__Files__S3__SecretKey: ${FILES_S3_SECRETKEY:-}
       #if (AuthOwn)
       # The key the host signs and checks its tokens with: at least 32 bytes, random, a secret of this deployment (the host does not start without it).
       Tokens__SigningKey: ${TOKENS_SIGNINGKEY:?set TOKENS_SIGNINGKEY in .env}
