@@ -474,7 +474,7 @@ jobs:
     name: conformance (sample)
     runs-on: ubuntu-latest
     env:
-      HUB_REF: c47dcb5db54bd6686a5d9e1ebbaa26d2511b096c
+      HUB_REF: 9746e8f2ec82ac713b7aee18f43abc9504f6d4d0
       SAMPLE: samples/minimal/Eolent.Samples.Minimal
     services:
       postgres:

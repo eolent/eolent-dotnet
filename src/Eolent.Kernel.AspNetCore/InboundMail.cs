@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.AspNetCore;
 
-/// <summary>Maps one provider's inbound payload to the neutral inbound message (ADR 0034 decision 2). An adapter never logs the payload.</summary>
+/// <summary>Maps one provider's inbound payload to the neutral inbound message (ADR 0035 decision 2). An adapter never logs the payload.</summary>
 public interface IInboundMailAdapter
 {
     /// <summary>The dot path in the body of the sender's event id, for a sender that signs nothing (Basic credentials); null when the event id is a header (Standard Webhooks' <c>webhook-id</c>).</summary>
@@ -61,7 +61,7 @@ public sealed class NeutralInboundMailAdapter : IInboundMailAdapter
             DateTimeOffset.TryParse(received, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : default,
             attachments,
             Text(data, "inReplyTo"),
-            data.TryGetProperty("references", out var refs) && refs.ValueKind == JsonValueKind.Array ? [.. refs.EnumerateArray().Select(static r => r.GetString() ?? string.Empty)] : null,
+            References(data),
             Addresses(data, "cc"),
             Text(data, "text"),
             Text(data, "html"));
@@ -74,6 +74,25 @@ public sealed class NeutralInboundMailAdapter : IInboundMailAdapter
     }
 
     private static string? Text(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    // A thread id that is not a string is a malformed message (400), not an unhandled error.
+    private static List<string>? References(JsonElement data)
+    {
+        if (!data.TryGetProperty("references", out var refs) || refs.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var ids = new List<string>();
+        var index = 0;
+        foreach (var r in refs.EnumerateArray())
+        {
+            ids.Add(r.ValueKind == JsonValueKind.String ? r.GetString() ?? string.Empty : throw Invalid($"/references/{index}"));
+            index++;
+        }
+
+        return ids;
+    }
 
     private static InboundMailAddress? Address(JsonElement e, string name)
         => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Object && Text(v, "address") is { } address ? new InboundMailAddress(address, Text(v, "name")) : null;
@@ -90,7 +109,7 @@ public sealed class NeutralInboundMailAdapter : IInboundMailAdapter
 /// <summary>
 /// Postmark's inbound webhook (<c>MessageID</c>, <c>FromFull</c>, <c>ToFull</c>, <c>CcFull</c>, <c>Subject</c>, <c>Date</c>, <c>TextBody</c>, <c>HtmlBody</c>, <c>Headers</c>, <c>Attachments</c>). Postmark cannot sign a request: the endpoint
 /// uses Basic credentials, and its own <c>MessageID</c> is the event id. At most <see cref="MailLimits.MaxAttachments"/> attachments and <see cref="MailLimits.MaxAttachmentBytes"/> together keep their content;
-/// every other attachment is kept as its name, type and size (ADR 0034 decision 5).
+/// every other attachment is kept as its name, type and size (ADR 0035 decision 5).
 /// </summary>
 public sealed class PostmarkInboundMailAdapter : IInboundMailAdapter
 {
@@ -153,7 +172,7 @@ public sealed class PostmarkInboundMailAdapter : IInboundMailAdapter
     private static EolentValidationException Invalid() => new([ValidationItem.Invalid("/")]);
 }
 
-/// <summary>Maps an incoming-webhook endpoint that receives mail (spec/mail.md section 7, ADR 0034).</summary>
+/// <summary>Maps an incoming-webhook endpoint that receives mail (spec/mail.md section 7, ADR 0035).</summary>
 public static class EolentInboundMail
 {
     /// <summary>

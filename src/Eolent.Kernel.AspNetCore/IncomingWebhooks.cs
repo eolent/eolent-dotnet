@@ -92,7 +92,7 @@ public sealed class IncomingWebhookOptions
     public IncomingHmacScheme? Hmac { get; set; }
 
     /// <summary>
-    /// The user of an HTTP Basic credential (ADR 0034 decision 4), for a sender that cannot sign a request. When set, the request is verified by the <c>Authorization: Basic</c> header instead of a signature: the
+    /// The user of an HTTP Basic credential (ADR 0035 decision 4), for a sender that cannot sign a request. When set, the request is verified by the <c>Authorization: Basic</c> header instead of a signature: the
     /// password is compared in constant time with <see cref="SecretSetting"/>, the user with this value. It carries no timestamp, so replay protection is the claimed event id only (set
     /// <see cref="EventIdJsonPath"/>), and the endpoint must be served over TLS. Not together with <see cref="Hmac"/>.
     /// </summary>
@@ -372,7 +372,7 @@ public static partial class EolentIncomingWebhooks
         return "signature does not match";
     }
 
-    // Basic credentials (ADR 0034 decision 4): the user and the password, each compared in constant time (as hashes, so the length does not show).
+    // Basic credentials (ADR 0035 decision 4): the user and the password, each compared in constant time (as hashes, so the length does not show).
     private static string? VerifyBasic(IHeaderDictionary headers, string user, string secret)
     {
         var header = Single(headers, "Authorization");

@@ -12,7 +12,7 @@ namespace Eolent.Kernel.Mail;
 /// <param name="Name">The display name, or null.</param>
 public sealed record InboundMailAddress(string Address, string? Name = null);
 
-/// <summary>An attachment of an inbound message: its name, type and size are always known; the bytes are null when they were not kept (ADR 0034 decision 5).</summary>
+/// <summary>An attachment of an inbound message: its name, type and size are always known; the bytes are null when they were not kept (ADR 0035 decision 5).</summary>
 /// <param name="Name">The file name.</param>
 /// <param name="ContentType">The content type.</param>
 /// <param name="Size">The size in bytes.</param>
@@ -20,7 +20,7 @@ public sealed record InboundMailAddress(string Address, string? Name = null);
 public sealed record InboundMailAttachment(string Name, string ContentType, long Size, byte[]? Content = null);
 
 /// <summary>
-/// The neutral inbound message (spec/mail.md section 7, ADR 0034): what every provider adapter produces and every handler receives. Nothing about it is logged.
+/// The neutral inbound message (spec/mail.md section 7, ADR 0035): what every provider adapter produces and every handler receives. Nothing about it is logged.
 /// </summary>
 /// <param name="MessageId">The message's own id (its <c>Message-ID</c>); the incoming-webhook helper claims it as the event id.</param>
 /// <param name="From">The sender.</param>
@@ -99,7 +99,7 @@ public sealed record InboundMailMessage(
 }
 
 /// <summary>
-/// A module's handler for the tenant's inbound mail (ADR 0034 decision 2). It runs for each verified message that is new, as the <c>system</c> actor in the endpoint's tenant, inside the incoming-webhook
+/// A module's handler for the tenant's inbound mail (ADR 0035 decision 2). It runs for each verified message that is new, as the <c>system</c> actor in the endpoint's tenant, inside the incoming-webhook
 /// helper's unit of work; it never sees a provider's format. Register any number as services; all are called.
 /// </summary>
 public interface IInboundMailHandler

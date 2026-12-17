@@ -7,7 +7,7 @@ using Eolent.Kernel.Errors;
 
 namespace Eolent.Settings.Tests;
 
-/// <summary>The neutral inbound message and the provider adapters (spec/mail.md section 7, ADR 0034).</summary>
+/// <summary>The neutral inbound message and the provider adapters (spec/mail.md section 7, ADR 0035).</summary>
 public sealed class InboundMailAdapterTests
 {
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement;
@@ -39,6 +39,13 @@ public sealed class InboundMailAdapterTests
         var data = Valid.Replace(find, replace, StringComparison.Ordinal);
         Assert.Throws<EolentValidationException>(() => new NeutralInboundMailAdapter().Parse(Json(Neutral(data))).Validate());
     }
+
+    [Theory]
+    [InlineData("[1]")]
+    [InlineData("[null]")]
+    [InlineData("[{}]")]
+    public void A_thread_id_that_is_not_a_string_is_refused_not_an_error(string references)
+        => Assert.Throws<EolentValidationException>(() => new NeutralInboundMailAdapter().Parse(Json(Neutral(Valid.Replace("\"subject\":\"Hi\",", "\"subject\":\"Hi\",\"references\":" + references + ",", StringComparison.Ordinal)))));
 
     [Fact]
     public void A_notification_of_another_type_is_refused() => Assert.Throws<EolentValidationException>(() => new NeutralInboundMailAdapter().Parse(Json("{\"type\":\"other\",\"data\":{}}")));
