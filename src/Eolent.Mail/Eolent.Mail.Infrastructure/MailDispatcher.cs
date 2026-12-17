@@ -122,7 +122,11 @@ public sealed partial class MailDispatcher(IServiceScopeFactory scopes, MailOpti
         }
 
         var to = JsonSerializer.Deserialize<List<string>>(message.RecipientsJson ?? "[]") ?? [];
-        var mail = new OutgoingMail(MessageIds.For(message.TenantKey, message.Key, settings.FromAddress), settings.FromAddress, settings.FromName, to, message.Subject ?? string.Empty, message.Text ?? string.Empty, message.Html, message.ReplyTo);
+        var cc = JsonSerializer.Deserialize<List<string>>(message.CcJson ?? "[]") ?? [];
+        var bcc = JsonSerializer.Deserialize<List<string>>(message.BccJson ?? "[]") ?? [];
+        var attachments = (JsonSerializer.Deserialize<List<StoredAttachment>>(message.AttachmentsJson ?? "[]") ?? [])
+            .Select(static a => new Eolent.Kernel.Mail.MailAttachment(a.Name, a.ContentType, Convert.FromBase64String(a.ContentBase64))).ToList();
+        var mail = new OutgoingMail(MessageIds.For(message.TenantKey, message.Key, settings.FromAddress), settings.FromAddress, settings.FromName, to, message.Subject ?? string.Empty, message.Text ?? string.Empty, message.Html, message.ReplyTo, cc, bcc, attachments);
         return await services.GetRequiredService<IMailTransport>().SendAsync(mail, settings.Smtp, cancellationToken).ConfigureAwait(false);
     }
 
@@ -162,6 +166,9 @@ public sealed partial class MailDispatcher(IServiceScopeFactory scopes, MailOpti
         row.Text = null;
         row.Html = null;
         row.ReplyTo = null;
+        row.CcJson = null;
+        row.BccJson = null;
+        row.AttachmentsJson = null;
         var type = (tenant is null ? "mail.host-message." : "mail.message.") + (status == MailStatus.Sent ? "sent" : "failed");
         services.GetRequiredService<IOutbox>().Publish(
             type,
