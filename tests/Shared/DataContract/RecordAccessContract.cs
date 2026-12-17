@@ -257,6 +257,48 @@ namespace Eolent.Kernel.Data.Contract
         }
 
         [Fact]
+        public async Task Adding_a_row_for_somebody_else_needs_WriteAll()
+        {
+            var db = Guid.NewGuid().ToString();
+            await SeedAsync(db);
+            using var tenant = AmbientTenantContext.Use(Tenant);
+
+            using (AmbientRecordScope.Use(Person(Ann, [Sales])))
+            {
+                var (context, _) = Create(db);
+                await using (context)
+                {
+                    context.Notes.Add(new Note { Title = "for bob", OwnerUserId = Bob });
+                    Assert.Equal("Eolent.Forbidden", (await Assert.ThrowsAsync<EolentException>(() => context.SaveChangesAsync())).Code);
+                }
+
+                var (other, _) = Create(db);
+                await using (other)
+                {
+                    other.Folders.Add(new Folder { Title = "for legal", DepartmentId = Legal });
+                    Assert.Equal("Eolent.Forbidden", (await Assert.ThrowsAsync<EolentException>(() => other.SaveChangesAsync())).Code);
+                }
+
+                var (own, _) = Create(db);
+                await using (own)
+                {
+                    own.Folders.Add(new Folder { Title = "for sales", DepartmentId = Sales });
+                    await own.SaveChangesAsync();
+                }
+            }
+
+            using (AmbientRecordScope.Use(Person(Ann, [Sales], writeAll: true)))
+            {
+                var (context, _) = Create(db);
+                await using (context)
+                {
+                    context.Folders.Add(new Folder { Title = "given to legal", DepartmentId = Legal });
+                    await context.SaveChangesAsync();
+                }
+            }
+        }
+
+        [Fact]
         public async Task A_person_changes_its_own_rows_without_WriteAll()
         {
             var db = Guid.NewGuid().ToString();
