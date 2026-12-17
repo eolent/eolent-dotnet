@@ -31,6 +31,25 @@ internal static class WebDefinition
     public static int VersionFor(string applicationVersion)
         => WebTool.Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && WebTool.IsOlder(applicationVersion, FirstVersion2Release) ? 1 : Version;
 
+    /// <summary>Whether the definition file at <paramref name="path"/> says that the entity's records carry files.</summary>
+    public static bool HasAttachments(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            return document.RootElement.TryGetProperty("attachments", out var value) && value.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>The definition's file of an entity in a module's folder (<c>src/Acme.Tracker</c>).</summary>
     public static string PathOf(string moduleFolder, string entity) => Path.Combine(moduleFolder, "entities", entity + ".json");
 
@@ -44,7 +63,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -129,6 +148,12 @@ internal static class WebDefinition
             if (entity.Lookup && version >= 2)
             {
                 json.WriteBoolean("lookup", true);
+            }
+
+            // Version 2: the record's page gets a Files part (the entity's records carry files).
+            if (attachments && version >= 2)
+            {
+                json.WriteBoolean("attachments", true);
             }
 
             json.WriteEndObject();
