@@ -471,13 +471,6 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
         }
 
-        // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
-        if (web is not null && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
-        {
-            session.Fail(nodeProblem);
-            return null;
-        }
-
         var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
         var external = args.Get("external") is { } e ? args.Flag("external") : !inRepository;
         var prefix = args.Get("prefix") ?? (host is not null ? Path.GetFileNameWithoutExtension(host).Replace(".Host", string.Empty, StringComparison.Ordinal) : inRepository ? "Eolent" : null);
@@ -494,6 +487,13 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         if (created && module.AsSpan(1).ContainsAnyInRange('A', 'Z'))
         {
             return $"a module name is one word with a capital only at the start ({module} is not): the manifest name is the lower-case name, so the permissions of a name like {module} could not match it. Name the module with one word (for example Contracts or Register), and keep a longer name for an entity";
+        }
+
+        // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
+        if (web is not null && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
+        {
+            session.Fail(nodeProblem);
+            return null;
         }
 
         if (!created)

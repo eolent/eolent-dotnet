@@ -338,6 +338,10 @@ public sealed class CliTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.ContractRegister"));
         var exit = await RunAsync("module", "add", "ContractRegister", "--entity", "Other", "--json");
         Assert.Equal(0, exit);
+        // It went through the branch of a module that exists (the prefix of the fixture's host is Acme), not through a creation.
+        Assert.Empty(_runner.Commands);
+        using var report = JsonDocument.Parse(_output.ToString());
+        Assert.Contains(report.RootElement.GetProperty("steps").EnumerateArray(), static step => step.GetProperty("status").GetString() == "skipped");
     }
 
     [Fact]
