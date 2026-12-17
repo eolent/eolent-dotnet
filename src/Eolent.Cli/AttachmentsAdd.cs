@@ -236,7 +236,19 @@ public sealed partial class CliApp
             return;
         }
 
-        if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path)) is not System.Text.Json.Nodes.JsonObject definition || (int?)definition["definitionVersion"] is not >= 2)
+        System.Text.Json.Nodes.JsonNode? parsed;
+        try
+        {
+            parsed = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path));
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // The files are written already: say what is left to do instead of stopping the answer, which names the migration.
+            session.Next.Add($"{path} is not valid JSON, so it was not marked: fix it and add \"attachments\": true by hand (or run entity add {owner.Entity} --ui again)");
+            return;
+        }
+
+        if (parsed is not System.Text.Json.Nodes.JsonObject definition || (int?)definition["definitionVersion"] is not >= 2)
         {
             session.Next.Add($"the web definition of {owner.Entity} is of version 1, which cannot show the files: its screens have no Files part until the application's web packages read version 2");
             return;
