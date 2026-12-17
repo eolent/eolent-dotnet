@@ -112,8 +112,7 @@ internal static class DepartmentEndpoints
 
     private static async Task<IResult> CreateAsync(HttpContext context, DepartmentService service)
     {
-        var request = await context.Request.ReadFromJsonAsync<CreateDepartment>(context.RequestAborted).ConfigureAwait(false)
-            ?? throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+        var request = await context.Request.ReadJsonBodyAsync<CreateDepartment>(context.RequestAborted).ConfigureAwait(false);
         var department = await service.CreateAsync(request, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(department);
         return Results.Created($"/api/v1/departments/{department.Id}", Show(department));

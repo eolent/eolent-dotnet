@@ -257,6 +257,41 @@ namespace Eolent.Kernel.Data.Contract
         }
 
         [Fact]
+        public async Task A_row_attached_without_loading_it_is_checked_against_the_database_not_the_callers_object()
+        {
+            var db = Guid.NewGuid().ToString();
+            await SeedAsync(db);
+            using var tenant = AmbientTenantContext.Use(Tenant);
+            Guid bobs;
+            using (AmbientRecordScope.UseSystem())
+            {
+                var (reader, _) = Create(db);
+                await using (reader)
+                {
+                    bobs = (await reader.Notes.SingleAsync(static n => n.Title == "bob's")).Id;
+                }
+            }
+
+            using (AmbientRecordScope.Use(Person(Ann)))
+            {
+                var (update, _) = Create(db);
+                await using (update)
+                {
+                    // The caller says the row is its own.
+                    update.Notes.Update(new Note { Id = bobs, TenantId = Tenant, OwnerUserId = Ann, Title = "taken" });
+                    Assert.Equal("Eolent.Forbidden", (await Assert.ThrowsAsync<EolentException>(() => update.SaveChangesAsync())).Code);
+                }
+
+                var (remove, _) = Create(db);
+                await using (remove)
+                {
+                    remove.Notes.Remove(new Note { Id = bobs, TenantId = Tenant, OwnerUserId = Ann });
+                    Assert.Equal("Eolent.Forbidden", (await Assert.ThrowsAsync<EolentException>(() => remove.SaveChangesAsync())).Code);
+                }
+            }
+        }
+
+        [Fact]
         public async Task Adding_a_row_for_somebody_else_needs_WriteAll()
         {
             var db = Guid.NewGuid().ToString();
