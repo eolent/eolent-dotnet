@@ -22,10 +22,12 @@ public sealed class MailTransportTests
         Assert.Equal(["cc@example.test"], message.Cc.Mailboxes.Select(static m => m.Address));
         Assert.Equal(["bcc@example.test"], message.Bcc.Mailboxes.Select(static m => m.Address));
 
-        // What MailKit puts on the wire: the header block of the message as it is sent has no Bcc.
+        // Written the way the SMTP send path writes it: the Bcc header is hidden, the recipients stay on the message for the transfer.
+        var options = FormatOptions.Default.Clone();
+        options.HiddenHeaders.Add(HeaderId.Bcc);
         var written = new MemoryStream();
-        message.Bcc.Clear();
-        message.WriteTo(written);
+        message.WriteTo(options, written);
+        Assert.Equal(["bcc@example.test"], message.Bcc.Mailboxes.Select(static m => m.Address));
         Assert.DoesNotContain("bcc@example.test", Encoding.UTF8.GetString(written.ToArray()), StringComparison.Ordinal);
     }
 

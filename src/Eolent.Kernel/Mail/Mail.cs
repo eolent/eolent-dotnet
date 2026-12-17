@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -158,7 +159,7 @@ public static partial class MailLimits
         foreach (var rune in value.EnumerateRunes())
         {
             characters++;
-            if (rune.Value is '/' or '\\' or '"' or < 0x20 or 0x7f)
+            if (rune.Value is '/' or '\\' or '"' || Rune.IsControl(rune))
             {
                 return false;
             }

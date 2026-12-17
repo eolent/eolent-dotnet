@@ -82,6 +82,7 @@ public sealed class MailMessageTests
     [InlineData("quote \"final\".txt")]
     [InlineData("a\r\nb.txt")]
     [InlineData("tab\there.txt")]
+    [InlineData("next\u0085line.txt")]
     [InlineData("")]
     public void An_attachment_name_with_a_path_quote_control_character_or_nothing_is_refused(string name) => Refused(Valid() with { Attachments = [File(name)] }, "/attachments/0");
 
