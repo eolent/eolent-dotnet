@@ -47,6 +47,24 @@ public sealed class IdentityModel : IModuleModel
             entity.HasIndex(static e => new { e.TenantId, e.NormalizedName }).IsUnique();
             entity.HasIndex(static e => new { e.TenantId, e.CreatedAt });
         });
+        modelBuilder.Entity<Department>(entity =>
+        {
+            entity.ToTable("identity_departments");
+            entity.HasKey(static e => e.Id);
+            entity.Property(static e => e.Id).ValueGeneratedNever();
+            entity.Property(static e => e.Name).HasMaxLength(IdentityLimits.RoleNameLength).IsRequired();
+            entity.Property(static e => e.NormalizedName).HasMaxLength(IdentityLimits.RoleNameLength).IsRequired();
+            entity.HasIndex(static e => new { e.TenantId, e.NormalizedName }).IsUnique();
+            entity.HasIndex(static e => new { e.TenantId, e.CreatedAt });
+        });
+        modelBuilder.Entity<DepartmentMember>(entity =>
+        {
+            entity.ToTable("identity_department_members");
+            entity.HasKey(static e => e.Id);
+            entity.Property(static e => e.Id).ValueGeneratedNever();
+            entity.HasIndex(static e => new { e.TenantId, e.DepartmentId, e.PrincipalId }).IsUnique();
+            entity.HasIndex(static e => new { e.TenantId, e.PrincipalId });
+        });
         modelBuilder.Entity<RoleGrant>(entity =>
         {
             entity.ToTable("identity_role_grants");

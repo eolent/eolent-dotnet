@@ -42,6 +42,9 @@ public sealed class AuditFilter
     /// <summary><c>resource.type</c>.</summary>
     public IReadOnlyList<string> ResourceTypes { get; init; } = [];
 
+    /// <summary>Resource types whose entries the caller may not see: the entities with record access whose ReadAll the caller does not hold (spec/audit.md section 6).</summary>
+    public IReadOnlyList<string> HiddenResourceTypes { get; init; } = [];
+
     /// <summary><c>resource.id</c>.</summary>
     public IReadOnlyList<string> ResourceIds { get; init; } = [];
 

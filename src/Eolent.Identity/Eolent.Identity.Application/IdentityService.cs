@@ -144,6 +144,9 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
     public async Task<Principal> GetUserAsync(Guid id, CancellationToken cancellationToken)
         => await _store.GetPrincipalAsync(id, cancellationToken).ConfigureAwait(false) ?? throw EolentException.NotFound();
 
+    /// <summary>The users with these ids (the ones the tenant has), for lists that show who they are.</summary>
+    public Task<IReadOnlyList<Principal>> GetUsersAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) => _store.GetPrincipalsAsync(ids, cancellationToken);
+
     /// <summary>The ids of the roles each of these principals holds.</summary>
     public async Task<IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>> RoleIdsOfAsync(IReadOnlyCollection<Guid> principalIds, CancellationToken cancellationToken)
     {

@@ -64,6 +64,7 @@ public static class IdentityEndpoints
         ArgumentNullException.ThrowIfNull(endpoints);
         endpoints.MapHostOperations();
         endpoints.MapGroupMapping();
+        endpoints.MapDepartments();
 
         // GET /api/v1/me/access: what the caller may do in the current tenant (spec/permissions.md section 4); the tenants module served it until this module existed.
         endpoints.MapEolentAccess(Module);
@@ -340,7 +341,7 @@ public static class IdentityEndpoints
         return Results.Json(new RoleListResponse([.. page.Items.Select(r => Show(r, permissions[r.Id]))], next, total));
     }
 
-    private static IdentityPosition? DecodePosition(ListCursorCodec codec, string purpose, ListRequest request)
+    internal static IdentityPosition? DecodePosition(ListCursorCodec codec, string purpose, ListRequest request)
     {
         if (request.Cursor is null)
         {
@@ -354,17 +355,17 @@ public static class IdentityEndpoints
             : new IdentityPosition(created, id);
     }
 
-    private static string EncodePosition(ListCursorCodec codec, string purpose, ListRequest request, DateTimeOffset createdAt, Guid id)
+    internal static string EncodePosition(ListCursorCodec codec, string purpose, ListRequest request, DateTimeOffset createdAt, Guid id)
         => codec.Encode(purpose, request, [createdAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture), id.ToString()]);
 
-    private static async Task<JsonElement> ReadPatchAsync(HttpContext context)
+    internal static async Task<JsonElement> ReadPatchAsync(HttpContext context)
     {
         var patch = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
         return patch.ValueKind == JsonValueKind.Object ? patch : throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
     }
 
     // JSON Merge Patch: a property that is absent is left alone; null clears the property (the empty text, which the validators refuse where text is required); a value that is neither text nor null is malformed.
-    private static string? Text(JsonElement patch, string name)
+    internal static string? Text(JsonElement patch, string name)
     {
         if (!patch.TryGetProperty(name, out var value))
         {
@@ -380,5 +381,5 @@ public static class IdentityEndpoints
     }
 
     // An id that is not a UUID names nothing: the same 404.
-    private static Guid ParseId(string text) => Guid.TryParse(text, out var id) ? id : throw EolentException.NotFound();
+    internal static Guid ParseId(string text) => Guid.TryParse(text, out var id) ? id : throw EolentException.NotFound();
 }

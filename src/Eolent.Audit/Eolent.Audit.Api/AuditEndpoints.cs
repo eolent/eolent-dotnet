@@ -105,7 +105,7 @@ public static class AuditEndpoints
         // An id that is not a UUID names nothing, like an id of another tenant: the same 404.
         var entry = Guid.TryParse(id, out var guid) ? await context.RequestServices.GetRequiredService<IAuditLogReader>().GetAsync(guid, context.RequestAborted).ConfigureAwait(false) : null;
         context.Response.Headers.CacheControl = "private, no-store";
-        return entry is null ? throw EolentException.NotFound() : Results.Json(Item(entry));
+        return entry is null || (entry.ResourceType is { } type && HiddenResourceTypes(context).Contains(type)) ? throw EolentException.NotFound() : Results.Json(Item(entry));
     }
 
     private static async System.Threading.Tasks.Task<IResult> ListAsync(HttpContext context)
@@ -113,7 +113,7 @@ public static class AuditEndpoints
         var request = ListQueryParser.Parse(context.Request, Spec);
         var codec = context.RequestServices.GetRequiredService<ListCursorCodec>();
         var descending = request.Sort[0].Descending;
-        var query = new AuditListQuery(request.Limit, descending, Filter(request), After(codec, request), request.IncludeTotal);
+        var query = new AuditListQuery(request.Limit, descending, Filter(request, HiddenResourceTypes(context)), After(codec, request), request.IncludeTotal);
 
         var page = await context.RequestServices.GetRequiredService<IAuditLogReader>().ListAsync(query, context.RequestAborted).ConfigureAwait(false);
         var response = new JsonObject { ["items"] = new JsonArray([.. page.Items.Select(static e => Item(e))]) };
@@ -144,7 +144,20 @@ public static class AuditEndpoints
                 : throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
     }
 
-    private static AuditFilter Filter(ListRequest request)
+    // An entry about a record of an entity with record access is shown only to a reader who also holds that entity's ReadAll (spec/audit.md section 6, spec/record-access.md section 8).
+    private static List<string> HiddenResourceTypes(HttpContext context)
+    {
+        var scope = Eolent.Kernel.RecordAccess.AmbientRecordScope.Current;
+        return
+        [
+            .. context.RequestServices.GetRequiredService<Eolent.Kernel.Modules.IModuleCatalog>().Manifests
+                .SelectMany(static m => m.Entities.Where(static e => e.RecordAccess is not null).Select(e => (Key: $"{m.Name}.{e.Name}", Type: $"{ManifestNaming.PascalModule(m.Name)}.{e.Name}")))
+                .Where(e => scope?.SeesAll(e.Key) != true)
+                .Select(static e => e.Type),
+        ];
+    }
+
+    private static AuditFilter Filter(ListRequest request, IReadOnlyList<string> hidden)
     {
         DateTimeOffset? Bound(string op) => request.Ranges.FirstOrDefault(r => r.Property == "occurredAt" && r.Operator == op)?.Value is DateTimeOffset at ? at : null;
         IReadOnlyList<T> Values<T>(string property) => request.Equal.TryGetValue(property, out var values) ? [.. values.Cast<T>()] : [];
@@ -163,6 +176,7 @@ public static class AuditEndpoints
             ResourceTypes = Values<string>("resource.type"),
             ResourceIds = Values<string>("resource.id"),
             TraceIds = Values<string>("traceId"),
+            HiddenResourceTypes = hidden,
         };
     }
 
