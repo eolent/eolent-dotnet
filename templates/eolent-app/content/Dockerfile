@@ -29,7 +29,8 @@ ENV ASPNETCORE_ENVIRONMENT=Production \
     DOTNET_gcServer=0 \
     PGGSSENCMODE=disable
 # The Data Protection key ring (Eolent:DataProtection:KeysPath): a named volume mounted here takes the folder's owner when it is first created, so the unprivileged user can write its keys.
-RUN mkdir /keys && chown "$APP_UID" /keys
+# The same for the files of records (Eolent:Files:Folder).
+RUN mkdir /keys /files && chown "$APP_UID" /keys /files
 USER $APP_UID
 EXPOSE 8080
 # Liveness only: a database outage must not make the container restart in a loop (readiness is /health/ready, for the proxy and the operator).
