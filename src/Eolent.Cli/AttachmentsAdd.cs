@@ -111,6 +111,7 @@ public sealed partial class CliApp
             return null;
         }
 
+        MarkDefinition(session, moduleFolder, owner);
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
 
         // Also after a failed test run: the host is changed, and a repeat finds the files module in it and would not name the migration again.
@@ -221,6 +222,42 @@ public sealed partial class CliApp
 
         // Whether this run put the files module into Program.cs, whatever fails after it: a repeat finds it there and would not name the migration.
         return wiredProgram;
+    }
+
+    /// <summary>
+    /// The entity's definition for the web project (made by <c>entity add --ui</c>) says <c>attachments: true</c>, so that its screens get a Files part. The screens of an entity that exist are not rewritten (the
+    /// tool never overwrites a file that differs): a person who wants the part there adds it, or deletes the page and writes it again.
+    /// </summary>
+    private static void MarkDefinition(Session session, string moduleFolder, FilesOwner owner)
+    {
+        var path = WebDefinition.PathOf(moduleFolder, owner.Entity);
+        if (!File.Exists(path) || WebDefinition.HasAttachments(path))
+        {
+            return;
+        }
+
+        System.Text.Json.Nodes.JsonNode? parsed;
+        try
+        {
+            parsed = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path));
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // The files are written already: say what is left to do instead of stopping the answer, which names the migration.
+            session.Next.Add($"{path} is not valid JSON, so it was not marked: fix it and add \"attachments\": true by hand (or run entity add {owner.Entity} --ui again)");
+            return;
+        }
+
+        if (parsed is not System.Text.Json.Nodes.JsonObject definition || !(definition["definitionVersion"] is System.Text.Json.Nodes.JsonValue number && number.TryGetValue<int>(out var version) && version >= 2))
+        {
+            session.Next.Add($"the web definition of {owner.Entity} is of version 1, which cannot show the files: its screens have no Files part until the application's web packages read version 2");
+            return;
+        }
+
+        definition["attachments"] = true;
+        var text = definition.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, IndentSize = 2 }) + "\n";
+        session.ReplaceFile(path, text, "the definition of " + owner.Entity + " for the web project: attachments");
+        session.Next.Add($"the Files part of {owner.Entity} in the web project: a page that was written before gets it by hand (add RecordFiles to its related parts), or delete the page and run eolent web sync and the screens command again");
     }
 
     private static void AttachmentsMigration(Session session, bool wired)

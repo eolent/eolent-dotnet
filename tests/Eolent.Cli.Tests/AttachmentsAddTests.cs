@@ -45,6 +45,81 @@ public sealed class AttachmentsAddTests : IDisposable
     private Task<int> ModuleAsync() => RunAsync("module", "add", "Supply", "--entity", "Supplier", "--plural", "Suppliers");
 
     [Fact]
+    public async Task The_web_definition_of_the_entity_says_attachments_and_a_repeat_leaves_it_alone()
+    {
+        Assert.Equal(0, await RunAsync("module", "add", "Supply", "--entity", "Supplier", "--plural", "Suppliers", "--field", "name:string:required"));
+        var definition = "src/Octo.Supply/entities/Supplier.json";
+        Assert.False(File.Exists(Path.Combine(_root, definition)) && Text(definition).Contains("attachments", StringComparison.Ordinal));
+        // The entity has no definition yet when it was made without --ui: write the one the tool writes with --ui, then add the files.
+        Directory.CreateDirectory(Path.Combine(_root, "src/Octo.Supply/entities"));
+        File.WriteAllText(Path.Combine(_root, definition), "{\n  \"definitionVersion\": 2,\n  \"module\": \"Supply\"\n}\n");
+
+        Assert.Equal(0, await RunAsync("attachments", "add", "Supply", "Supplier"));
+
+        using var document = JsonDocument.Parse(Text(definition));
+        Assert.True(document.RootElement.GetProperty("attachments").GetBoolean());
+        Assert.True(WebDefinition.HasAttachments(Path.Combine(_root, definition)));
+        // A second run finds it and leaves the file alone.
+        var before = Text(definition);
+        Assert.Equal(0, await RunAsync("attachments", "add", "Supply", "Supplier"));
+        Assert.Equal(before, Text(definition));
+    }
+
+    [Fact]
+    public async Task A_definition_that_is_not_json_is_left_with_a_note_and_the_answer_still_names_the_migration()
+    {
+        Assert.Equal(0, await ModuleAsync());
+        Directory.CreateDirectory(Path.Combine(_root, "src/Octo.Supply/entities"));
+        var definition = "src/Octo.Supply/entities/Supplier.json";
+        File.WriteAllText(Path.Combine(_root, definition), "{ half written");
+
+        Assert.Equal(0, await RunAsync("attachments", "add", "Supply", "Supplier"));
+
+        Assert.Equal("{ half written", Text(definition));
+        Assert.Contains("not valid JSON", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("eolent migrations add AddFiles", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_definition_writer_says_attachments_only_when_asked_and_only_from_version_two()
+    {
+        var entity = new EntityDefinition("Supplier", "Suppliers", []);
+        var targets = new System.Collections.Generic.Dictionary<string, ReferenceTarget>();
+
+        Assert.DoesNotContain("attachments", WebDefinition.Text("Supply", entity, targets, 2), StringComparison.Ordinal);
+        Assert.Contains("\"attachments\": true", WebDefinition.Text("Supply", entity, targets, 2, attachments: true), StringComparison.Ordinal);
+        Assert.DoesNotContain("attachments", WebDefinition.Text("Supply", entity, targets, 1, attachments: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_definition_whose_version_is_not_a_number_is_left_as_it_is_with_a_note()
+    {
+        Assert.Equal(0, await ModuleAsync());
+        Directory.CreateDirectory(Path.Combine(_root, "src/Octo.Supply/entities"));
+        var definition = "src/Octo.Supply/entities/Supplier.json";
+        File.WriteAllText(Path.Combine(_root, definition), "{ \"definitionVersion\": \"2\" }");
+
+        Assert.Equal(0, await RunAsync("attachments", "add", "Supply", "Supplier"));
+
+        Assert.DoesNotContain("attachments", Text(definition), StringComparison.Ordinal);
+        Assert.Contains("eolent migrations add AddFiles", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_definition_of_version_one_is_left_as_it_is_with_a_note()
+    {
+        Assert.Equal(0, await ModuleAsync());
+        Directory.CreateDirectory(Path.Combine(_root, "src/Octo.Supply/entities"));
+        var definition = "src/Octo.Supply/entities/Supplier.json";
+        File.WriteAllText(Path.Combine(_root, definition), "{\n  \"definitionVersion\": 1\n}\n");
+
+        Assert.Equal(0, await RunAsync("attachments", "add", "Supply", "Supplier"));
+
+        Assert.DoesNotContain("attachments", Text(definition), StringComparison.Ordinal);
+        Assert.Contains("version 1", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_existing_entity_gets_the_operations_the_registration_the_dependency_and_the_tests()
     {
         Assert.Equal(0, await ModuleAsync());
