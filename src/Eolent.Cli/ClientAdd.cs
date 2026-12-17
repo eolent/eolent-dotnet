@@ -414,6 +414,9 @@ public sealed partial class CliApp
         /// <summary>
         /// The outside service {{request.Service}} as the module uses it (docs/integrations.md). The implementation is in the Infrastructure layer; replace the sample call with the calls the module
         /// needs, each returning the module's own types, never the service's wire format.
+        /// A call that fails throws <c>OutgoingCallException</c> (<c>Eolent.Kernel.Outgoing</c>, in the core kernel): the client lets it through, and the use case catches it and switches on its
+        /// <c>Kind</c>. <c>NoAnswer</c>: the service may have done the work, so check its state later; <c>Refused</c>: it did not (the status is on the exception); <c>NotConfigured</c> and
+        /// <c>CircuitOpen</c>: nothing was sent.
         /// </summary>
         public interface I{{request.Service}}Client
         {
@@ -460,7 +463,7 @@ public sealed partial class CliApp
                     ArgumentException.ThrowIfNullOrEmpty(path);
                     using var request = new HttpRequestMessage(HttpMethod.Get, path);
                     using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-                    // An answer that is not a success is an OutgoingCallException of the kind Refused, with the status and the start of the body (docs/integrations.md).
+                    // An answer that is not a success is an OutgoingCallException of the kind Refused, with the status and the start of the body: let it through to the use case (docs/integrations.md).
                     await response.EnsureSuccessOrThrowAsync(cancellationToken).ConfigureAwait(false);
                     return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 }
@@ -479,7 +482,7 @@ public sealed partial class CliApp
             using System.Net.Http;
             using System.Threading;
             using System.Threading.Tasks;
-            using Eolent.Kernel.Http;
+            using Eolent.Kernel.Outgoing;
             using {{ns}}.Infrastructure;
 
             namespace {{ns}}.Tests;

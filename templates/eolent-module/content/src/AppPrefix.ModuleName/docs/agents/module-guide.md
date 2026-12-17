@@ -31,7 +31,7 @@ The architecture tests and the banned-API analyzer fail a build that breaks thes
 5. **An event**: add it to `module.json` (`events`, direction `publishes`, with `entity`), and create it through `IOutbox.Publish` in the use case so it is saved with the change.
 6. **A permission or feature**: only in `module.json`, with the module's PascalCase prefix; check it with `RequirePermission` on the endpoint. Errors, messages, settings: `docs/agents/module-manifest.md` at the application's root.
 7. **A background job**: `eolent job add ModuleName <Name> [--cron "<fields>" --time-zone <zone> --calendar workingDays:CZ] [--tenancy host]` (`add_job`) writes the job (a loop over items that keeps going past a failure and fails the run at the end), its test, its registration, the manifest entry and its run permission, and the first time wires the jobs module into the host. The work is safe to run again for the same occurrence; a `perTenant` job never loops over tenants.
-8. **A client of an outside service**: `eolent client add ModuleName <Service>` (`add_client`, docs/integrations.md of Eolent).
+8. **A client of an outside service**: `eolent client add ModuleName <Service>` (`add_client`, docs/integrations.md of Eolent). The client in Infrastructure lets a failed call's `OutgoingCallException` through; the use case in Application catches it (`using Eolent.Kernel.Outgoing;`, no reference to `Eolent.Kernel.Http`) and switches on `Kind`: `NoAnswer`, the other side may have done the work, so mark the record to check later; `Refused`, it did not.
 
 ## Rules that are easy to break
 
