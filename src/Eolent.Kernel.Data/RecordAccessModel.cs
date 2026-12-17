@@ -119,6 +119,13 @@ internal static class RecordAccessChecks
                     throw new InvalidOperationException($"{entry.Metadata.DisplayName()} is owned and the row has no {name}: code with no caller and no system context cannot add one.");
                 }
 
+                // Creating a row for somebody else (another person, a department the caller is not in) is giving it away: it needs WriteAll.
+                if (scope is { IsSystem: false } && !scope.WritesAll(key) && property.CurrentValue is Guid given
+                    && !(person ? given == scope.UserId : scope.DepartmentIds.Contains(given)))
+                {
+                    throw EolentException.Forbidden();
+                }
+
                 continue;
             }
 
