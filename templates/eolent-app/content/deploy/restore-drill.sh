@@ -57,7 +57,9 @@ if [ "$restored" != "$expected" ]; then
 fi
 # The files of records: what the restored rows say, not what the list of the backup says.
 filesnote=""
-if [ "$(psql_in -d "$scratch" -tA -c "SELECT to_regclass('public.eolent_files') IS NOT NULL")" = t ]; then
+if files_in_bucket; then
+  filesnote=", the files of records are in a bucket and are not part of this check"
+elif [ "$(psql_in -d "$scratch" -tA -c "SELECT to_regclass('public.eolent_files') IS NOT NULL")" = t ]; then
   lists="$(mktemp -d)"
   printf '%s\n' "$FILES_SQL" | psql_in -d "$scratch" -tA -f - > "$lists/rows" || fail "the files of the restored database could not be listed."
   valid_list "$lists/rows" || fail "the restored database names a file in a way this script does not know."

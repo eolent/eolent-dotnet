@@ -47,6 +47,8 @@ verify_dump() {
 # The copies are in the folder `files` next to the dumps, one copy for all of them, because a file never changes. <dump>.files lists the files of a dump in the format of sha256sum.
 FILES_SQL="SELECT \"Checksum\" || '  ' || split_part(\"StorageKey\", '/', 1) || '/' || left(split_part(\"StorageKey\", '/', 2), 2) || '/' || split_part(\"StorageKey\", '/', 2) FROM public.eolent_files ORDER BY 1;"
 FILE_LINE='^[0-9a-f]{64}  [0-9a-f]{32}/[0-9a-f]{2}/[0-9a-f]{32}$'
+# With FILES_S3_BUCKET in .env the files are in a bucket: they are not in the backup, and nothing here copies or checks them.
+files_in_bucket() { grep -Eq '^FILES_S3_BUCKET=.+' "$DEPLOY_DIR/.env"; }
 files_folder() { printf '%s/files\n' "$(dirname "$1")"; }
 file_paths() { cut -c67- "$1" | LC_ALL=C sort -u; }
 # A list is used only when every line is a checksum and a path of our own making.

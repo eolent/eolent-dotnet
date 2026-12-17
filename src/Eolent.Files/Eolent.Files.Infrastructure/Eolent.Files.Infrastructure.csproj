@@ -2,8 +2,12 @@
 
   <PropertyGroup>
     <RootNamespace>Eolent.Files.Infrastructure</RootNamespace>
-    <Description>The Files module's store over EF Core and its folder storage.</Description>
+    <Description>The Files module's store over EF Core and its folder and S3-compatible storage.</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.S3" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />

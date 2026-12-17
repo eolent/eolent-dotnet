@@ -27,6 +27,9 @@ public sealed class FilesOptions
     /// <summary>The folder of the content (<c>Eolent:Files:Folder</c>), on a volume that is backed up with the database. Required outside Development.</summary>
     public string? Folder { get; set; }
 
+    /// <summary>The S3-compatible store (<c>Eolent:Files:S3:*</c>), or null for the folder. Naming both a folder and a bucket stops the application.</summary>
+    public S3Options? S3 { get; set; }
+
     /// <summary>How long content stays after its file was removed. Seven days, and never less.</summary>
     public TimeSpan KeepRemoved { get; set; } = ShortestKeepRemoved;
 
@@ -37,12 +40,38 @@ public sealed class FilesOptions
     public static FilesOptions From(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        return new FilesOptions { Folder = configuration["Eolent:Files:Folder"] };
+        var bucket = configuration["Eolent:Files:S3:Bucket"];
+        return new FilesOptions
+        {
+            Folder = configuration["Eolent:Files:Folder"],
+            S3 = string.IsNullOrWhiteSpace(bucket)
+                ? null
+                : new S3Options
+                {
+                    Bucket = bucket,
+                    Endpoint = configuration["Eolent:Files:S3:Endpoint"],
+                    Region = configuration["Eolent:Files:S3:Region"],
+                    Prefix = configuration["Eolent:Files:S3:Prefix"],
+                    PathStyle = bool.TryParse(configuration["Eolent:Files:S3:PathStyle"], out var pathStyle) && pathStyle,
+                    AccessKey = configuration["Eolent:Files:S3:AccessKey"],
+                    SecretKey = configuration["Eolent:Files:S3:SecretKey"],
+                },
+        };
     }
 
     /// <summary>Throws when a value is not usable.</summary>
     public void Validate()
     {
+        if (S3 is not null && !string.IsNullOrWhiteSpace(Folder))
+        {
+            throw new InvalidOperationException("The files are in a folder (Eolent:Files:Folder) and in a bucket (Eolent:Files:S3:Bucket) at once: name one place only.");
+        }
+
+        if (S3 is not null && (string.IsNullOrWhiteSpace(S3.Bucket) || string.IsNullOrWhiteSpace(S3.AccessKey) != string.IsNullOrWhiteSpace(S3.SecretKey)))
+        {
+            throw new InvalidOperationException("Eolent:Files:S3 needs a Bucket, and AccessKey and SecretKey together (or neither, to use the credentials of the machine).");
+        }
+
         if (KeepRemoved < ShortestKeepRemoved)
         {
             throw new InvalidOperationException("FilesOptions.KeepRemoved must be at least 7 days: a backup is complete only because removed content is still in the store.");
@@ -53,6 +82,31 @@ public sealed class FilesOptions
             throw new InvalidOperationException("FilesOptions.CleanupInterval must be more than zero.");
         }
     }
+}
+
+/// <summary>An S3-compatible store (spec/files.md section 4). The keys never come from settings or the database.</summary>
+public sealed class S3Options
+{
+    /// <summary>The bucket; it must exist.</summary>
+    public string Bucket { get; set; } = string.Empty;
+
+    /// <summary>The address of a store that is not AWS; null for AWS.</summary>
+    public string? Endpoint { get; set; }
+
+    /// <summary>The region; for AWS the client finds it when it is null.</summary>
+    public string? Region { get; set; }
+
+    /// <summary>A prefix in front of every key, for a bucket that is shared.</summary>
+    public string? Prefix { get; set; }
+
+    /// <summary>Address the bucket in the path (many stores need it), not in the host name.</summary>
+    public bool PathStyle { get; set; }
+
+    /// <summary>The access key; with <see cref="SecretKey"/>. Both null: the credentials of the machine.</summary>
+    public string? AccessKey { get; set; }
+
+    /// <summary>The secret key.</summary>
+    public string? SecretKey { get; set; }
 }
 
 /// <summary>The record a file belongs to.</summary>
