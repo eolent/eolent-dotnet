@@ -225,6 +225,11 @@ public sealed partial class CliApp
         {
             AttachmentsNext(session, root, owner, wiredFiles);
         }
+        else if (attachments)
+        {
+            // The module's tests failed after the host was wired: a repeat finds the files module there and would not name the migration.
+            AttachmentsMigration(session, wiredFiles);
+        }
 
         if (web is not null && !session.Failed)
         {
