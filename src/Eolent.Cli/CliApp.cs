@@ -42,7 +42,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--no-create] [--no-update] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project. --no-create / --no-update make its first entity without the native create or update, as for `entity add` (a mirror that a sync writes).
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]...
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--attachments]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
             (default: name:string:required). The first string field names a row in lookups. Does not create a migration.
             values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is a lookup: --lookup makes an entity with the fields name, code and sortOrder, a list that sorts by sortOrder and starting rows (--row Low --row 'Urgent=Very urgent', sortOrder 10, 20, ...) that the module adds to every tenant, and a ref= to it is a select of all its rows.
@@ -52,6 +52,10 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             --delete-permission <Name> gates the operation, the manifest row and the button by <Module>.<Plural>.<Name> (for example Moderate) instead of Delete.
             --no-create / --no-update leave out the native create (POST) or update (PATCH) of an entity whose rows are made or changed by something else (an account made by registration, a comment that is never edited): the endpoint, its permission and manifest row,
             and with --ui the create form and the menu entry, or the edit form of the detail (a read-only view). The service still has CreateAsync and UpdateAsync, for the application's own code.
+            --attachments gives every record files (list, add, download and remove under /api/v1/<plural>/{id}/files), as `eolent attachments add` does for an entity that exists.
+        eolent attachments add <Module> <Entity> [--prefix <Prefix>]
+            Gives the records of an existing entity files (spec/files.md): the operations under /api/v1/<plural>/{id}/files, who may read the record lists and downloads them and who may update it adds and removes them, with their tests;
+            the files go when the record is deleted. Writes new files and adds lines to the module's own; the first time it also puts the files module into the host (then: eolent migrations add AddFiles). Needs the entity's update operation.
         eolent client add <Module> <Service> [--base-address <https url>] [--auth none|key|bearer|basic] [--header <name>] [--prefix <Prefix>]
         eolent action add <Module> <Entity> <verb> [--request name:type[:required|:<length>],...] [--response entity|<Record>] [--prefix <Prefix>]
             Adds POST /api/v1/<plural>/{id}/actions/<verb> to an entity: its request and answer, the permission <Module>.<Plural>.<Verb> after the entity's own, the use case <Entity><Verb>Action to fill in,
@@ -115,6 +119,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             "entity add" => await EntityAddAsync(session, args).ConfigureAwait(false),
             "client add" => ClientAdd(session, args),
             "job add" => JobAdd(session, args),
+            "attachments add" => await AttachmentsAddAsync(session, args).ConfigureAwait(false),
             "action add" => await ActionAddAsync(session, args).ConfigureAwait(false),
             "web add" => await WebAddAsync(session, args).ConfigureAwait(false),
             "web sync" => await WebSyncAsync(session, args).ConfigureAwait(false),
