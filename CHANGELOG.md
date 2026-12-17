@@ -4,6 +4,18 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+## 0.2.0-alpha.12 (outgoing failure kinds in the kernel, files on a record, natural keys and row actions, Excel export)
+
+Released with eolent-react and eolent-kotlin at the same version. An outside service's failure has one exception with four kinds, in the core kernel so a use case can decide; the Application layer may no longer use `Eolent.Kernel.Http`. The files module keeps files on the records of an entity, and the kit's record page shows them. The command line writes mirrors of an outside service (natural keys, server fields, `--no-create --no-update`) and row actions. Every list of the kit exports to Excel, with the names of linked records.
+
+**Upgrade from `0.2.0-alpha.11`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.12`. Restore, and commit the `packages.lock.json` files it changes.
+- Code that catches the HTTP library's exceptions of a kernel client catches `OutgoingCallException` (`using Eolent.Kernel.Outgoing;`) and checks its `Kind`: see the note below. A use case catches the kind, not `OutgoingCredentialMissingException` or `OutgoingAddressRefusedException`.
+- An Application project that references `Eolent.Kernel.Http` or uses its namespace fails the architecture checks: move the call behind a client interface that Infrastructure implements.
+- Files on a record in an application made earlier: `eolent attachments add` adds the module; the volume, the `Dockerfile` line and the backup are in the entry below.
+- A web project: `npx --yes --package @eolent/web@0.2.0-alpha.12 eolent-web upgrade --web web --eolent-version 0.2.0-alpha.12`. A list gets _Export to Excel_ without a change; the entry of `filter[id]` below says how a generated list exports names.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.12`.
+
 **Breaking for code that catches the HTTP library's exceptions of a kernel client** (hub plan `client-of-an-outside-service`, decision 4). A client registered with `AddEolentHttpClient` now throws one type, `OutgoingCallException`, with a `Kind`: `NotConfigured`, `CircuitOpen`, `NoAnswer` or `Refused`; Polly's `TimeoutRejectedException` and `BrokenCircuitException` and the connection's `HttpRequestException` no longer reach the caller. A catch site that names them changes to the kernel's type and switches on the kind:
 
 ```csharp
