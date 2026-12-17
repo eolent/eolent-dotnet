@@ -77,6 +77,15 @@ public sealed class DepartmentTests : IDisposable
     }
 
     [Fact]
+    public async Task A_blank_or_missing_body_is_refused_not_stored()
+    {
+        var admin = _host.Client(IdentityHost.Admin);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.SendAsync(Request(HttpMethod.Post, "/api/v1/departments", new { name = "   " }, key: "blank"))).StatusCode);
+        using var empty = Request(HttpMethod.Post, "/api/v1/departments", key: "empty");
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.SendAsync(empty)).StatusCode);
+    }
+
+    [Fact]
     public async Task Members_are_added_and_removed_idempotently_and_each_person_sees_its_active_departments()
     {
         var admin = _host.Client(IdentityHost.Admin);

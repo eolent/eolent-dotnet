@@ -70,8 +70,8 @@ public sealed class DepartmentService(IDepartmentStore store, IIdentityStore ide
     public async Task<Department> CreateAsync(CreateDepartment request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        new CreateDepartmentValidator().Validate(request).ThrowIfInvalid();
-        var name = request.Name.Trim();
+        var name = (request.Name ?? string.Empty).Trim();
+        new CreateDepartmentValidator().Validate(new CreateDepartment(name)).ThrowIfInvalid();
         await EnsureNameFreeAsync(name, null, cancellationToken).ConfigureAwait(false);
         var now = time.GetUtcNow();
         var department = new Department { Id = ids.NewId(), Name = name, NormalizedName = Normalize(name), IsActive = true, CreatedAt = now, UpdatedAt = now };
@@ -96,8 +96,8 @@ public sealed class DepartmentService(IDepartmentStore store, IIdentityStore ide
         ArgumentNullException.ThrowIfNull(department);
         if (name is not null)
         {
-            new CreateDepartmentValidator().Validate(new CreateDepartment(name)).ThrowIfInvalid();
             var trimmed = name.Trim();
+            new CreateDepartmentValidator().Validate(new CreateDepartment(trimmed)).ThrowIfInvalid();
             await EnsureNameFreeAsync(trimmed, department.Id, cancellationToken).ConfigureAwait(false);
             department.Name = trimmed;
             department.NormalizedName = Normalize(trimmed);
