@@ -4,6 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **`module add` refuses a new module whose name has a capital inside.** `ContractRegister` made the generated permissions (`ContractRegister.Contracts.Read`) disagree with the manifest, which expects the PascalCase of the lower-case name (`Contractregister.`), and the check failed late; `eolent module add` (and the `add_module` tool) now stop at once and say to name the module with one word and keep the longer name for an entity. A module that already exists (its project folder is there) still takes a second run, so applications that worked around the problem by hand are not locked out.
 - **The deployment guide says how to move existing files to a bucket.** Which files to copy (those with a row), the key with and without a prefix, and a check of each file's content instead of a count.
 - **Files in an S3-compatible bucket.** `Eolent:Files:S3:Bucket` (with `Endpoint`, `Region`, `Prefix`, `PathStyle`, `AccessKey`, `SecretKey`) selects `S3FileStore` instead of the folder; naming both stops the start. The files are then not in the database backup: the generated scripts say so, and the deployment guide shows the bucket versioning, the rule that expires noncurrent versions and the rule that aborts incomplete multipart uploads. Adds the package AWSSDK.S3 to `Eolent.Files`.
 

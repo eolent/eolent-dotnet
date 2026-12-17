@@ -471,13 +471,6 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
         }
 
-        // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
-        if (web is not null && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
-        {
-            session.Fail(nodeProblem);
-            return null;
-        }
-
         var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
         var external = args.Get("external") is { } e ? args.Flag("external") : !inRepository;
         var prefix = args.Get("prefix") ?? (host is not null ? Path.GetFileNameWithoutExtension(host).Replace(".Host", string.Empty, StringComparison.Ordinal) : inRepository ? "Eolent" : null);
@@ -488,6 +481,21 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
 
         var projectFolder = Path.Combine(root, "src", prefix + "." + module);
         var created = !Directory.Exists(projectFolder);
+        // The manifest name is the lower-case module name and every permission must start with its PascalCase form (ManifestNaming.PascalModule): for a name with a capital inside
+        // (ContractRegister) that form is "Contractregister", which no generated file spells, and the manifest check fails late and confusingly. One word is what works; a name that is
+        // two words belongs to the entity (--entity ContractRegister is fine). A module that already exists is left as it is: the refusal is for a new one.
+        if (created && module.AsSpan(1).ContainsAnyInRange('A', 'Z'))
+        {
+            return $"a module name is one word with a capital only at the start ({module} is not): the manifest name is the lower-case name, so the permissions of a name like {module} could not match it. Name the module with one word (for example Contracts or Register), and keep a longer name for an entity";
+        }
+
+        // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
+        if (web is not null && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
+        {
+            session.Fail(nodeProblem);
+            return null;
+        }
+
         if (!created)
         {
             session.Skip("check", projectFolder, "the module already exists");

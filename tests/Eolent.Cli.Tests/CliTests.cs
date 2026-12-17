@@ -307,6 +307,44 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task A_module_name_with_a_capital_inside_is_refused_at_once_and_says_what_to_do()
+    {
+        MakeApplication();
+        var before = _runner.Commands.Count;
+        Assert.Equal(2, await RunAsync("module", "add", "ContractRegister", "--entity", "Contract", "--json"));
+        using var report = JsonDocument.Parse(_output.ToString());
+        var error = report.RootElement.GetProperty("error").GetString()!;
+        Assert.Contains("a module name is one word", error, StringComparison.Ordinal);
+        Assert.Contains("one word", error, StringComparison.Ordinal);
+        Assert.Equal(before, _runner.Commands.Count);
+    }
+
+    [Theory]
+    [InlineData("ABC", true)]
+    [InlineData("Module2A", true)]
+    [InlineData("Module2", false)]
+    [InlineData("Contracts", false)]
+    public async Task The_rule_for_a_module_name_is_a_capital_only_at_the_start(string module, bool refused)
+    {
+        MakeApplication();
+        var exit = await RunAsync("module", "add", module, "--entity", "Contract", "--json");
+        Assert.Equal(refused ? 2 : 0, exit);
+    }
+
+    [Fact]
+    public async Task A_module_that_exists_with_a_capital_inside_still_takes_a_second_run()
+    {
+        MakeApplication();
+        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.ContractRegister"));
+        var exit = await RunAsync("module", "add", "ContractRegister", "--entity", "Other", "--json");
+        Assert.Equal(0, exit);
+        // It went through the branch of a module that exists (the prefix of the fixture's host is Acme), not through a creation.
+        Assert.Empty(_runner.Commands);
+        using var report = JsonDocument.Parse(_output.ToString());
+        Assert.Contains(report.RootElement.GetProperty("steps").EnumerateArray(), static step => step.GetProperty("status").GetString() == "skipped");
+    }
+
+    [Fact]
     public async Task A_refused_command_line_in_a_report_for_a_program_is_one_line_and_for_a_person_it_is_followed_by_the_usage()
     {
         MakeApplication();
