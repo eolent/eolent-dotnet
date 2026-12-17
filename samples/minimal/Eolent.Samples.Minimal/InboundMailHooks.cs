@@ -4,7 +4,6 @@ using System.Threading.Tasks;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Identifiers;
 using Eolent.Kernel.Mail;
-using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
 using Eolent.Kernel.Testing;
@@ -24,14 +23,14 @@ internal static class InboundMailHooks
 {
     public const string BasicSecretSetting = "Widgets.Hooks.MailBasicSecret";
 
-    /// <summary>Creates a widget named by the subject, so the suite can see that the message was handled.</summary>
-    internal sealed class SubjectWidgetHandler(SampleContext context, IIdGenerator ids, TimeProvider time, IUnitOfWork unit) : IInboundMailHandler
+    /// <summary>Stages a widget named by the subject; the helper commits it with the event id once every handler has run (a handler never commits).</summary>
+    internal sealed class SubjectWidgetHandler(SampleContext context, IIdGenerator ids, TimeProvider time) : IInboundMailHandler
     {
-        public async Task HandleAsync(InboundMailMessage message, CancellationToken cancellationToken)
+        public Task HandleAsync(InboundMailMessage message, CancellationToken cancellationToken)
         {
             var now = time.GetUtcNow();
             context.Widgets.Add(new Widget { Id = ids.NewId(), Name = message.Subject.Length > 100 ? message.Subject[..100] : message.Subject, CreatedAt = now, UpdatedAt = now });
-            await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return Task.CompletedTask;
         }
     }
 

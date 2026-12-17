@@ -104,6 +104,6 @@ public sealed record InboundMailMessage(
 /// </summary>
 public interface IInboundMailHandler
 {
-    /// <summary>Handles <paramref name="message"/>. It must not log or record the message's content outside the module that stores it.</summary>
+    /// <summary>Handles <paramref name="message"/>. It only stages its work and never calls <c>CommitAsync</c>: the helper commits once, with the event id, after every handler has run, so a later handler that fails leaves nothing applied and the sender's retry runs them all again. It must not log or record the message's content outside the module that stores it.</summary>
     Task HandleAsync(InboundMailMessage message, CancellationToken cancellationToken);
 }
