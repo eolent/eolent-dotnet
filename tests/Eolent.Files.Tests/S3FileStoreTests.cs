@@ -84,12 +84,19 @@ public sealed class S3FileStoreTests(S3Fixture fixture) : IClassFixture<S3Fixtur
     public async Task Content_larger_than_one_part_is_stored_in_parts_and_read_back_whole()
     {
         using var store = fixture.Store();
-        var bytes = new byte[12 * 1024 * 1024];
+        var bytes = new byte[20 * 1024 * 1024];
         new Random(7).NextBytes(bytes);
         var key = NewKey();
 
         // A stream that cannot seek and has no length, like the body of an upload.
         await store.WriteAsync(key, new ForwardOnly(bytes), default);
+
+        // The object was made of parts: the tag of a multipart object ends with the number of its parts.
+        using (var raw = RawClient())
+        {
+            var head = await raw.GetObjectMetadataAsync("files-test", key);
+            Assert.True(head.ETag.Contains('-', StringComparison.Ordinal));
+        }
 
         await using var opened = await store.OpenReadAsync(key, default);
         Assert.NotNull(opened);
@@ -97,6 +104,19 @@ public sealed class S3FileStoreTests(S3Fixture fixture) : IClassFixture<S3Fixtur
         await opened.CopyToAsync(copy);
         Assert.True(bytes.AsSpan().SequenceEqual(copy.ToArray()));
         await store.DeleteAsync(key, default);
+    }
+
+    [Fact]
+    public async Task An_upload_that_fails_half_way_leaves_no_object_and_no_incomplete_upload()
+    {
+        using var store = fixture.Store();
+        var key = NewKey();
+        await Assert.ThrowsAnyAsync<Exception>(() => store.WriteAsync(key, new FailsAfter(24 * 1024 * 1024), default));
+
+        Assert.Null(await store.OpenReadAsync(key, default));
+        using var raw = RawClient();
+        var open = await raw.ListMultipartUploadsAsync(new Amazon.S3.Model.ListMultipartUploadsRequest { BucketName = "files-test" });
+        Assert.DoesNotContain(open.MultipartUploads ?? [], u => u.Key.EndsWith(key[33..], StringComparison.Ordinal));
     }
 
     [Fact]
@@ -175,6 +195,50 @@ public sealed class S3FileStoreTests(S3Fixture fixture) : IClassFixture<S3Fixtur
         options.Validate();
         options.S3.AccessKey = "only-one";
         Assert.Throws<InvalidOperationException>(options.Validate);
+    }
+
+    private Amazon.S3.AmazonS3Client RawClient() => new(new Amazon.Runtime.BasicAWSCredentials("test", "test"), new Amazon.S3.AmazonS3Config { ServiceURL = fixture.Endpoint, ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+
+    // A body that goes away after some bytes, like a client that drops the connection.
+    private sealed class FailsAfter(int bytes) : Stream
+    {
+        private int _position;
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_position >= bytes)
+            {
+                throw new IOException("The client went away.");
+            }
+
+            var n = Math.Min(count, Math.Min(bytes - _position, 65536));
+            _position += n;
+            return n;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class ForwardOnly(byte[] bytes) : Stream

@@ -25,6 +25,9 @@ public sealed class S3FileStore : IFileStore, IDisposable
     private readonly IAmazonS3 _client;
     private readonly string _prefix;
 
+    // Content below this goes in one request, more in parts of this size (more than the 5 MiB that S3 asks for): the behaviour is fixed here and not left to the SDK's defaults.
+    internal const long PartSize = 8 * 1024 * 1024;
+
     /// <summary>Creates the store from <paramref name="options"/> (<c>Eolent:Files:S3</c>).</summary>
     public S3FileStore(FilesOptions options)
         : this(options?.S3 ?? throw new InvalidOperationException("Eolent:Files:S3:Bucket is not set."), null)
@@ -70,10 +73,10 @@ public sealed class S3FileStore : IFileStore, IDisposable
         var objectKey = KeyOf(key);
 
         // Small content in one request, large content in parts; the stream is read by the transfer utility, so a client that goes away surfaces as the exception of the read, not of the store.
-        using var transfer = new TransferUtility(_client);
+        using var transfer = new TransferUtility(_client, new TransferUtilityConfig { MinSizeBeforePartUpload = PartSize });
         try
         {
-            await transfer.UploadAsync(new TransferUtilityUploadRequest { BucketName = _options.Bucket, Key = objectKey, InputStream = content, AutoCloseStream = false }, cancellationToken).ConfigureAwait(false);
+            await transfer.UploadAsync(new TransferUtilityUploadRequest { BucketName = _options.Bucket, Key = objectKey, InputStream = content, AutoCloseStream = false, PartSize = PartSize }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is AmazonClientException or AmazonServiceException or HttpRequestException)
         {
