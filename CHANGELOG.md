@@ -4,6 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **The deployment guide says how to move existing files to a bucket.** Which files to copy (those with a row), the key with and without a prefix, and a check of each file's content instead of a count.
 - **Files in an S3-compatible bucket.** `Eolent:Files:S3:Bucket` (with `Endpoint`, `Region`, `Prefix`, `PathStyle`, `AccessKey`, `SecretKey`) selects `S3FileStore` instead of the folder; naming both stops the start. The files are then not in the database backup: the generated scripts say so, and the deployment guide shows the bucket versioning, the rule that expires noncurrent versions and the rule that aborts incomplete multipart uploads. Adds the package AWSSDK.S3 to `Eolent.Files`.
 
 ## 0.2.0-alpha.12 (outgoing failure kinds in the kernel, files on a record, natural keys and row actions, Excel export)
