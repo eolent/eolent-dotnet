@@ -25,6 +25,8 @@ The client then has:
 
 A call that fails throws `OutgoingCallException` with a `Kind`, whatever went wrong inside: the application switches on the kind and never names the exceptions of Polly or of the connection (they stay inside it, as its `InnerException`, for the log).
 
+The kind (`OutgoingCallFailureKind`) and the exception live in the core kernel, `Eolent.Kernel` (namespace `Eolent.Kernel.Outgoing`), not in `Eolent.Kernel.Http`: the Application layer references only the core kernel, so a use case can catch the exception and decide. The two subclasses `OutgoingCredentialMissingException` and `OutgoingAddressRefusedException` stay in `Eolent.Kernel.Http`; a use case catches them as `OutgoingCallException` of the kind `NotConfigured`.
+
 | `Kind` | What happened | What the other side did | What the caller usually does |
 | --- | --- | --- | --- |
 | `NotConfigured` | No base address, a credential or a required header setting without a value, or a target the client may not reach (`OutgoingCredentialMissingException`, `OutgoingAddressRefusedException` are this kind). | Nothing: the call was not sent. | Fail the operation, `503` or a message to the operator: a setting is missing. |
@@ -37,12 +39,28 @@ A call that fails throws `OutgoingCallException` with a `Kind`, whatever went wr
 - **The caller's own cancellation stays an `OperationCanceledException`**, so a request that the client of your API aborted, or a job that is stopping, is not reported as a failure of the other side.
 - `OutgoingCallException` derives from `HttpRequestException`, and `Client` names the client. A connection that SocketsHttpHandler closes before any byte of an answer may be sent again by the handler itself on a new connection; that is the connection's own behaviour, not a retry of the pipeline.
 
+The client in Infrastructure checks the answer and lets the kernel's exception through; it does not map the kinds to an exception of its own:
+
 ```csharp
-try
+using Eolent.Kernel.Http;   // EnsureSuccessOrThrowAsync
+
+public async Task<BookingConfirmation> ConfirmAsync(string id, CancellationToken cancellationToken)
 {
     using var response = await http.PostAsync("bookings/" + id + "/confirm", content, cancellationToken);
     await response.EnsureSuccessOrThrowAsync(cancellationToken);
-    return await response.Content.ReadFromJsonAsync<Booking>(cancellationToken);
+    return ToConfirmation(await response.Content.ReadFromJsonAsync<SupplierBooking>(cancellationToken));
+}
+```
+
+The use case in Application, which references `Eolent.Kernel` and not `Eolent.Kernel.Http` (the layer rules and the architecture checks refuse that reference: the HTTP package belongs to Infrastructure), catches it and switches on `Kind`: `NoAnswer` means the other side may have done the work, so mark the booking "unknown, check with the supplier" and read its state later; `Refused` means it did not:
+
+```csharp
+using Eolent.Kernel.Outgoing;
+
+try
+{
+    var confirmation = await supplier.ConfirmAsync(id, cancellationToken);
+    // store the confirmation
 }
 catch (OutgoingCallException failure)
 {

@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Outgoing;
 using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
 using Microsoft.Extensions.DependencyInjection;
