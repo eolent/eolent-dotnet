@@ -107,6 +107,7 @@ public sealed partial class CliApp
         var wired = AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
         {
+            AttachmentsMigration(session, wired);
             return null;
         }
 
@@ -207,7 +208,7 @@ public sealed partial class CliApp
         }
 
         session.Edit(host, "reference " + FilesPackage, static xml => HostWiring.AddPackageReference(xml, FilesPackage));
-        session.Edit(program, "the files module", HostWiring.AddFiles);
+        var wiredProgram = session.Edit(program, "the files module", HostWiring.AddFiles);
         var notice = Path.Combine(root, "THIRD-PARTY.md");
         if (File.Exists(notice))
         {
@@ -218,15 +219,21 @@ public sealed partial class CliApp
             session.Skip("edit", notice, "the application has no THIRD-PARTY.md (an application made before the template wrote one): list " + FilesPackage + " (Apache-2.0) in your licence list");
         }
 
-        return !session.Failed;
+        // Whether this run put the files module into Program.cs, whatever fails after it: a repeat finds it there and would not name the migration.
+        return wiredProgram;
     }
 
-    private static void AttachmentsNext(Session session, string root, FilesOwner owner, bool wired)
+    private static void AttachmentsMigration(Session session, bool wired)
     {
         if (wired)
         {
             session.Next.Add("eolent migrations add AddFiles   (the tables of the files module), then dotnet restore and commit the packages.lock.json files that change");
         }
+    }
+
+    private static void AttachmentsNext(Session session, string root, FilesOwner owner, bool wired)
+    {
+        AttachmentsMigration(session, wired);
 
         var compose = Path.Combine(root, "deploy", "compose.yaml");
         if (File.Exists(compose) && !File.ReadAllText(compose).Contains("Eolent__Files__Folder", StringComparison.Ordinal))

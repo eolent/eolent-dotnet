@@ -205,6 +205,7 @@ public sealed partial class CliApp
         var wiredFiles = attachments && !session.Failed && AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
         {
+            AttachmentsMigration(session, wiredFiles);
             return null;
         }
 
@@ -220,7 +221,7 @@ public sealed partial class CliApp
                 : "eolent migrations add Add" + name + "   (when you add several entities one after the other, one migration can hold them all: name it after the module, as the tutorial does)");
         }
 
-        if (attachments && (!session.Failed || wiredFiles))
+        if (attachments && !session.Failed)
         {
             AttachmentsNext(session, root, owner, wiredFiles);
         }

@@ -104,6 +104,18 @@ public sealed class AttachmentsAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_failed_edit_after_the_host_was_wired_still_names_the_migration()
+    {
+        Assert.Equal(0, await ModuleAsync());
+        File.WriteAllText(Path.Combine(_root, "THIRD-PARTY.md"), "no table here\n");
+
+        Assert.Equal(1, await RunAsync("attachments", "add", "Supply", "Supplier"));
+
+        Assert.Contains("new FilesModule(", Text("src/Octo.Host/Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("eolent migrations add AddFiles", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_dry_run_writes_nothing()
     {
         Assert.Equal(0, await ModuleAsync());
