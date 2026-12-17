@@ -366,6 +366,14 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return "give a module name and --entity, both starting with a capital letter (letters and digits only)";
         }
 
+        // The manifest name is the lower-case module name and every permission must start with its PascalCase form (ManifestNaming.PascalModule): for a name with a capital inside
+        // (ContractRegister) that form is "Contractregister", which no generated file spells, and the manifest check fails late and confusingly. One word is what works; a name that is
+        // two words belongs to the entity (--entity ContractRegister is fine).
+        if (module.AsSpan(1).ContainsAnyInRange('A', 'Z'))
+        {
+            return $"a module name is one word with a capital only at the start ({module} is not): the manifest name is the lower-case name, so the permissions of a name like {module} could not match it. Name the module with one word (for example {char.ToUpperInvariant(module[0])}{module.ToLowerInvariant()[1..]}), and keep a longer name for an entity";
+        }
+
         var plural = args.Get("plural") ?? entity + "s";
         if (!PascalName().IsMatch(plural))
         {

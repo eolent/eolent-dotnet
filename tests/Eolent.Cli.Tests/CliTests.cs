@@ -307,6 +307,19 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task A_module_name_with_a_capital_inside_is_refused_at_once_and_says_what_to_do()
+    {
+        MakeApplication();
+        var before = _runner.Commands.Count;
+        Assert.Equal(2, await RunAsync("module", "add", "ContractRegister", "--entity", "Contract", "--json"));
+        using var report = JsonDocument.Parse(_output.ToString());
+        var error = report.RootElement.GetProperty("error").GetString()!;
+        Assert.Contains("a module name is one word", error, StringComparison.Ordinal);
+        Assert.Contains("Contractregister", error, StringComparison.Ordinal);
+        Assert.Equal(before, _runner.Commands.Count);
+    }
+
+    [Fact]
     public async Task A_refused_command_line_in_a_report_for_a_program_is_one_line_and_for_a_person_it_is_followed_by_the_usage()
     {
         MakeApplication();
