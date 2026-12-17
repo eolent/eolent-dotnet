@@ -53,7 +53,7 @@ internal static class MailConformance
 
     // A Base64 text that cannot be decoded is a refused attachment, as a bad attachment is (400).
     private static List<MailAttachment>? Attachments(AttachmentRequest[]? requested)
-        => requested?.Select(static a => new MailAttachment(a.Name ?? string.Empty, a.ContentType ?? string.Empty, Decode(a.ContentBase64))).ToList();
+        => requested?.Select(static a => a ?? throw new BadHttpRequestException("An attachment is needed.")).Select(static a => new MailAttachment(a.Name ?? string.Empty, a.ContentType ?? string.Empty, Decode(a.ContentBase64))).ToList();
 
     private static byte[] Decode(string? text)
         => text is not null && Convert.TryFromBase64String(text, new byte[(text.Length * 3 / 4) + 3], out _) ? Convert.FromBase64String(text) : throw new BadHttpRequestException("An attachment's content is not Base64.");
