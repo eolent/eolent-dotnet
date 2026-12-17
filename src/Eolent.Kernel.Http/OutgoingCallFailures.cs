@@ -260,7 +260,7 @@ internal sealed class ConnectionFailureHandler(string client) : DelegatingHandle
 /// </summary>
 internal static class PreviousAttempt
 {
-    /// <summary>The most of a kept answer's body that is held in memory; a longer body is cut there, and its <c>Content-Length</c> is then the length kept, not the one the service declared.</summary>
+    /// <summary>The most of a kept answer's body that is held in memory; a longer body is cut there and keeps the service's own <c>Content-Length</c> (larger than what was kept, so a reader sees it is incomplete) or has none.</summary>
     internal const int MaxKeptBody = 1024 * 1024;
 
     private static readonly HttpRequestOptionsKey<object> Key = new("Eolent.PreviousAttempt");
@@ -330,13 +330,17 @@ internal static class PreviousAttempt
         {
             var buffer = new byte[16 * 1024];
             int read;
-            while (body.Length < MaxKeptBody && (read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, MaxKeptBody - body.Length)), cancellationToken).ConfigureAwait(false)) > 0)
+            // One byte past the limit tells a cut body from one of exactly the limit.
+            while (body.Length <= MaxKeptBody && (read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, MaxKeptBody + 1 - body.Length)), cancellationToken).ConfigureAwait(false)) > 0)
             {
                 body.Write(buffer, 0, read);
             }
         }
 
-        var content = new ByteArrayContent(body.ToArray());
+        var cut = body.Length > MaxKeptBody;
+        var bytes = body.GetBuffer().AsSpan(0, (int)Math.Min(body.Length, MaxKeptBody)).ToArray();
+        var length = cut ? response.Content.Headers.ContentLength : bytes.Length;
+        var content = new KeptContent(bytes, length);
         foreach (var header in response.Content.Headers)
         {
             if (!header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
@@ -344,6 +348,9 @@ internal static class PreviousAttempt
                 content.Headers.TryAddWithoutValidation(header.Key, header.Value);
             }
         }
+
+        // Set, not computed: a buffered copy would otherwise report the kept bytes' count.
+        content.Headers.ContentLength = length;
 
         var copy = new HttpResponseMessage(response.StatusCode)
         {
@@ -363,5 +370,19 @@ internal static class PreviousAttempt
         }
 
         return copy;
+    }
+
+    /// <summary>The kept body, whose length is <paramref name="declared"/>: the service's own for a cut body (none when it declared none), the bytes' count otherwise.</summary>
+    private sealed class KeptContent(byte[] bytes, long? declared) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => stream.WriteAsync(bytes).AsTask();
+
+        protected override Task<Stream> CreateContentReadStreamAsync() => Task.FromResult<Stream>(new MemoryStream(bytes, writable: false));
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = declared ?? 0;
+            return declared is not null;
+        }
     }
 }

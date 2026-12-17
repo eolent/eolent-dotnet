@@ -328,6 +328,36 @@ public sealed class OutgoingFailureTests
     }
 
     [Fact]
+    public async Task A_kept_answer_cut_at_the_limit_keeps_the_services_own_length()
+    {
+        const int Declared = (1024 * 1024) + 10;
+        await using var server = new StubServer(static _ => StubServer.Status(503, new string('x', Declared)));
+        await using var provider = Host(Touchy);
+        await SetAsync(provider, "Supplier.Api.BaseAddress", server.Address);
+
+        // The breaker refuses the second attempt, so the first attempt's kept answer is the one returned.
+        using var response = await Client(provider).GetAsync("products");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(1024 * 1024, (await response.Content.ReadAsByteArrayAsync()).Length);
+        Assert.Equal(Declared, response.Content.Headers.ContentLength);
+    }
+
+    [Fact]
+    public async Task A_kept_answer_within_the_limit_keeps_its_whole_body_and_length()
+    {
+        const string Body = """{"error":"BUSY"}""";
+        await using var server = new StubServer(static _ => StubServer.Status(503, Body));
+        await using var provider = Host(Touchy);
+        await SetAsync(provider, "Supplier.Api.BaseAddress", server.Address);
+
+        using var response = await Client(provider).GetAsync("products");
+
+        Assert.Equal(Body, await response.Content.ReadAsStringAsync());
+        Assert.Equal(Body.Length, response.Content.Headers.ContentLength);
+    }
+
+    [Fact]
     public async Task A_kept_answer_releases_its_connection_before_the_wait_for_the_next_attempt()
     {
         await using var server = new StubServer(static _ => StubServer.Status(503, """{"error":"BUSY"}"""), waitForClose: true);
