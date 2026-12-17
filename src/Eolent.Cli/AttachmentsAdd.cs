@@ -248,7 +248,7 @@ public sealed partial class CliApp
             return;
         }
 
-        if (parsed is not System.Text.Json.Nodes.JsonObject definition || (int?)definition["definitionVersion"] is not >= 2)
+        if (parsed is not System.Text.Json.Nodes.JsonObject definition || !(definition["definitionVersion"] is System.Text.Json.Nodes.JsonValue number && number.TryGetValue<int>(out var version) && version >= 2))
         {
             session.Next.Add($"the web definition of {owner.Entity} is of version 1, which cannot show the files: its screens have no Files part until the application's web packages read version 2");
             return;

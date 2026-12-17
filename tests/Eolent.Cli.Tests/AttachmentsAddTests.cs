@@ -92,6 +92,20 @@ public sealed class AttachmentsAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_definition_whose_version_is_not_a_number_is_left_as_it_is_with_a_note()
+    {
+        Assert.Equal(0, await ModuleAsync());
+        Directory.CreateDirectory(Path.Combine(_root, "src/Octo.Supply/entities"));
+        var definition = "src/Octo.Supply/entities/Supplier.json";
+        File.WriteAllText(Path.Combine(_root, definition), "{ \"definitionVersion\": \"2\" }");
+
+        Assert.Equal(0, await RunAsync("attachments", "add", "Supply", "Supplier"));
+
+        Assert.DoesNotContain("attachments", Text(definition), StringComparison.Ordinal);
+        Assert.Contains("eolent migrations add AddFiles", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_definition_of_version_one_is_left_as_it_is_with_a_note()
     {
         Assert.Equal(0, await ModuleAsync());
