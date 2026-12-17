@@ -140,7 +140,8 @@ internal static class RecordAccessChecks
                 continue;
             }
 
-            var original = (Guid?)property.OriginalValue;
+            // The owner as the database has it, not as the entry's snapshot says: a row attached without loading it (Update or Remove of a new instance) has the caller's own values as its original.
+            var original = (Guid?)entry.GetDatabaseValues()?[name];
             var theirs = original is not null && (person ? original == scope.UserId : scope.DepartmentIds.Contains(original));
             if (!theirs || (entry.State == EntityState.Modified && !Equals(property.CurrentValue, original)))
             {
