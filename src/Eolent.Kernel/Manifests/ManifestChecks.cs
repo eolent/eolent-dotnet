@@ -55,6 +55,32 @@ internal static class ManifestChecks
             }
         }
 
+        foreach (var entity in manifest.Entities.Where(static e => e.RecordAccess is not null))
+        {
+            var access = entity.RecordAccess!;
+            if (entity.Tenancy != Tenancy.TenantScoped)
+            {
+                problems.Add($"entity \"{entity.Name}\" has recordAccess but is not tenantScoped");
+            }
+
+            if (access.ReadAll == access.WriteAll)
+            {
+                problems.Add($"entity \"{entity.Name}\" uses \"{access.ReadAll}\" for both readAll and writeAll");
+            }
+
+            foreach (var (key, name) in new[] { ("readAll", access.ReadAll), ("writeAll", access.WriteAll) })
+            {
+                if (!permissions.TryGetValue(name, out var permission))
+                {
+                    problems.Add($"entity \"{entity.Name}\" recordAccess.{key} names undeclared permission \"{name}\"");
+                }
+                else if (permission.Scope != PermissionScope.Tenant)
+                {
+                    problems.Add($"entity \"{entity.Name}\" recordAccess.{key} \"{name}\" must be a tenant permission");
+                }
+            }
+        }
+
         CheckDuplicates(problems, "permission", manifest.Permissions.Select(static p => p.Name));
         CheckDuplicates(problems, "feature", manifest.Features.Select(static f => f.Name));
         CheckDuplicates(problems, "setting", manifest.Settings.Select(static s => s.Name));

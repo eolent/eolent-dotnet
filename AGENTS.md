@@ -113,6 +113,13 @@ CI generates a module in this repository from the template and builds and tests 
   - **Other details.** `GET /api/v1/me/access` returns `tenancy`. `ITenancyMode` gives code without a request the mode and the built-in tenant. The kernel's default is multi, and the application template chooses single.
   - **Removed.** `FixedTenantId` is gone (hub plan remove-fixed-tenant): `AddEolentTenancy(section)` stops with an error when the configuration still has `Eolent:Tenancy:FixedTenantId` (checked by name; dropped one release later). Use `Mode` `Single` with `BuiltInTenantId`.
 
+### Own records (hub ADR 0034, spec/record-access.md)
+
+- An entity whose manifest has `recordAccess` (`rule` person or department, `readAll`, `writeAll`: two declared tenant permissions) shows each person only their own rows. The class implements `IOwnedByPerson` (`Guid? OwnerUserId`) or `IOwnedByDepartment` (`Guid? DepartmentId`), the column is nullable (a row from before the entity was owned has no owner and only `readAll` sees it), and the model check refuses a class and a manifest that disagree.
+- **The filter** is a second named query filter (`RecordAccess`) next to the tenant filter (`Tenant`), added by `RecordAccessModelConvention`. It reads the `RecordScope` of `AmbientRecordScope`: with no scope it matches nothing, `RecordScope.System` (`AmbientRecordScope.UseSystem()`, the only explicit switch) matches everything. `IgnoreQueryFilters()` is banned in Infrastructure as before. A request gets its scope from `UseEolentAuthorization` (`IRecordScopeResolver`: the user, the departments from `IDepartmentMembership` that the identity module will implement, and the `ReadAll`/`WriteAll` the caller holds); jobs and event handlers have none and see no owned row unless they say `UseSystem()`.
+- **Writes**: on save, an added row gets the caller as owner (rule person); a row added with no owner and no system context fails; a changed or deleted row must be the caller's own, else `WriteAll` is needed (`403 Eolent.Forbidden`), and so is a change of the owner column (giving a row away). The rows a caller cannot see never get that far: they are `404` because the load finds nothing.
+- Tests: `RecordAccessContract` (tests/Shared) runs on the in-memory provider, PostgreSQL and SQL Server.
+
 ### Data layer (D6)
 
 - **One application context** derives from `EolentDbContext` and is registered with `services.AddEolentData<TContext>((sp, o) => o.UseEolentPostgreSql(connectionString))` after `AddEolent` and `AddEolentTenancy`. It brings `IUnitOfWork` (`EfUnitOfWork`: domain events, then one `SaveChangesAsync` for the changes and the outbox rows, one transaction) and the `IOutboxStore` for `AddEolentOutbox()`.

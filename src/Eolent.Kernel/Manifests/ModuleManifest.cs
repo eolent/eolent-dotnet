@@ -162,6 +162,26 @@ public sealed record ManifestEntity
     public bool AuditReads { get; init; }
 
     public IReadOnlyList<string> SensitiveProperties { get; init; } = [];
+
+    /// <summary>When set, people see only the rows that belong to them (spec/record-access.md).</summary>
+    public ManifestRecordAccess? RecordAccess { get; init; }
+}
+
+/// <summary>Whose rows a person sees: its own (<c>person</c>) or its department's (<c>department</c>).</summary>
+public enum RecordRule
+{
+    Person,
+    Department,
+}
+
+/// <summary>The record access of an entity: the rule and the two permissions that lift it.</summary>
+public sealed record ManifestRecordAccess
+{
+    public required RecordRule Rule { get; init; }
+
+    public required string ReadAll { get; init; }
+
+    public required string WriteAll { get; init; }
 }
 
 public sealed record ManifestEvent
