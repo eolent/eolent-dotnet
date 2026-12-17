@@ -116,6 +116,28 @@ public sealed class RuleTests
     }
 
     [Fact]
+    public void The_application_layer_may_not_reference_the_HTTP_package_and_the_outer_layers_may()
+    {
+        var graph = Graph(
+            Project("Eolent.Kernel"),
+            Project("Eolent.Kernel.Http", projects: ["Eolent.Kernel"]),
+            Project("Eolent.Billing.Application", projects: ["Eolent.Kernel", "Eolent.Kernel.Http"]),
+            Project("Eolent.Billing.Infrastructure", projects: ["Eolent.Kernel.Http"]),
+            Project("Eolent.Billing.Api", projects: ["Eolent.Kernel.Http"]),
+            Project("Acme.Supply.Application", packages: ["Eolent.Kernel", "Eolent.Kernel.Http"]),
+            Project("Acme.Supply.Infrastructure", packages: ["Eolent.Kernel.Http"]));
+
+        var problems = Rules.References(graph);
+
+        Assert.Equal(
+            [
+                "Eolent.Billing.Application references Eolent.Kernel.Http: the Application layer makes outgoing calls through a client interface that Infrastructure implements; the failure kinds are in Eolent.Kernel (Eolent.Kernel.Outgoing)",
+                "Acme.Supply.Application references Eolent.Kernel.Http: the Application layer makes outgoing calls through a client interface that Infrastructure implements; the failure kinds are in Eolent.Kernel (Eolent.Kernel.Outgoing)",
+            ],
+            problems);
+    }
+
+    [Fact]
     public void Only_the_SQL_Server_package_may_use_the_SQL_Server_driver()
     {
         var graph = Graph(
@@ -268,6 +290,7 @@ public sealed class RuleTests
     [InlineData("Eolent.Identity.Domain", "Dapper", null)]
     [InlineData("Eolent.Identity.Contracts", "FluentValidation", null)]
     [InlineData("Eolent.Identity.Application", "Microsoft.EntityFrameworkCore", null)]
+    [InlineData("Eolent.Identity.Application", "Eolent.Kernel.Http", null)]
     [InlineData("Eolent.Identity.Api", "Dapper", null)]
     [InlineData("Eolent.Identity.Infrastructure", null, "Microsoft.AspNetCore.App")]
     [InlineData("Eolent.Identity.Domain", null, "Microsoft.AspNetCore.App")]
@@ -282,6 +305,8 @@ public sealed class RuleTests
     [InlineData("Eolent.Identity.Application", "FluentValidation")]
     [InlineData("Eolent.Identity.Infrastructure", "Microsoft.EntityFrameworkCore")]
     [InlineData("Eolent.Identity.Api", "Microsoft.Extensions.DependencyInjection.Abstractions")]
+    [InlineData("Eolent.Identity.Infrastructure", "Eolent.Kernel.Http")]
+    [InlineData("Eolent.Identity.Application", "Eolent.Kernel")]
     [InlineData("Eolent.Identity.Domain", "Microsoft.EntityFrameworkCoreExtras")]
     public void An_allowed_package_passes(string project, string package)
     {

@@ -52,7 +52,7 @@ public async Task<BookingConfirmation> ConfirmAsync(string id, CancellationToken
 }
 ```
 
-The use case in Application, which references `Eolent.Kernel` and not `Eolent.Kernel.Http` (the HTTP package belongs to Infrastructure), catches it and switches on `Kind`: `NoAnswer` means the other side may have done the work, so mark the booking "unknown, check with the supplier" and read its state later; `Refused` means it did not:
+The use case in Application, which references `Eolent.Kernel` and not `Eolent.Kernel.Http` (the layer rules and the architecture checks refuse that reference: the HTTP package belongs to Infrastructure), catches it and switches on `Kind`: `NoAnswer` means the other side may have done the work, so mark the booking "unknown, check with the supplier" and read its state later; `Refused` means it did not:
 
 ```csharp
 using Eolent.Kernel.Outgoing;

@@ -95,7 +95,10 @@ public sealed class ArchitectureChecks
         return problems;
     }
 
-    /// <summary>Layers reference only what they may inside their module, and a module uses another only through its Contracts project (ADR 0004 and 0009).</summary>
+    /// <summary>
+    /// Layers reference only what they may inside their module, and a module uses another only through its Contracts project (ADR 0004 and 0009). The Application layer references no
+    /// <c>*.Kernel.Http</c> project or package: its outgoing calls go through a client interface that Infrastructure implements.
+    /// </summary>
     public IReadOnlyList<string> References(ProjectGraph graph)
     {
         ArgumentNullException.ThrowIfNull(graph);
@@ -107,6 +110,15 @@ public sealed class ArchitectureChecks
             if (kind == "host")
             {
                 continue;
+            }
+
+            // The HTTP package, as a project or as a package: a use case calls an outside service through a client interface (hub plan collection-actions-and-failure-kinds, decision 6).
+            if (kind == "layer" && layer == "Application")
+            {
+                foreach (var reference in project.ProjectReferences.Concat(project.PackageReferences).Where(static r => r.EndsWith(".Kernel.Http", StringComparison.Ordinal)).Distinct(StringComparer.Ordinal))
+                {
+                    problems.Add($"{project.Name} references {reference}: the Application layer makes outgoing calls through a client interface that Infrastructure implements; the failure kinds are in Eolent.Kernel (Eolent.Kernel.Outgoing)");
+                }
             }
 
             foreach (var reference in project.ProjectReferences.Where(names.Contains))
