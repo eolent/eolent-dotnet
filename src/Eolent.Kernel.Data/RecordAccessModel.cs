@@ -120,8 +120,9 @@ internal static class RecordAccessChecks
                 }
 
                 // Creating a row for somebody else (another person, a department the caller is not in) is giving it away: it needs WriteAll.
-                if (scope is { IsSystem: false } && !scope.WritesAll(key) && property.CurrentValue is Guid given
-                    && !(person ? given == scope.UserId : scope.DepartmentIds.Contains(given)))
+                // No scope is not the system context: it has no own rows and no WriteAll.
+                if (property.CurrentValue is Guid given
+                    && !(scope is not null && (scope.WritesAll(key) || (person ? given == scope.UserId : scope.DepartmentIds.Contains(given)))))
                 {
                     throw EolentException.Forbidden();
                 }
