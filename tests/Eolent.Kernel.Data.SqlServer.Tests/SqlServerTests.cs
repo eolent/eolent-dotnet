@@ -213,3 +213,14 @@ public sealed class SqlServerFilesTests(SqlServerFixture fixture) : Eolent.Files
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
+
+/// <summary>The record access filter on a real SQL Server.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerRecordAccessTests(SqlServerFixture fixture) : RecordAccessContract
+{
+    // The contract opens the same database several times; it is created once.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
+}

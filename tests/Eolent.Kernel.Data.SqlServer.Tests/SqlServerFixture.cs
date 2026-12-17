@@ -26,6 +26,9 @@ public sealed class SqlServerFixture : IAsyncLifetime, IAsyncDisposable
     /// <summary>The connection string of the database for <paramref name="name"/>; the database and the schema of the model are created on first use.</summary>
     public string ConnectionString(string name) => _server.Database(name, CreateSchema);
 
+    /// <summary>The connection string of an empty database (nothing created in it) for <paramref name="name"/>.</summary>
+    public string EmptyConnectionString(string name) => _server.EmptyDatabase(name);
+
     // Migrations belong to the application; the tests build the schema from the model.
     private static void CreateSchema(string connectionString)
     {

@@ -218,6 +218,18 @@ public sealed partial class AuthorizationMiddleware
         _next = next;
     }
 
+    // The record access scope of the caller (spec/record-access.md): who the caller is, its departments and the ReadAll and WriteAll it holds. Without owned entities nothing is resolved;
+    // a caller that is nobody gets no scope, so the filter lets no owned row through. A host principal outside a tenant has none either.
+    private static async Task<IDisposable> UseRecordScopeAsync(IServiceProvider services, Caller? caller, Guid? tenant, CancellationToken cancellationToken)
+    {
+        if (caller is null || tenant is null || services.GetService<Eolent.Kernel.RecordAccess.IRecordScopeResolver>() is not { AnyOwnedEntity: true } resolver)
+        {
+            return Eolent.Kernel.RecordAccess.AmbientRecordScope.Use(null);
+        }
+
+        return Eolent.Kernel.RecordAccess.AmbientRecordScope.Use(await resolver.ResolveAsync(caller, cancellationToken).ConfigureAwait(false));
+    }
+
     // Getting the recorder can fail (a dependency that cannot be built) as well as running it; neither may turn the refusal into another response.
     private static async Task RecordDeniedAsync(IServiceProvider services, DeniedAttempt attempt)
     {
@@ -258,6 +270,7 @@ public sealed partial class AuthorizationMiddleware
             using (AmbientCaller.Use(caller))
             using (AmbientEventContext.Use(CallerEvents.ContextOf(caller, resolvedTenant)))
             using (AmbientAuditOperation.Use(operation))
+            using (await UseRecordScopeAsync(services, caller, resolvedTenant, context.RequestAborted).ConfigureAwait(false))
             {
                 await _next(context).ConfigureAwait(false);
             }
@@ -305,6 +318,7 @@ public sealed partial class AuthorizationMiddleware
         using (AmbientCaller.Use(caller))
         using (AmbientEventContext.Use(CallerEvents.ContextOf(caller, resolvedTenant)))
         using (AmbientAuditOperation.Use(operation))
+        using (await UseRecordScopeAsync(services, caller, resolvedTenant, context.RequestAborted).ConfigureAwait(false))
         {
             try
             {

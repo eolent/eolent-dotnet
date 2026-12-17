@@ -8,6 +8,7 @@ using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Numbering;
+using Eolent.Kernel.RecordAccess;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -56,6 +57,17 @@ public abstract class EolentDbContext : DbContext
     /// <exception cref="TenantRequiredException">No tenant is established.</exception>
     public Guid CurrentTenantId => _tenant.RequireTenantId();
 
+#pragma warning disable CA1822 // Instance members on purpose: EF rewrites the context constant of a query filter to the running instance, and only a member of it is evaluated per query.
+    /// <summary>The user whose rows the record access filter lets through; null when the caller is no user or there is no scope. Public because EF evaluates the filter through it.</summary>
+    public Guid? CurrentUserId => AmbientRecordScope.Current?.UserId;
+
+    /// <summary>The departments whose rows the record access filter lets through. Public because EF evaluates the filter through it.</summary>
+    public IReadOnlyList<Guid?> CurrentDepartmentIds => AmbientRecordScope.Current?.DepartmentIds ?? [];
+
+    /// <summary>Whether the caller sees every row of the owned entity (ReadAll, or the explicit system context). Public because EF evaluates the filter through it.</summary>
+    public bool SeesAll(string entity) => AmbientRecordScope.Current?.SeesAll(entity) == true;
+#pragma warning restore CA1822
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -80,6 +92,7 @@ public abstract class EolentDbContext : DbContext
         // A finalizing convention runs once the whole model is built, so an entity that the application context adds after calling
         // base.OnModelCreating is isolated too.
         configurationBuilder.Conventions.Add(_ => new TenantModelConvention(this, _catalog));
+        configurationBuilder.Conventions.Add(_ => new RecordAccessModelConvention(this, _catalog));
         configurationBuilder.Conventions.Add(static _ => new VersionModelConvention());
     }
 
@@ -99,6 +112,7 @@ public abstract class EolentDbContext : DbContext
     {
         EnforceAppendOnly();
         EnforceTenancy();
+        RecordAccessChecks.Enforce(this, _catalog);
         EnforceMoneyScale();
         StampVersions();
         if (NumberRequests().Count > 0)
@@ -131,6 +145,7 @@ public abstract class EolentDbContext : DbContext
     {
         EnforceAppendOnly();
         EnforceTenancy();
+        RecordAccessChecks.Enforce(this, _catalog);
         EnforceMoneyScale();
         StampVersions();
         return SaveWithMappedRetryAsync(acceptAllChangesOnSuccess, cancellationToken);
@@ -356,6 +371,7 @@ internal static class ManifestTenancy
         var problems = new List<string>();
         var types = clrTypes.ToList();
         problems.AddRange(ModuleNamespaces.Misplaced(catalog, types));
+        problems.AddRange(RecordAccessChecks.Check(types, catalog));
         foreach (var type in types)
         {
             if (ModuleNamespaces.Find(catalog, type) is not var (manifest, entity))
@@ -395,7 +411,7 @@ internal sealed class TenantModelConvention(EolentDbContext context, IModuleCata
             tenantId.Builder.IsRequired(true);
             tenantId.Builder.IsConcurrencyToken(true);
             entityType.Builder.HasIndex([tenantId]);
-            entityType.SetQueryFilter(Filter(entityType.ClrType));
+            entityType.SetQueryFilter("Tenant", Filter(entityType.ClrType));
         }
 
         if (catalog is not null)

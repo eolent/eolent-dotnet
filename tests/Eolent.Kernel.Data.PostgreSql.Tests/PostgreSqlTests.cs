@@ -393,3 +393,14 @@ public sealed class PostgreSqlFilesTests(PostgreSqlFixture fixture) : Eolent.Fil
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
+
+/// <summary>The record access filter on a real PostgreSQL: the filter, the departments list and the refusals translate and run in the database.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlRecordAccessTests(PostgreSqlFixture fixture) : RecordAccessContract
+{
+    // The contract opens the same database several times; it is created once.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
+}

@@ -114,6 +114,7 @@ public static class EolentServiceCollectionExtensions
         services.TryAddSingleton<EffectivePermissionCache>();
         services.TryAddSingleton<ICallerAccessor, AmbientCaller>();
         services.TryAddScoped<IPermissionChecker, PermissionChecker>();
+        services.TryAddScoped<Eolent.Kernel.RecordAccess.IRecordScopeResolver>(static sp => new Eolent.Kernel.RecordAccess.RecordScopeResolver(sp.GetRequiredService<IModuleCatalog>(), sp.GetRequiredService<IPermissionChecker>(), sp.GetService<Eolent.Kernel.RecordAccess.IDepartmentMembership>()));
         services.TryAddScoped<IFeatureChecker, FeatureChecker>();
         return services;
     }
