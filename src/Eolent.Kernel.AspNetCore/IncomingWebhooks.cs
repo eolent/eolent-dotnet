@@ -91,6 +91,13 @@ public sealed class IncomingWebhookOptions
     /// <summary>A sender's own HMAC scheme; null (default) verifies Standard Webhooks (<c>webhook-id</c>, <c>webhook-timestamp</c>, <c>webhook-signature</c>, a <c>whsec_</c> secret).</summary>
     public IncomingHmacScheme? Hmac { get; set; }
 
+    /// <summary>
+    /// The user of an HTTP Basic credential (ADR 0034 decision 4), for a sender that cannot sign a request. When set, the request is verified by the <c>Authorization: Basic</c> header instead of a signature: the
+    /// password is compared in constant time with <see cref="SecretSetting"/>, the user with this value. It carries no timestamp, so replay protection is the claimed event id only (set
+    /// <see cref="EventIdJsonPath"/>), and the endpoint must be served over TLS. Not together with <see cref="Hmac"/>.
+    /// </summary>
+    public string? BasicUser { get; set; }
+
     /// <summary>The header with the sender's event id. Default <c>webhook-id</c>; not read when <see cref="EventIdJsonPath"/> is set.</summary>
     public string? EventIdHeader { get; set; } = "webhook-id";
 
@@ -173,6 +180,11 @@ public static partial class EolentIncomingWebhooks
             throw new ArgumentException($"The incoming webhook \"{name}\" needs exactly one of TenantRouteParameter and BoundTenant.");
         }
 
+        if (options.BasicUser is not null && (options.Hmac is not null || options.BasicUser.Length == 0 || options.BasicUser.Contains(':', StringComparison.Ordinal)))
+        {
+            throw new ArgumentException($"The incoming webhook \"{name}\" has a Basic user that is empty or has a colon, or has an HMAC scheme as well.");
+        }
+
         if (string.IsNullOrEmpty(options.SecretSetting) || string.IsNullOrEmpty(options.ProcessingErrorCode))
         {
             throw new ArgumentException($"The incoming webhook \"{name}\" needs a SecretSetting and a ProcessingErrorCode.");
@@ -210,7 +222,7 @@ public static partial class EolentIncomingWebhooks
         // 3. The signature, on the raw bytes, with the tenant's secret.
         var secret = await services.GetRequiredService<ISettings>().GetAsync<string>(options.SecretSetting, new SettingContext(tenantId), cancellation).ConfigureAwait(false);
         var now = (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
-        var failure = options.Hmac is null ? VerifyStandard(context.Request.Headers, body, secret, now, options.Tolerance) : VerifyHmac(options.Hmac, context.Request.Headers, body, secret, now, options.Tolerance);
+        var failure = options.BasicUser is { } basicUser ? VerifyBasic(context.Request.Headers, basicUser, secret) : options.Hmac is null ? VerifyStandard(context.Request.Headers, body, secret, now, options.Tolerance) : VerifyHmac(options.Hmac, context.Request.Headers, body, secret, now, options.Tolerance);
         if (failure is not null)
         {
             LogRefused(logger, name, failure);
@@ -358,6 +370,36 @@ public static partial class EolentIncomingWebhooks
         }
 
         return "signature does not match";
+    }
+
+    // Basic credentials (ADR 0034 decision 4): the user and the password, each compared in constant time (as hashes, so the length does not show).
+    private static string? VerifyBasic(IHeaderDictionary headers, string user, string secret)
+    {
+        var header = Single(headers, "Authorization");
+        if (header is null || !header.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(secret))
+        {
+            return "no credential";
+        }
+
+        string decoded;
+        try
+        {
+            decoded = Encoding.UTF8.GetString(Convert.FromBase64String(header["Basic ".Length..].Trim()));
+        }
+        catch (FormatException)
+        {
+            return "credential is not readable";
+        }
+
+        var colon = decoded.IndexOf(':', StringComparison.Ordinal);
+        if (colon < 0)
+        {
+            return "credential is not readable";
+        }
+
+        var userMatches = CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(decoded[..colon])), SHA256.HashData(Encoding.UTF8.GetBytes(user)));
+        var passwordMatches = CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(decoded[(colon + 1)..])), SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+        return userMatches && passwordMatches ? null : "credential does not match";
     }
 
     private static string? VerifyHmac(IncomingHmacScheme scheme, IHeaderDictionary headers, byte[] body, string secret, DateTimeOffset now, TimeSpan tolerance)

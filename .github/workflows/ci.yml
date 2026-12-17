@@ -474,7 +474,7 @@ jobs:
     name: conformance (sample)
     runs-on: ubuntu-latest
     env:
-      HUB_REF: db77541eced62002956629c400caa62bf07ba7fc
+      HUB_REF: 61172ef9c5f210f0a5d5fe204bfaec354f01d9c4
       SAMPLE: samples/minimal/Eolent.Samples.Minimal
     services:
       postgres:
@@ -509,6 +509,9 @@ jobs:
       # The secret of the incoming webhook (category incomingWebhooks): new for each run, given to the sample (which writes it into tenant A's secret setting) and to the suite (which signs with it).
       - name: A signing secret for the incoming webhook
         run: echo "EOLENT_INCOMING_WEBHOOK_SECRET=whsec_$(openssl rand -base64 24)" >> "$GITHUB_ENV"
+      # The Basic password of the inbound mail endpoint (category inboundMailBasic), shared the same way.
+      - name: A Basic password for inbound mail
+        run: echo "EOLENT_INBOUND_MAIL_BASIC_SECRET=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
       # The suite's webhook receiver (category webhooks): the sample delivers to it, and the suite reads what arrived. The sample exempts its address from the check of private targets
       # (Eolent:OutgoingAddresses:Exempt, a test deployment only).
       - name: Start the webhook receiver

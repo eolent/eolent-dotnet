@@ -167,6 +167,12 @@ public static partial class MailLimits
         return characters <= 255;
     }
 
+    /// <summary>True for an address on an inbound message: a plain <c>local@domain</c> without a space, at most 254 characters. Inbound addresses are other people's, so the rule is looser than <see cref="IsAddress"/>.</summary>
+    public static bool IsInboundAddress(string? value) => value is { Length: > 0 and <= 254 } && InboundAddress().IsMatch(value);
+
+    [GeneratedRegex(@"^[^\s@<>,;]+@[^\s@<>,;]+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
+    private static partial Regex InboundAddress();
+
     /// <summary>True for a <c>type/subtype</c> content type.</summary>
     public static bool IsContentType(string? value) => value is { Length: > 0 and <= 255 } && ContentType().IsMatch(value);
 

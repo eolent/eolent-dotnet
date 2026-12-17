@@ -70,6 +70,13 @@
       "description": "The Standard Webhooks secret that verifies the conformance suite's notifications (spec/events.md section 10).",
       "valueType": "secret",
       "scope": "tenant"
+    },
+    {
+      "name": "Widgets.Hooks.MailBasicSecret",
+      "displayName": "Basic password of the conformance inbound mail sender",
+      "description": "The HTTP Basic password that verifies the conformance suite's inbound mail (spec/mail.md section 7).",
+      "valueType": "secret",
+      "scope": "tenant"
     }
   ],
   "entities": [
