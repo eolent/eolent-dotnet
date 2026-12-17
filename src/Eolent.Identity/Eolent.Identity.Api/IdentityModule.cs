@@ -38,7 +38,7 @@ public sealed class IdentityModule : EolentModule
         services.TryAddSingleton<DepartmentMembershipCache>();
         services.TryAddScoped<DepartmentService>();
         // The record access filter asks which departments a person belongs to (hub ADR 0034).
-        services.TryAddScoped<Eolent.Kernel.RecordAccess.IDepartmentMembership>(static provider => provider.GetRequiredService<DepartmentService>());
+        services.Replace(ServiceDescriptor.Scoped<Eolent.Kernel.RecordAccess.IDepartmentMembership>(static provider => provider.GetRequiredService<DepartmentService>()));
         services.TryAddScoped<IHostStore, EfHostStore>();
         // The tenants module's host reads say whether a tenant has an administrator (it is an optional dependency: a single deployment has no such reads).
         services.TryAddScoped<ITenantAdministratorReport, EfTenantAdministratorReport>();

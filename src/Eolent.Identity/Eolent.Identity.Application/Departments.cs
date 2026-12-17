@@ -168,6 +168,10 @@ public sealed class DepartmentService(IDepartmentStore store, IIdentityStore ide
         return ids;
     }
 
+    /// <inheritdoc />
+    public async Task<bool> IsActiveAsync(Guid departmentId, CancellationToken cancellationToken)
+        => await store.GetAsync(departmentId, cancellationToken).ConfigureAwait(false) is { IsActive: true };
+
     private static string Normalize(string name) => name.Trim().ToLowerInvariant();
 
     private async Task EnsureNameFreeAsync(string name, Guid? self, CancellationToken cancellationToken)
