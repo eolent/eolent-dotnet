@@ -111,10 +111,9 @@ public sealed partial class CliApp
         }
 
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
-        if (!session.Failed)
-        {
-            AttachmentsNext(session, root, owner, wired);
-        }
+
+        // Also after a failed test run: the host is changed, and a repeat finds the files module in it and would not name the migration again.
+        AttachmentsNext(session, root, owner, wired);
 
         return null;
     }

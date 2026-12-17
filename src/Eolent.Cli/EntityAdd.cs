@@ -220,7 +220,7 @@ public sealed partial class CliApp
                 : "eolent migrations add Add" + name + "   (when you add several entities one after the other, one migration can hold them all: name it after the module, as the tutorial does)");
         }
 
-        if (attachments && !session.Failed)
+        if (attachments && (!session.Failed || wiredFiles))
         {
             AttachmentsNext(session, root, owner, wiredFiles);
         }
