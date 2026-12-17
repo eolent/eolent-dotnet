@@ -45,13 +45,17 @@ public sealed class S3FileStore : IFileStore, IDisposable
         var key = _prefix + ".probe-" + Guid.NewGuid().ToString("N");
         try
         {
-            await _client.PutObjectAsync(new PutObjectRequest { BucketName = _options.Bucket, Key = key, ContentBody = "1" }, cancellationToken).ConfigureAwait(false);
-            using (var response = await _client.GetObjectAsync(_options.Bucket, key, cancellationToken).ConfigureAwait(false))
+            try
             {
+                await _client.PutObjectAsync(new PutObjectRequest { BucketName = _options.Bucket, Key = key, ContentBody = "1" }, cancellationToken).ConfigureAwait(false);
+                using var response = await _client.GetObjectAsync(_options.Bucket, key, cancellationToken).ConfigureAwait(false);
                 await response.ResponseStream.CopyToAsync(Stream.Null, cancellationToken).ConfigureAwait(false);
             }
-
-            await _client.DeleteObjectAsync(_options.Bucket, key, cancellationToken).ConfigureAwait(false);
+            finally
+            {
+                // Whatever failed above, the probe object does not stay in the bucket (this removes nothing when it was never written).
+                await _client.DeleteObjectAsync(_options.Bucket, key, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (Exception exception) when (exception is AmazonClientException or AmazonServiceException or HttpRequestException)
         {
@@ -86,7 +90,8 @@ public sealed class S3FileStore : IFileStore, IDisposable
             var response = await _client.GetObjectAsync(_options.Bucket, objectKey, cancellationToken).ConfigureAwait(false);
             return new ResponseStream(response);
         }
-        catch (AmazonS3Exception exception) when (exception.StatusCode == HttpStatusCode.NotFound)
+        // Only a missing object is a missing file: a 404 for the bucket (NoSuchBucket) is a failure of the store, which the operator must hear about.
+        catch (AmazonS3Exception exception) when (exception.StatusCode == HttpStatusCode.NotFound && exception.ErrorCode == "NoSuchKey")
         {
             return null;
         }

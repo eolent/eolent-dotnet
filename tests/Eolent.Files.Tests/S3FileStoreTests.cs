@@ -116,8 +116,23 @@ public sealed class S3FileStoreTests(S3Fixture fixture) : IClassFixture<S3Fixtur
         // Somebody else's object in the same place: the store neither lists nor touches it.
         using var raw = new Amazon.S3.AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials("test", "test"), new Amazon.S3.AmazonS3Config { ServiceURL = fixture.Endpoint, ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
         await raw.PutObjectAsync(new Amazon.S3.Model.PutObjectRequest { BucketName = "files-test", Key = "tenant-a/report.txt", ContentBody = "not ours" });
-        Assert.DoesNotContain(await inA.ListAsync(default).ToListAsync(), c => c.Key.Contains("report", StringComparison.Ordinal));
+        try
+        {
+            Assert.DoesNotContain(await inA.ListAsync(default).ToListAsync(), c => c.Key.Contains("report", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await raw.DeleteObjectAsync("files-test", "tenant-a/report.txt");
+        }
+
         await inA.DeleteAsync(key, default);
+    }
+
+    [Fact]
+    public async Task A_missing_bucket_is_a_failure_of_the_store_and_not_a_missing_file()
+    {
+        using var store = fixture.Store(bucket: "no-such-bucket");
+        await Assert.ThrowsAsync<FileStoreException>(() => store.OpenReadAsync(NewKey(), default));
     }
 
     [Fact]
