@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned"], 3);
         if (problem is not null)
         {
             return problem;
@@ -55,6 +55,27 @@ public sealed partial class CliApp
         if (fieldProblem is not null)
         {
             return fieldProblem;
+        }
+
+        var owned = args.Get("owned");
+        if (owned is not null)
+        {
+            if (owned is not ("person" or "department"))
+            {
+                return "--owned is person (each person sees their own rows) or department (each person sees the rows of their departments)";
+            }
+
+            if (lookup)
+            {
+                return "a lookup is shared by everybody: --owned does not fit it";
+            }
+
+            if (owned == "department" && args.Flag("no-create"))
+            {
+                return "--owned department with --no-create: no client could name the department of a row; use --owned person, or keep the native create";
+            }
+
+            fields = [.. fields, EntityDefinition.OwnerField(owned)];
         }
 
         (fields, fieldProblem) = EntityDefinition.MarkServer(fields, args.GetAll("server"));
@@ -129,7 +150,7 @@ public sealed partial class CliApp
             return null;
         }
 
-        var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null, key, keyWithin);
+        var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null, key, keyWithin, owned);
         // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
         IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
         if (fields.Any(static f => f.Reference is not null))
@@ -198,7 +219,7 @@ public sealed partial class CliApp
         WriteApiTestSupport(session, root, moduleFolder, prefix, module, entity);
         session.Edit(moduleClass, "register " + name, code => ModuleWiring.AddRegistration(code, name, lookup));
         session.Edit(endpoints, "map the operations of " + name, code => ModuleWiring.AddEndpointMapping(code, name, module));
-        session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update));
+        session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update, entity.Owned));
         AddSecrets(session, moduleClass, manifest, entity);
         AddMirrorNote(session, moduleFolder, entity);
         var owner = new FilesOwner(prefix, module, name, plural, entity.Delete);

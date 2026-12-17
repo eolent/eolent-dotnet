@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves that what the eolent command line writes into an application of your own builds with warnings as errors, passes `dotnet format --verify-no-changes` and its tests (hub plan
 # client-of-an-outside-service, decisions 1, 2, 3 and 7): an application with its own tokens and a prefix that sorts after Microsoft (Octo), a module whose first entity is a mirror with a key and server fields,
-# a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two actions, an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host) and a client.
+# an entity owned by a person and one owned by a department, a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two actions, an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host) and a client.
 # Usage: build/check-generator-output.sh   (run from the repository root, after a restore and a Release build)
 set -euo pipefail
 
@@ -65,6 +65,11 @@ grep -q 'AddEolentJobs' src/Octo.Host/Program.cs || { echo "The first job did no
 grep -q '| Eolent.Jobs |' THIRD-PARTY.md || { echo "The jobs module is not in THIRD-PARTY.md."; exit 1; }
 grep -q 'Idempotency-Key' "$work/step.json" || { echo "The answer of job add does not name the Idempotency-Key header."; exit 1; }
 run client add Supply Catalog --base-address https://catalog.example.com --auth key
+run entity add Memo --module Supply --plural Memos --field title:string:required --owned person
+grep -q 'IOwnedByPerson' src/Octo.Supply/Octo.Supply.Domain/Memo.cs || { echo "Memo is not owned by a person."; exit 1; }
+grep -q '"recordAccess"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The manifest of Memo has no recordAccess."; exit 1; }
+run entity add Folder --module Supply --plural Folders --field title:string:required --owned department
+grep -q 'ChooseDepartmentAsync' src/Octo.Supply/Octo.Supply.Application/FolderService.cs || { echo "The service of Folder does not choose the department."; exit 1; }
 
 echo "3. Restore, build with warnings as errors, format, test."
 { dotnet restore Octo.slnx > "$work/restore.log" 2>&1 || { cat "$work/restore.log"; exit 1; }; }

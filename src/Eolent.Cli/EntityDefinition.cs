@@ -135,8 +135,16 @@ internal sealed record LookupRow(string Code, string Name);
 /// A key (<c>--key</c>, with <c>--key-within</c> for a child) is the natural key of a row: the key the other side of a mirror names it by. The table gets a unique index on (tenant, [parent,] key) and the store
 /// <c>FindByKeyAsync</c> and <c>RemoveAsync</c>; an entity with a key and without the native create and update is a mirror that a sync writes through the store.
 /// </remarks>
-internal sealed partial record EntityDefinition(string Name, string Plural, IReadOnlyList<EntityField> Fields, bool Delete = false, string DeletePermission = "Delete", bool Create = true, bool Update = true, bool Lookup = false, IReadOnlyList<LookupRow>? Rows = null, string? Key = null, string? KeyWithin = null)
+internal sealed partial record EntityDefinition(string Name, string Plural, IReadOnlyList<EntityField> Fields, bool Delete = false, string DeletePermission = "Delete", bool Create = true, bool Update = true, bool Lookup = false, IReadOnlyList<LookupRow>? Rows = null, string? Key = null, string? KeyWithin = null, string? Owned = null)
 {
+    /// <summary>The column the owned rule adds: the owner for <c>person</c> (the data layer fills it), the department for <c>department</c> (the client may name it).</summary>
+    public static EntityField OwnerField(string rule) => rule == "person"
+        ? new EntityField("OwnerUserId", FieldType.Guid, false, 0, 0, 0, Server: true)
+        : new EntityField("DepartmentId", FieldType.Guid, false, 0, 0, 0);
+
+    /// <summary>The sample department of the generated tests: the one the test host puts the administrator in.</summary>
+    public const string TestDepartment = "11111111-1111-4111-8111-111111111111";
+
     /// <summary>The fields a client writes (all but the <see cref="EntityField.Server"/> ones), in their order.</summary>
     public IReadOnlyList<EntityField> ClientFields => [.. Fields.Where(static f => f.Client)];
 

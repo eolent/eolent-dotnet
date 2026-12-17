@@ -240,7 +240,7 @@ internal static class ModuleWiring
     }
 
     /// <summary>Adds the entity and its four permissions to the manifest (the operations come from the endpoints, by the manifest test).</summary>
-    public static string AddToManifest(string json, string module, string entity, string plural, bool delete = false, string deletePermission = "Delete", bool create = true, bool update = true)
+    public static string AddToManifest(string json, string module, string entity, string plural, bool delete = false, string deletePermission = "Delete", bool create = true, bool update = true, string? owned = null)
     {
         ArgumentNullException.ThrowIfNull(json);
         JsonNode? root;
@@ -297,6 +297,12 @@ internal static class ModuleWiring
         {
             Add(group + ".Update", "Change " + plural, group);
         }
+        if (owned is not null)
+        {
+            Add(group + ".ReadAll", "Read all " + plural, group);
+            Add(group + ".WriteAll", "Change all " + plural, group);
+        }
+
         if (delete)
         {
             Add(group + "." + deletePermission, (deletePermission == "Delete" ? "Delete " : deletePermission + " ") + plural, group);
@@ -312,7 +318,13 @@ internal static class ModuleWiring
 
         if (!has)
         {
-            entities.Add(new JsonObject { ["name"] = entity, ["tenancy"] = "tenantScoped", ["auditing"] = true });
+            var added = new JsonObject { ["name"] = entity, ["tenancy"] = "tenantScoped", ["auditing"] = true };
+            if (owned is not null)
+            {
+                added["recordAccess"] = new JsonObject { ["rule"] = owned, ["readAll"] = group + ".ReadAll", ["writeAll"] = group + ".WriteAll" };
+            }
+
+            entities.Add(added);
         }
 
         var text = manifest.ToJsonString(ManifestJson);
