@@ -17,7 +17,7 @@ namespace Eolent.Files.Api;
 /// <summary>
 /// The files module (ADR 0029, spec/files.md): it stores the files that other modules attach to their records. Add it with <c>builder.AddModule(new FilesModule(configuration))</c> together with
 /// <c>AddEolentData</c>, <c>AddEolentSettings()</c>, the audit module and <c>AddEolentAudit()</c> (every opening is audited); the application's migrations create its tables. Outside Development the host does
-/// not start without <c>Eolent:Files:Folder</c>. The module has no endpoints: those belong to the module of the record, which uses <see cref="IRecordFiles"/>.
+/// not start without <c>Eolent:Files:Folder</c>. The module has no endpoints of its own: the module of the record registers its entity with <c>AddRecordFiles</c> and maps them with <c>MapRecordFiles</c>.
 /// </summary>
 public sealed class FilesModule : EolentModule
 {
@@ -45,6 +45,7 @@ public sealed class FilesModule : EolentModule
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, FilesModel>());
         services.TryAddSingleton<IFileStore, FolderFileStore>();
         services.TryAddScoped<IRecordFiles, EfRecordFiles>();
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeletionHandler, FilesOfDeletedRecords>());
         services.TryAddSingleton<FileCleanup>();
 
         // The check comes first: a host with no place for files stops before anything runs.

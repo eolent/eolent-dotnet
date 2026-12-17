@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Audit.Api;
+using Eolent.Billing.Domain;
 using Eolent.Files.Api;
 using Eolent.Files.Application;
 using Eolent.Files.Domain;
@@ -59,6 +60,12 @@ public abstract class FilesDataContract
     private sealed class FilesContractContext(DbContextOptions<FilesContractContext> options, ITenantContext tenant, IEnumerable<IModuleModel> models)
         : EolentDbContext(options, tenant, null, models);
 
+    // The records with files: the table is the one of the fixture's schema.
+    private sealed class InvoiceModel : IModuleModel
+    {
+        public void Configure(ModelBuilder modelBuilder) => modelBuilder.Entity<Invoice>().ToTable("Invoices");
+    }
+
     private sealed class Scanner(Func<string, bool> accepts) : IFileScanner
     {
         public async Task<bool> AcceptsAsync(string name, Stream content, CancellationToken cancellationToken)
@@ -76,6 +83,7 @@ public abstract class FilesDataContract
     private sealed class App : IAsyncDisposable
     {
         private readonly ServiceProvider _services;
+        private IServiceProvider? _current;
 
         public App(FilesDataContract contract, IFileScanner? scanner = null, bool auditFails = false)
         {
@@ -98,6 +106,8 @@ public abstract class FilesDataContract
                 b.AddModule(new AuditModule());
                 b.AddModule(new FilesModule(new FilesOptions { Folder = Folder }));
             });
+            services.AddSingleton<IModuleModel, InvoiceModel>();
+            services.AddRecordFiles<Invoice>("billing", static i => i.Id);
             services.AddEolentTenancy();
             services.AddSingleton<ISettingStore, InMemorySettingStore>();
             services.AddEolentSettings();
@@ -122,6 +132,7 @@ public abstract class FilesDataContract
             using var who = AmbientCaller.Use(caller);
             using var actor = AmbientEventContext.Use(CallerEvents.ContextOf(caller, tenant));
             await using var scope = _services.CreateAsyncScope();
+            _current = scope.ServiceProvider;
             var result = await work(scope.ServiceProvider.GetRequiredService<IRecordFiles>());
             if (commit)
             {
@@ -145,6 +156,15 @@ public abstract class FilesDataContract
             using var reader = new StreamReader(opened.Content);
             return await reader.ReadToEndAsync();
         });
+
+        /// <summary>The service of the unit of work that runs now.</summary>
+        public IRecordFiles Files => _current!.GetRequiredService<IRecordFiles>();
+
+        public Task<int> ChangeAsync(Guid tenant, Func<EolentDbContext, Task> change, bool commit = true) => RunAsync(tenant, async _ =>
+        {
+            await change(_current!.GetRequiredService<EolentDbContext>());
+            return 0;
+        }, commit);
 
         public async Task SetAsync(string name, object value)
         {
@@ -375,6 +395,65 @@ public abstract class FilesDataContract
         Assert.Equal(2, (await app.EventsAsync("files.file.removed")).Count);
         Assert.Equal(2, (await app.AuditAsync("delete")).Count);
         Assert.NotNull(await app.ReadAsync(TenantA, Other, kept.Id));
+    }
+
+    [Fact]
+    public async Task Deleting_the_row_of_a_record_removes_its_files_in_the_same_unit_of_work()
+    {
+        await using var app = new App(this);
+        var invoice = new Invoice { Number = "1" };
+        var neighbour = new Invoice { Number = "2" };
+        await app.ChangeAsync(TenantA, db =>
+        {
+            db.AddRange(invoice, neighbour);
+            return Task.CompletedTask;
+        });
+        var owner = new FileOwner("Billing.Invoice", invoice.Id);
+        var other = new FileOwner("Billing.Invoice", neighbour.Id);
+        var one = await app.AddAsync("one.pdf", owner: owner);
+        await app.AddAsync("two.pdf", owner: owner);
+        var kept = await app.AddAsync(owner: other);
+
+        async Task DeleteAsync(EolentDbContext db) => db.Remove(await db.Set<Invoice>().SingleAsync(i => i.Id == invoice.Id));
+
+        // Nothing commits: nothing is gone.
+        await app.ChangeAsync(TenantA, DeleteAsync, commit: false);
+        Assert.NotNull(await app.ReadAsync(TenantA, owner, one.Id));
+
+        await app.ChangeAsync(TenantA, DeleteAsync);
+
+        Assert.Equal(0, await app.RunAsync(TenantA, files => files.CountAsync(owner)));
+        Assert.NotNull(await app.ReadAsync(TenantA, other, kept.Id));
+        Assert.Equal(2, (await app.EventsAsync("files.file.removed")).Count);
+        Assert.Equal(2, (await app.AuditAsync("delete")).Count);
+
+        // The content waits its days like that of any removed file.
+        Assert.Equal(3, app.Stored().Length);
+        app.Clock.Advance(TimeSpan.FromDays(7) + TimeSpan.FromMinutes(1));
+        Assert.Equal(2, await app.CleanAsync());
+    }
+
+    [Fact]
+    public async Task Files_that_the_module_already_removed_are_recorded_once_when_the_record_goes()
+    {
+        await using var app = new App(this);
+        var invoice = new Invoice { Number = "1" };
+        await app.ChangeAsync(TenantA, db =>
+        {
+            db.Add(invoice);
+            return Task.CompletedTask;
+        });
+        var owner = new FileOwner("Billing.Invoice", invoice.Id);
+        await app.AddAsync(owner: owner);
+
+        await app.ChangeAsync(TenantA, async db =>
+        {
+            await app.Files.RemoveAllAsync(owner);
+            db.Remove(await db.Set<Invoice>().SingleAsync(i => i.Id == invoice.Id));
+        });
+
+        Assert.Single(await app.EventsAsync("files.file.removed"));
+        Assert.Single(await app.AuditAsync("delete"));
     }
 
     [Fact]

@@ -94,6 +94,11 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     protected abstract IEnumerable<IHasDomainEvents> TrackedAggregates();
 
     /// <summary>
+    /// Runs after the domain events are dispatched and before the outbox and the changes are read, so what it changes and publishes is saved with them.
+    /// </summary>
+    protected virtual Task BeforeSaveAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
     /// Events that describe the tracked changes themselves (the audit entries of D10), created after the domain events are dispatched so they see every change, and saved with them.
     /// </summary>
     protected virtual IReadOnlyList<EventEnvelope> ChangeEvents() => [];
@@ -144,6 +149,7 @@ public abstract class UnitOfWorkBase : IUnitOfWork
         try
         {
             await _domainEvents.DispatchAsync(TrackedAggregates, cancellationToken).ConfigureAwait(false);
+            await BeforeSaveAsync(cancellationToken).ConfigureAwait(false);
             var messages = new List<OutboxMessage>();
             foreach (var envelope in _outbox.Pending)
             {
