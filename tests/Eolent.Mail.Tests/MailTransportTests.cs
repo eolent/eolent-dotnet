@@ -47,6 +47,7 @@ public sealed class MailTransportTests
         var raw = message.ToString();
         Assert.Matches("(?i)filename=\"?report\\.txt", raw);
         Assert.Matches("(?i)filename\\*=(utf-8|iso-8859-1)''zpr(%C3%A1|%E1)va\\.txt", raw);
+        Assert.Contains("Content-Transfer-Encoding: base64", raw, StringComparison.Ordinal);
         Assert.All(raw.Split('\n'), static line => Assert.True(line.TrimEnd('\r').Length <= 998));
     }
 }

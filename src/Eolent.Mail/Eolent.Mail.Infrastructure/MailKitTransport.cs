@@ -145,6 +145,7 @@ public sealed class MailKitTransport(OutgoingAddressGuard guard, MailOptions opt
         {
             // A name that is not plain ASCII is written as RFC 2231 requires; base64 lines are 76 characters.
             var part = body.Attachments.Add(attachment.Name, attachment.Content, ContentType.Parse(attachment.ContentType));
+            ((MimePart)part).ContentTransferEncoding = ContentEncoding.Base64;
             foreach (var parameter in part.ContentDisposition!.Parameters.Concat(part.ContentType.Parameters))
             {
                 parameter.EncodingMethod = ParameterEncodingMethod.Rfc2231;
