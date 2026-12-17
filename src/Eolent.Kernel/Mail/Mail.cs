@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,7 +16,10 @@ namespace Eolent.Kernel.Mail;
 /// <param name="Text">The plain-text body.</param>
 /// <param name="Html">An optional HTML body.</param>
 /// <param name="ReplyTo">An optional address.</param>
-public sealed record MailMessage(string Key, IReadOnlyList<string> To, string Subject, string Text, string? Html = null, string? ReplyTo = null)
+/// <param name="Cc">Optional addresses shown in the <c>Cc</c> header (ADR 0032). <c>To</c>, <c>Cc</c> and <c>Bcc</c> hold at most 50 addresses in all.</param>
+/// <param name="Bcc">Optional blind-copy addresses: recipients of the transfer only, written to no header (ADR 0032).</param>
+/// <param name="Attachments">Optional attachments: at most 5, together at most 10 MiB (ADR 0032). Held with the message and erased when it ends; never logged.</param>
+public sealed record MailMessage(string Key, IReadOnlyList<string> To, string Subject, string Text, string? Html = null, string? ReplyTo = null, IReadOnlyList<string>? Cc = null, IReadOnlyList<string>? Bcc = null, IReadOnlyList<MailAttachment>? Attachments = null)
 {
     /// <summary>Throws <c>400 Eolent.Validation</c> (one item per violation) when the message breaks a rule of spec/mail.md section 1.</summary>
     public void Validate()
@@ -26,20 +30,27 @@ public sealed record MailMessage(string Key, IReadOnlyList<string> To, string Su
             items.Add(ValidationItem.Invalid("/key"));
         }
 
-        if (To is null || To.Count is < 1 or > MailLimits.MaxRecipients)
+        var total = (To?.Count ?? 0) + (Cc?.Count ?? 0) + (Bcc?.Count ?? 0);
+        if (To is null || To.Count < 1 || total > MailLimits.MaxRecipients)
         {
             items.Add(ValidationItem.Invalid("/to"));
         }
         else
         {
-            for (var i = 0; i < To.Count; i++)
-            {
-                if (!MailLimits.IsAddress(To[i]))
-                {
-                    items.Add(ValidationItem.Invalid($"/to/{i}"));
-                }
-            }
+            ValidateAddresses(To, "/to", items);
         }
+
+        if (Cc is not null && total <= MailLimits.MaxRecipients)
+        {
+            ValidateAddresses(Cc, "/cc", items);
+        }
+
+        if (Bcc is not null && total <= MailLimits.MaxRecipients)
+        {
+            ValidateAddresses(Bcc, "/bcc", items);
+        }
+
+        ValidateAttachments(items);
 
         if (string.IsNullOrWhiteSpace(Subject) || Subject.Length > MailLimits.MaxSubjectLength || Subject.AsSpan().ContainsAny('\r', '\n', '\0'))
         {
@@ -61,7 +72,56 @@ public sealed record MailMessage(string Key, IReadOnlyList<string> To, string Su
             throw new EolentValidationException(items);
         }
     }
+
+    private static void ValidateAddresses(IReadOnlyList<string> addresses, string pointer, List<ValidationItem> items)
+    {
+        for (var i = 0; i < addresses.Count; i++)
+        {
+            if (!MailLimits.IsAddress(addresses[i]))
+            {
+                items.Add(ValidationItem.Invalid($"{pointer}/{i}"));
+            }
+        }
+    }
+
+    private void ValidateAttachments(List<ValidationItem> items)
+    {
+        if (Attachments is null)
+        {
+            return;
+        }
+
+        if (Attachments.Count > MailLimits.MaxAttachments)
+        {
+            items.Add(ValidationItem.Invalid("/attachments"));
+            return;
+        }
+
+        long size = 0;
+        for (var i = 0; i < Attachments.Count; i++)
+        {
+            var attachment = Attachments[i];
+            if (attachment is null || !MailLimits.IsAttachmentName(attachment.Name) || !MailLimits.IsContentType(attachment.ContentType) || attachment.Content is null)
+            {
+                items.Add(ValidationItem.Invalid($"/attachments/{i}"));
+                continue;
+            }
+
+            size += attachment.Content.Length;
+        }
+
+        if (size > MailLimits.MaxAttachmentBytes)
+        {
+            items.Add(ValidationItem.Invalid("/attachments"));
+        }
+    }
 }
+
+/// <summary>An attachment of a message (ADR 0032): a name, a content type and its bytes.</summary>
+/// <param name="Name">1 to 255 characters; no path separator, no double quote, no control character or line break. A name that is not plain ASCII is encoded by the transport as RFC 2231 requires.</param>
+/// <param name="ContentType">A <c>type/subtype</c>.</param>
+/// <param name="Content">The bytes.</param>
+public sealed record MailAttachment(string Name, string ContentType, byte[] Content);
 
 /// <summary>The limits of a message and the address rule (spec/mail.md section 1).</summary>
 public static partial class MailLimits
@@ -72,6 +132,12 @@ public static partial class MailLimits
     /// <summary>The most recipients of one message.</summary>
     public const int MaxRecipients = 50;
 
+    /// <summary>The most attachments of one message.</summary>
+    public const int MaxAttachments = 5;
+
+    /// <summary>The most bytes of all attachments of one message together, before encoding (10 MiB).</summary>
+    public const int MaxAttachmentBytes = 10 * 1024 * 1024;
+
     /// <summary>The longest subject.</summary>
     public const int MaxSubjectLength = 255;
 
@@ -80,6 +146,33 @@ public static partial class MailLimits
     /// (no display name, comment, group, quoted string or control character).
     /// </summary>
     public static bool IsAddress(string? value) => value is { Length: > 0 and <= 254 } && Address().IsMatch(value);
+
+    /// <summary>True for an attachment name the contract allows (ADR 0032): 1 to 255 characters, no <c>/</c>, <c>\</c>, <c>"</c>, control character or DEL.</summary>
+    public static bool IsAttachmentName(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        var characters = 0;
+        foreach (var rune in value.EnumerateRunes())
+        {
+            characters++;
+            if (rune.Value is '/' or '\\' or '"' || Rune.IsControl(rune))
+            {
+                return false;
+            }
+        }
+
+        return characters <= 255;
+    }
+
+    /// <summary>True for a <c>type/subtype</c> content type.</summary>
+    public static bool IsContentType(string? value) => value is { Length: > 0 and <= 255 } && ContentType().IsMatch(value);
+
+    [GeneratedRegex(@"^[a-z]+/[a-z0-9.+\-]+$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
+    private static partial Regex ContentType();
 
     [GeneratedRegex(@"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?)+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
     private static partial Regex Address();

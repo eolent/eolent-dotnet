@@ -33,6 +33,12 @@ internal sealed class MailMessageRow
 
     public string? ReplyTo { get; set; }
 
+    public string? CcJson { get; set; }
+
+    public string? BccJson { get; set; }
+
+    public string? AttachmentsJson { get; set; }
+
     public MailStatus Status { get; set; }
 
     public int Attempts { get; set; }
@@ -49,6 +55,9 @@ internal sealed class MailMessageRow
 
     public int RecipientCount { get; set; }
 }
+
+/// <summary>An attachment as it is held with a queued message, until the message ends.</summary>
+internal sealed record StoredAttachment(string Name, string ContentType, string ContentBase64);
 
 /// <summary>The table of the mail module: <c>eolent_mail_messages</c>, unique on tenant key and key.</summary>
 public sealed class MailModel : IModuleModel
@@ -100,7 +109,10 @@ public sealed class EfMailSender(EolentDbContext context, ITenantContext tenants
             TenantKey = tenantKey,
             Key = key,
             RecipientsJson = JsonSerializer.Serialize(message.To),
-            RecipientCount = message.To.Count,
+            CcJson = message.Cc is { Count: > 0 } ? JsonSerializer.Serialize(message.Cc) : null,
+            BccJson = message.Bcc is { Count: > 0 } ? JsonSerializer.Serialize(message.Bcc) : null,
+            AttachmentsJson = message.Attachments is { Count: > 0 } ? JsonSerializer.Serialize(message.Attachments.Select(static a => new StoredAttachment(a.Name, a.ContentType, Convert.ToBase64String(a.Content)))) : null,
+            RecipientCount = message.To.Count + (message.Cc?.Count ?? 0) + (message.Bcc?.Count ?? 0),
             Subject = message.Subject,
             Text = message.Text,
             Html = message.Html,
