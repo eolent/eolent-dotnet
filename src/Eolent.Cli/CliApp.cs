@@ -67,6 +67,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
+        eolent deploy [<folder>] [--server <Console address>] [--app <short name>] [--set NAME=value]... [--secret NAME]... [--confirm-migrations] [--no-wait] [--no-create] [--include-large] [--timeout <minutes>]
+            Packs the application's folder (without .git, bin, obj, node_modules, .env files, keys, databases, logs and files over 20 MB, and says what it left out), finds or creates the application at the Console you are signed in at, sets the values you give, uploads the source, starts the deployment and follows it until the application is online or has failed (the failing step and the end of its log are in the report). The short name comes from --app, else eolent.json (hosting.application, written after the first success), else the folder's name when that is a valid short name. A secret's value is read from the environment variable of its name, or asked for, never taken from an argument. Exit code 0 online, 1 failed, 2 wrong command line, 3 not signed in or refused. With EOLENT_TOKEN and EOLENT_SERVER set no sign-in is needed.
         eolent login <Console address> | eolent login status | eolent logout [<Console address>]
             Signs in at a Console with the identity provider's device flow (it shows an address and a code to enter in a browser, on any computer) and keeps the sign-in in ~/.eolent/credentials.json, which only you can read; it is renewed without asking. `login status` says where you are signed in, `logout` forgets a sign-in. A build server sets EOLENT_TOKEN to a token of its own instead.
         eolent mcp [--root <folder>] [--allow-database]
@@ -115,6 +117,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         if (positional[0] is "login" or "logout")
         {
             return await HostingAsync(positional, args, json, dryRun).ConfigureAwait(false);
+        }
+
+        if (positional[0] == "deploy")
+        {
+            return await DeployAsync(positional, args, json, dryRun, workingDirectory).ConfigureAwait(false);
         }
 
         var session = new Session(runner, workingDirectory, dryRun);
@@ -170,6 +177,40 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         };
         Write(report, json);
         return report.Ok ? 0 : 1;
+    }
+
+    private async Task<int> DeployAsync(IReadOnlyList<string> positional, Args args, bool json, bool dryRun, string workingDirectory)
+    {
+        var problem = Check(args, ["server", "app", "set", "secret", "confirm-migrations", "no-wait", "no-create", "include-large", "timeout"], positional.Count == 2 ? 2 : 1);
+        var minutes = 30;
+        if (problem is null && args.Get("timeout") is { } timeout && !int.TryParse(timeout, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out minutes))
+        {
+            problem = "--timeout is a number of minutes";
+        }
+
+        if (problem is not null)
+        {
+            Write(new Report("deploy", false, dryRun, [], json ? problem : problem + "\n" + Usage), json);
+            return 2;
+        }
+
+        var options = new Hosting.DeployOptions
+        {
+            Folder = positional.Count == 2 ? Path.GetFullPath(positional[1], workingDirectory) : workingDirectory,
+            Server = args.Get("server"),
+            App = args.Get("app"),
+            Settings = args.GetAll("set"),
+            Secrets = args.GetAll("secret"),
+            ConfirmMigrations = args.Flag("confirm-migrations"),
+            NoWait = args.Flag("no-wait"),
+            NoCreate = args.Flag("no-create"),
+            IncludeLarge = args.Flag("include-large"),
+            Timeout = TimeSpan.FromMinutes(Math.Max(1, minutes)),
+            DryRun = dryRun,
+        };
+        var (report, exit) = await new Hosting.DeployCommand(hosting ?? new Hosting.HostingEnvironment()).RunAsync(options, System.Threading.CancellationToken.None).ConfigureAwait(false);
+        Write(report, json);
+        return exit;
     }
 
     private void Write(Report report, bool json)

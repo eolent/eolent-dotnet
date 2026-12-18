@@ -16,4 +16,9 @@ public sealed record ReportStep(string Action, string Target, string Status, str
 /// <param name="Steps">The steps in order.</param>
 /// <param name="Error">The reason for a failure, with what to do next.</param>
 /// <param name="Next">What the user does next (a command line), when the command leaves something to do.</param>
-public sealed record Report(string Command, bool Ok, bool DryRun, IReadOnlyList<ReportStep> Steps, string? Error, IReadOnlyList<string>? Next = null);
+public sealed record Report(string Command, bool Ok, bool DryRun, IReadOnlyList<ReportStep> Steps, string? Error, IReadOnlyList<string>? Next = null)
+{
+    /// <summary>What a command found out that a program reads by name (a deployment's <c>step</c>, <c>failureCode</c>, <c>logTail</c> and <c>address</c>); absent when there is none.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Data { get; init; }
+}
