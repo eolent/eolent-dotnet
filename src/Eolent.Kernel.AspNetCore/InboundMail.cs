@@ -17,7 +17,7 @@ namespace Eolent.Kernel.AspNetCore;
 /// <summary>Maps one provider's inbound payload to the neutral inbound message (ADR 0035 decision 2). An adapter never logs the payload.</summary>
 public interface IInboundMailAdapter
 {
-    /// <summary>The dot path in the body of the sender's event id, for a sender that signs nothing (Basic credentials); null when the event id is a header (Standard Webhooks' <c>webhook-id</c>).</summary>
+    /// <summary>The dot path in the body of the message's id, which is the event id in every verification mode (ADR 0035).</summary>
     string? EventIdJsonPath { get; }
 
     /// <summary>Reads <paramref name="body"/>. Throws <c>400 Eolent.Validation</c> when it is not that provider's payload.</summary>
@@ -184,7 +184,7 @@ public static class EolentInboundMail
     /// <summary>
     /// Maps <c>POST</c> <paramref name="pattern"/> as the incoming-webhook endpoint <paramref name="name"/> with the helper's checks, reads the payload with <paramref name="adapter"/>, validates the neutral
     /// message and calls every registered <see cref="IInboundMailHandler"/>. <paramref name="configure"/> sets the secret and the tenant as for any incoming webhook (a Basic user for a provider that cannot sign);
-    /// the event id path of the adapter is used unless Standard Webhooks (no Basic user) verifies the request, which takes it from the <c>webhook-id</c> header; the body limit defaults to 40 MiB for mail.
+    /// the event id is the adapter's <see cref="IInboundMailAdapter.EventIdJsonPath"/> (the message id) in every verification mode, never the <c>webhook-id</c> header; the body limit defaults to 40 MiB for mail.
     /// </summary>
     public static IEndpointConventionBuilder MapEolentInboundMail(this IEndpointRouteBuilder endpoints, string pattern, string name, IInboundMailAdapter adapter, Action<IncomingWebhookOptions> configure)
     {
@@ -195,10 +195,8 @@ public static class EolentInboundMail
         {
             o.MaxBodyBytes = 40 * 1024 * 1024;
             configure(o);
-            if (o.BasicUser is not null && o.Hmac is null)
-            {
-                o.EventIdJsonPath ??= adapter.EventIdJsonPath;
-            }
+            // The message id is the event id in every mode (ADR 0035): a sender that retries with a new delivery id still has one effect.
+            o.EventIdJsonPath ??= adapter.EventIdJsonPath;
         }, (hook, services, ct) => HandleAsync(hook, services, adapter, ct));
     }
 

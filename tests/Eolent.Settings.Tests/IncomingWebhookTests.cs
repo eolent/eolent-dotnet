@@ -65,6 +65,16 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
         }
     }
 
+    // Stages one row named by the subject for each inbound message, so a test can count the effects.
+    private sealed class PingMailHandler(TestContext context) : Eolent.Kernel.Mail.IInboundMailHandler
+    {
+        public Task HandleAsync(Eolent.Kernel.Mail.InboundMailMessage message, CancellationToken cancellationToken)
+        {
+            context.Pings.Add(new Ping { Marker = message.Subject });
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class Registrations : IIncomingWebhookRegistrations
     {
         public Task<Guid?> FindTenantAsync(string endpoint, string segment, CancellationToken cancellationToken)
@@ -94,6 +104,7 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
                 services.AddSingleton<IGrantStore, InMemoryGrantStore>();
                 services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
                 services.AddSingleton<IIncomingWebhookRegistrations, Registrations>();
+                services.AddScoped<Eolent.Kernel.Mail.IInboundMailHandler, PingMailHandler>();
                 services.AddEolentData<TestContext>((_, options) => options.UseInMemoryDatabase(_database));
             })
             .Configure(app =>
@@ -112,6 +123,12 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
                         o.ProcessingErrorCode = "Shop.Gateway.Processing";
                         o.MaxBodyBytes = 4096;
                     }, HandleAsync);
+                    endpoints.MapEolentInboundMail("/hooks/mail", "shop-mail", new NeutralInboundMailAdapter(), static o =>
+                    {
+                        o.BoundTenant = static _ => TenantA;
+                        o.SecretSetting = Secret;
+                        o.ProcessingErrorCode = "Shop.Gateway.Processing";
+                    });
                     endpoints.MapEolentIncomingWebhook("/hooks/basic", "shop-basic", static o =>
                     {
                         o.BoundTenant = static _ => TenantA;
@@ -406,5 +423,19 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
 
         Assert.All(answers, static a => Assert.Equal(HttpStatusCode.Unauthorized, a.Status));
         Assert.Empty(await PingsAsync(marker));
+    }
+
+    [Fact]
+    public async Task Inbound_mail_is_claimed_by_its_message_id_even_when_the_signed_delivery_id_is_new()
+    {
+        var subject = NewMarker();
+        var body = "{\"type\":\"mail.received\",\"data\":{\"messageId\":\"<" + subject + "@mail.test>\",\"from\":{\"address\":\"s@x.test\"},\"to\":[{\"address\":\"r@y.test\"}],\"subject\":\"" + subject + "\",\"receivedAt\":\"2026-12-17T10:00:00Z\",\"attachments\":[]}}";
+
+        var first = await Send("/hooks/mail", body, Standard(_standardSecret, Guid.NewGuid().ToString(), body));
+        var again = await Send("/hooks/mail", body, Standard(_standardSecret, Guid.NewGuid().ToString(), body));
+
+        Assert.Equal(HttpStatusCode.OK, first.Status);
+        Assert.Equal(HttpStatusCode.OK, again.Status);
+        Assert.Single(await PingsAsync(subject));
     }
 }
