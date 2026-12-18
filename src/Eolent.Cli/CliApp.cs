@@ -12,7 +12,7 @@ namespace Eolent.Cli;
 /// The commands of <c>eolent</c>. Exit codes: 0 done, 1 a step failed, 2 the command line is wrong. With <c>--json</c> the only output on stdout is one <see cref="Report"/>; with <c>--dry-run</c> nothing is changed
 /// and the report lists what would be done.
 /// </summary>
-public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
+public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hosting.HostingEnvironment? hosting = null)
 {
     /// <summary>
     /// The runner of the MCP server (<c>eolent mcp</c>): a real runner that drops the signature variable, because the
@@ -67,6 +67,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
+        eolent login <Console address> | eolent login status | eolent logout [<Console address>]
+            Signs in at a Console with the identity provider's device flow (it shows an address and a code to enter in a browser, on any computer) and keeps the sign-in in ~/.eolent/credentials.json, which only you can read; it is renewed without asking. `login status` says where you are signed in, `logout` forgets a sign-in. A build server sets EOLENT_TOKEN to a token of its own instead.
         eolent mcp [--root <folder>] [--allow-database]
             Serves the development-time MCP server over stdin and stdout (tools to list modules and manifests, search documents, and run the commands above). --allow-database adds the tool that applies migrations.
         Every command takes --json (one JSON report on stdout) and --dry-run (change nothing, list the steps).
@@ -110,6 +112,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
             return await Mcp.McpHost.RunAsync(Path.GetFullPath(args.Get("root") ?? workingDirectory, workingDirectory), args.Flag("allow-database"), ServerRunner(runner), default).ConfigureAwait(false);
         }
 
+        if (positional[0] is "login" or "logout")
+        {
+            return await HostingAsync(positional, args, json, dryRun).ConfigureAwait(false);
+        }
+
         var session = new Session(runner, workingDirectory, dryRun);
         var key = string.Join(' ', positional.Take(positional[0] == "new" ? 1 : 2));
         string? usage = key switch
@@ -136,6 +143,31 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output)
         }
 
         var report = session.ToReport(key);
+        Write(report, json);
+        return report.Ok ? 0 : 1;
+    }
+
+    private async Task<int> HostingAsync(IReadOnlyList<string> positional, Args args, bool json, bool dryRun)
+    {
+        var problem = Check(args, [], positional[0] == "login" && positional.Count == 2 && positional[1] == "status" ? 2 : positional[0] == "login" ? 2 : positional.Count);
+        if (positional[0] == "logout" && positional.Count > 2)
+        {
+            problem = "wrong number of words";
+        }
+
+        if (problem is not null)
+        {
+            Write(new Report(positional[0], false, dryRun, [], json ? problem : problem + "\n" + Usage), json);
+            return 2;
+        }
+
+        var commands = new Hosting.LoginCommands(hosting ?? new Hosting.HostingEnvironment());
+        var report = positional[0] switch
+        {
+            "login" when positional[1] == "status" => commands.Status(),
+            "login" => await commands.LoginAsync(positional[1], dryRun, System.Threading.CancellationToken.None).ConfigureAwait(false),
+            _ => commands.Logout(positional.Count > 1 ? positional[1] : null, dryRun),
+        };
         Write(report, json);
         return report.Ok ? 0 : 1;
     }
