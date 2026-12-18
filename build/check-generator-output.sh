@@ -70,6 +70,8 @@ grep -q 'IOwnedByPerson' src/Octo.Supply/Octo.Supply.Domain/Memo.cs || { echo "M
 grep -q '"recordAccess"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The manifest of Memo has no recordAccess."; exit 1; }
 run entity add Folder --module Supply --plural Folders --field title:string:required --owned department
 grep -q 'ChooseDepartmentAsync' src/Octo.Supply/Octo.Supply.Application/FolderService.cs || { echo "The service of Folder does not choose the department."; exit 1; }
+run entity add Dossier --module Supply --plural Dossiers --field title:string:required --owned department --delete --attachments
+grep -q 'IOwnedByDepartment' src/Octo.Supply/Octo.Supply.Domain/Dossier.cs || { echo "Dossier is not owned by a department."; exit 1; }
 
 echo "3. Restore, build with warnings as errors, format, test."
 { dotnet restore Octo.slnx > "$work/restore.log" 2>&1 || { cat "$work/restore.log"; exit 1; }; }

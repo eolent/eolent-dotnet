@@ -31,7 +31,7 @@ internal static class EntityGenerator
             ($"{ns}.Api/{entity.Name}Endpoints.cs", Fill(EndpointsFile(entity))),
             ($"../../tests/{ns}.Tests/Memory{entity.Name}Store.cs", Fill(MemoryStoreFile(entity))),
             ($"../../tests/{ns}.Tests/{entity.Name}ServiceTests.cs", Fill(ServiceTestsFile(entity))),
-            ($"../../tests/{ns}.Tests/{entity.Name}StoreTests.cs", Fill(OwnedStoreTests(entity, StoreTestsFile(entity)))),
+            ($"../../tests/{ns}.Tests/{entity.Name}StoreTests.cs", OwnedStoreTests(entity, Fill(StoreTestsFile(entity)))),
             ($"../../tests/{ns}.Tests/{entity.Name}ApiTests.cs", Fill(ApiTestGenerator.TestsFile(entity))),
         ];
     }
@@ -43,11 +43,11 @@ internal static class EntityGenerator
     private static string OwnedStoreTests(EntityDefinition entity, string text)
         => entity.Owned is null
             ? text
-            : text.Replace("AmbientTenantContext.Use(", "@Entity@OwnedScope.Use(", StringComparison.Ordinal).TrimEnd('\n') + """
+            : text.Replace("AmbientTenantContext.Use(", entity.Name + "OwnedScope.Use(", StringComparison.Ordinal).TrimEnd('\n') + $$"""
 
 
                 /// <summary>The tenant of a test and the system context of the record access filter, as one scope.</summary>
-                internal static class @Entity@OwnedScope
+                internal static class {{entity.Name}}OwnedScope
                 {
                     public static IDisposable Use(Guid tenant) => new Both(AmbientTenantContext.Use(tenant), Eolent.Kernel.RecordAccess.AmbientRecordScope.UseSystem());
 
