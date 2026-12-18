@@ -412,7 +412,7 @@ public sealed partial class DeployCommand(HostingEnvironment environment)
                 var restored = body.TryGetProperty("restoredPrevious", out var r) && r.ValueKind == JsonValueKind.True;
                 if (state == "Succeeded")
                 {
-                    steps.Add(new ReportStep("run", "deployment", "done", data.TryGetValue("address", out var address) ? "online at https://" + address : "online"));
+                    steps.Add(new ReportStep("run", "deployment", "done", data.TryGetValue("address", out var address) ? "online at " + (address.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || address.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? address : "https://" + address) : "online"));
                     var recorded = RecordApplication(options.Folder, slug);
                     if (recorded)
                     {

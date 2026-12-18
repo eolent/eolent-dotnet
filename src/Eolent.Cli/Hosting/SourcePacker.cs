@@ -23,6 +23,7 @@ public static class SourcePacker
     private static readonly string[] SecretExtensions = [".pem", ".key", ".sqlite", ".db", ".log", ".user"];
     private static readonly DateTimeOffset Fixed = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
+
     /// <summary>Packs <paramref name="root"/>. The archive is the same bytes for the same files, so a repeat is recognised by the Console (U5).</summary>
     public static PackedSource Pack(string root, bool includeLarge)
     {
@@ -34,13 +35,14 @@ public static class SourcePacker
 
         using var memory = new MemoryStream();
         using (var gzip = new GZipStream(memory, CompressionLevel.Optimal, leaveOpen: true))
-        using (var tar = new TarWriter(gzip, TarEntryFormat.Pax, leaveOpen: true))
+        using (var tar = new TarWriter(gzip, TarEntryFormat.Gnu, leaveOpen: true))
         {
             foreach (var (relative, full) in files)
             {
                 var mode = OperatingSystem.IsWindows() ? UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead : File.GetUnixFileMode(full);
                 using var content = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
-                var entry = new PaxTarEntry(TarEntryType.RegularFile, relative) { DataStream = content, Mode = mode, ModificationTime = Fixed };
+                // Not Pax: its extended header is an entry named after the process (PaxHeaders.<process id>/...), so two runs would never give the same bytes. A GNU entry has fixed names; its access and change times are the time of the run unless they are given.
+                var entry = new GnuTarEntry(TarEntryType.RegularFile, relative) { DataStream = content, Mode = mode, ModificationTime = Fixed, AccessTime = Fixed, ChangeTime = Fixed };
                 tar.WriteEntry(entry);
             }
         }

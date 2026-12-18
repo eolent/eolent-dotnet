@@ -74,13 +74,14 @@ public sealed class DeployTests : IDisposable
     [Fact]
     public async Task A_new_application_is_created_its_source_uploaded_and_the_deployment_followed_until_it_is_online()
     {
-        NewApplicationAndBuild(Running("build"), Running("migrate"), """{"state":"Succeeded","steps":[{"step":"build"},{"step":"migrate"},{"step":"start"}],"address":"shop.apps.example.test"}""");
+        NewApplicationAndBuild(Running("build"), Running("migrate"), """{"state":"Succeeded","steps":[{"step":"build"},{"step":"migrate"},{"step":"start"}],"address":"https://shop.apps.example.test"}""");
 
         var (report, exit) = await Run();
 
         Assert.Equal(0, exit);
         Assert.True(report.Ok, report.Error);
-        Assert.Equal("shop.apps.example.test", report.Data!["address"]);
+        Assert.Equal("https://shop.apps.example.test", report.Data!["address"]);
+        Assert.Contains(report.Steps, static s => s.Detail == "online at https://shop.apps.example.test");
         Assert.All(_console.Requests, static r => Assert.Equal("Bearer token-1", r.Authorization));
 
         var create = JsonNode.Parse(_console.Body("POST", "/api/v1/applications"))!;
@@ -286,17 +287,48 @@ public sealed class DeployTests : IDisposable
         Assert.Contains(first.Left, static l => l.StartsWith("data.bin: larger than 20 MB", StringComparison.Ordinal));
         Assert.Contains(first.Left, static l => l.StartsWith("web/dist/", StringComparison.Ordinal));
         Assert.Equal(first.Archive, SourcePacker.Pack(_folder, includeLarge: false).Archive);
+
+        // The extended header of a Pax entry has the time of the run unless it is fixed: a repeat a second later must give the same bytes too.
+        Thread.Sleep(1100);
+        Assert.Equal(first.Archive, SourcePacker.Pack(_folder, includeLarge: false).Archive);
+
+        // A header named after the process (PaxHeaders.<process id>) is what made two runs of the command differ.
+        Assert.DoesNotContain("PaxHeaders", System.Text.Encoding.Latin1.GetString(Gunzip(first.Archive)), StringComparison.Ordinal);
+
+        // A long path still has its name whole.
+        var deep = string.Join('/', Enumerable.Repeat("a-long-folder-name", 8)) + "/File.cs";
+        Directory.CreateDirectory(Path.Combine(_folder, Path.GetDirectoryName(deep)!));
+        File.WriteAllText(Path.Combine(_folder, deep), "x");
+        Assert.Contains(deep, TarNames(SourcePacker.Pack(_folder, includeLarge: false).Archive));
         Assert.Contains("data.bin", TarNames(SourcePacker.Pack(_folder, includeLarge: true).Archive));
+    }
+
+    [Fact]
+    public void An_answer_of_the_Console_reads_with_its_title_unless_the_detail_says_it_already()
+    {
+        var plain = new ConsoleAnswer(HttpStatusCode.BadRequest, JsonDocument.Parse("""{"title":"The application has no migration","detail":"Add one with 'eolent migrations add Initial'."}""").RootElement);
+        Assert.Equal("The application has no migration: Add one with 'eolent migrations add Initial'. (400)", plain.Message);
+        var repeated = new ConsoleAnswer(HttpStatusCode.BadRequest, JsonDocument.Parse("""{"title":"Not supported","detail":"Not supported here."}""").RootElement);
+        Assert.Equal("Not supported here. (400)", repeated.Message);
+        Assert.Equal("The title (404)", new ConsoleAnswer(HttpStatusCode.NotFound, JsonDocument.Parse("""{"title":"The title"}""").RootElement).Message);
+    }
+
+    private static byte[] Gunzip(byte[] archive)
+    {
+        using var gzip = new GZipStream(new MemoryStream(archive), CompressionMode.Decompress);
+        using var output = new MemoryStream();
+        gzip.CopyTo(output);
+        return output.ToArray();
     }
 
     [Fact]
     public async Task The_command_line_runs_deploy_with_its_options_and_one_json_report_and_refuses_a_wrong_one()
     {
-        NewApplicationAndBuild("""{"state":"Succeeded","steps":[],"address":"shop.apps.example.test"}""");
+        NewApplicationAndBuild("""{"state":"Succeeded","steps":[],"address":"https://shop.apps.example.test"}""");
         var output = new StringWriter();
         var exit = await new CliApp(new NoRunner(), output, Environment()).RunAsync(["deploy", "--json", "--timeout", "5"], _folder);
         Assert.Equal(0, exit);
-        Assert.Equal("shop.apps.example.test", JsonDocument.Parse(output.ToString()).RootElement.GetProperty("data").GetProperty("address").GetString());
+        Assert.Equal("https://shop.apps.example.test", JsonDocument.Parse(output.ToString()).RootElement.GetProperty("data").GetProperty("address").GetString());
 
         Assert.Equal(2, await new CliApp(new NoRunner(), new StringWriter(), Environment()).RunAsync(["deploy", "--bogus"], _folder));
         Assert.Equal(2, await new CliApp(new NoRunner(), new StringWriter(), Environment()).RunAsync(["deploy", "--timeout", "soon"], _folder));
