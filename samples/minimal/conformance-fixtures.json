@@ -123,9 +123,22 @@
       "inboundMail",
       "inboundMailBasic",
       "describedResponses",
-      "files"
+      "files",
+      "recordAccess"
     ],
     "culture": "cs"
+  },
+  "recordAccess": {
+    "person": { "collectionPath": "/api/v1/tickets", "createBody": { "title": "conformance ticket" } },
+    "department": { "collectionPath": "/api/v1/registers", "createBody": { "title": "conformance register" }, "uniqueProperty": "number", "files": true },
+    "principals": {
+      "admin": { "tokenEnv": "EOLENT_TOKEN_RA_ADMIN", "userId": "0192f000-0000-7000-8000-0000000000c1" },
+      "member1": { "tokenEnv": "EOLENT_TOKEN_RA_MEMBER1", "userId": "0192f000-0000-7000-8000-0000000000c2" },
+      "member2": { "tokenEnv": "EOLENT_TOKEN_RA_MEMBER2", "userId": "0192f000-0000-7000-8000-0000000000c3" },
+      "outsider": { "tokenEnv": "EOLENT_TOKEN_RA_OUTSIDER", "userId": "0192f000-0000-7000-8000-0000000000c4" },
+      "reader": { "tokenEnv": "EOLENT_TOKEN_RA_READER", "userId": "0192f000-0000-7000-8000-0000000000c5" },
+      "auditor": { "tokenEnv": "EOLENT_TOKEN_RA_AUDITOR", "userId": "0192f000-0000-7000-8000-0000000000c6" }
+    }
   },
   "mail": {
     "path": "/conformance/mail",

@@ -26,6 +26,19 @@ internal static class Development
     /// <summary>A user of tenant A who holds the readers' role by hand: the readers' group calls for the same role, its seed role <c>seed:hand-member@alpha.example</c>.</summary>
     public static readonly TestPrincipal HandMember = new("hand member", Guid.Parse("0192f000-0000-7000-8000-0000000000a2"), ConformanceFixture.TenantA);
 
+    /// <summary>The six people of tenant A in the "own records" category (hub spec/record-access.md); their ids and token variables are the fixtures' <c>recordAccess.principals</c>.</summary>
+    public static readonly IReadOnlyList<(string Variable, TestPrincipal Principal)> RecordAccessPrincipals =
+    [
+        ("EOLENT_TOKEN_RA_ADMIN", RecordAccessPrincipal("recordAccessAdmin", "c1")),
+        ("EOLENT_TOKEN_RA_MEMBER1", RecordAccessPrincipal("recordAccessMember1", "c2")),
+        ("EOLENT_TOKEN_RA_MEMBER2", RecordAccessPrincipal("recordAccessMember2", "c3")),
+        ("EOLENT_TOKEN_RA_OUTSIDER", RecordAccessPrincipal("recordAccessOutsider", "c4")),
+        ("EOLENT_TOKEN_RA_READER", RecordAccessPrincipal("recordAccessReader", "c5")),
+        ("EOLENT_TOKEN_RA_AUDITOR", RecordAccessPrincipal("recordAccessAuditor", "c6")),
+    ];
+
+    private static TestPrincipal RecordAccessPrincipal(string name, string suffix) => new(name, Guid.Parse("0192f000-0000-7000-8000-0000000000" + suffix), ConformanceFixture.TenantA);
+
     /// <summary>
     /// Makes sure the two tenants of the conformance fixtures exist (alpha and beta, with the ids the fixtures name), through the same use case as the API. Call it after the schema exists. It is idempotent.
     /// </summary>
@@ -87,7 +100,19 @@ internal static class Development
     {
         var external = !string.IsNullOrEmpty(permissionService);
         string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Identity.Users.Invite", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage"];
+        // The own records category: the administrator holds every tenant permission (departments, ReadAll and WriteAll included); the members and the outsider use registers and tickets in their own scope; the reader
+        // adds ReadAll but not WriteAll; the auditor belongs to no department, may create a register (to be refused for want of one) and reads the audit log without holding ReadAll.
+        string[] own = ["Registers.Registers", "Registers.Registers.Read", "Registers.Registers.Create", "Registers.Registers.Update", "Registers.Tickets", "Registers.Tickets.Read", "Registers.Tickets.Create", "Registers.Tickets.Update"];
+        string[] reads = [.. own, "Registers.Registers.ReadAll", "Registers.Tickets.ReadAll"];
+        string[] auditing = ["Registers.Registers", "Registers.Registers.Read", "Registers.Registers.Create", "Audit.AuditLogs", "Audit.AuditLogs.Read"];
+        var ra = RecordAccessPrincipals.Select(static p => p.Principal).ToArray();
         var settings = new Dictionary<string, string?>(IdentitySeedSettings.Build(
+            (ra[0], "ra-admin@alpha.example", true, []),
+            (ra[1], "ra-member1@alpha.example", false, own),
+            (ra[2], "ra-member2@alpha.example", false, own),
+            (ra[3], "ra-outsider@alpha.example", false, own),
+            (ra[4], "ra-reader@alpha.example", false, reads),
+            (ra[5], "ra-auditor@alpha.example", false, auditing),
             // On the bench the users of the tenants are administrators: they hold the users, roles and gadgets screens too.
             (ConformanceFixture.UserA, "user@alpha.example", external || bench, everything),
             (ConformanceFixture.UserB, "user@beta.example", bench, everything),
@@ -123,6 +148,8 @@ internal static class Development
         }
 
         var external = provider.Issue(ProviderTokens.ExternalMember, ConformanceFixture.TenantA, null, TimeSpan.FromHours(1));
-        File.WriteAllLines(path, issuer.ConformanceTokens().Select(static pair => $"{pair.Key}={pair.Value}").Append("EOLENT_TOKEN_EXTERNAL=" + external));
+        File.WriteAllLines(path, issuer.ConformanceTokens().Select(static pair => $"{pair.Key}={pair.Value}")
+            .Concat(RecordAccessPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
+            .Append("EOLENT_TOKEN_EXTERNAL=" + external));
     }
 }

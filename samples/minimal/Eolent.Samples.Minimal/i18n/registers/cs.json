@@ -1,0 +1,6 @@
+{
+  "Registers.Registers.Title": "Registry",
+  "Registers.Tickets.Title": "Tikety",
+  "Registers.Registers.NumberTaken.Title": "Číslo registru je již použito",
+  "Registers.Registers.NumberTaken.Detail": "Registr s číslem {number} již v tomto tenantovi existuje."
+}
