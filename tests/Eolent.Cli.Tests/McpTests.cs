@@ -100,6 +100,9 @@ public sealed class McpTests : IDisposable
         try
         {
             File.WriteAllText(Path.Combine(_root, "Program.cs"), "// source");
+            var tool = Assert.Single(await client.ListToolsAsync(), static t => t.Name == "deploy");
+            Assert.True(tool.ProtocolTool.Annotations?.DestructiveHint);
+            Assert.True(tool.ProtocolTool.Annotations?.OpenWorldHint);
             var planned = await client.CallToolAsync("deploy", new Dictionary<string, object?>
             {
                 ["app"] = "shop",

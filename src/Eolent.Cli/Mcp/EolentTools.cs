@@ -183,7 +183,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             McpServerTool.Create(SyncWebClient, Options("sync_web_client", idempotent: true)),
             McpServerTool.Create(AddMigration, Options("add_migration", idempotent: true)),
             McpServerTool.Create(LoginStatus, Options("login_status", readOnly: true)),
-            McpServerTool.Create(Deploy, Options("deploy")),
+            McpServerTool.Create(Deploy, Options("deploy", destructive: true, openWorld: true)),
         };
         if (allowDatabase)
         {
@@ -193,14 +193,14 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         return tools;
     }
 
-    private static McpServerToolCreateOptions Options(string name, bool readOnly = false, bool idempotent = false, bool destructive = false)
+    private static McpServerToolCreateOptions Options(string name, bool readOnly = false, bool idempotent = false, bool destructive = false, bool openWorld = false)
         => new()
         {
             Name = name,
             ReadOnly = readOnly,
             Idempotent = idempotent,
             Destructive = destructive,
-            OpenWorld = false,
+            OpenWorld = openWorld,
             SchemaCreateOptions = new Microsoft.Extensions.AI.AIJsonSchemaCreateOptions { TransformSchemaNode = NeverNull },
         };
 
@@ -608,11 +608,11 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
 
     private static string[] Opt(string name, string? value) => value is null ? [] : ["--" + name, value];
 
-    [Description("Says where the person is signed in to a hosting Console (eolent login status): the Console addresses and whether each sign-in is still valid. Reads only the person's credentials file; it never returns a token.")]
+    [Description("Says where the person is signed in to a hosting Console (eolent login status): the Console addresses and whether each sign-in is still valid. Reads only the person's credentials file and whether EOLENT_TOKEN is set (never its value): it says for each Console whether the stored access token has ended, without contacting the Console, and never returns a token.")]
     private Task<CallToolResult> LoginStatus(CancellationToken cancellationToken = default)
         => RunCliAsync(["login", "status"], false, cancellationToken);
 
-    [Description("Puts this application online at the hosting Console the person is signed in at (eolent deploy): packs the folder (without .git, bin, obj, node_modules, .env files, keys, databases, logs and files over 20 MB), finds or creates the application, sets the settings and secrets given, uploads the source, starts the deployment and, with wait, follows it until the application is online or failed; the answer names the failing step and the end of its log, or the address. Check login_status first: without a sign-in the answer is exit code 3 and the person has to run eolent login. Never call it without the person's go-ahead for this Console and this application name. A new application has the settings it needs listed in the refusal; ask the person for their values, never invent them.")]
+    [Description("Puts this application online at the hosting Console the person is signed in at (eolent deploy): packs the folder (without .git, bin, obj, node_modules, .env files, keys, databases, logs and files over 20 MB), finds or creates the application, sets the settings and secrets given, uploads the source, starts the deployment and, with wait, follows it until the application is online or failed; the answer names the failing step and the end of its log, or the address. Check login_status first: without a sign-in the answer is exit code 3 and the person has to run eolent login. It talks to a remote Console and replaces the application's running deployment (it can roll one back), so never call it without the person's go-ahead for this Console and this application name. A new application has the settings it needs listed in the refusal; ask the person for their values, never invent them.")]
     private Task<CallToolResult> Deploy(
         [Description("The application's short name: 2 to 40 lower-case letters, digits and hyphens, starting with a letter. Omit to use eolent.json (hosting.application) or the folder's name.")] string? app = null,
         [Description("The Console's address, when the person is signed in at more than one.")] string? server = null,
