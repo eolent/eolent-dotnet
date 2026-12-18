@@ -57,6 +57,10 @@ namespace Eolent.Samples.Minimal
 
         public DbSet<Widget> Widgets => Set<Widget>();
 
+        public DbSet<Eolent.Registers.Domain.Register> Registers => Set<Eolent.Registers.Domain.Register>();
+
+        public DbSet<Eolent.Registers.Domain.Ticket> Tickets => Set<Eolent.Registers.Domain.Ticket>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -68,6 +72,25 @@ namespace Eolent.Samples.Minimal
                 widget.Property(static w => w.Name).HasMaxLength(100).IsRequired();
                 widget.HasIndex(static w => new { w.TenantId, w.Name });
                 widget.HasIndex(static w => new { w.TenantId, w.CreatedAt });
+            });
+            modelBuilder.Entity<Eolent.Registers.Domain.Register>(register =>
+            {
+                register.ToTable("registers");
+                register.HasKey(static r => r.Id);
+                register.Property(static r => r.Id).ValueGeneratedNever();
+                register.Property(static r => r.Title).HasMaxLength(200).IsRequired();
+                register.Property(static r => r.Number).HasMaxLength(60);
+                // The number is unique in the tenant, not within what a caller sees (spec/record-access.md R4): a plain index, so the database decides.
+                register.HasIndex(static r => new { r.TenantId, r.Number }).IsUnique();
+                register.HasIndex(static r => new { r.TenantId, r.CreatedAt });
+            });
+            modelBuilder.Entity<Eolent.Registers.Domain.Ticket>(ticket =>
+            {
+                ticket.ToTable("tickets");
+                ticket.HasKey(static t => t.Id);
+                ticket.Property(static t => t.Id).ValueGeneratedNever();
+                ticket.Property(static t => t.Title).HasMaxLength(200).IsRequired();
+                ticket.HasIndex(static t => new { t.TenantId, t.CreatedAt });
             });
             if (!_bench)
             {

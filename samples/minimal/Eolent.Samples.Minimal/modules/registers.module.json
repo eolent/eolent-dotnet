@@ -1,0 +1,231 @@
+{
+  "manifestVersion": "0.2",
+  "name": "registers",
+  "version": "0.2.0-alpha.12",
+  "displayName": "Registers",
+  "description": "The conformance sample's two owned entities (hub spec/record-access.md): a register belongs to a department, a ticket to a person.",
+  "dependencies": [
+    {
+      "name": "files",
+      "versionRange": ">=0.2.0-alpha.12"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "Registers.Registers",
+      "displayName": "Registers"
+    },
+    {
+      "name": "Registers.Registers.Read",
+      "displayName": "Read registers in your own scope",
+      "parent": "Registers.Registers"
+    },
+    {
+      "name": "Registers.Registers.Create",
+      "displayName": "Create registers",
+      "parent": "Registers.Registers"
+    },
+    {
+      "name": "Registers.Registers.Update",
+      "displayName": "Change registers",
+      "parent": "Registers.Registers"
+    },
+    {
+      "name": "Registers.Registers.ReadAll",
+      "displayName": "Read every register",
+      "parent": "Registers.Registers"
+    },
+    {
+      "name": "Registers.Registers.WriteAll",
+      "displayName": "Change every register",
+      "parent": "Registers.Registers"
+    },
+    {
+      "name": "Registers.Tickets",
+      "displayName": "Tickets"
+    },
+    {
+      "name": "Registers.Tickets.Read",
+      "displayName": "Read tickets in your own scope",
+      "parent": "Registers.Tickets"
+    },
+    {
+      "name": "Registers.Tickets.Create",
+      "displayName": "Create tickets",
+      "parent": "Registers.Tickets"
+    },
+    {
+      "name": "Registers.Tickets.Update",
+      "displayName": "Change tickets",
+      "parent": "Registers.Tickets"
+    },
+    {
+      "name": "Registers.Tickets.ReadAll",
+      "displayName": "Read every ticket",
+      "parent": "Registers.Tickets"
+    },
+    {
+      "name": "Registers.Tickets.WriteAll",
+      "displayName": "Change every ticket",
+      "parent": "Registers.Tickets"
+    }
+  ],
+  "entities": [
+    {
+      "name": "Register",
+      "tenancy": "tenantScoped",
+      "auditing": true,
+      "recordAccess": {
+        "rule": "department",
+        "readAll": "Registers.Registers.ReadAll",
+        "writeAll": "Registers.Registers.WriteAll"
+      }
+    },
+    {
+      "name": "Ticket",
+      "tenancy": "tenantScoped",
+      "auditing": true,
+      "recordAccess": {
+        "rule": "person",
+        "readAll": "Registers.Tickets.ReadAll",
+        "writeAll": "Registers.Tickets.WriteAll"
+      }
+    }
+  ],
+  "errors": [
+    {
+      "code": "Registers.Registers.NumberTaken",
+      "status": 409,
+      "description": "A register with this number exists in the tenant.",
+      "arguments": [
+        "number"
+      ]
+    }
+  ],
+  "localization": {
+    "defaultCulture": "en",
+    "resources": [
+      "i18n/registers/en.json",
+      "i18n/registers/cs.json"
+    ]
+  },
+  "operations": [
+    {
+      "operationId": "registersRegistersList",
+      "method": "GET",
+      "path": "/api/v1/registers",
+      "description": "The registers of the caller's departments (all of them with ReadAll).",
+      "permission": "Registers.Registers.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Register"
+    },
+    {
+      "operationId": "registersRegistersCreate",
+      "method": "POST",
+      "path": "/api/v1/registers",
+      "description": "Create a register in a department.",
+      "permission": "Registers.Registers.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Register"
+    },
+    {
+      "operationId": "registersRegistersDelete",
+      "method": "DELETE",
+      "path": "/api/v1/registers/{registerId}",
+      "description": "Delete a register.",
+      "permission": "Registers.Registers.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Register"
+    },
+    {
+      "operationId": "registersRegistersGet",
+      "method": "GET",
+      "path": "/api/v1/registers/{registerId}",
+      "description": "One register the caller can see.",
+      "permission": "Registers.Registers.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Register"
+    },
+    {
+      "operationId": "registersRegistersUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/registers/{registerId}",
+      "description": "Change a register (JSON Merge Patch); giving it to another department needs WriteAll.",
+      "permission": "Registers.Registers.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Register"
+    },
+    {
+      "operationId": "registersRegisterFilesList",
+      "method": "GET",
+      "path": "/api/v1/registers/{registerId}/files",
+      "description": "The files of the record.",
+      "permission": "Registers.Registers.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Register"
+    },
+    {
+      "operationId": "registersRegisterFilesCreate",
+      "method": "POST",
+      "path": "/api/v1/registers/{registerId}/files",
+      "description": "Add a file to the record.",
+      "permission": "Registers.Registers.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Register"
+    },
+    {
+      "operationId": "registersRegisterFilesDelete",
+      "method": "DELETE",
+      "path": "/api/v1/registers/{registerId}/files/{fileId}",
+      "description": "Remove a file from the record.",
+      "permission": "Registers.Registers.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Register"
+    },
+    {
+      "operationId": "registersRegisterFilesDownload",
+      "method": "GET",
+      "path": "/api/v1/registers/{registerId}/files/{fileId}/content",
+      "description": "The content of a file of the record.",
+      "permission": "Registers.Registers.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Register"
+    },
+    {
+      "operationId": "registersTicketsList",
+      "method": "GET",
+      "path": "/api/v1/tickets",
+      "description": "The tickets of the caller (all of them with ReadAll).",
+      "permission": "Registers.Tickets.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Ticket"
+    },
+    {
+      "operationId": "registersTicketsCreate",
+      "method": "POST",
+      "path": "/api/v1/tickets",
+      "description": "Create a ticket; its owner is the caller.",
+      "permission": "Registers.Tickets.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Ticket"
+    },
+    {
+      "operationId": "registersTicketsGet",
+      "method": "GET",
+      "path": "/api/v1/tickets/{ticketId}",
+      "description": "One ticket the caller can see.",
+      "permission": "Registers.Tickets.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Ticket"
+    },
+    {
+      "operationId": "registersTicketsUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/tickets/{ticketId}",
+      "description": "Change a ticket (JSON Merge Patch).",
+      "permission": "Registers.Tickets.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Ticket"
+    }
+  ]
+}

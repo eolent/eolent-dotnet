@@ -50,6 +50,7 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new MailModule());
     modules.AddModule(new FilesModule(builder.Configuration));
     modules.AddModule(new WidgetsModule());
+    modules.AddModule(new RegistersModule());
     if (bench)
     {
         modules.AddModule(new GadgetsModule());
@@ -113,6 +114,7 @@ app.MapEolentJobs();
 app.MapEolentSettings();
 app.MapEolentWebhooks();
 app.MapEolentWidgets();
+app.MapEolentRegisters();
 if (bench)
 {
     app.MapEolentGadgets();
