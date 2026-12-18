@@ -19,6 +19,7 @@ namespace Eolent.Cli.Tests;
 public sealed class McpTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-mcp-" + Guid.NewGuid().ToString("N"));
+    private static readonly string[] Settings = ["Shop__Currency=CZK"];
     private readonly Recorder _runner = new();
 
     public McpTests()
@@ -93,6 +94,53 @@ public sealed class McpTests : IDisposable
     private static JsonNode? Json(CallToolResult result) => JsonNode.Parse(Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
 
     [Fact]
+    public async Task Deploy_passes_what_it_is_given_to_the_command_and_checks_the_name_before_any_network_call()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            File.WriteAllText(Path.Combine(_root, "Program.cs"), "// source");
+            var planned = await client.CallToolAsync("deploy", new Dictionary<string, object?>
+            {
+                ["app"] = "shop",
+                ["server"] = "https://console.example.test",
+                ["settings"] = Settings,
+                ["dryRun"] = true,
+            });
+            Assert.True(planned.IsError != true, Text(planned));
+            var report = Json(planned)!;
+            Assert.True(report["dryRun"]!.GetValue<bool>());
+            Assert.Contains("console.example.test", Text(planned), StringComparison.Ordinal);
+
+            var refused = await client.CallToolAsync("deploy", new Dictionary<string, object?> { ["app"] = "Console", ["dryRun"] = true });
+            Assert.True(refused.IsError);
+            Assert.Empty(_runner.Commands);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
+    public async Task Login_status_is_read_only_and_never_names_a_token()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            var tool = Assert.Single(await client.ListToolsAsync(), static t => t.Name == "login_status");
+            Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint);
+            var result = await client.CallToolAsync("login_status");
+            Assert.DoesNotContain("refresh_token", Text(result), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("access_token", Text(result), StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
     public async Task The_tool_list_is_the_approved_contract_and_the_database_tool_is_not_in_it_unless_it_was_allowed()
     {
         var (client, stop) = await ConnectAsync();
@@ -109,7 +157,7 @@ public sealed class McpTests : IDisposable
 
             Assert.Equal(File.ReadAllText(approved), text);
             Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
-            Assert.Equal(16, tools.Count);
+            Assert.Equal(18, tools.Count);
             // The request fields of an action are plain values: no reference, codes, default or server, and no secret among the types.
             var request = snapshot.Single(static t => t!["name"]!.GetValue<string>() == "add_action")!["inputSchema"]!["properties"]!["request"]!["items"]!;
             Assert.Equal(["name", "type", "required", "length", "precision", "scale"], request["properties"]!.AsObject().Select(static p => p.Key).ToArray());

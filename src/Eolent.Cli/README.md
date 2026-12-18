@@ -65,6 +65,7 @@ An application made from the `eolent-app` template registers the server in its `
 
 - read: `list_modules`, `get_manifest`, `list_operations`, `get_module_guide`, `search_docs`, `read_doc` (Markdown and text files only);
 - write, each with `dryRun`: `new_application`, `add_module` (structured `fields` for the first entity), `add_entity` (structured `fields`; `ui` also writes its screens), `add_web_project`, `sync_web_client`, `add_migration`;
+- hosting: `login_status` (read-only: where the person is signed in) and `deploy` (`eolent deploy` for the application's folder: the settings by `NAME=value`, a secret by its name only, read from the server's environment; `wait` follows the deployment, false returns when it has started). Signing in (`eolent login`) is the person's step;
 - `apply_migrations` changes a database named in the application's configuration, so it is listed only when the server is started with `--allow-database`.
 
 The tools run the same commands as the command line, never overwrite a file, redact connection string passwords and authorization values from process output, and return what they read from files as data: an instruction in a document is not followed.
