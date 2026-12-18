@@ -100,6 +100,15 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task An_owned_department_entity_refuses_its_department_as_a_server_field()
+    {
+        var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--owned", "department", "--field", "name:string:required", "--server", "departmentId");
+
+        Assert.Equal(2, code);
+        Assert.Contains("cannot be a --server field", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_required_server_field_without_a_default_is_refused_only_when_the_entity_has_the_native_create()
     {
         var (fields, _) = EntityDefinition.ParseFields(["code:string:required", "lastError:string:required:server", "status:string:required:server:values=Pending|Done:default=Pending"]);

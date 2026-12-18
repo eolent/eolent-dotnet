@@ -81,6 +81,11 @@ public sealed partial class CliApp
                 return $"--owned {owned} adds the field {ownerField.Name} itself: remove the --field {ownerField.Name} of your own";
             }
 
+            if (owned == "department" && args.GetAll("server").Any(n => string.Equals(n, ownerField.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return $"--owned department: the client names the department of a row, so {ownerField.Name} cannot be a --server field";
+            }
+
             fields = [.. fields, ownerField];
         }
 
