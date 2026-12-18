@@ -32,4 +32,33 @@ public sealed class HostingEnvironment
 
     /// <summary>An environment variable of the process.</summary>
     public Func<string, string?> Variable { get; init; } = static name => Environment.GetEnvironmentVariable(name);
+
+    /// <summary>Reads a secret a person types (not echoed); a test returns a value. Null when nobody can answer.</summary>
+    public Func<string, string?> ReadSecret { get; init; } = static name =>
+    {
+        Console.Error.Write($"Value of the secret {name}: ");
+        if (Console.IsInputRedirected)
+        {
+            return Console.In.ReadLine();
+        }
+
+        var text = new System.Text.StringBuilder();
+        while (Console.ReadKey(intercept: true) is { } key && key.Key != ConsoleKey.Enter)
+        {
+            if (key.Key == ConsoleKey.Backspace)
+            {
+                if (text.Length > 0)
+                {
+                    text.Length--;
+                }
+            }
+            else if (!char.IsControl(key.KeyChar))
+            {
+                text.Append(key.KeyChar);
+            }
+        }
+
+        Console.Error.WriteLine();
+        return text.ToString();
+    };
 }

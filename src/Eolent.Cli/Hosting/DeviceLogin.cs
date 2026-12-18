@@ -195,7 +195,7 @@ public static class DeviceLogin
     private static string Reason(JsonElement body) => Text(body, "error") is { } error ? ": " + error : string.Empty;
 
     /// <summary>A token or a code travels only over https (a local address may use http, for a Console on the same computer).</summary>
-    private static void RequireSecure(string address)
+    internal static void RequireSecure(string address)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
         {
