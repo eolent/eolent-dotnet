@@ -65,6 +65,16 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
         }
     }
 
+    // Stages one row named by the subject for each inbound message, so a test can count the effects.
+    private sealed class PingMailHandler(TestContext context) : Eolent.Kernel.Mail.IInboundMailHandler
+    {
+        public Task HandleAsync(Eolent.Kernel.Mail.InboundMailMessage message, CancellationToken cancellationToken)
+        {
+            context.Pings.Add(new Ping { Marker = message.Subject });
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class Registrations : IIncomingWebhookRegistrations
     {
         public Task<Guid?> FindTenantAsync(string endpoint, string segment, CancellationToken cancellationToken)
@@ -94,6 +104,7 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
                 services.AddSingleton<IGrantStore, InMemoryGrantStore>();
                 services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
                 services.AddSingleton<IIncomingWebhookRegistrations, Registrations>();
+                services.AddScoped<Eolent.Kernel.Mail.IInboundMailHandler, PingMailHandler>();
                 services.AddEolentData<TestContext>((_, options) => options.UseInMemoryDatabase(_database));
             })
             .Configure(app =>
@@ -111,6 +122,20 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
                         o.SecretSetting = Secret;
                         o.ProcessingErrorCode = "Shop.Gateway.Processing";
                         o.MaxBodyBytes = 4096;
+                    }, HandleAsync);
+                    endpoints.MapEolentInboundMail("/hooks/mail", "shop-mail", new NeutralInboundMailAdapter(), static o =>
+                    {
+                        o.BoundTenant = static _ => TenantA;
+                        o.SecretSetting = Secret;
+                        o.ProcessingErrorCode = "Shop.Gateway.Processing";
+                    });
+                    endpoints.MapEolentIncomingWebhook("/hooks/basic", "shop-basic", static o =>
+                    {
+                        o.BoundTenant = static _ => TenantA;
+                        o.SecretSetting = Secret;
+                        o.ProcessingErrorCode = "Shop.Gateway.Processing";
+                        o.BasicUser = "sender";
+                        o.EventIdJsonPath = "event.id";
                     }, HandleAsync);
                     endpoints.MapEolentIncomingWebhook("/hooks/legacy", "shop-legacy", static o =>
                     {
@@ -361,5 +386,56 @@ public sealed class IncomingWebhookTests : IAsyncLifetime
             o.ProcessingErrorCode = "Shop.Gateway.Processing";
         }, HandleAsync));
         Assert.Throws<ArgumentException>(() => app.MapEolentIncomingWebhook("/hooks/x", "x", static o => o.SecretSetting = Secret, HandleAsync));
+    }
+
+    private static Dictionary<string, string> Basic(string user, string password) => new() { ["Authorization"] = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(user + ":" + password)) };
+
+    [Fact]
+    public async Task A_Basic_credential_verifies_a_sender_that_cannot_sign_and_the_event_id_is_claimed_once()
+    {
+        var marker = NewMarker();
+        var body = Body(marker);
+
+        var first = await Send("/hooks/basic", body, Basic("sender", _standardSecret));
+        var again = await Send("/hooks/basic", body, Basic("sender", _standardSecret));
+
+        Assert.Equal(HttpStatusCode.OK, first.Status);
+        Assert.Equal(HttpStatusCode.OK, again.Status);
+        var ping = Assert.Single(await PingsAsync(marker));
+        Assert.Equal(TenantA, ping.TenantId);
+    }
+
+    [Fact]
+    public async Task A_wrong_password_a_wrong_user_no_credential_or_an_unreadable_one_is_401_and_changes_nothing()
+    {
+        var marker = NewMarker();
+        var body = Body(marker);
+
+        var answers = new[]
+        {
+            await Send("/hooks/basic", body, Basic("sender", "wrong")),
+            await Send("/hooks/basic", body, Basic("someone", _standardSecret)),
+            await Send("/hooks/basic", body, []),
+            await Send("/hooks/basic", body, new() { ["Authorization"] = "Basic not-base64!" }),
+            await Send("/hooks/basic", body, new() { ["Authorization"] = "Bearer " + _standardSecret }),
+            await Send("/hooks/basic", body, Standard(_standardSecret, Guid.NewGuid().ToString(), body)),
+        };
+
+        Assert.All(answers, static a => Assert.Equal(HttpStatusCode.Unauthorized, a.Status));
+        Assert.Empty(await PingsAsync(marker));
+    }
+
+    [Fact]
+    public async Task Inbound_mail_is_claimed_by_its_message_id_even_when_the_signed_delivery_id_is_new()
+    {
+        var subject = NewMarker();
+        var body = "{\"type\":\"mail.received\",\"data\":{\"messageId\":\"<" + subject + "@mail.test>\",\"from\":{\"address\":\"s@x.test\"},\"to\":[{\"address\":\"r@y.test\"}],\"subject\":\"" + subject + "\",\"receivedAt\":\"2026-12-17T10:00:00Z\",\"attachments\":[]}}";
+
+        var first = await Send("/hooks/mail", body, Standard(_standardSecret, Guid.NewGuid().ToString(), body));
+        var again = await Send("/hooks/mail", body, Standard(_standardSecret, Guid.NewGuid().ToString(), body));
+
+        Assert.Equal(HttpStatusCode.OK, first.Status);
+        Assert.Equal(HttpStatusCode.OK, again.Status);
+        Assert.Single(await PingsAsync(subject));
     }
 }

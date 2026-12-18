@@ -80,6 +80,7 @@ builder.Services.AddEolentSettings();
 builder.Services.AddEolentDataProtection(builder.Configuration);
 // The incoming webhook of the conformance suite (IncomingHooks): the sender's registration "alpha" is tenant A's.
 builder.Services.AddSingleton<IIncomingWebhookRegistrations, IncomingHooks.Registrations>();
+builder.Services.AddScoped<Eolent.Kernel.Mail.IInboundMailHandler, InboundMailHooks.SubjectWidgetHandler>();
 // Webhook targets are checked (no internal addresses); Eolent:OutgoingAddresses:Exempt names the conformance suite's receiver in CI (a test deployment only).
 builder.Services.AddEolentOutgoingAddresses(builder.Configuration);
 builder.Services.AddEolentListQueries();
@@ -118,6 +119,7 @@ if (bench)
 }
 
 IncomingHooks.Map(app);
+InboundMailHooks.Map(app);
 MailConformance.Map(app, app.Environment);
 app.MapEolentOpenApi(options => options.Title = "Eolent minimal sample");
 
@@ -148,6 +150,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 
 await Development.EnsureTenantsAsync(app.Services);
 await IncomingHooks.SeedSecretAsync(app.Services, app.Configuration);
+await InboundMailHooks.SeedSecretAsync(app.Services, app.Configuration);
 await MailConformance.SeedAsync(app.Services, app.Configuration);
 await Development.SeedFileLimitAsync(app.Services, app.Configuration);
 Development.WriteTokens(issuer, providerTokens);
