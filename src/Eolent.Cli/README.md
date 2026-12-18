@@ -43,6 +43,16 @@ eolent logout [https://console.example.org]
 
 The sign-in is kept in `~/.eolent/credentials.json`, which only you can read, and renewed without asking. `EOLENT_TOKEN` (a token from your own identity provider) is used instead of a stored sign-in, which is the way for a build server. A Console that has not set its command line client answers that it does not allow the command line yet.
 
+## Putting an application online
+
+```bash
+eolent deploy                         # packs this folder, creates or finds the application, follows the deployment
+eolent deploy --app shop --set Shop.Currency=EUR --secret Shop.ApiKey
+eolent deploy --no-wait --json        # ends with the deployment's id
+```
+
+Sign in first (`eolent login`). The first success writes `hosting.application` into `eolent.json`, so the next `eolent deploy` needs no `--app`. A build that fails reports its step, failure code and the end of its log, so that an agent can fix the cause and run the command again. Exit codes: 0 online, 1 failed, 2 wrong command line, 3 not signed in or refused. A secret is read from the environment variable of its name (or typed), never from an argument.
+
 ## MCP server for coding agents
 
 ```bash
