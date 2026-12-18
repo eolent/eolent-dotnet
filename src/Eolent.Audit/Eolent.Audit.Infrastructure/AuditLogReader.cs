@@ -112,6 +112,12 @@ public sealed class EfAuditLogReader : IAuditLogReader
             entries = entries.Where(e => values.Contains(e.ResourceType!));
         }
 
+        if (f.HiddenResourceTypes.Count > 0)
+        {
+            var hidden = f.HiddenResourceTypes.ToList();
+            entries = entries.Where(e => e.ResourceType == null || !hidden.Contains(e.ResourceType));
+        }
+
         if (f.ResourceIds.Count > 0)
         {
             var values = f.ResourceIds.ToList();

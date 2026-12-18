@@ -70,6 +70,25 @@
       "parent": "Identity.Roles"
     },
     {
+      "name": "Identity.Departments",
+      "displayName": "Department management"
+    },
+    {
+      "name": "Identity.Departments.Read",
+      "displayName": "Read departments and their members",
+      "parent": "Identity.Departments"
+    },
+    {
+      "name": "Identity.Departments.Create",
+      "displayName": "Create departments",
+      "parent": "Identity.Departments"
+    },
+    {
+      "name": "Identity.Departments.Update",
+      "displayName": "Rename, deactivate and fill departments",
+      "parent": "Identity.Departments"
+    },
+    {
       "name": "Identity.HostOperators",
       "displayName": "Host operators",
       "scope": "host"
@@ -142,6 +161,18 @@
       "tenancy": "tenantScoped",
       "auditing": true,
       "description": "A user holds a role."
+    },
+    {
+      "name": "Department",
+      "tenancy": "tenantScoped",
+      "auditing": true,
+      "description": "A group of people of a tenant whose records they share (hub ADR 0034). Never deleted, only deactivated."
+    },
+    {
+      "name": "DepartmentMember",
+      "tenancy": "tenantScoped",
+      "auditing": true,
+      "description": "A user belongs to a department."
     },
     {
       "name": "HostOperator",
@@ -231,11 +262,75 @@
   ],
   "operations": [
     {
-      "operationId": "identityMeAccessGet",
+      "operationId": "identityDepartmentsList",
       "method": "GET",
-      "path": "/api/v1/me/access",
-      "description": "What the current caller may do in the current tenant: the permissions and the features.",
-      "tenancy": "tenantScoped"
+      "path": "/api/v1/departments",
+      "description": "The departments of the current tenant, newest first.",
+      "permission": "Identity.Departments.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Department"
+    },
+    {
+      "operationId": "identityDepartmentsCreate",
+      "method": "POST",
+      "path": "/api/v1/departments",
+      "description": "Create a department. The name is unique in the tenant, in any case.",
+      "permission": "Identity.Departments.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Department"
+    },
+    {
+      "operationId": "identityDepartmentsGet",
+      "method": "GET",
+      "path": "/api/v1/departments/{departmentId}",
+      "description": "One department of the current tenant.",
+      "permission": "Identity.Departments.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Department"
+    },
+    {
+      "operationId": "identityDepartmentsUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/departments/{departmentId}",
+      "description": "Rename a department or switch it on or off (JSON Merge Patch). A department is never deleted.",
+      "permission": "Identity.Departments.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Department"
+    },
+    {
+      "operationId": "identityDepartmentsMembersList",
+      "method": "GET",
+      "path": "/api/v1/departments/{departmentId}/members",
+      "description": "The users that belong to a department.",
+      "permission": "Identity.Departments.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Department"
+    },
+    {
+      "operationId": "identityDepartmentsMembersRemove",
+      "method": "DELETE",
+      "path": "/api/v1/departments/{departmentId}/members/{userId}",
+      "description": "Take a user out of a department. A user that is not a member changes nothing.",
+      "permission": "Identity.Departments.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Department"
+    },
+    {
+      "operationId": "identityDepartmentsMembersAdd",
+      "method": "PUT",
+      "path": "/api/v1/departments/{departmentId}/members/{userId}",
+      "description": "Make a user a member of a department. A user that is a member already is left as it is.",
+      "permission": "Identity.Departments.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Department"
+    },
+    {
+      "operationId": "identityGroupMappingGet",
+      "method": "GET",
+      "path": "/api/v1/group-mapping",
+      "description": "What the mapping of groups to roles (and of the external source's permissions) matched over the last 90 days: when each mapped group was last carried by a token, the groups that tokens carried and no row maps, the tokens without the groups claim. It shows what tokens carried, never what exists at the company.",
+      "permission": "Identity.GroupMapping.Read",
+      "tenancy": "none"
     },
     {
       "operationId": "identityHostOperatorsList",
@@ -337,6 +432,21 @@
       "entity": "HostRole"
     },
     {
+      "operationId": "identityMeAccessGet",
+      "method": "GET",
+      "path": "/api/v1/me/access",
+      "description": "What the current caller may do in the current tenant: the permissions and the features.",
+      "tenancy": "tenantScoped"
+    },
+    {
+      "operationId": "identityMeDepartmentsList",
+      "method": "GET",
+      "path": "/api/v1/me/departments",
+      "description": "The active departments of the caller.",
+      "tenancy": "tenantScoped",
+      "entity": "Department"
+    },
+    {
       "operationId": "identityPermissionsList",
       "method": "GET",
       "path": "/api/v1/permissions",
@@ -407,14 +517,6 @@
       "permission": "Identity.Roles.Grant",
       "tenancy": "tenantScoped",
       "entity": "Role"
-    },
-    {
-      "operationId": "identityGroupMappingGet",
-      "method": "GET",
-      "path": "/api/v1/group-mapping",
-      "description": "What the mapping of groups to roles (and of the external source's permissions) matched over the last 90 days: when each mapped group was last carried by a token, the groups that tokens carried and no row maps, the tokens without the groups claim. It shows what tokens carried, never what exists at the company.",
-      "permission": "Identity.GroupMapping.Read",
-      "tenancy": "none"
     },
     {
       "operationId": "identityTenantAdministratorsInvite",
@@ -510,6 +612,14 @@
       "code": "Identity.Roles.NameTaken",
       "status": 409,
       "description": "A role with this name exists in the tenant.",
+      "arguments": [
+        "name"
+      ]
+    },
+    {
+      "code": "Identity.Departments.NameTaken",
+      "status": 409,
+      "description": "A department with this name exists in the tenant.",
       "arguments": [
         "name"
       ]

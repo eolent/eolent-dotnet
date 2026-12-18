@@ -91,6 +91,67 @@ public interface IDepartmentMembership
 {
     /// <summary>The ids of the active departments of <paramref name="userId"/> in the current tenant.</summary>
     Task<IReadOnlyList<Guid>> ActiveDepartmentsOfAsync(Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>Whether the tenant has an active department with this id.</summary>
+    Task<bool> IsActiveAsync(Guid departmentId, CancellationToken cancellationToken);
+}
+
+/// <summary>The membership of an application without the identity module: nobody belongs to a department and none exists.</summary>
+public sealed class NoDepartments : IDepartmentMembership
+{
+    /// <inheritdoc />
+    public Task<IReadOnlyList<Guid>> ActiveDepartmentsOfAsync(Guid userId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([]);
+
+    /// <inheritdoc />
+    public Task<bool> IsActiveAsync(Guid departmentId, CancellationToken cancellationToken) => Task.FromResult(false);
+}
+
+/// <summary>What a use case asks before it stores the owner of a record (spec/record-access.md section 4). The refusals are the contract's.</summary>
+public static class RecordOwnership
+{
+    private static Errors.EolentValidationException Item(string code) => new([new Errors.ValidationItem(code, "/departmentId")]);
+
+    /// <summary>
+    /// The department of a new record: the one named when the caller may name it (an active department it belongs to, any active one with <c>WriteAll</c>), else the only one the caller belongs to.
+    /// A department the caller may not name is the same answer as one that does not exist; naming none with no department or with several is <c>Required</c>.
+    /// </summary>
+    public static async Task<Guid> ChooseDepartmentAsync(IDepartmentMembership departments, string entity, Guid? requested, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(departments);
+        var scope = AmbientRecordScope.Current;
+        if (requested is not { } id)
+        {
+            return scope?.DepartmentIds is [{ } only] ? only : throw Item("Eolent.Validation.Required");
+        }
+
+        var may = scope is not null && (scope.WritesAll(entity) || scope.DepartmentIds.Contains(id));
+        if (!may || !await departments.IsActiveAsync(id, cancellationToken).ConfigureAwait(false))
+        {
+            throw Item("Eolent.Validation.UnknownValue");
+        }
+
+        return id;
+    }
+
+    /// <summary>A record is given to another department: needs <c>WriteAll</c> (403 without it), and the department must be an active one (the same refusal as at creation).</summary>
+    public static async Task CheckGiveAwayAsync(IDepartmentMembership departments, string entity, Guid? target, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(departments);
+        if (AmbientRecordScope.Current?.WritesAll(entity) != true)
+        {
+            throw Errors.EolentException.Forbidden();
+        }
+
+        if (target is not { } id)
+        {
+            throw Item("Eolent.Validation.Required");
+        }
+
+        if (!await departments.IsActiveAsync(id, cancellationToken).ConfigureAwait(false))
+        {
+            throw Item("Eolent.Validation.UnknownValue");
+        }
+    }
 }
 
 /// <summary>Builds the <see cref="RecordScope"/> of a caller.</summary>
