@@ -33,6 +33,16 @@ Everything the commands write or edit is in the layout of `dotnet format --verif
 Every command takes `--json` (one JSON report on stdout, for agents) and `--dry-run` (changes nothing, lists the steps). Commands are idempotent: a step that is already done is reported as `skipped`.
 Exit codes: 0 done, 1 a step failed, 2 the command line is wrong.
 
+## Signing in at a Console
+
+```bash
+eolent login https://console.example.org   # an address and a code to enter in any browser
+eolent login status                        # where you are signed in
+eolent logout [https://console.example.org]
+```
+
+The sign-in is kept in `~/.eolent/credentials.json`, which only you can read, and renewed without asking. `EOLENT_TOKEN` (a token from your own identity provider) is used instead of a stored sign-in, which is the way for a build server. A Console that has not set its command line client answers that it does not allow the command line yet.
+
 ## MCP server for coding agents
 
 ```bash
