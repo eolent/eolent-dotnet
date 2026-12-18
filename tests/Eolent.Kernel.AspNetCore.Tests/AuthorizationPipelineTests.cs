@@ -281,6 +281,7 @@ public sealed class AuthorizationPipelineTests
             Assert.True(response.Headers.CacheControl?.Private);
             Assert.True(response.Headers.CacheControl?.NoStore);
             Assert.Equal(TenantA.ToString(), body.GetProperty("tenantId").GetString());
+            Assert.Equal(Jana.ToString(), body.GetProperty("userId").GetString());
             Assert.Equal("Acme Inc.", body.GetProperty("tenantName").GetString());
             Assert.Equal(["Shop.Orders", "Shop.Orders.Read"], body.GetProperty("permissions").EnumerateArray().Select(static p => p.GetString()));
             Assert.False(body.GetProperty("features").GetProperty("Shop.Premium").GetBoolean());
@@ -301,6 +302,23 @@ public sealed class AuthorizationPipelineTests
             Assert.Equal(200, (int)response.StatusCode);
             Assert.Equal(TenantB.ToString(), body.GetProperty("tenantId").GetString());
             Assert.False(body.TryGetProperty("tenantName", out _));
+        }
+    }
+
+    [Fact]
+    public async Task The_access_endpoint_names_the_user_an_agent_acts_for_and_leaves_the_user_id_out_for_a_host_principal()
+    {
+        var (host, stores) = await StartAsync();
+        using (host)
+        {
+            stores.Grants.Set(Admin, TenantA, false, "Shop.Orders");
+            stores.Grants.Set(Operator, null, false, "Tenants.Tenants.Switch");
+            var (_, agent) = await Get(host, "/api/v1/me/access", ("X-Test-Sub", Bot.ToString()), ("X-Test-Tenant", TenantA.ToString()), ("X-Test-Agent-For", Admin.ToString()));
+            var (hostResponse, hostBody) = await Get(host, "/api/v1/me/access", ("X-Test-Sub", Operator.ToString()), ("X-Eolent-Tenant", TenantA.ToString()));
+
+            Assert.Equal(Admin.ToString(), agent.GetProperty("userId").GetString());
+            Assert.Equal(200, (int)hostResponse.StatusCode);
+            Assert.False(hostBody.TryGetProperty("userId", out _));
         }
     }
 

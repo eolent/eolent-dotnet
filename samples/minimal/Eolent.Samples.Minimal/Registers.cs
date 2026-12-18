@@ -109,8 +109,17 @@ namespace Eolent.Samples.Minimal
         /// <summary>The key of the entity in the scope's ReadAll and WriteAll sets: <c>module.Entity</c>.</summary>
         private const string RegisterKey = "registers.Register";
 
-        private static readonly ListQuerySpec Spec = new()
+        // The owner of the rows is a filter of the list (any of the ids given, comma separated), so that a screen's Mine choice is asked of the server: the departments of a register, the owner of a ticket.
+        private static readonly ListQuerySpec RegisterSpec = new()
         {
+            Filterable = [new ListFilterSpec("departmentId", ListFilterType.Uuid)],
+            Sortable = ["createdAt"],
+            DefaultSort = new ListSort("createdAt", Descending: true),
+        };
+
+        private static readonly ListQuerySpec TicketSpec = new()
+        {
+            Filterable = [new ListFilterSpec("ownerUserId", ListFilterType.Uuid)],
             Sortable = ["createdAt"],
             DefaultSort = new ListSort("createdAt", Descending: true),
         };
@@ -121,7 +130,7 @@ namespace Eolent.Samples.Minimal
             endpoints.MapGet("/api/v1/registers", (Func<HttpContext, SampleContext, ListCursorCodec, Task<IResult>>)ListRegistersAsync)
                 .RequirePermission("Registers.Registers.Read")
                 .EolentOperation(Module, "registersRegistersList", Tenancy.TenantScoped, "Register", "The registers of the caller's departments (all of them with ReadAll).")
-                .EolentList(Spec)
+                .EolentList(RegisterSpec)
                 .Produces<ListResponse<RegisterResponse>>(StatusCodes.Status200OK);
             endpoints.MapPost("/api/v1/registers", (Func<HttpContext, SampleContext, IUnitOfWork, IIdGenerator, TimeProvider, IDepartmentMembership, Task<IResult>>)CreateRegisterAsync)
                 .RequirePermission("Registers.Registers.Create")
@@ -166,7 +175,7 @@ namespace Eolent.Samples.Minimal
             endpoints.MapGet("/api/v1/tickets", (Func<HttpContext, SampleContext, ListCursorCodec, Task<IResult>>)ListTicketsAsync)
                 .RequirePermission("Registers.Tickets.Read")
                 .EolentOperation(Module, "registersTicketsList", Tenancy.TenantScoped, "Ticket", "The tickets of the caller (all of them with ReadAll).")
-                .EolentList(Spec)
+                .EolentList(TicketSpec)
                 .Produces<ListResponse<TicketResponse>>(StatusCodes.Status200OK);
             endpoints.MapPost("/api/v1/tickets", (Func<HttpContext, SampleContext, IUnitOfWork, IIdGenerator, TimeProvider, Task<IResult>>)CreateTicketAsync)
                 .RequirePermission("Registers.Tickets.Create")
@@ -248,10 +257,15 @@ namespace Eolent.Samples.Minimal
         // An id that is not a UUID names nothing, like an id of another tenant or of a record the caller cannot see: the same 404.
         private static bool TryId(string raw, out Guid id) => Guid.TryParse(raw, out id);
 
-        private static async Task<IResult> ListAsync<T, TResponse>(HttpContext context, IQueryable<T> source, ListCursorCodec codec, Func<T, TResponse> show)
+        private static async Task<IResult> ListAsync<T, TResponse>(HttpContext context, IQueryable<T> source, ListCursorCodec codec, Func<T, TResponse> show, ListQuerySpec spec, string ownerFilter, Func<IQueryable<T>, List<Guid>, IQueryable<T>> byOwner)
             where T : class, IRegisterRecord
         {
-            var request = ListQueryParser.Parse(context.Request, Spec);
+            var request = ListQueryParser.Parse(context.Request, spec);
+            if (request.Equal.TryGetValue(ownerFilter, out var owners))
+            {
+                source = byOwner(source, [.. owners.Cast<Guid>()]);
+            }
+
             var descending = request.Sort[0].Descending;
             var cancellation = context.RequestAborted;
             int? total = request.IncludeTotal ? await source.CountAsync(cancellation).ConfigureAwait(false) : null;
@@ -284,9 +298,9 @@ namespace Eolent.Samples.Minimal
             return Results.Json(new ListResponse<TResponse>([.. page.Select(show)], next, total));
         }
 
-        private static Task<IResult> ListRegistersAsync(HttpContext context, SampleContext db, ListCursorCodec codec) => ListAsync(context, db.Registers.AsNoTracking(), codec, Show);
+        private static Task<IResult> ListRegistersAsync(HttpContext context, SampleContext db, ListCursorCodec codec) => ListAsync(context, db.Registers.AsNoTracking(), codec, Show, RegisterSpec, "departmentId", static (q, ids) => q.Where(r => r.DepartmentId != null && ids.Contains(r.DepartmentId.Value)));
 
-        private static Task<IResult> ListTicketsAsync(HttpContext context, SampleContext db, ListCursorCodec codec) => ListAsync(context, db.Tickets.AsNoTracking(), codec, Show);
+        private static Task<IResult> ListTicketsAsync(HttpContext context, SampleContext db, ListCursorCodec codec) => ListAsync(context, db.Tickets.AsNoTracking(), codec, Show, TicketSpec, "ownerUserId", static (q, ids) => q.Where(t => t.OwnerUserId != null && ids.Contains(t.OwnerUserId.Value)));
 
         private static async Task<IResult> CreateRegisterAsync(HttpContext context, SampleContext db, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IDepartmentMembership departments)
         {

@@ -157,23 +157,27 @@ internal static class EntityGenerator
 
     private static string LookupField(string target) => "_" + char.ToLowerInvariant(target[0]) + target[1..] + "Lookup";
 
+    // The fields a list filters by besides the id: the reference fields and, for an owned entity, its owner (a person's ownerUserId, a department's departmentId), so that a screen's Mine choice is a filter of the server.
+    private static IEnumerable<EntityField> FilterFields(EntityDefinition entity)
+        => entity.Owned is { } rule ? References(entity).Concat(entity.Fields.Where(f => f.Name == EntityDefinition.OwnerField(rule).Name && f.Reference is null)) : References(entity);
+
     private static string FilterDocs(EntityDefinition entity)
-        => "/// <param name=\"Id\">The ids one of which the row has (the names of many rows are read at once this way), or null.</param>\n" + string.Concat(References(entity).Select(static f => $"/// <param name=\"{f.Name}\">The ids of the {f.Reference} one of which <c>{f.Wire}</c> holds, or null.</param>\n"));
+        => "/// <param name=\"Id\">The ids one of which the row has (the names of many rows are read at once this way), or null.</param>\n" + string.Concat(FilterFields(entity).Select(static f => $"/// <param name=\"{f.Name}\">{(f.Reference is null ? $"The ids one of which <c>{f.Wire}</c> (the owner of the row) holds, or null." : $"The ids of the {f.Reference} one of which <c>{f.Wire}</c> holds, or null.")}</param>\n"));
 
     private static string FilterParams(EntityDefinition entity)
-        => string.Join(", ", References(entity).Select(static f => f.Name).Prepend("Id").Select(static name => $"IReadOnlyCollection<Guid>? {name} = null"));
+        => string.Join(", ", FilterFields(entity).Select(static f => f.Name).Prepend("Id").Select(static name => $"IReadOnlyCollection<Guid>? {name} = null"));
 
     private static string FilterArgs(EntityDefinition entity)
-        => string.Join(", ", References(entity).Select(static f => f.Wire).Prepend("id").Select(static name => $"Ids(request, \"{name}\")"));
+        => string.Join(", ", FilterFields(entity).Select(static f => f.Wire).Prepend("id").Select(static name => $"Ids(request, \"{name}\")"));
 
     private static string FilterableLine(EntityDefinition entity)
-        => "        Filterable = [" + string.Join(", ", References(entity).Select(static f => f.Wire).Prepend("id").Select(static name => $"new ListFilterSpec(\"{name}\", ListFilterType.Uuid)")) + "],";
+        => "        Filterable = [" + string.Join(", ", FilterFields(entity).Select(static f => f.Wire).Prepend("id").Select(static name => $"new ListFilterSpec(\"{name}\", ListFilterType.Uuid)")) + "],";
 
     private const string IdsHelper =
         "    // The ids of a filter (filter[id]=a,b, or that of a reference field), or null when it is not given; the parser has already checked that each is a UUID.\n    private static Guid[]? Ids(ListRequest request, string name)\n        => request.Equal.TryGetValue(name, out var values) ? [.. values.Cast<Guid>()] : null;\n";
 
     private static string FilterWheres(EntityDefinition entity)
-        => "        if (filter.Id is { } ids)\n        {\n            var wanted = ids.ToList();\n            items = items.Where(e => wanted.Contains(e.Id));\n        }\n\n" + string.Join("\n", References(entity).Select(static f => f.Required
+        => "        if (filter.Id is { } ids)\n        {\n            var wanted = ids.ToList();\n            items = items.Where(e => wanted.Contains(e.Id));\n        }\n\n" + string.Join("\n", FilterFields(entity).Select(static f => f.Required
             ? $"        if (filter.{f.Name} is {{ }} {f.Wire}s)\n        {{\n            var wanted = {f.Wire}s.ToList();\n            items = items.Where(e => wanted.Contains(e.{f.Name}));\n        }}\n"
             : $"        if (filter.{f.Name} is {{ }} {f.Wire}s)\n        {{\n            var wanted = {f.Wire}s.ToList();\n            items = items.Where(e => e.{f.Name} != null && wanted.Contains(e.{f.Name}.Value));\n        }}\n"));
 

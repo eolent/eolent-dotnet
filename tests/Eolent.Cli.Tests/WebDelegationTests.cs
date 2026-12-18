@@ -115,6 +115,56 @@ public sealed class WebDelegationTests : IDisposable
         Assert.True(JsonNode.DeepEquals(expected, written), written!.ToJsonString());
     }
 
+    [Theory]
+    [InlineData("person", "ownerUserId")]
+    [InlineData("department", "departmentId")]
+    public void An_owned_entity_s_definition_has_the_owner_block_and_leaves_the_owner_out_of_the_fields(string rule, string ownerProperty)
+    {
+        // The shape of the owner block of @eolent/web (eolent-react definition.schema.json, version 2): rule, then the last parts of the ReadAll and WriteAll permissions; no owner property among the fields.
+        var (fields, problem) = EntityDefinition.ParseFields(["title:string:required:120"]);
+        Assert.Null(problem);
+        var entity = new EntityDefinition("Register", "Registers", [.. fields, EntityDefinition.OwnerField(rule)], Owned: rule);
+        var written = JsonNode.Parse(WebDefinition.Text("Records", entity, new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal)))!;
+
+        Assert.Equal(["title"], written["fields"]!.AsArray().Select(static f => f!["name"]!.GetValue<string>()));
+        Assert.DoesNotContain(ownerProperty, written.ToJsonString(), StringComparison.Ordinal);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse($$"""{ "rule": "{{rule}}", "readAllPermission": "ReadAll", "writeAllPermission": "WriteAll" }"""), written["owner"]), written.ToJsonString());
+
+        // Version 1 (an application whose @eolent/web refuses the block) is written as before: no owner block, the client's department field stays.
+        var old = JsonNode.Parse(WebDefinition.Text("Records", entity, new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal), 1))!;
+        Assert.Null(old["owner"]);
+        Assert.Equal(rule == "department" ? ["title", "departmentId"] : ["title"], old["fields"]!.AsArray().Select(static f => f!["name"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public void An_entity_that_is_not_owned_has_no_owner_block()
+    {
+        var (fields, _) = EntityDefinition.ParseFields(["title:string:required:120"]);
+        var written = JsonNode.Parse(WebDefinition.Text("Records", new EntityDefinition("Note", "Notes", fields), new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal)))!;
+        Assert.Null(written["owner"]);
+    }
+
+    [Theory]
+    [InlineData("person", "OwnerUserId", "ownerUserId")]
+    [InlineData("department", "DepartmentId", "departmentId")]
+    public async Task An_owned_entity_with_ui_writes_the_owner_block_and_a_list_that_filters_by_its_owner(string rule, string property, string wire)
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--owned", rule, "--ui", "--json"));
+
+        using var definition = JsonDocument.Parse(File.ReadAllText(Definition("Customer")));
+        var owner = definition.RootElement.GetProperty("owner");
+        Assert.Equal((rule, "ReadAll", "WriteAll"), (owner.GetProperty("rule").GetString(), owner.GetProperty("readAllPermission").GetString(), owner.GetProperty("writeAllPermission").GetString()));
+        Assert.Equal(["name"], definition.RootElement.GetProperty("fields").EnumerateArray().Select(static f => f.GetProperty("name").GetString()));
+
+        // The Mine choice of the screens is a server filter: filter[ownerUserId] or filter[departmentId], any of the ids given.
+        var api = Path.Combine(_root, "src", "Acme.Billing");
+        var all = string.Concat(Directory.EnumerateFiles(api, "*.cs", SearchOption.AllDirectories).Select(File.ReadAllText));
+        Assert.Contains($"new ListFilterSpec(\"{wire}\", ListFilterType.Uuid)", all, StringComparison.Ordinal);
+        Assert.Contains($"Ids(request, \"{wire}\")", all, StringComparison.Ordinal);
+        Assert.Contains($"IReadOnlyCollection<Guid>? {property} = null", all, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Ui_without_a_web_project_is_refused_before_anything_runs_with_the_one_line_fix()
     {

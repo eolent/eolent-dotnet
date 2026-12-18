@@ -8241,7 +8241,9 @@
         "x-eolent-sortable": [
           "createdAt"
         ],
-        "x-eolent-filterable": [],
+        "x-eolent-filterable": [
+          "departmentId"
+        ],
         "x-eolent-searchable": false,
         "parameters": [
           {
@@ -11907,7 +11909,9 @@
         "x-eolent-sortable": [
           "createdAt"
         ],
-        "x-eolent-filterable": [],
+        "x-eolent-filterable": [
+          "ownerUserId"
+        ],
         "x-eolent-searchable": false,
         "parameters": [
           {

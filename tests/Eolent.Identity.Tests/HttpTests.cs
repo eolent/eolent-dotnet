@@ -63,6 +63,8 @@ public sealed class HttpTests : IDisposable
         Assert.Contains("Identity.Users.Invite", permissions);
         Assert.Contains("Identity.Roles.Grant", permissions);
 
+        Assert.Equal(IdentityHost.Admin.ToString(), access.GetProperty("userId").GetString());
+
         // Host permissions are never held by a tenant principal, whoever it is.
         Assert.DoesNotContain("Tenants.Tenants.Switch", permissions);
         Assert.Equal(permissions.Order(StringComparer.Ordinal), permissions);
