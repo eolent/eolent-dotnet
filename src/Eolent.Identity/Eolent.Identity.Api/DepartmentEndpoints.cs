@@ -129,7 +129,12 @@ internal static class DepartmentEndpoints
     {
         var department = await service.GetAsync(IdentityEndpoints.ParseId(departmentId), context.RequestAborted).ConfigureAwait(false);
         context.Request.CheckIfMatch(department);
-        var patch = await IdentityEndpoints.ReadPatchAsync(context).ConfigureAwait(false);
+        var patch = await context.Request.ReadJsonBodyAsync<JsonElement>(context.RequestAborted).ConfigureAwait(false);
+        if (patch.ValueKind != JsonValueKind.Object)
+        {
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+        }
+
         bool? active = null;
         if (patch.TryGetProperty("isActive", out var value))
         {

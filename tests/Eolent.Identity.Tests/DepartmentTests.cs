@@ -83,6 +83,11 @@ public sealed class DepartmentTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.SendAsync(Request(HttpMethod.Post, "/api/v1/departments", new { name = "   " }, key: "blank"))).StatusCode);
         using var empty = Request(HttpMethod.Post, "/api/v1/departments", key: "empty");
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.SendAsync(empty)).StatusCode);
+
+        var id = await CreateAsync(admin, "Support");
+        var etag = (await admin.GetAsync($"/api/v1/departments/{id}")).Headers.ETag!.Tag;
+        using var emptyPatch = Request(HttpMethod.Patch, $"/api/v1/departments/{id}", ifMatch: etag, contentType: "application/merge-patch+json");
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.SendAsync(emptyPatch)).StatusCode);
     }
 
     [Fact]

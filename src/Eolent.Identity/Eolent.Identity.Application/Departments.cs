@@ -76,7 +76,7 @@ public sealed class DepartmentService(IDepartmentStore store, IIdentityStore ide
         var now = time.GetUtcNow();
         var department = new Department { Id = ids.NewId(), Name = name, NormalizedName = Normalize(name), IsActive = true, CreatedAt = now, UpdatedAt = now };
         store.Add(department);
-        await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        await CommitNamedAsync(name, cancellationToken).ConfigureAwait(false);
         return department;
     }
 
@@ -109,8 +109,21 @@ public sealed class DepartmentService(IDepartmentStore store, IIdentityStore ide
         }
 
         department.UpdatedAt = time.GetUtcNow();
-        await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        await CommitNamedAsync(department.Name, cancellationToken).ConfigureAwait(false);
         cache.Clear();
+    }
+
+    // The check of the name is read-then-write: two requests with the same name that pass it together are decided by the unique index, which is the same answer.
+    private async Task CommitNamedAsync(string name, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (UniqueViolationException)
+        {
+            throw EolentException.Of(NameTaken, 409, ("name", name));
+        }
     }
 
     /// <summary>The members of a department.</summary>
