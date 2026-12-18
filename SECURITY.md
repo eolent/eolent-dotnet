@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The packages of this repository are alpha (`0.x.y-alpha.N`; the current release is under Releases). Only the latest alpha is supported, and an alpha may break between versions (see [the stability policy](docs/stability.md)).
+The packages of this repository are alpha (`0.x.0-alpha.N`, with a fix between two releases as `0.x.0-alpha.N.M`; the current release is under Releases). Only the latest alpha is supported, and an alpha may break between versions (see [the stability policy](docs/stability.md)).
 
 ## Reporting a vulnerability
 
