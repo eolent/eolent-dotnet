@@ -1,3 +1,4 @@
+using System;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -17,8 +18,8 @@ public sealed record ConsoleAnswer(HttpStatusCode Status, JsonElement? Body)
     /// <summary>The error code of a problem answer (<c>Applications.Deployments.SettingsMissing</c>).</summary>
     public string? Code => Text("code");
 
-    /// <summary>A sentence for the person: the detail, else the title, else the code, with the status.</summary>
-    public string Message => (Text("detail") ?? Text("title") ?? Code ?? "no reason given") + $" ({(int)Status})";
+    /// <summary>A sentence for the person: the title and the detail (the detail alone when it says the title already), else the title, else the code, with the status.</summary>
+    public string Message => (Text("detail") is { } detail ? (Text("title") is { } title && !detail.Contains(title, StringComparison.OrdinalIgnoreCase) ? title.TrimEnd('.') + ": " + detail : detail) : Text("title") ?? Code ?? "no reason given") + $" ({(int)Status})";
 
     /// <summary>A text property of the body.</summary>
     public string? Text(string name) => Body is { ValueKind: JsonValueKind.Object } b && b.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
