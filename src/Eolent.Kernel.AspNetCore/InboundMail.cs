@@ -138,10 +138,16 @@ public sealed class PostmarkInboundMailAdapter : IInboundMailAdapter
                 var size = a.TryGetProperty("ContentLength", out var l) && l.TryGetInt64(out var n) ? n : -1;
                 var content = Text(a, "Content");
                 byte[]? bytes = null;
-                if (content is not null && attachments.Count < MailLimits.MaxAttachments && size >= 0 && kept + size <= MailLimits.MaxAttachmentBytes && Convert.TryFromBase64String(content, new byte[(content.Length * 3 / 4) + 3], out _))
+                if (content is not null && attachments.Count < MailLimits.MaxAttachments && Convert.TryFromBase64String(content, new byte[(content.Length * 3 / 4) + 3], out _))
                 {
-                    bytes = Convert.FromBase64String(content);
-                    kept += bytes.Length;
+                    // The cap is checked against the bytes actually kept, never against the size the sender declares.
+                    var decoded = Convert.FromBase64String(content);
+                    if (kept + decoded.Length <= MailLimits.MaxAttachmentBytes)
+                    {
+                        bytes = decoded;
+                        kept += decoded.Length;
+                        size = decoded.Length;
+                    }
                 }
 
                 attachments.Add(new InboundMailAttachment(Text(a, "Name") ?? string.Empty, Text(a, "ContentType") ?? string.Empty, size, bytes));

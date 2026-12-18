@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Errors;
+using Eolent.Kernel.Mail;
 
 namespace Eolent.Settings.Tests;
 
@@ -70,6 +71,20 @@ public sealed class InboundMailAdapterTests
         Assert.Equal(7, message.Attachments.Count);
         Assert.Equal(5, message.Attachments.Count(static a => a.Content is not null));
         Assert.All(message.Attachments, static a => Assert.Equal(5, a.Size));
+    }
+
+    [Fact]
+    public void A_Postmark_attachment_that_declares_a_small_size_but_carries_more_bytes_than_the_cap_keeps_only_its_name()
+    {
+        var big = Convert.ToBase64String(new byte[(MailLimits.MaxAttachmentBytes / 2) + 1]);
+        var attachments = string.Join(",", Enumerable.Range(0, 3).Select(i => $"{{\"Name\":\"f{i}.bin\",\"Content\":\"{big}\",\"ContentType\":\"application/octet-stream\",\"ContentLength\":0}}"));
+        var payload = "{\"MessageID\":\"pm-2\",\"FromFull\":{\"Email\":\"s@x.test\"},\"ToFull\":[{\"Email\":\"r@y.test\"}],\"Subject\":\"Hi\",\"Date\":\"Thu, 17 Dec 2026 10:00:00 +0000\",\"Attachments\":[" + attachments + "]}";
+
+        var message = new PostmarkInboundMailAdapter().Parse(Json(payload));
+
+        Assert.Single(message.Attachments, static a => a.Content is not null);
+        Assert.All(message.Attachments.Where(static a => a.Content is null), static a => Assert.Equal(0, a.Size));
+        Assert.True(message.Attachments.Where(static a => a.Content is not null).Sum(static a => a.Content!.Length) <= MailLimits.MaxAttachmentBytes);
     }
 
     [Fact]
