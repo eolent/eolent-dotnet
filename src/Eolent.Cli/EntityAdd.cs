@@ -75,7 +75,13 @@ public sealed partial class CliApp
                 return "--owned department with --no-create: no client could name the department of a row; use --owned person, or keep the native create";
             }
 
-            fields = [.. fields, EntityDefinition.OwnerField(owned)];
+            var ownerField = EntityDefinition.OwnerField(owned);
+            if (fields.Any(f => string.Equals(f.Name, ownerField.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return $"--owned {owned} adds the field {ownerField.Name} itself: remove the --field {ownerField.Name} of your own";
+            }
+
+            fields = [.. fields, ownerField];
         }
 
         (fields, fieldProblem) = EntityDefinition.MarkServer(fields, args.GetAll("server"));
