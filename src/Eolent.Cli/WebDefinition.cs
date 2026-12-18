@@ -16,7 +16,7 @@ namespace Eolent.Cli;
 internal static class WebDefinition
 {
     /// <summary>
-    /// The version of the definition this command line writes: 2 (fixed values and a default on a string field, the plural of a reference's target, a required reference). <c>@eolent/web</c> reads
+    /// The version of the definition this command line writes: 2 (fixed values and a default on a string field, the plural of a reference's target, a required reference, the owner block of an owned entity). <c>@eolent/web</c> reads
     /// 1 and 2 from the release that reads 2; an older one refuses a version 2 definition with a message that names the version.
     /// </summary>
     public const int Version = 2;
@@ -80,7 +80,9 @@ internal static class WebDefinition
             json.WriteString("operationPrefix", char.ToLowerInvariant(module[0]) + module[1..] + entity.Plural);
             json.WriteStartArray("fields");
             // A server field is left out: the definition (version 2) has no read-only field yet, and the screens would put it into the create and edit forms. The API still answers it.
-            foreach (var field in entity.ClientFields)
+            // Version 2: the owner's property (a department's, which the client names) is the owner block's, not one of the user's fields: the screens add a department picker from it.
+            var ownerName = entity.Owned is { } ownedRule && version >= 2 ? EntityDefinition.OwnerField(ownedRule).Name : null;
+            foreach (var field in entity.ClientFields.Where(f => f.Name != ownerName))
             {
                 json.WriteStartObject();
                 json.WriteString("name", field.Wire);
@@ -148,6 +150,16 @@ internal static class WebDefinition
             if (entity.Lookup && version >= 2)
             {
                 json.WriteBoolean("lookup", true);
+            }
+
+            // Version 2: an owned entity's screens get the owner column, the Mine and All choice (for a person who holds ReadAll) and, for a department, its picker. The permissions are named by their last part.
+            if (entity.Owned is { } rule && version >= 2)
+            {
+                json.WriteStartObject("owner");
+                json.WriteString("rule", rule);
+                json.WriteString("readAllPermission", "ReadAll");
+                json.WriteString("writeAllPermission", "WriteAll");
+                json.WriteEndObject();
             }
 
             // Version 2: the record's page gets a Files part (the entity's records carry files).

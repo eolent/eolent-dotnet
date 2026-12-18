@@ -175,16 +175,23 @@ public sealed class RecordScopeResolver(IModuleCatalog catalog, IPermissionCheck
     /// <inheritdoc />
     public bool AnyOwnedEntity => _owned.Count > 0;
 
-    /// <inheritdoc />
-    public async Task<RecordScope> ResolveAsync(Caller caller, CancellationToken cancellationToken)
+    /// <summary>The user a caller's records belong to: the user itself, or the user an agent acts for; null for a host principal (it has no user record in the tenant). This is the id <c>ownerUserId</c> carries and <c>GET /api/v1/me/access</c> returns as <c>userId</c>.</summary>
+    public static Guid? UserOf(Caller caller)
     {
         ArgumentNullException.ThrowIfNull(caller);
-        var user = caller.Kind switch
+        return caller.Kind switch
         {
             PrincipalKind.User => caller.Id,
             PrincipalKind.Agent => caller.OnBehalfOf,
             _ => (Guid?)null,
         };
+    }
+
+    /// <inheritdoc />
+    public async Task<RecordScope> ResolveAsync(Caller caller, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        var user = UserOf(caller);
         var read = new HashSet<string>(StringComparer.Ordinal);
         var write = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (entity, access) in _owned)

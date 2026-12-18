@@ -432,7 +432,7 @@ public static class AuthorizationExtensions
     }
 
     /// <summary>
-    /// Maps <c>GET /api/v1/me/access</c> (operationId <c>identityMeAccessGet</c>, spec/permissions.md section 4): the caller's tenant (and its display name, when the tenant directory knows one), every permission it holds (the
+    /// Maps <c>GET /api/v1/me/access</c> (operationId <c>identityMeAccessGet</c>, spec/permissions.md section 4): the caller's tenant (and its display name, when the tenant directory knows one), its own user id when it has a user record, every permission it holds (the
     /// tenant administrator's computed set included), sorted, and the value of every feature. Tenant-scoped, authenticated, no permission, never cached.
     /// The identity module (D14) takes the endpoint over.
     /// </summary>
@@ -462,6 +462,12 @@ public static class AuthorizationExtensions
 
             // The deployment's mode, so that one web build hides tenant pickers and host screens in a single deployment (spec/permissions.md section 4).
             body["tenancy"] = TenancyModes.Name(services.GetService<TenancyOptions>()?.Mode ?? TenancyMode.MultiTenant);
+
+            // The caller's own user record, the id ownerUserId carries on the rows it creates; left out when the caller has none in the tenant (a host principal).
+            if (Eolent.Kernel.RecordAccess.RecordScopeResolver.UserOf(caller) is { } userId)
+            {
+                body["userId"] = userId;
+            }
 
             body["permissions"] = permissions.Order(StringComparer.Ordinal).ToArray();
             body["features"] = features;
