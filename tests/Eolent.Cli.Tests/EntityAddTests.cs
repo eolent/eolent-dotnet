@@ -88,6 +88,26 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("no unbounded text type yet", text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("person", "ownerUserId:guid")]
+    [InlineData("department", "DEPARTMENTID:guid")]
+    public async Task An_owned_entity_refuses_a_field_that_has_the_name_of_its_owner_column(string rule, string field)
+    {
+        var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--owned", rule, "--field", "name:string:required", "--field", field);
+
+        Assert.Equal(2, code);
+        Assert.Contains("adds the field", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_owned_department_entity_refuses_its_department_as_a_server_field()
+    {
+        var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--owned", "department", "--field", "name:string:required", "--server", "departmentId");
+
+        Assert.Equal(2, code);
+        Assert.Contains("cannot be a --server field", _output.ToString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_required_server_field_without_a_default_is_refused_only_when_the_entity_has_the_native_create()
     {

@@ -31,13 +31,37 @@ internal static class EntityGenerator
             ($"{ns}.Api/{entity.Name}Endpoints.cs", Fill(EndpointsFile(entity))),
             ($"../../tests/{ns}.Tests/Memory{entity.Name}Store.cs", Fill(MemoryStoreFile(entity))),
             ($"../../tests/{ns}.Tests/{entity.Name}ServiceTests.cs", Fill(ServiceTestsFile(entity))),
-            ($"../../tests/{ns}.Tests/{entity.Name}StoreTests.cs", Fill(StoreTestsFile(entity))),
+            ($"../../tests/{ns}.Tests/{entity.Name}StoreTests.cs", OwnedStoreTests(entity, Fill(StoreTestsFile(entity)))),
             ($"../../tests/{ns}.Tests/{entity.Name}ApiTests.cs", Fill(ApiTestGenerator.TestsFile(entity))),
         ];
     }
 
     // A part that an entity does not have (no reference field, no delete) leaves its line empty: no two blank lines in a row, and none after an opening or before a closing brace.
     private static readonly System.Text.RegularExpressions.Regex ExtraBlankLines = new(@"\n([ \t]*\n)+(?=[ \t]*\n)|(?<=\{[ \t]*\n)([ \t]*\n)+|\n([ \t]*\n)+(?=[ \t]*\}|[ \t]*\)[;,]?[ \t]*\n)", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    // The store tests add rows with no caller: an owned entity needs the system context for that, next to the tenant.
+    private static string OwnedStoreTests(EntityDefinition entity, string text)
+        => entity.Owned is null
+            ? text
+            : text.Replace("AmbientTenantContext.Use(", entity.Name + "OwnedScope.Use(", StringComparison.Ordinal).TrimEnd('\n') + $$"""
+
+
+                /// <summary>The tenant of a test and the system context of the record access filter, as one scope.</summary>
+                internal static class {{entity.Name}}OwnedScope
+                {
+                    public static IDisposable Use(Guid tenant) => new Both(AmbientTenantContext.Use(tenant), Eolent.Kernel.RecordAccess.AmbientRecordScope.UseSystem());
+
+                    private sealed class Both(IDisposable tenant, IDisposable system) : IDisposable
+                    {
+                        public void Dispose()
+                        {
+                            system.Dispose();
+                            tenant.Dispose();
+                        }
+                    }
+                }
+
+                """;
 
     private static string Tidy(string text) => ExtraBlankLines.Replace(text, "\n");
 
@@ -82,12 +106,12 @@ internal static class EntityGenerator
             using System;
             using Eolent.Kernel.Audit;
             using Eolent.Kernel.Domain;
-            using Eolent.Kernel.Tenants;
+            {{(entity.Owned is null ? string.Empty : "using Eolent.Kernel.RecordAccess;\n")}}using Eolent.Kernel.Tenants;
 
             namespace @Ns@.Domain;
 
             /// <summary>The @Entity@ of the @Module@ module. It is tenant-scoped, so the data layer isolates its rows by tenant, and versioned, so a change must say which version it is based on.</summary>
-            public sealed class @Entity@ : ITenantScoped, IVersioned
+            public sealed class @Entity@ : ITenantScoped, IVersioned{{(entity.Owned == "person" ? ", IOwnedByPerson" : entity.Owned == "department" ? ", IOwnedByDepartment" : string.Empty)}}
             {
                 /// <summary>The identifier, a UUIDv7 from <c>IIdGenerator</c>.</summary>
                 public Guid Id { get; set; }
@@ -531,6 +555,11 @@ internal static class EntityGenerator
                     ? $"{f.Name} = _secrets.Protect(@Entity@Secrets.{f.Name}, id, request.{f.Name})"
                     : $"{f.Name} = request.{f.Name} is {{ }} new{f.Name} ? _secrets.Protect(@Entity@Secrets.{f.Name}, id, new{f.Name}) : null"
                 : $"{f.Name} = request.{f.Name}{(f.Required && f.IsValue ? "!.Value" : string.Empty)}"));
+        if (entity.Owned == "department")
+        {
+            assign = assign.Replace("DepartmentId = request.DepartmentId", "DepartmentId = departmentId", StringComparison.Ordinal);
+        }
+
         var requiredClears = Lines(entity.ClientFields.Where(static f => f.Required), static f => $"if (change.Cleared.Contains(\"{f.Wire}\"))\n        {{\n            throw new EolentValidationException([ValidationItem.Required(\"/{f.Wire}\")]);\n        }}\n", "        ");
         var changes = new StringBuilder();
         foreach (var f in entity.ClientFields)
@@ -556,7 +585,7 @@ internal static class EntityGenerator
             using Eolent.Kernel.Errors;
             using Eolent.Kernel.Identifiers;
             using Eolent.Kernel.Persistence;
-            {{(entity.Secrets.Count > 0 ? "using Eolent.Kernel.Settings;\n" : string.Empty)}}using Eolent.Kernel.Validation;
+            {{(entity.Owned == "department" ? "using Eolent.Kernel.RecordAccess;\n" : string.Empty)}}{{(entity.Secrets.Count > 0 ? "using Eolent.Kernel.Settings;\n" : string.Empty)}}using Eolent.Kernel.Validation;
             using @Ns@.Contracts;
             using @Ns@.Domain;
 
@@ -569,9 +598,9 @@ internal static class EntityGenerator
                 private readonly IUnitOfWork _unit;
                 private readonly IIdGenerator _ids;
                 private readonly TimeProvider _time;
-            {{(entity.Secrets.Count > 0 ? "    private readonly RecordSecret _secrets;\n" : string.Empty)}}{{LookupFields(entity)}}
+            {{(entity.Secrets.Count > 0 ? "    private readonly RecordSecret _secrets;\n" : string.Empty)}}{{(entity.Owned == "department" ? "    private readonly IDepartmentMembership _departments;\n" : string.Empty)}}{{LookupFields(entity)}}
                 /// <summary>Creates the service.</summary>
-                public @Entity@Service(I@Entity@Store store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time{{LookupParams(entity)}}{{(entity.Secrets.Count > 0 ? ", RecordSecret secrets" : string.Empty)}})
+                public @Entity@Service(I@Entity@Store store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time{{LookupParams(entity)}}{{(entity.Secrets.Count > 0 ? ", RecordSecret secrets" : string.Empty)}}{{(entity.Owned == "department" ? ", IDepartmentMembership departments" : string.Empty)}})
                 {
                     ArgumentNullException.ThrowIfNull(store);
                     ArgumentNullException.ThrowIfNull(unit);
@@ -581,7 +610,7 @@ internal static class EntityGenerator
                     _unit = unit;
                     _ids = ids;
                     _time = time;
-            {{(entity.Secrets.Count > 0 ? "        ArgumentNullException.ThrowIfNull(secrets);\n        _secrets = secrets;\n" : string.Empty)}}{{LookupAssigns(entity)}}
+            {{(entity.Secrets.Count > 0 ? "        ArgumentNullException.ThrowIfNull(secrets);\n        _secrets = secrets;\n" : string.Empty)}}{{(entity.Owned == "department" ? "        ArgumentNullException.ThrowIfNull(departments);\n        _departments = departments;\n" : string.Empty)}}{{LookupAssigns(entity)}}
                 }
 
                 /// <summary>Creates a @Entity@.</summary>
@@ -593,6 +622,7 @@ internal static class EntityGenerator
             @LookupBegin@
                     await RefuseTakenCodeAsync(request.Code, null, cancellationToken).ConfigureAwait(false);
             @LookupEnd@
+            {{(entity.Owned == "department" ? "        var departmentId = await RecordOwnership.ChooseDepartmentAsync(_departments, \"@modulekey@.@Entity@\", request.DepartmentId, cancellationToken).ConfigureAwait(false);\n" : string.Empty)}}
                     var now = _time.GetUtcNow();
             {{(entity.Secrets.Count > 0 ? "        var id = _ids.NewId();\n" : string.Empty)}}        var entity = new @Entity@ { Id = {{(entity.Secrets.Count > 0 ? "id" : "_ids.NewId()")}}, {{assign}}, CreatedAt = now, UpdatedAt = now };
                     _store.Add(entity);
@@ -618,6 +648,7 @@ internal static class EntityGenerator
                     }
 
             @LookupEnd@
+            {{(entity.Owned == "department" ? "        if (change.Cleared.Contains(\"departmentId\"))\n        {\n            throw new EolentValidationException([ValidationItem.Required(\"/departmentId\")]);\n        }\n\n        if (change.DepartmentId is { } given && given != entity.DepartmentId)\n        {\n            await RecordOwnership.CheckGiveAwayAsync(_departments, \"@modulekey@.@Entity@\", given, cancellationToken).ConfigureAwait(false);\n        }\n" : string.Empty)}}
             {{requiredClears.TrimEnd('\n')}}
                     var changed = false;
             {{changes.ToString().TrimEnd('\n')}}
@@ -1199,7 +1230,8 @@ internal static class EntityGenerator
     {
         var sample = string.Join(", ", entity.ClientFields.Select(static f => f.Sample));
         var display = entity.Display;
-        var optional = entity.ClientFields.FirstOrDefault(static f => !f.Required);
+        // The department of a row is never cleared: it is the owner.
+        var optional = entity.ClientFields.FirstOrDefault(f => !f.Required && !(entity.Owned == "department" && f.Name == "DepartmentId"));
         var required = entity.ClientFields.FirstOrDefault(static f => f.Required);
         var extra = new StringBuilder();
         if (optional is not null)
@@ -1298,7 +1330,7 @@ internal static class EntityGenerator
             using Eolent.Kernel.Errors;
             using Eolent.Kernel.Identifiers;
             using Eolent.Kernel.Persistence;
-            {{(entity.Secrets.Count > 0 ? "using Eolent.Kernel.Settings;\nusing Microsoft.Extensions.Logging.Abstractions;\n" : string.Empty)}}using @Ns@.Application;
+            {{(entity.Owned == "department" ? "using Eolent.Kernel.RecordAccess;\n" : string.Empty)}}{{(entity.Secrets.Count > 0 ? "using Eolent.Kernel.Settings;\nusing Microsoft.Extensions.Logging.Abstractions;\n" : string.Empty)}}using @Ns@.Application;
             using @Ns@.Contracts;
 
             namespace @Ns@.Tests;
@@ -1321,6 +1353,7 @@ internal static class EntityGenerator
                 {
                     public Guid NewId() => Guid.CreateVersion7();
                 }
+            {{(entity.Owned == "department" ? "\n    private sealed class TestDepartments : IDepartmentMembership\n    {\n        public Task<System.Collections.Generic.IReadOnlyList<Guid>> ActiveDepartmentsOfAsync(Guid userId, CancellationToken cancellationToken) => Task.FromResult<System.Collections.Generic.IReadOnlyList<Guid>>([Guid.Parse(\"" + EntityDefinition.TestDepartment + "\")]);\n\n        public Task<bool> IsActiveAsync(Guid departmentId, CancellationToken cancellationToken) => Task.FromResult(true);\n    }\n" : string.Empty)}}
             {{FakeLookups(entity).TrimEnd('\n')}}
             {{SecretTestSupport(entity).TrimEnd('\n')}}
 
@@ -1330,7 +1363,7 @@ internal static class EntityGenerator
                 {
                     var store = new Memory@Entity@Store();
                     var unit = new CountingUnit();
-                    return (new @Entity@Service(store, unit, new Ids(), TimeProvider.System{{FakeLookupArgs(entity)}}{{(entity.Secrets.Count > 0 ? ", Secrets()" : string.Empty)}}), store, unit);
+            {{(entity.Owned == "department" ? "        // The caller is a member of the sample department and may change every row: what the administrator of the API tests is.\n        _ = AmbientRecordScope.Use(new RecordScope(Guid.NewGuid(), [Guid.Parse(\"" + EntityDefinition.TestDepartment + "\")], new System.Collections.Generic.HashSet<string>(), new System.Collections.Generic.HashSet<string> { \"@modulekey@.@Entity@\" }));\n" : string.Empty)}}        return (new @Entity@Service(store, unit, new Ids(), TimeProvider.System{{FakeLookupArgs(entity)}}{{(entity.Secrets.Count > 0 ? ", Secrets()" : string.Empty)}}{{(entity.Owned == "department" ? ", new TestDepartments()" : string.Empty)}}), store, unit);
                 }
 
                 [Fact]

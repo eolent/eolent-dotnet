@@ -31,6 +31,7 @@ internal static class ApiTestGenerator
         using Eolent.Kernel.Authorization;
         using Eolent.Kernel.Data;
         using Eolent.Kernel.Modules;
+        using Eolent.Kernel.RecordAccess;
         using Eolent.Kernel.Settings;
         using Eolent.Kernel.Tenants;
         using Eolent.Kernel.Testing;
@@ -71,6 +72,14 @@ internal static class ApiTestGenerator
             private sealed class Context(DbContextOptions<Context> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
                 : EolentDbContext(options, tenant, catalog, models);
 
+            // The administrator belongs to one department, which is the sample department of the generated tests; any department counts as active.
+            private sealed class Departments : IDepartmentMembership
+            {
+                public Task<IReadOnlyList<Guid>> ActiveDepartmentsOfAsync(Guid userId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([Guid.Parse("11111111-1111-4111-8111-111111111111")]);
+
+                public Task<bool> IsActiveAsync(Guid departmentId, CancellationToken cancellationToken) => Task.FromResult(true);
+            }
+
             private sealed class Tenants : ITenantDirectory
             {
                 private static readonly TenantInfo[] All = [new(TenantA, "alpha", TenantStatus.Active, "Alpha"), new(TenantB, "beta", TenantStatus.Active, "Beta")];
@@ -90,6 +99,7 @@ internal static class ApiTestGenerator
                 builder.Services.AddEolentTenancy();
                 builder.Services.AddSingleton<ITenantDirectory, Tenants>();
                 builder.Services.AddEolentAuthorization();
+                builder.Services.AddSingleton<IDepartmentMembership, Departments>();
                 var grants = new InMemoryGrantStore();
                 grants.Set(AdminA, TenantA, true);
                 grants.Set(AdminB, TenantB, true);
@@ -125,6 +135,7 @@ internal static class ApiTestGenerator
             {
                 ArgumentNullException.ThrowIfNull(add);
                 using var scope = AmbientTenantContext.Use(tenant);
+                using var system = AmbientRecordScope.UseSystem();
                 await using var services = _app.Services.CreateAsyncScope();
                 var context = services.ServiceProvider.GetRequiredService<EolentDbContext>();
                 add(context);
