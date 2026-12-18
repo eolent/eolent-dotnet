@@ -140,7 +140,15 @@ public sealed class DepartmentService(IDepartmentStore store, IIdentityStore ide
         }
 
         store.AddMember(new DepartmentMember { Id = ids.NewId(), DepartmentId = department.Id, PrincipalId = principalId });
-        await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (UniqueViolationException)
+        {
+            // A concurrent request made the same membership: it is left as it is.
+        }
+
         cache.Clear();
     }
 
