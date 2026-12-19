@@ -369,6 +369,8 @@ jobs:
       # stack that asks for the first one's network is refused with a pointer to the README, and the reset of the second leaves the first (and the shared image tag) alone. Not bootstrapped: it needs ZITADEL only.
       - name: A second stack beside the first
         run: |
+          # The copies live outside the checkout, so lib.sh's repository root ($IDP_DIR/../..) is not this repository there: that only matters for building the claim target, which these
+          # copies never start (no bootstrap.sh), so nothing here depends on it.
           second="$RUNNER_TEMP/second-idp"; third="$RUNNER_TEMP/third-idp"
           for d in "$second" "$third"; do cp -R deploy/reference-idp "$d"; rm -rf "$d/.stack"; done
           (cd "$second" && EOLENT_IDP_PROJECT=ci-idp-second EOLENT_IDP_NETWORK=ci-net-second EOLENT_IDP_SUBNET=172.30.251.0/24 EOLENT_IDP_PORT=8081 ./up.sh)
