@@ -78,6 +78,7 @@ public sealed class ManifestOperationsTests
         app.MapEolentIdentity();
         var reset = OpenApiDocument.Operations(((IEndpointRouteBuilder)app).DataSources).Single(static o => o.OperationId == "identityUsersResetSignIn");
 
+        // The four codes are listed here by hand, so a refusal added to IdentityService.ResetSignInAsync later is not caught by this test: add it to this list and to the summary in IdentityEndpoints.cs.
         // FormerIssuerTests run each of these refusals; the description must say the same (the 403 Eolent.PermissionNotHeld is the 403 every guarded operation has).
         Assert.Contains(reset.Endpoint.Metadata.OfType<IProducesResponseTypeMetadata>(), static m => m.StatusCode == StatusCodes.Status409Conflict);
         foreach (var code in new[] { IdentityService.ResetSelf, IdentityService.ResetDisabled, IdentityService.LastAdministrator, IdentityService.EmailTaken })
