@@ -10,6 +10,8 @@ using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Eolent.Identity.Api;
 
@@ -17,9 +19,10 @@ namespace Eolent.Identity.Api;
 /// Turns the validated token of an external identity provider into the claims the kernel reads. The provider's <c>sub</c> is its own id for the person (ZITADEL: a number), not an Eolent principal id, so this
 /// replaces it with the id of the principal in the tenant that the token's tenant claim names (the original is kept as <c>idp_sub</c>). A person with no principal, a disabled one, a token with no tenant claim or
 /// a tenant claim that is not a UUID, and an agent token get <b>no</b> <c>sub</c>, which the kernel answers with 401. Tokens of an issuer listed under <c>Identity:Issuers</c> (tests and conformance runs)
-/// already carry the principal id and pass as they are. The tenant must be established for the database work, so it is set from the tenant claim for the length of the lookup.
+/// already carry the principal id and pass as they are. Every refusal writes <b>one</b> Information line with the reason code (<see cref="SignInRefusal"/>), the issuer, the tenant and the user id where there is one, and never an
+/// address, subject, name or token; the answer of the API is the same plain 401 as before. The line is written per request that is refused (a disabled person is also answered from the cache for <c>Identity:PrincipalCacheDuration</c>, and the line is written for those too). The tenant must be established for the database work, so it is set from the tenant claim for the length of the lookup.
 /// </summary>
-public sealed class IdentitySignInTransformation : IClaimsTransformation
+public sealed partial class IdentitySignInTransformation : IClaimsTransformation
 {
     /// <summary>The claim that keeps the provider's own subject.</summary>
     public const string ProviderSubject = "idp_sub";
@@ -34,12 +37,14 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
     private readonly IGroupMappingRecorder? _recorder;
     private readonly IHttpContextAccessor? _http;
     private readonly Guid? _builtInTenant;
+    private readonly ILogger _logger;
 
     /// <summary>
     /// Creates the transformation. In a single deployment (<paramref name="tenancy"/>, hub ADR 0017) there are no host operators: a token without a tenant claim belongs to a user of the built-in tenant.
     /// </summary>
-    public IdentitySignInTransformation(IServiceScopeFactory scopes, IdentityOptions options, PrincipalCache cache, GroupRoleReconciler? groupRoles = null, IHttpContextAccessor? http = null, ITenancyMode? tenancy = null, IGroupMappingRecorder? recorder = null)
+    public IdentitySignInTransformation(IServiceScopeFactory scopes, IdentityOptions options, PrincipalCache cache, GroupRoleReconciler? groupRoles = null, IHttpContextAccessor? http = null, ITenancyMode? tenancy = null, IGroupMappingRecorder? recorder = null, ILogger<IdentitySignInTransformation>? logger = null)
     {
+        _logger = logger ?? NullLogger<IdentitySignInTransformation>.Instance;
         _builtInTenant = tenancy is { Mode: TenancyMode.SingleTenant } ? tenancy.BuiltInTenantId : null;
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(options);
@@ -70,6 +75,7 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
             groups = TokenGroups.Read(principal, _http?.HttpContext?.Request.Headers.Authorization.ToString(), names.Groups, _options.GroupRoles.MaxTokenLifetime);
             if (groups.Refused)
             {
+                Refused(SignInRefusal.GroupsRefused, principal.FindFirst(names.Issuer)?.Value, ParseTenant(principal.FindFirst(names.Tenant)?.Value ?? _builtInTenant?.ToString()), null);
                 return With(principal, null, principal.FindFirst(names.Subject)?.Value);
             }
 
@@ -105,23 +111,29 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         var tenantText = principal.FindFirst(names.Tenant)?.Value ?? _builtInTenant?.ToString();
         if (issuer is null || string.IsNullOrEmpty(subject) || principal.FindFirst("principal_type")?.Value == "agent")
         {
+            Refused(principal.FindFirst("principal_type")?.Value == "agent" ? SignInRefusal.AgentToken : SignInRefusal.NoSubject, issuer, ParseTenant(tenantText), null);
             return With(principal, null, subject);
         }
 
         // A token with no tenant claim is a host operator's; one with a tenant claim that is not a UUID is broken and fails closed (it must never be read as a host operator's).
         if (tenantText is null)
         {
-            var operatorId = await ResolveOperatorAsync(issuer, subject).ConfigureAwait(false);
-            if (operatorId is { } found)
+            var resolved = await ResolveOperatorAsync(issuer, subject).ConfigureAwait(false);
+            if (resolved.PrincipalId is { } found)
             {
                 await ReconcileOperatorAsync(found, groups).ConfigureAwait(false);
             }
+            else
+            {
+                Refused(resolved.Reason ?? SignInRefusal.NoTenantClaimNoHostOperator, issuer, null, resolved.KnownPrincipalId);
+            }
 
-            return With(principal, operatorId, subject);
+            return With(principal, resolved.PrincipalId, subject);
         }
 
         if (!Guid.TryParse(tenantText, out var tenant))
         {
+            Refused(SignInRefusal.TenantClaimInvalid, issuer, null, null);
             return With(principal, null, subject);
         }
 
@@ -130,6 +142,11 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         if (_cache.TryGet(key) is { } cached)
         {
             principalId = cached.MaySignIn ? cached.PrincipalId : null;
+            if (principalId is null)
+            {
+                // The cache keeps only a person who exists and may not sign in: a disabled one.
+                Refused(SignInRefusal.UserDisabled, issuer, tenant, cached.PrincipalId);
+            }
         }
         else
         {
@@ -148,6 +165,10 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
             }
 
             principalId = result.PrincipalId;
+            if (principalId is null)
+            {
+                Refused(result.Reason ?? "unspecified", issuer, tenant, result.KnownPrincipalId);
+            }
         }
 
         if (principalId is { } user)
@@ -167,12 +188,12 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
         => _groupRoles is not null && groups.Names is { } names && groups.IssuedAt is { } issuedAt ? _groupRoles.ReconcileOperatorAsync(operatorId, names, issuedAt) : Task.CompletedTask;
 
     // A host operator is bound to no tenant: the lookup needs none.
-    private async Task<Guid?> ResolveOperatorAsync(string issuer, string subject)
+    private async Task<SignInResult> ResolveOperatorAsync(string issuer, string subject)
     {
         var key = PrincipalCache.Key(Guid.Empty, issuer, subject);
         if (_cache.TryGet(key) is { } cached)
         {
-            return cached.MaySignIn ? cached.PrincipalId : null;
+            return cached.MaySignIn ? new SignInResult(cached.PrincipalId, cached.PrincipalId) : SignInResult.Refuse(SignInRefusal.UserDisabled, cached.PrincipalId);
         }
 
         var version = _cache.Version;
@@ -183,7 +204,7 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
             _cache.Set(key, known, result.PrincipalId is not null, version);
         }
 
-        return result.PrincipalId;
+        return result;
     }
 
     // The first attempt can lose a race with the person's own parallel requests (one unique index decides who creates the principal); the second runs in a fresh unit of work and finds the winner.
@@ -198,7 +219,7 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
                 // A tenant that does not exist gets no principals (the claim is the provider's, and a tenant is not a name anyone may invent).
                 if (scope.ServiceProvider.GetService<ITenantDirectory>() is { } directory && await directory.FindByIdAsync(tenant, CancellationToken.None).ConfigureAwait(false) is null)
                 {
-                    return SignInResult.Refused;
+                    return SignInResult.Refuse(SignInRefusal.UnknownTenant);
                 }
 
                 return await scope.ServiceProvider.GetRequiredService<SignInResolver>().ResolveAsync(signIn, CancellationToken.None).ConfigureAwait(false);
@@ -209,10 +230,18 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
             }
             catch (Exception failure) when (failure is UniqueViolationException or Eolent.Kernel.Errors.ConcurrencyConflictException)
             {
-                return SignInResult.Refused;
+                return SignInResult.Refuse(SignInRefusal.ConcurrentConflict);
             }
         }
     }
+
+    private static Guid? ParseTenant(string? text) => Guid.TryParse(text, out var parsed) ? parsed : null;
+
+    // The one line of a refusal: a reason code, the issuer (the provider's, validated by the host's authentication), the tenant and the user id. No address, subject, name or token.
+    private void Refused(string reason, string? issuer, Guid? tenantId, Guid? userId) => LogRefused(_logger, reason, issuer, tenantId, userId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Sign-in refused: reason {Reason}, issuer {Issuer}, tenant {TenantId}, user {UserId}")]
+    private static partial void LogRefused(ILogger logger, string reason, string? issuer, Guid? tenantId, Guid? userId);
 
     // A copy of the principal whose subject is the Eolent principal id, or has none when the person may not sign in.
     private static ClaimsPrincipal With(ClaimsPrincipal principal, Guid? principalId, string? providerSubject)

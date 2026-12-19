@@ -378,12 +378,12 @@ public sealed class HostService
         var hostOperator = await _store.FindOperatorAsync(issuer, subject, cancellationToken).ConfigureAwait(false);
         if (hostOperator is null)
         {
-            return SignInResult.Refused;
+            return SignInResult.Refuse(SignInRefusal.NoTenantClaimNoHostOperator);
         }
 
         if (hostOperator.Status == PrincipalStatus.Disabled)
         {
-            return new SignInResult(null, hostOperator.Id);
+            return SignInResult.Refuse(SignInRefusal.UserDisabled, hostOperator.Id);
         }
 
         var now = _time.GetUtcNow();
@@ -393,7 +393,7 @@ public sealed class HostService
             if (await _store.TrySaveLastSeenAsync(hostOperator.Id, cancellationToken).ConfigureAwait(false) == PrincipalStatus.Disabled)
             {
                 // A parallel request disabled the operator while this one wrote: the stored row is the truth, not the entity this request read.
-                return new SignInResult(null, hostOperator.Id);
+                return SignInResult.Refuse(SignInRefusal.UserDisabled, hostOperator.Id);
             }
         }
 
