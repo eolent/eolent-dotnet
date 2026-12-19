@@ -30,7 +30,6 @@ wide_denylist() {
 case "${1:-up}" in
   up)
     refuse_unless_local
-    mkdir -p "$STACK" "$SECRETS" "$CLAIMS_DIR" "$CLAIMS_STATE"
     # Say which other stack is in the way (the same network name, subnet or port) instead of failing in Docker. Stacks with their own network, subnet and port do not meet (README.md, "Two stacks").
     hint="Give this folder's stack its own values (EOLENT_IDP_NETWORK, EOLENT_IDP_SUBNET, EOLENT_IDP_PORT, see README.md, \"Two stacks\"), or stop the other one with ./up.sh down in its folder (its data is kept)."
     # A stack stopped with docker stop (not ./up.sh down) keeps its network.
@@ -38,7 +37,10 @@ case "${1:-up}" in
     [ -z "$net" ] || [ "$net" = "$PROJECT" ] || die "the network $NETWORK belongs to another compose project ($net): it is running, or was stopped with docker stop instead of ./up.sh down. $hint"
     for id in $(docker network ls -q); do
       sub="$(docker network inspect "$id" --format '{{.Name}}|{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null || true)"
-      [ "${sub%%|*}" = "$NETWORK" ] || [[ " ${sub#*|}" != *" $IDP_SUBNET "* ]] || die "the subnet $IDP_SUBNET is already used by the Docker network ${sub%%|*}. $hint"
+      [ "${sub%%|*}" = "$NETWORK" ] && continue
+      for other_subnet in ${sub#*|}; do
+        ! subnets_overlap "$IDP_SUBNET" "$other_subnet" || die "the subnet $IDP_SUBNET overlaps $other_subnet, which the Docker network ${sub%%|*} uses. $hint"
+      done
     done
     port="${EOLENT_IDP_PORT:-}"
     if [ -f "$STACK/.env" ]; then
@@ -51,6 +53,7 @@ case "${1:-up}" in
     taken="$(docker ps --filter "publish=$port" --format '{{.Names}} (compose project {{.Label "com.docker.compose.project"}})' | grep -v "^$PROJECT-" | head -n 1 || true)"
     [ -z "$taken" ] || die "the port $port is already published by the container $taken. $hint"
     refuse_copied_stack
+    mkdir -p "$STACK" "$SECRETS" "$CLAIMS_DIR" "$CLAIMS_STATE"
     # Kept only now that nothing refused the values: they are fixed from here on (lib.sh)
     [ -f "$STACK/project" ] || echo "$PROJECT" > "$STACK/project"
     [ -f "$STACK/network" ] || echo "$NETWORK" > "$STACK/network"

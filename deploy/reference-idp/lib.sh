@@ -94,6 +94,13 @@ valid_subnet() {
   [ $(( base & ~((1 << (32 - len)) - 1) & 0xFFFFFFFF )) -eq "$base" ] || return 1
   [ $(( base >> 20 )) -eq $(( $(ip_to_int 172.16.0.0) >> 20 )) ]
 }
+# subnets_overlap A B: succeeds when the two IPv4 subnets (a.b.c.d/len) share addresses; anything that is not IPv4 (an IPv6 subnet of another network) never overlaps
+subnets_overlap() {
+  [[ "$1" =~ ^[0-9.]+/[0-9]+$ && "$2" =~ ^[0-9.]+/[0-9]+$ ]] || return 1
+  local a b sa sb
+  a="$(ip_to_int "${1%/*}")"; sa=$(( 1 << (32 - ${1#*/}) )); b="$(ip_to_int "${2%/*}")"; sb=$(( 1 << (32 - ${2#*/}) ))
+  [ "$a" -lt $(( b + sb )) ] && [ "$b" -lt $(( a + sa )) ]
+}
 idp_denylist() {
   valid_subnet "$1" || die "the subnet '$1' is not valid: a.b.c.d/len inside 172.16.0.0/12 (for example 172.30.251.0/24), a prefix length of 16 to 28 and no host bits set"
   local base len="${1#*/}" net pfx=12 half out="localhost,0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16"

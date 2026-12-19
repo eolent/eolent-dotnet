@@ -79,9 +79,14 @@ if [ "${1:-}" = "--full" ]; then
   if [ -e "$STACK/wide-denylist" ]; then
     echo "skip  the deny list probes: this stack was started with EOLENT_IDP_WIDE_DENYLIST=yes (ZITADEL may call every private range but 169.254.0.0/16)"
   else
-  # (the addresses just below and just above this stack's subnet stand for "inside the old 172.16.0.0/12 range but not the compose subnet")
+  # The addresses just below and just above this stack's subnet stand for "inside the old 172.16.0.0/12 range but not the compose subnet". A neighbour outside 172.16.0.0/12 (a subnet at the edge
+  # of the range) is a public address that ZITADEL rightly accepts, so it is not probed.
   SUBNET_BASE="$(ip_to_int "${IDP_SUBNET%/*}")"; SUBNET_SIZE=$(( 1 << (32 - ${IDP_SUBNET#*/}) ))
-  for ADDRESS in 10.0.0.1 192.168.1.1 "$(int_to_ip $(( SUBNET_BASE - 1 )))" "$(int_to_ip $(( SUBNET_BASE + SUBNET_SIZE )))" 127.0.0.1; do
+  PROBES=(10.0.0.1 192.168.1.1 127.0.0.1)
+  for N in $(( SUBNET_BASE - 1 )) $(( SUBNET_BASE + SUBNET_SIZE )); do
+    [ $(( N >> 20 )) -ne $(( $(ip_to_int 172.16.0.0) >> 20 )) ] || PROBES+=("$(int_to_ip "$N")")
+  done
+  for ADDRESS in "${PROBES[@]}"; do
     if REFUSED="$(api "$ADMIN" POST /v2/actions/targets "{\"name\":\"eolent-check-denied\",\"endpoint\":\"http://$ADDRESS:9999/\",\"timeout\":\"5s\",\"restCall\":{\"interruptOnError\":true}}" 2>&1)"; then
       bad "ZITADEL accepted an action target at $ADDRESS: its deny list is wider than the compose subnet"
       api "$ADMIN" DELETE "/v2/actions/targets/$(jq -r .id <<<"$REFUSED")" >/dev/null || true

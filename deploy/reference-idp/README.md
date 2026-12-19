@@ -63,7 +63,7 @@ EOLENT_IDP_PROJECT=idp-two EOLENT_IDP_NETWORK=idp-two-net EOLENT_IDP_SUBNET=172.
 ```
 
 - The two stacks are two instances: separate users, organisations, project ids, client ids and claim targets. `./host-env.sh` and `./web-env.sh` in each folder print that stack's own issuer and ids.
-- `./up.sh` refuses only a real clash: a network name, subnet or port that another stack or container holds (it names it and points here), or a variable that disagrees with a stack that already exists (the values are fixed when the stack is created; `./up.sh reset` and start again to change them). Running `./up.sh` again in a folder is still harmless.
+- `./up.sh` refuses only a real clash: a network name that another project holds, a subnet that overlaps one of another Docker network, or a port another container publishes (it names it and points here), or a variable that disagrees with a stack that already exists (the values are fixed when the stack is created; `./up.sh reset` and start again to change them). Running `./up.sh` again in a folder is still harmless.
 - `./up.sh reset` removes the stack's own image tag. The tag `eolent-reference-idp-claims:local` of earlier versions is shared by the stacks that were made with them, so it is removed only when no container of any stack uses it any more.
 - Browsers keep cookies per host name, not per port, so two stacks on `localhost` can disturb each other's sign-in sessions: use a private window or another browser profile for each.
 - The default of every variable is the old value: a folder that sets none of them behaves as before. A stack that already exists keeps what it has.
