@@ -569,4 +569,104 @@ public abstract class IdentityDataContract
         var context = (EolentDbContext)check.ServiceProvider.GetRequiredService<ServiceContext>();
         Assert.Equal(4, await context.Outbox.CountAsync(static r => r.Type == "identity.user.moved"));
     }
+
+    private static string ResetOutcome(Func<Task> work)
+    {
+        try
+        {
+            work().GetAwaiter().GetResult();
+            return "reset";
+        }
+        catch (EolentException refused)
+        {
+            return refused.Code;
+        }
+    }
+
+    [Fact]
+    public async Task Two_resets_that_give_the_same_new_address_to_two_users_at_the_same_time_leave_one_with_it()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        var (caller, first, second) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
+            await service.SeedAsync(caller, "caller@x.example", true, [], CancellationToken.None);
+            await service.SeedAsync(first, "first@x.example", false, [], CancellationToken.None);
+            await service.SeedAsync(second, "second@x.example", false, [], CancellationToken.None);
+        }
+
+        using var asAdministrator = Eolent.Kernel.Authorization.AmbientCaller.Use(new Eolent.Kernel.Authorization.Caller(Eolent.Kernel.Authorization.PrincipalKind.User, caller, TenantA));
+        string Reset(Guid id) => ResetOutcome(async () =>
+        {
+            await using var scope = host.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<IdentityService>().ResetSignInAsync(id, "same@x.example", CancellationToken.None);
+        });
+
+        var outcomes = await Task.WhenAll(Task.Run(() => Reset(first)), Task.Run(() => Reset(second)));
+        Assert.Equal([IdentityService.EmailTaken, "reset"], outcomes.Order(StringComparer.Ordinal));
+        await using var check = host.CreateAsyncScope();
+        var holder = await check.ServiceProvider.GetRequiredService<IIdentityStore>().FindPrincipalByEmailAsync("same@x.example", CancellationToken.None);
+        Assert.NotNull(holder);
+        Assert.Equal(PrincipalStatus.Invited, holder.Status);
+    }
+
+    [Fact]
+    public async Task Two_resets_of_two_different_administrators_at_the_same_time_by_somebody_who_is_none_leave_one_active()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        var (deputy, first, second) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        await using (var scope = host.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
+            await service.SeedAsync(first, "first@x.example", true, [], CancellationToken.None);
+            await service.SeedAsync(second, "second@x.example", true, [], CancellationToken.None);
+            var everything = scope.ServiceProvider.GetRequiredService<Eolent.Kernel.Authorization.IPermissionCatalog>().TenantPermissions.Select(static p => p).ToList();
+            await service.SeedAsync(deputy, "deputy@x.example", false, everything, CancellationToken.None);
+        }
+
+        using var asDeputy = Eolent.Kernel.Authorization.AmbientCaller.Use(new Eolent.Kernel.Authorization.Caller(Eolent.Kernel.Authorization.PrincipalKind.User, deputy, TenantA));
+        string Reset(Guid id) => ResetOutcome(async () =>
+        {
+            await using var scope = host.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<IdentityService>().ResetSignInAsync(id, null, CancellationToken.None);
+        });
+
+        var outcomes = await Task.WhenAll(Task.Run(() => Reset(first)), Task.Run(() => Reset(second)));
+        Assert.Equal([IdentityService.LastAdministrator, "reset"], outcomes.Order(StringComparer.Ordinal));
+        await using var check = host.CreateAsyncScope();
+        var admin = await check.ServiceProvider.GetRequiredService<IIdentityStore>().GetAdministratorRoleAsync(CancellationToken.None);
+        Assert.Equal(1, await check.ServiceProvider.GetRequiredService<IIdentityStore>().CountActiveHoldersOfRoleAsync(admin!.Id, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task The_filter_awaiting_a_move_translates_on_the_provider_and_compares_the_former_issuer_exactly_when_the_rule_is_on()
+    {
+        var database = Guid.NewGuid().ToString();
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.Add(NewPrincipal("old1@x.example", "https://old.example", "1", PrincipalStatus.Active));
+            db.Add(NewPrincipal("old2@x.example", "https://old.example", "2", PrincipalStatus.Disabled));
+            db.Add(NewPrincipal("new@x.example", "https://new.example", "3", PrincipalStatus.Active));
+            db.Add(NewPrincipal("invited@x.example"));
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            var store = new EfIdentityStore(db);
+            static IEnumerable<string> Emails(PrincipalPage page) => page.Items.Select(static p => p.Email).Order(StringComparer.Ordinal);
+            Assert.Equal(["old1@x.example", "old2@x.example"], Emails(await store.ListPrincipalsAsync(10, null, [], null, new AwaitingMoveFilter(true, "https://old.example"), default)));
+            Assert.Equal(["invited@x.example", "new@x.example"], Emails(await store.ListPrincipalsAsync(10, null, [], null, new AwaitingMoveFilter(false, "https://old.example"), default)));
+            Assert.Equal(1, await store.CountPrincipalsAsync([PrincipalStatus.Disabled], null, new AwaitingMoveFilter(true, "https://old.example"), default));
+
+            // The rule is off: nobody waits and everybody is "not waiting".
+            Assert.Empty((await store.ListPrincipalsAsync(10, null, [], null, new AwaitingMoveFilter(true, null), default)).Items);
+            Assert.Equal(4, (await store.ListPrincipalsAsync(10, null, [], null, new AwaitingMoveFilter(false, null), default)).Items.Count);
+        }
+    }
 }

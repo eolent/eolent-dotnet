@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -40,7 +41,7 @@ public sealed class FormerIssuerTests : IDisposable
     {
     }
 
-    private FormerIssuerTests(Action<IDictionary<string, string?>>? more, (InMemoryDatabaseRoot Root, string Name)? store = null, bool autoProvision = false, Action<IServiceCollection>? services = null)
+    private FormerIssuerTests(Action<IDictionary<string, string?>>? more, (InMemoryDatabaseRoot Root, string Name)? store = null, bool autoProvision = false, Action<IServiceCollection>? services = null, bool singleTenant = false)
         => _host = new IdentityHost(
             settings =>
             {
@@ -59,6 +60,7 @@ public sealed class FormerIssuerTests : IDisposable
                 extra.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
                 extra.AddLogging(b => b.AddProvider(new Warnings(_warnings)));
             },
+            singleTenant: singleTenant,
             store: store);
 
     public void Dispose() => _host.DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -148,6 +150,13 @@ public sealed class FormerIssuerTests : IDisposable
         var store = scope.ServiceProvider.GetRequiredService<IIdentityStore>();
         var user = (await store.GetPrincipalAsync(id, CancellationToken.None))!;
         return (user, [.. (await store.GetAssignmentsOfPrincipalAsync(id, CancellationToken.None)).Select(static a => a.RoleId)]);
+    }
+
+    private async Task<Principal> FindAsync(string email)
+    {
+        await using var scope = _host.Services.CreateAsyncScope();
+        using var established = AmbientTenantContext.Use(ConformanceFixture.TenantA);
+        return (await scope.ServiceProvider.GetRequiredService<IIdentityStore>().FindPrincipalByEmailAsync(email, CancellationToken.None))!;
     }
 
     private async Task AssertUntouchedAsync(Guid id, string issuer, string subject, int moves = 0)
@@ -393,6 +402,269 @@ public sealed class FormerIssuerTests : IDisposable
     {
         public override Task<SignInResult> ResolveAsync(SignIn signIn, CancellationToken cancellationToken)
             => counter.Next() == 1 ? throw new Eolent.Kernel.Errors.ConcurrencyConflictException("lost", new InvalidOperationException()) : base.ResolveAsync(signIn, cancellationToken);
+    }
+
+    // ----- the reset of one person's sign-in (plan section 4)
+
+    // The listed administrator moves and signs in with the new issuer's token: the caller of the API calls below.
+    private static Dictionary<string, object> BossToken => Token("new-boss", Boss);
+
+    private async Task<Guid> BossAsync()
+    {
+        var boss = await BoundAsync(Boss, "old-boss", administrator: true);
+        Assert.Equal(HttpStatusCode.OK, await AccessAsync(BossToken));
+        return boss;
+    }
+
+    private HttpClient As(Dictionary<string, object> claims) => _host.ClientWith(claims, TimeSpan.FromSeconds(50));
+
+    private async Task<HttpResponseMessage> ResetAsync(Dictionary<string, object> caller, Guid user, object? body = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/users/{user}/actions/reset-sign-in");
+        if (body is not null)
+        {
+            request.Content = IdentityHost.Json(body);
+        }
+
+        return await As(caller).SendAsync(request);
+    }
+
+    private async Task<string> RoleWithAsync(Dictionary<string, object> admin, string name, params string[] permissions)
+    {
+        var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/roles") { Content = IdentityHost.Json(new { name }) };
+        create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var role = (await IdentityHost.ReadAsync(await As(admin).SendAsync(create))).GetProperty("id").GetString()!;
+        if (permissions.Length > 0)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await As(admin).PostAsync($"/api/v1/roles/{role}/grants", IdentityHost.Json(new { permissions }))).StatusCode);
+        }
+
+        return role;
+    }
+
+    private async Task GiveAsync(Dictionary<string, object> admin, Guid user, string role)
+        => Assert.Equal(HttpStatusCode.OK, (await As(admin).PutAsync($"/api/v1/users/{user}/roles/{role}", null)).StatusCode);
+
+    private static async Task<string?> CodeAsync(HttpResponseMessage response)
+    {
+        var body = await IdentityHost.ReadAsync(response);
+        return body.TryGetProperty("type", out var type) ? type.GetString()?.Replace("urn:eolent:error:", string.Empty, StringComparison.Ordinal) : "no type: " + body.GetRawText();
+    }
+
+    [Fact]
+    public async Task A_reset_without_an_address_invites_the_user_again_with_the_same_id_and_roles_and_the_old_token_gets_in_only_through_its_verified_address()
+    {
+        await BossAsync();
+        var clerk = await BoundAsync("clerk@alpha.example", "old-2", roleName: "Clerk");
+        var before = await LoadAsync(clerk);
+
+        var response = await ResetAsync(BossToken, clerk);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var shown = await IdentityHost.ReadAsync(response);
+        Assert.Equal(("invited", clerk.ToString()), (shown.GetProperty("status").GetString(), shown.GetProperty("id").GetString()));
+        var (user, roles) = await LoadAsync(clerk);
+        Assert.Equal((null, null, PrincipalStatus.Invited, "clerk@alpha.example"), (user.Issuer, user.Subject, user.Status, user.Email));
+        Assert.Equal(before.Roles, roles);
+        Assert.Equal(1, (await _host.OutboxTypesAsync()).Count(static t => t == "identity.user.sign-in-reset"));
+
+        // A token with another address is refused; the person with the verified address the reset left accepts the invitation as anybody does, with the old roles.
+        Assert.Equal(HttpStatusCode.Unauthorized, await AccessAsync(Token("new-9", "elsewhere@alpha.example")));
+        Assert.Equal(HttpStatusCode.OK, await AccessAsync(Token("new-2", "clerk@alpha.example")));
+        var accepted = await LoadAsync(clerk);
+        Assert.Equal((PrincipalStatus.Active, "new-2", TestTokenIssuer.Issuer), (accepted.User.Status, accepted.User.Subject, accepted.User.Issuer));
+        Assert.Equal(before.Roles, accepted.Roles);
+    }
+
+    [Fact]
+    public async Task A_reset_with_a_new_address_by_a_tenant_administrator_hands_the_person_to_that_address_and_is_audited_with_both_addresses()
+    {
+        await BossAsync();
+        var clerk = await BoundAsync("clerk@alpha.example", "old-2", roleName: "Clerk");
+
+        var response = await ResetAsync(BossToken, clerk, new { email = "  New.Clerk@Alpha.Example " });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("new.clerk@alpha.example", (await IdentityHost.ReadAsync(response)).GetProperty("email").GetString());
+
+        // The token the person had before no longer gets in: its address is not theirs now.
+        Assert.Equal(HttpStatusCode.Unauthorized, await AccessAsync(Token("new-2", "clerk@alpha.example")));
+        Assert.Equal(HttpStatusCode.OK, await AccessAsync(Token("new-3", "new.clerk@alpha.example")));
+        Assert.Equal((clerk, PrincipalStatus.Active), ((await LoadAsync(clerk)).User.Id, (await LoadAsync(clerk)).User.Status));
+
+        var dispatcher = new Eolent.Kernel.Outbox.OutboxDispatcher(_host.Services.GetRequiredService<IServiceScopeFactory>(), new Eolent.Kernel.Outbox.OutboxOptions(), TimeProvider.System, _host.Services.GetRequiredService<ILogger<Eolent.Kernel.Outbox.OutboxDispatcher>>());
+        await dispatcher.DispatchDueAsync(default);
+        var log = await IdentityHost.ReadAsync(await As(BossToken).GetAsync("/api/v1/audit-logs?filter[resource.type]=Identity.Principal&limit=100"));
+        var entry = Assert.Single(
+            log.GetProperty("items").EnumerateArray(),
+            e => e.GetProperty("resource").GetProperty("id").GetString() == clerk.ToString()
+                && e.TryGetProperty("changes", out var c) && c.EnumerateArray().Any(static x => x.GetProperty("path").GetString() == "/email" && x.TryGetProperty("old", out _)));
+        var changes = entry.GetProperty("changes").EnumerateArray().ToDictionary(static c => c.GetProperty("path").GetString()!);
+        Assert.Equal(("clerk@alpha.example", "new.clerk@alpha.example"), (changes["/email"].GetProperty("old").GetString(), changes["/email"].GetProperty("new").GetString()));
+        Assert.Equal((Former, "old-2"), (changes["/issuer"].GetProperty("old").GetString(), changes["/subject"].GetProperty("old").GetString()));
+    }
+
+    [Fact]
+    public async Task A_caller_who_is_no_administrator_cannot_give_a_new_address_and_one_without_a_permission_of_the_users_roles_cannot_reset()
+    {
+        var boss = await BossAsync();
+        var plain = await BoundAsync("plain@alpha.example", "old-30");
+        var clerk = await BoundAsync("clerk@alpha.example", "old-31", roleName: "Clerk");
+        var clerkRole = await RoleWithAsync(BossToken, "Disabler", "Identity.Users.Disable");
+        await GiveAsync(BossToken, clerk, clerkRole);
+        var helperRole = await RoleWithAsync(BossToken, "Resetter", "Identity.Users.ResetSignIn", "Identity.Users.Read");
+        var helper = await BoundAsync("helper@alpha.example", "new-helper", issuer: TestTokenIssuer.Issuer);
+        await GiveAsync(BossToken, helper, helperRole);
+        var helperToken = Token("new-helper", "helper@alpha.example");
+
+        // The resetter holds the permission, so a user with no roles can be reset, but not given a new address.
+        var withAddress = await ResetAsync(helperToken, plain, new { email = "taken-over@alpha.example" });
+        Assert.Equal((HttpStatusCode.Forbidden, "Eolent.PermissionNotHeld"), (withAddress.StatusCode, await CodeAsync(withAddress)));
+        Assert.Equal(Former, (await LoadAsync(plain)).User.Issuer);
+        Assert.Equal(HttpStatusCode.OK, (await ResetAsync(helperToken, plain)).StatusCode);
+
+        // The clerk's role gives Identity.Users.Disable, which the resetter does not hold.
+        var notHeld = await ResetAsync(helperToken, clerk);
+        Assert.Equal((HttpStatusCode.Forbidden, "Eolent.PermissionNotHeld"), (notHeld.StatusCode, await CodeAsync(notHeld)));
+        Assert.Contains("Identity.Users.Disable", await notHeld.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(Former, (await LoadAsync(clerk)).User.Issuer);
+
+        // A caller without the permission of the operation at all: 403 as for any operation.
+        var nobody = await BoundAsync("nobody@alpha.example", "new-nobody", issuer: TestTokenIssuer.Issuer);
+        Assert.Equal(HttpStatusCode.Forbidden, (await ResetAsync(Token("new-nobody", "nobody@alpha.example"), clerk)).StatusCode);
+        _ = (boss, nobody);
+    }
+
+    [Fact]
+    public async Task A_reset_of_oneself_the_last_active_administrator_a_disabled_user_and_a_taken_address_are_refused_with_409()
+    {
+        var boss = await BossAsync();
+
+        // The seeded administrator is an active one too: only the listed one is left.
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            using var established = AmbientTenantContext.Use(ConformanceFixture.TenantA);
+            await scope.ServiceProvider.GetRequiredService<IdentityService>().DisableAsync(IdentityHost.Admin, CancellationToken.None);
+        }
+
+        var plain = await BoundAsync("plain@alpha.example", "old-32");
+        var off = await BoundAsync("off@alpha.example", "old-33", status: PrincipalStatus.Disabled);
+        await BoundAsync("holder@alpha.example", "old-34");
+
+        var self = await ResetAsync(BossToken, boss);
+        Assert.Equal((HttpStatusCode.Conflict, "Identity.Users.ResetSelf"), (self.StatusCode, await CodeAsync(self)));
+        var disabled = await ResetAsync(BossToken, off);
+        Assert.Equal((HttpStatusCode.Conflict, "Identity.Users.ResetDisabled"), (disabled.StatusCode, await CodeAsync(disabled)));
+        var taken = await ResetAsync(BossToken, plain, new { email = "HOLDER@alpha.example" });
+        Assert.Equal((HttpStatusCode.Conflict, "Identity.Users.EmailTaken"), (taken.StatusCode, await CodeAsync(taken)));
+        Assert.Equal(HttpStatusCode.BadRequest, (await ResetAsync(BossToken, plain, new { email = "not an address" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await ResetAsync(BossToken, Guid.NewGuid())).StatusCode);
+
+        // A deputy who holds everything the administrator role gives may reset the only active administrator: refused, the tenant would be left with none.
+        var permissions = (await IdentityHost.ReadAsync(await As(BossToken).GetAsync("/api/v1/permissions"))).GetProperty("items").EnumerateArray().Select(static p => p.GetProperty("name").GetString()!).ToArray();
+        var everything = await RoleWithAsync(BossToken, "Everything", permissions);
+        var deputy = await BoundAsync("deputy@alpha.example", "new-deputy", issuer: TestTokenIssuer.Issuer);
+        await GiveAsync(BossToken, deputy, everything);
+        var last = await ResetAsync(Token("new-deputy", "deputy@alpha.example"), boss);
+        Assert.Equal((HttpStatusCode.Conflict, "Identity.Roles.LastAdministrator"), (last.StatusCode, await CodeAsync(last)));
+        Assert.Equal(TestTokenIssuer.Issuer, (await LoadAsync(boss)).User.Issuer);
+        Assert.Equal(Former, (await LoadAsync(plain)).User.Issuer);
+    }
+
+    [Fact]
+    public async Task A_reset_stays_available_where_roles_are_managed_externally()
+    {
+        using var external = new FormerIssuerTests(settings =>
+        {
+            settings["Identity:ExternalGrants:CheckUri"] = "https://perm.example/check?subject={subject}&resource={resource}&verb={verb}";
+            settings["Identity:ExternalGrants:Mapping:0:Resource"] = "users";
+            settings["Identity:ExternalGrants:Mapping:0:Verb"] = "view";
+            settings["Identity:ExternalGrants:Mapping:0:Grants:0"] = "Identity.Users.Read";
+        }, services: static services => services.AddSingleton<IExternalGrantSource>(new Nothing()));
+        await external.BossAsync();
+        var clerk = await external.BoundAsync("clerk@alpha.example", "old-2", roleName: "Clerk");
+        Assert.Equal(HttpStatusCode.OK, (await external.ResetAsync(BossToken, clerk)).StatusCode);
+        Assert.Equal(PrincipalStatus.Invited, (await external.LoadAsync(clerk)).User.Status);
+    }
+
+    [Fact]
+    public async Task A_reset_after_Until_lets_a_person_in_whom_the_rule_would_refuse()
+    {
+        await BossAsync();
+        var late = await BoundAsync("later@alpha.example", "old-13", status: PrincipalStatus.Disabled);
+        await EnableAsync(late);
+        _clock.Offset = TimeSpan.FromDays(31);
+        Assert.Equal(HttpStatusCode.Unauthorized, await AccessAsync(Token("new-13", "later@alpha.example")));
+        Assert.Equal(HttpStatusCode.OK, (await ResetAsync(BossToken, late)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, await AccessAsync(Token("new-13", "later@alpha.example")));
+    }
+
+    [Fact]
+    public async Task A_bootstrap_administrator_of_a_single_deployment_gets_in_and_resets_the_old_unlisted_one()
+    {
+        var root = new InMemoryDatabaseRoot();
+        var name = Guid.NewGuid().ToString();
+        using (var seeding = new FormerIssuerTests(null, (root, name)))
+        {
+            await seeding.BoundAsync("old-admin@alpha.example", "old-40", administrator: true);
+        }
+
+        // The deployment is single, the old administrator has another address at the new issuer and is not listed; the one named under the bootstrap setting is invited with the administrator role.
+        using var single = new FormerIssuerTests(
+            settings =>
+            {
+                settings["Identity:Bootstrap:TenantAdministrators:0"] = "new-admin@alpha.example";
+                settings.Remove("Identity:FormerIssuer:Administrators:0");
+            },
+            (root, name),
+            singleTenant: true);
+        var oldAdmin = (await single.FindAsync("old-admin@alpha.example")).Id;
+        Assert.Equal(HttpStatusCode.Unauthorized, await single.AccessAsync(Token("new-40", "someone-else@alpha.example")));
+        var newAdmin = Token("new-41", "new-admin@alpha.example");
+        Assert.Equal(HttpStatusCode.OK, await single.AccessAsync(newAdmin));
+        Assert.Equal(HttpStatusCode.OK, (await single.ResetAsync(newAdmin, oldAdmin, new { email = "someone-else@alpha.example" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, await single.AccessAsync(Token("new-40", "someone-else@alpha.example")));
+    }
+
+    // The company's permission service, which allows nothing: only the administrators of the module hold anything.
+    private sealed class Nothing : IExternalGrantSource
+    {
+        public Task<IReadOnlySet<ExternalCheck>> AllowedAsync(ExternalSubject subject, IReadOnlyCollection<ExternalCheck> checks, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlySet<ExternalCheck>>(new HashSet<ExternalCheck>());
+    }
+
+    // ----- awaitingMove (plan section 7)
+
+    private async Task<JsonElement> UsersAsync(Dictionary<string, object> caller, string query = "")
+        => await IdentityHost.ReadAsync(await As(caller).GetAsync("/api/v1/users?limit=100" + query));
+
+    [Fact]
+    public async Task The_users_who_wait_are_shown_and_can_be_filtered_while_the_rule_is_on_and_nobody_waits_afterwards()
+    {
+        var boss = await BossAsync();
+        var waiting = await BoundAsync("waiting@alpha.example", "old-50");
+        var moved = await BoundAsync("moved@alpha.example", "old-51");
+        Assert.Equal(HttpStatusCode.OK, await AccessAsync(Token("new-51", "moved@alpha.example")));
+        await BoundAsync("invited@alpha.example", "ignored", issuer: null, status: PrincipalStatus.Invited);
+
+        static Dictionary<string, bool> Flags(JsonElement list) => list.GetProperty("items").EnumerateArray().ToDictionary(static u => u.GetProperty("email").GetString()!, static u => u.GetProperty("awaitingMove").GetBoolean());
+        var all = Flags(await UsersAsync(BossToken));
+        Assert.True(all["waiting@alpha.example"]);
+        Assert.False(all["moved@alpha.example"]);
+        Assert.False(all[Boss]);
+        Assert.False(all["invited@alpha.example"]);
+
+        Assert.Equal(["waiting@alpha.example"], Flags(await UsersAsync(BossToken, "&filter[awaitingMove]=true")).Keys);
+        Assert.DoesNotContain("waiting@alpha.example", Flags(await UsersAsync(BossToken, "&filter[awaitingMove]=false")).Keys);
+        Assert.Equal(HttpStatusCode.BadRequest, (await As(BossToken).GetAsync("/api/v1/users?filter[awaitingMove]=maybe")).StatusCode);
+
+        // The single user representation says it too.
+        Assert.True((await IdentityHost.ReadAsync(await As(BossToken).GetAsync($"/api/v1/users/{waiting}"))).GetProperty("awaitingMove").GetBoolean());
+        Assert.False((await IdentityHost.ReadAsync(await As(BossToken).GetAsync($"/api/v1/users/{moved}"))).GetProperty("awaitingMove").GetBoolean());
+
+        // After Until the rule is off: nobody waits, the filter finds nobody, and the field is false for everybody.
+        _clock.Offset = TimeSpan.FromDays(31);
+        Assert.Empty(Flags(await UsersAsync(BossToken, "&filter[awaitingMove]=true")));
+        Assert.DoesNotContain(true, Flags(await UsersAsync(BossToken)).Values);
+        Assert.Equal(boss, (await LoadAsync(boss)).User.Id);
     }
 
     // ----- start-up checks

@@ -57,6 +57,9 @@ public static class IdentityEvents
     /// <summary>A user was moved to the token's issuer and subject at the first sign-in after a change of identity provider (the data is the user's id only).</summary>
     public const string UserMoved = "identity.user.moved";
 
+    /// <summary>An administrator took a user's issuer and subject away and invited the user again (the data says whether the address changed).</summary>
+    public const string UserSignInReset = "identity.user.sign-in-reset";
+
     /// <summary>A user was disabled.</summary>
     public const string UserDisabled = "identity.user.disabled";
 
@@ -82,6 +85,11 @@ public static class IdentityEvents
 /// <summary>The data of the user events.</summary>
 /// <param name="UserId">The principal.</param>
 public sealed record UserEventData(Guid UserId);
+
+/// <summary>The data of <c>identity.user.sign-in-reset</c>.</summary>
+/// <param name="UserId">The principal.</param>
+/// <param name="EmailChanged">Whether the reset gave the user a new e-mail address (the address itself never enters an event).</param>
+public sealed record UserSignInResetEventData(Guid UserId, bool EmailChanged);
 
 /// <summary>The data of the role events.</summary>
 /// <param name="RoleId">The role.</param>
