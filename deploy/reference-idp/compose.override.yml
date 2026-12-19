@@ -1,7 +1,34 @@
 # Eolent's additions to ZITADEL's own compose file (fetched at the pinned tag into .stack/ by up.sh). LOCAL USE ONLY.
-# Variables come from .stack/.env and from lib.sh (EOLENT_*).
+# Variables come from .stack/.env and from lib.sh (EOLENT_*). Everything that must differ between two stacks on one machine is a variable here: the network name and subnet, the Traefik constraint
+# (which containers this stack's proxy routes) and the claim target's image tag. With nothing set, the network is `zitadel` on 172.30.250.0/24, as it always was (README.md, "Two stacks").
 services:
+  # ZITADEL's own file starts the proxy with a command that watches EVERY container of the Docker host and names the network `zitadel`. Two stacks would route each other's containers and both
+  # define the same router names, so this stack's proxy takes only the containers that carry this stack's label (set below) and uses this stack's network. A `command` is replaced, not merged:
+  # the list below is ZITADEL's own (docker-compose.yml at the pinned tag, checked by ZITADEL_FILES.sha256) with those two settings changed; read the diff when ZITADEL_VERSION moves.
+  proxy:
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=${EOLENT_IDP_NETWORK}
+      - "--providers.docker.constraints=Label(`eolent.idp.project`, `${EOLENT_IDP_PROJECT}`)"
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --api.dashboard=${TRAEFIK_DASHBOARD_ENABLED}
+      - --api.insecure=false
+      - --ping=true
+      - --ping.entrypoint=web
+      - --log.level=${TRAEFIK_LOG_LEVEL}
+      - --accesslog=${TRAEFIK_ACCESSLOG_ENABLED}
+
+  zitadel-login:
+    labels:
+      eolent.idp.project: ${EOLENT_IDP_PROJECT}
+      traefik.docker.network: ${EOLENT_IDP_NETWORK}
+
   zitadel-api:
+    labels:
+      eolent.idp.project: ${EOLENT_IDP_PROJECT}
+      traefik.docker.network: ${EOLENT_IDP_NETWORK}
     environment:
       # A machine user with a token, so bootstrap.sh can create the project, the application and the organisations through the API
       ZITADEL_FIRSTINSTANCE_PATPATH: /zitadel/bootstrap/admin.pat
@@ -19,7 +46,8 @@ services:
   # The claim target: adds tenant_id (and, to the access token, the e-mail claims) to every token. Started by bootstrap.sh once it has written the signing key and the token (profile "claims").
   claims:
     profiles: ["claims"]
-    image: eolent-reference-idp-claims:local
+    # one tag per stack: `up.sh reset` removes only this stack's own image
+    image: ${EOLENT_IDP_CLAIMS_IMAGE}
     build:
       context: ${EOLENT_REPO_ROOT}
       dockerfile: deploy/reference-idp/claims/Dockerfile
@@ -40,7 +68,7 @@ services:
 
 networks:
   zitadel:
-    name: zitadel
+    name: ${EOLENT_IDP_NETWORK}
     ipam:
       config:
         - subnet: ${EOLENT_IDP_SUBNET}
