@@ -105,9 +105,10 @@ public static class IdentityEndpoints
             .Produces<UserResponse>(StatusCodes.Status200OK);
         endpoints.MapPost("/api/v1/users/{userId}/actions/reset-sign-in", (Func<string, HttpContext, IdentityService, Task<IResult>>)ResetSignInAsync)
             .RequirePermission("Identity.Users.ResetSignIn")
-            .EolentOperation(Module, "identityUsersResetSignIn", Tenancy.TenantScoped, "Principal", "Take a user's issuer and subject away and invite the user again, with the same id and roles; the person accepts the invitation by a verified address as anybody does. An optional new email address (a tenant administrator only) hands the person to whoever controls it. The caller must hold every permission the user's roles give. Not for oneself, the last active administrator or a disabled user.")
+            .EolentOperation(Module, "identityUsersResetSignIn", Tenancy.TenantScoped, "Principal", "Take a user's issuer and subject away and invite the user again, with the same id and roles; the person accepts the invitation by a verified address as anybody does. An optional new email address (a tenant administrator only) hands the person to whoever controls it. The caller must hold every permission the user's roles give. Refused with 409 Identity.Users.ResetSelf for oneself, Identity.Users.ResetDisabled for a disabled user, Identity.Roles.LastAdministrator for the last active administrator and Identity.Users.EmailTaken for an address another user has.")
             .Accepts<ResetSignIn>(isOptional: true, "application/json")
             .EmitsETag()
+            .ProducesProblem(StatusCodes.Status409Conflict)
             .Produces<UserResponse>(StatusCodes.Status200OK);
         endpoints.MapPut("/api/v1/users/{userId}/roles/{roleId}", (Func<string, string, HttpContext, IdentityService, Task<IResult>>)AssignRoleAsync)
             .RequirePermission("Identity.Users.AssignRoles")
