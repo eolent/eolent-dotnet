@@ -188,6 +188,9 @@ public sealed class IdentityOptions
     /// <summary>Grants from an external source; see <see cref="ExternalGrantOptions"/>.</summary>
     public ExternalGrantOptions ExternalGrants { get; set; } = new();
 
+    /// <summary>The issuer the people are bound to now, while a deployment moves to another one (hub ADR 0037). Off while empty.</summary>
+    public FormerIssuerOptions FormerIssuer { get; set; } = new();
+
     /// <summary>The problems with these settings in the environment <paramref name="isProduction"/> of a multi deployment; empty when they are valid.</summary>
     public IReadOnlyList<string> Problems(bool isProduction) => Problems(isProduction, singleTenant: false);
 
@@ -468,4 +471,73 @@ public sealed class SeedPrincipal
 
     /// <summary>The permissions of its own role, for a principal that is not an administrator.</summary>
     public IList<string> Permissions { get; } = [];
+}
+
+
+/// <summary>
+/// The former issuer of a change of identity provider (hub ADR 0037, <c>spec/tokens.md</c> section 5b): a user bound to exactly this issuer is moved to the token's issuer and subject at their own first sign-in,
+/// until <see cref="Until"/>. Configuration only: never set through the API.
+/// </summary>
+public sealed class FormerIssuerOptions
+{
+    /// <summary>The most days ahead <see cref="Until"/> may be.</summary>
+    public const int MaxDaysAhead = 90;
+
+    /// <summary>The exact <c>iss</c> string the people are bound to now (compared character by character, a trailing slash included).</summary>
+    public string? Issuer { get; set; }
+
+    /// <summary>Until when people may move, a UTC time (a time without an offset is read as UTC). The rule is off from this moment on.</summary>
+    public string? Until { get; set; }
+
+    /// <summary>The addresses of the tenant administrators who may move (compared as invitations are: trimmed, lower case).</summary>
+    public IList<string> Administrators { get; } = [];
+
+    /// <summary>Whether either of the two settings that switch the rule on is given.</summary>
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(Issuer) || !string.IsNullOrWhiteSpace(Until);
+
+    /// <summary><see cref="Until"/> as a UTC time, or null when it is absent or is not a time.</summary>
+    public DateTimeOffset? UntilUtc
+        => !string.IsNullOrWhiteSpace(Until)
+            && DateTimeOffset.TryParse(Until.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var parsed)
+            ? parsed
+            : null;
+
+    /// <summary>Whether the rule is on at <paramref name="now"/>: both settings are given and the time is before <see cref="Until"/>.</summary>
+    public bool IsOn(DateTimeOffset now) => !string.IsNullOrWhiteSpace(Issuer) && UntilUtc is { } until && now < until;
+
+    /// <summary>Whether <paramref name="issuer"/> is exactly the former issuer.</summary>
+    public bool IsFormer(string? issuer) => !string.IsNullOrWhiteSpace(Issuer) && string.Equals(issuer, Issuer, StringComparison.Ordinal);
+
+    /// <summary>The listed administrator addresses, normalised like an invitation's.</summary>
+    public IReadOnlyList<string> ListedAdministrators() => [.. Administrators.Where(static a => !string.IsNullOrWhiteSpace(a)).Select(static a => a.Trim().ToLowerInvariant()).Distinct(StringComparer.Ordinal)];
+
+    /// <summary>Whether the (already normalised) address is listed.</summary>
+    public bool IsListed(string normalizedEmail) => Administrators.Any(a => !string.IsNullOrWhiteSpace(a) && string.Equals(a.Trim().ToLowerInvariant(), normalizedEmail, StringComparison.Ordinal));
+
+    /// <summary>The settings problems that make the host refuse to start, independent of the token authentication: the pair, the time, and the 90 days.</summary>
+    public IReadOnlyList<string> Problems(DateTimeOffset now)
+    {
+        var problems = new List<string>();
+        if (!IsConfigured)
+        {
+            return problems;
+        }
+
+        if (string.IsNullOrWhiteSpace(Issuer) || string.IsNullOrWhiteSpace(Until))
+        {
+            problems.Add("Identity:FormerIssuer:Issuer and Identity:FormerIssuer:Until are set together: one of them is missing.");
+            return problems;
+        }
+
+        if (UntilUtc is not { } until)
+        {
+            problems.Add("Identity:FormerIssuer:Until is not a time (give it in UTC, for example 2027-02-01T00:00:00Z).");
+        }
+        else if (until > now.AddDays(MaxDaysAhead))
+        {
+            problems.Add($"Identity:FormerIssuer:Until is more than {MaxDaysAhead} days ahead: a rule that moves people is for a limited time.");
+        }
+
+        return problems;
+    }
 }

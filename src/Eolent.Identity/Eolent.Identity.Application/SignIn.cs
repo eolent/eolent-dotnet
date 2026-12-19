@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Identity.Contracts;
 using Eolent.Identity.Domain;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Identifiers;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
@@ -22,7 +24,8 @@ public sealed record SignIn(string Issuer, string Subject, string? Email, bool E
 /// <summary>What <see cref="SignInResolver.ResolveAsync"/> found.</summary>
 /// <param name="PrincipalId">The Eolent principal id when the person may sign in, otherwise null.</param>
 /// <param name="KnownPrincipalId">The id of the principal that exists for this person even when it may not sign in (disabled), for the cache.</param>
-public sealed record SignInResult(Guid? PrincipalId, Guid? KnownPrincipalId = null)
+/// <param name="Moved">The person was moved from the former issuer by this sign-in (the cache forgets the old binding).</param>
+public sealed record SignInResult(Guid? PrincipalId, Guid? KnownPrincipalId = null, bool Moved = false)
 {
     /// <summary>The person has no way in.</summary>
     public static SignInResult Refused { get; } = new((Guid?)null);
@@ -86,10 +89,12 @@ public class SignInResolver
     private readonly IdentityOptions _options;
     private readonly AutoProvisionLimiter _limiter;
     private readonly Eolent.Kernel.Tenants.ITenantContext _tenant;
+    private readonly IAuditTrail? _audit;
 
     /// <summary>Creates the resolver.</summary>
-    public SignInResolver(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IdentityOptions options, AutoProvisionLimiter limiter, Eolent.Kernel.Tenants.ITenantContext tenant)
+    public SignInResolver(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IdentityOptions options, AutoProvisionLimiter limiter, Eolent.Kernel.Tenants.ITenantContext tenant, IAuditTrail? audit = null)
     {
+        _audit = audit;
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(unit);
         ArgumentNullException.ThrowIfNull(ids);
@@ -158,6 +163,17 @@ public class SignInResolver
             var invited = await _store.FindPrincipalByEmailAsync(email, cancellationToken).ConfigureAwait(false);
             if (invited is not null)
             {
+                if (invited.Subject is not null && string.Equals(invited.Issuer, signIn.Issuer, StringComparison.Ordinal) && string.Equals(invited.Subject, signIn.Subject, StringComparison.Ordinal))
+                {
+                    // Another request of the same person bound (or moved) this row between the lookup by the pair and this lookup by the address: it is that person.
+                    return invited.Status == PrincipalStatus.Disabled ? new SignInResult(null, invited.Id) : new SignInResult(invited.Id, invited.Id);
+                }
+
+                if (invited.Subject is not null && await TryMoveAsync(invited, signIn, email, now, cancellationToken).ConfigureAwait(false) is { } moved)
+                {
+                    return moved;
+                }
+
                 if (invited.Status != PrincipalStatus.Invited || invited.Subject is not null)
                 {
                     // The address belongs to a person who is bound already (another account) or disabled: no second way in.
@@ -212,6 +228,51 @@ public class SignInResolver
         _outbox.Publish(IdentityEvents.UserActivated, new UserEventData(principal.Id), principal.Id.ToString());
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new SignInResult(principal.Id, principal.Id);
+    }
+
+    // The former-issuer rule (hub ADR 0037, spec/tokens.md section 5b). Conditions 1 (nobody of the tenant is bound to the token's pair) and 2 (the token's verified address is this user's) hold when this is called.
+    // The others: the user is active and bound to exactly the former issuer, the time is before Until, and a tenant administrator's address is listed. A user whose stored address is made up (".invalid") has no
+    // address to compare. The token's own issuer must not be the former one: that would be a new subject at the same issuer, not a move. Returns null when the rule does not apply.
+    private async Task<SignInResult?> TryMoveAsync(Principal user, SignIn signIn, string? email, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var rule = _options.FormerIssuer;
+        if (email is null || !rule.IsOn(now) || user.Status != PrincipalStatus.Active || user.Subject is null || !rule.IsFormer(user.Issuer) || rule.IsFormer(signIn.Issuer)
+            || !string.Equals(user.Email, email, StringComparison.Ordinal) || user.Email.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        // Condition 5 looks at the roles the user had before this token.
+        var admin = await _store.GetAdministratorRoleAsync(cancellationToken).ConfigureAwait(false);
+        if (admin is not null && !rule.IsListed(email)
+            && (await _store.GetAssignmentsOfPrincipalAsync(user.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == admin.Id))
+        {
+            return null;
+        }
+
+        var (oldIssuer, oldSubject) = (user.Issuer, user.Subject);
+        user.Issuer = signIn.Issuer;
+        user.Subject = signIn.Subject;
+        user.LastSeenAt = now;
+        user.UpdatedAt = now;
+        _outbox.Publish(IdentityEvents.UserMoved, new UserEventData(user.Id), user.Id.ToString());
+
+        // The automatic entry of the change keeps the user's own properties; this one names the old and the new binding and the address that matched, so the log shows what moved.
+        _audit?.RecordUpdate("identity", "Principal", user.Id.ToString(), BindingChanges(oldIssuer, oldSubject, user.Issuer, user.Subject, email, email));
+        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return new SignInResult(user.Id, user.Id, Moved: true);
+    }
+
+    /// <summary>The change set of the explicit audit entry of a move or a reset: the issuer and subject and the address, old and new.</summary>
+    internal static IReadOnlyList<AuditChange> BindingChanges(string? oldIssuer, string? oldSubject, string? newIssuer, string? newSubject, string oldEmail, string newEmail)
+    {
+        static System.Text.Json.Nodes.JsonNode? Node(string? text) => text is null ? null : System.Text.Json.Nodes.JsonValue.Create(text);
+        return
+        [
+            AuditChange.Changed("/issuer", Node(oldIssuer), Node(newIssuer)),
+            AuditChange.Changed("/subject", Node(oldSubject), Node(newSubject)),
+            AuditChange.Changed("/email", Node(oldEmail), Node(newEmail)),
+        ];
     }
 
     // The person signed in as an auto-provisioned user while an administrator's invitation for the same verified address was waiting (the two raced): the invitation's roles go to the principal and the

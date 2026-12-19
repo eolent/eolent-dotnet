@@ -172,6 +172,14 @@ public sealed class IdentityHost : IAsyncDisposable
 
     public List<string> Errors { get; } = [];
 
+    /// <summary>The types of the messages the outbox holds (delivered or not), one per message.</summary>
+    public async Task<IReadOnlyList<string>> OutboxTypesAsync()
+    {
+        await using var scope = _app.Services.CreateAsyncScope();
+        var context = (EolentDbContext)scope.ServiceProvider.GetRequiredService(_context);
+        return await context.Outbox.AsNoTracking().Select(static r => r.Type).ToListAsync();
+    }
+
     public IServiceProvider Services => _app.Services;
 
     /// <summary>

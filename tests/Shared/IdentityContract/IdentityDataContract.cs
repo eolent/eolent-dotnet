@@ -17,6 +17,7 @@ using Eolent.Tenants.Api;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Eolent.Identity.DataContract;
 
@@ -253,7 +254,7 @@ public abstract class IdentityDataContract
         public Task<TenantInfo?> FindBySlugAsync(string slug, CancellationToken cancellationToken) => Task.FromResult<TenantInfo?>(null);
     }
 
-    private ServiceProvider Host(string database)
+    private ServiceProvider Host(string database, Action<IdentityOptions>? options = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -264,6 +265,13 @@ public abstract class IdentityDataContract
         services.AddEolentAuthorization();
         services.AddEolentData<ServiceContext>((_, options) => UseProvider(options, database));
         services.AddEolentAudit();
+        if (options is not null)
+        {
+            // The tenants module brought its database directory; the sign-in asks it whether the tenant exists, and these tests have no tenant rows.
+            services.Replace(ServiceDescriptor.Singleton<ITenantDirectory, ActiveTenants>());
+            services.PostConfigure(options);
+        }
+
         return services.BuildServiceProvider(validateScopes: true);
     }
 
@@ -502,5 +510,63 @@ public abstract class IdentityDataContract
         await using var check = host.CreateAsyncScope();
         var store = check.ServiceProvider.GetRequiredService<IHostStore>();
         Assert.Equal(1, await store.CountActiveHoldersOfRoleAsync((await store.GetAdministratorRoleAsync(default))!.Id, default));
+    }
+
+    [Fact]
+    public async Task First_requests_of_a_person_who_moves_from_the_former_issuer_arrive_together_and_end_with_one_move_and_one_person()
+    {
+        const string Former = "https://old.example";
+        const string Current = "https://new.example";
+        using var host = Host(Guid.NewGuid().ToString(), static options =>
+        {
+            options.PrincipalCacheDuration = TimeSpan.Zero;
+            options.FormerIssuer.Issuer = Former;
+            options.FormerIssuer.Until = DateTimeOffset.UtcNow.AddDays(30).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        });
+        var users = new List<(Guid Id, string Subject)>();
+        for (var i = 0; i < 4; i++)
+        {
+            await using var scope = host.CreateAsyncScope();
+            using var tenant = AmbientTenantContext.Use(TenantA);
+            var store = scope.ServiceProvider.GetRequiredService<IIdentityStore>();
+            var now = DateTimeOffset.UtcNow;
+            var principal = new Principal { Id = Guid.CreateVersion7(), Issuer = Former, Subject = "old-" + i, Email = $"mover{i}@x.example", Status = PrincipalStatus.Active, CreatedAt = now, UpdatedAt = now };
+            store.AddPrincipal(principal);
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+            users.Add((principal.Id, "new-" + i));
+        }
+
+        var transformation = host.GetRequiredService<Microsoft.AspNetCore.Authentication.IClaimsTransformation>();
+        async Task<string?> SignInAsync(int index)
+        {
+            var claims = new[]
+            {
+                new System.Security.Claims.Claim("iss", Current),
+                new System.Security.Claims.Claim("sub", users[index].Subject),
+                new System.Security.Claims.Claim("tenant_id", TenantA.ToString()),
+                new System.Security.Claims.Claim("email", $"mover{index}@x.example"),
+                new System.Security.Claims.Claim("email_verified", "true"),
+            };
+            var result = await transformation.TransformAsync(new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(claims, "test")));
+            return result.FindFirst("sub")?.Value;
+        }
+
+        // Eight requests per person, all at once: every one is answered as the same person, whichever wins.
+        var answers = await Task.WhenAll(Enumerable.Range(0, 4).SelectMany(static i => Enumerable.Repeat(i, 8)).Select(SignInAsync));
+        var expected = Enumerable.Range(0, 4).SelectMany(i => Enumerable.Repeat(users[i].Id.ToString(), 8)).ToArray();
+        Assert.Equal(expected, answers);
+
+        await using var check = host.CreateAsyncScope();
+        using var established = AmbientTenantContext.Use(TenantA);
+        var checkStore = check.ServiceProvider.GetRequiredService<IIdentityStore>();
+        foreach (var (id, subject) in users)
+        {
+            var moved = (await checkStore.GetPrincipalAsync(id, CancellationToken.None))!;
+            Assert.Equal((Current, subject), (moved.Issuer, moved.Subject));
+        }
+
+        Assert.Equal(4, (await checkStore.ListPrincipalsAsync(50, null, [], null, CancellationToken.None)).Items.Count);
+        var context = (EolentDbContext)check.ServiceProvider.GetRequiredService<ServiceContext>();
+        Assert.Equal(4, await context.Outbox.CountAsync(static r => r.Type == "identity.user.moved"));
     }
 }
