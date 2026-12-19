@@ -50,7 +50,7 @@ case "${1:-up}" in
       port="${port:-8080}"
       [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || die "EOLENT_IDP_PORT '$port' is not a port from 1024 to 65535"
     fi
-    taken="$(docker ps --filter "publish=$port" --format '{{.Names}} (compose project {{.Label "com.docker.compose.project"}})' | grep -v "^$PROJECT-" | head -n 1 || true)"
+    taken="$(docker ps --filter "publish=$port" --format '{{.Names}}|{{.Label "com.docker.compose.project"}}' | awk -F'|' -v p="$PROJECT" '$2 != p {print $1 " (compose project " $2 ")"; exit}' || true)"
     [ -z "$taken" ] || die "the port $port is already published by the container $taken. $hint"
     refuse_copied_stack
     mkdir -p "$STACK" "$SECRETS" "$CLAIMS_DIR" "$CLAIMS_STATE"
