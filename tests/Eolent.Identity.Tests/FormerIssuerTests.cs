@@ -376,22 +376,32 @@ public sealed class FormerIssuerTests : IDisposable
     [Fact]
     public async Task A_move_that_loses_to_another_request_of_the_same_person_is_repeated_and_answers_as_that_person()
     {
-        using var racing = new FormerIssuerTests(null, services: services => services.AddScoped<SignInResolver, ConflictingResolver>());
+        using var racing = new FormerIssuerTests(null, services: services =>
+            {
+                services.AddSingleton<ConflictCounter>();
+                services.AddScoped<SignInResolver, ConflictingResolver>();
+            });
         var id = await racing.BoundAsync("race@alpha.example", "old-21");
         Assert.Equal(HttpStatusCode.OK, await racing.AccessAsync(Token("new-21", "race@alpha.example")));
-        Assert.True(ConflictingResolver.Conflicts >= 1);
+        Assert.True(racing._host.Services.GetRequiredService<ConflictCounter>().Calls >= 2, "the first resolution of this host's request lost and was repeated");
         Assert.Equal("new-21", (await racing.LoadAsync(id)).User.Subject);
     }
 
-    private sealed class ConflictingResolver(IIdentityStore store, IUnitOfWork unit, Eolent.Kernel.Identifiers.IIdGenerator ids, TimeProvider time, Eolent.Kernel.Outbox.IOutbox outbox, IdentityOptions options, AutoProvisionLimiter limiter, ITenantContext tenant, Eolent.Kernel.Audit.IAuditTrail audit)
+    // Counts the resolutions of one host (never shared between hosts, so another test cannot satisfy the assertion).
+    private sealed class ConflictCounter
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public int Next() => Interlocked.Increment(ref _calls);
+    }
+
+    private sealed class ConflictingResolver(IIdentityStore store, IUnitOfWork unit, Eolent.Kernel.Identifiers.IIdGenerator ids, TimeProvider time, Eolent.Kernel.Outbox.IOutbox outbox, IdentityOptions options, AutoProvisionLimiter limiter, ITenantContext tenant, Eolent.Kernel.Audit.IAuditTrail audit, ConflictCounter counter)
         : SignInResolver(store, unit, ids, time, outbox, options, limiter, tenant, audit)
     {
-        private static int _conflicts;
-
-        public static int Conflicts => Volatile.Read(ref _conflicts);
-
         public override Task<SignInResult> ResolveAsync(SignIn signIn, CancellationToken cancellationToken)
-            => Interlocked.Increment(ref _conflicts) == 1 ? throw new Eolent.Kernel.Errors.ConcurrencyConflictException("lost", new InvalidOperationException()) : base.ResolveAsync(signIn, cancellationToken);
+            => counter.Next() == 1 ? throw new Eolent.Kernel.Errors.ConcurrencyConflictException("lost", new InvalidOperationException()) : base.ResolveAsync(signIn, cancellationToken);
     }
 
     // ----- the reset of one person's sign-in (plan section 4)
