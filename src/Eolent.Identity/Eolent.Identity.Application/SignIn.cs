@@ -36,7 +36,7 @@ public sealed record SignInResult(Guid? PrincipalId, Guid? KnownPrincipalId = nu
 }
 
 /// <summary>
-/// The reasons for which a sign-in is refused, as the code tells them apart. Each is a stable code written to the log (never to the response): an operator finds the code in docs/identity-sign-in-problems or the module's AGENTS.md.
+/// The reasons for which a sign-in is refused, as the code tells them apart. Each is a stable code written to the log (never to the response): an operator finds the code in docs/sign-in-problems.md or the module's AGENTS.md.
 /// The log line carries no address, subject, token or name.
 /// </summary>
 public static class SignInRefusal
