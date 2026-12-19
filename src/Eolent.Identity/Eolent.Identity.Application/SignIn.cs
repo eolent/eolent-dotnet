@@ -25,10 +25,81 @@ public sealed record SignIn(string Issuer, string Subject, string? Email, bool E
 /// <param name="PrincipalId">The Eolent principal id when the person may sign in, otherwise null.</param>
 /// <param name="KnownPrincipalId">The id of the principal that exists for this person even when it may not sign in (disabled), for the cache.</param>
 /// <param name="Moved">The person was moved from the former issuer by this sign-in (the cache forgets the old binding).</param>
-public sealed record SignInResult(Guid? PrincipalId, Guid? KnownPrincipalId = null, bool Moved = false)
+/// <param name="Reason">One of the <see cref="SignInRefusal"/> codes when the sign-in is refused and the resolver can say why; the transformation logs it. It never reaches the caller of the API.</param>
+public sealed record SignInResult(Guid? PrincipalId, Guid? KnownPrincipalId = null, bool Moved = false, string? Reason = null)
 {
     /// <summary>The person has no way in.</summary>
     public static SignInResult Refused { get; } = new((Guid?)null);
+
+    /// <summary>The person has no way in, for the stated reason (a <see cref="SignInRefusal"/> code); <paramref name="knownPrincipalId"/> is the principal that exists but may not sign in, for the cache.</summary>
+    public static SignInResult Refuse(string reason, Guid? knownPrincipalId = null) => new((Guid?)null, knownPrincipalId, false, reason);
+}
+
+/// <summary>
+/// The reasons for which a sign-in is refused, as the code tells them apart. Each is a stable code written to the log (never to the response): an operator finds the code in docs/identity-sign-in-problems or the module's AGENTS.md.
+/// The log line carries no address, subject, token or name.
+/// </summary>
+public static class SignInRefusal
+{
+    /// <summary>The token has no issuer or no subject.</summary>
+    public const string NoSubject = "no_subject";
+
+    /// <summary>The token is an agent's: agents never sign in through the person's mapping.</summary>
+    public const string AgentToken = "agent_token";
+
+    /// <summary>The token has no tenant claim and the deployment is not a single one, and no host operator is bound to its issuer and subject.</summary>
+    public const string NoTenantClaimNoHostOperator = "no_tenant_claim_no_host_operator";
+
+    /// <summary>The token's tenant claim is not a UUID.</summary>
+    public const string TenantClaimInvalid = "tenant_claim_invalid";
+
+    /// <summary>The tenant that the token names does not exist in the tenant directory.</summary>
+    public const string UnknownTenant = "unknown_tenant";
+
+    /// <summary>The token's groups claim is refused (not an array of strings, no iat, or too long lived).</summary>
+    public const string GroupsRefused = "groups_refused";
+
+    /// <summary>The issuer or the subject is longer than the module stores.</summary>
+    public const string IdentifierTooLong = "identifier_too_long";
+
+    /// <summary>The user (or host operator) bound to the token's issuer and subject, or holding the token's address, is disabled.</summary>
+    public const string UserDisabled = "user_disabled";
+
+    /// <summary>The token carries no address (or one the module cannot use), so no invitation can match, and the tenant does not auto-provision.</summary>
+    public const string NoAddress = "no_address";
+
+    /// <summary>The token's address is not verified, so no invitation may bind, and the tenant does not auto-provision.</summary>
+    public const string AddressNotVerified = "address_not_verified";
+
+    /// <summary>No user is bound to the token's issuer and subject, there is no invitation for its verified address, and the tenant does not auto-provision.</summary>
+    public const string NoUserNoInvitation = "no_user_no_invitation";
+
+    /// <summary>The user of the token's verified address is bound to another issuer (neither the token's nor, while the former-issuer rule is on, the former one).</summary>
+    public const string BoundToOtherIssuer = "bound_to_other_issuer";
+
+    /// <summary>The user of the token's verified address is bound to the token's own issuer, with another subject.</summary>
+    public const string BoundToOtherSubject = "bound_to_other_subject";
+
+    /// <summary>The user is bound to the former issuer but the rule's <c>Until</c> has passed.</summary>
+    public const string FormerIssuerUntilPassed = "former_issuer_until_passed";
+
+    /// <summary>The former-issuer rule is on and the user is bound to the former issuer, but the user is not active.</summary>
+    public const string FormerIssuerUserNotActive = "former_issuer_user_not_active";
+
+    /// <summary>The former-issuer rule is on, but the token's address is not this user's (or the user's address is made up).</summary>
+    public const string FormerIssuerAddressNotUsers = "former_issuer_address_not_users";
+
+    /// <summary>The former-issuer rule is on, but the user holds the administrator role and the address is not listed.</summary>
+    public const string FormerIssuerAdministratorNotListed = "former_issuer_administrator_not_listed";
+
+    /// <summary>The address that the new user would hold belongs to another user (or to an invitation that cannot be bound).</summary>
+    public const string AddressTaken = "address_taken";
+
+    /// <summary>The tenant's auto-provisioning limit per minute is used up.</summary>
+    public const string AutoProvisionLimit = "auto_provision_limit";
+
+    /// <summary>The first request of a new person lost a race and the repeat lost too.</summary>
+    public const string ConcurrentConflict = "concurrent_conflict";
 }
 
 /// <summary>Remembers which principal a token belongs to, per instance, and forgets it when the principal changes on this instance.</summary>
@@ -122,7 +193,7 @@ public class SignInResolver
         if (signIn.Issuer.Length > IdentityLimits.IssuerLength || signIn.Subject.Length > IdentityLimits.SubjectLength)
         {
             // Longer than the columns: no principal could be stored for it (and the placeholder address is made of the subject).
-            return SignInResult.Refused;
+            return SignInResult.Refuse(SignInRefusal.IdentifierTooLong);
         }
 
         var bound = await _store.FindPrincipalBySubjectAsync(signIn.Issuer, signIn.Subject, cancellationToken).ConfigureAwait(false);
@@ -130,7 +201,7 @@ public class SignInResolver
         {
             if (bound.Status == PrincipalStatus.Disabled)
             {
-                return new SignInResult(null, bound.Id);
+                return SignInResult.Refuse(SignInRefusal.UserDisabled, bound.Id);
             }
 
             var merged = await MergeInvitationAsync(bound, email, signIn.EmailVerified, now, cancellationToken).ConfigureAwait(false);
@@ -150,7 +221,7 @@ public class SignInResolver
                 if (await _store.TrySaveLastSeenAsync(bound.Id, cancellationToken).ConfigureAwait(false) == PrincipalStatus.Disabled)
                 {
                     // A parallel request disabled the person while this one wrote: the stored row is the truth, not the entity this request read.
-                    return new SignInResult(null, bound.Id);
+                    return SignInResult.Refuse(SignInRefusal.UserDisabled, bound.Id);
                 }
             }
 
@@ -166,18 +237,25 @@ public class SignInResolver
                 if (invited.Subject is not null && string.Equals(invited.Issuer, signIn.Issuer, StringComparison.Ordinal) && string.Equals(invited.Subject, signIn.Subject, StringComparison.Ordinal))
                 {
                     // Another request of the same person bound (or moved) this row between the lookup by the pair and this lookup by the address: it is that person.
-                    return invited.Status == PrincipalStatus.Disabled ? new SignInResult(null, invited.Id) : new SignInResult(invited.Id, invited.Id);
+                    return invited.Status == PrincipalStatus.Disabled ? SignInResult.Refuse(SignInRefusal.UserDisabled, invited.Id) : new SignInResult(invited.Id, invited.Id);
                 }
 
-                if (invited.Subject is not null && await TryMoveAsync(invited, signIn, email, now, cancellationToken).ConfigureAwait(false) is { } moved)
+                if (invited.Subject is not null)
                 {
-                    return moved;
+                    var attempt = await TryMoveAsync(invited, signIn, email, now, cancellationToken).ConfigureAwait(false);
+                    if (attempt.Moved is { } moved)
+                    {
+                        return moved;
+                    }
+
+                    // The address belongs to a person who is bound already (another account) or disabled: no second way in. Only a disabled one is remembered by the cache.
+                    return SignInResult.Refuse(attempt.Refusal!, invited.Status == PrincipalStatus.Disabled ? invited.Id : null);
                 }
 
-                if (invited.Status != PrincipalStatus.Invited || invited.Subject is not null)
+                if (invited.Status != PrincipalStatus.Invited)
                 {
-                    // The address belongs to a person who is bound already (another account) or disabled: no second way in.
-                    return invited.Status == PrincipalStatus.Disabled ? new SignInResult(null, invited.Id) : SignInResult.Refused;
+                    // An unbound row that is not an invitation: disabled, or no way in either.
+                    return invited.Status == PrincipalStatus.Disabled ? SignInResult.Refuse(SignInRefusal.UserDisabled, invited.Id) : SignInResult.Refuse(SignInRefusal.AddressTaken);
                 }
 
                 invited.Issuer = signIn.Issuer;
@@ -194,7 +272,8 @@ public class SignInResolver
 
         if (!_options.AutoProvision || _tenant.CurrentTenantId is not { } tenant)
         {
-            return SignInResult.Refused;
+            // No user and no invitation could be bound: say what the token lacked.
+            return SignInResult.Refuse(email is null ? SignInRefusal.NoAddress : !signIn.EmailVerified ? SignInRefusal.AddressNotVerified : SignInRefusal.NoUserNoInvitation);
         }
 
         // Only a verified address is a real one. An address the provider did not verify would take it from the person it belongs to (an administrator could not invite it, and its owner could not bind it later), so
@@ -202,13 +281,13 @@ public class SignInResolver
         var address = email is not null && signIn.EmailVerified ? email : PlaceholderAddress(signIn.Issuer, signIn.Subject);
         if (await _store.FindPrincipalByEmailAsync(address, cancellationToken).ConfigureAwait(false) is not null)
         {
-            return SignInResult.Refused;
+            return SignInResult.Refuse(SignInRefusal.AddressTaken);
         }
 
         // The budget is spent where a principal is about to be created, not on a sign-in that is refused for its address.
         if (!_limiter.TryAcquire(tenant))
         {
-            return SignInResult.Refused;
+            return SignInResult.Refuse(SignInRefusal.AutoProvisionLimit);
         }
 
         var principal = new Principal
@@ -232,14 +311,32 @@ public class SignInResolver
 
     // The former-issuer rule (hub ADR 0037, spec/tokens.md section 5b). Conditions 1 (nobody of the tenant is bound to the token's pair) and 2 (the token's verified address is this user's) hold when this is called.
     // The others: the user is active and bound to exactly the former issuer, the time is before Until, and a tenant administrator's address is listed. A user whose stored address is made up (".invalid") has no
-    // address to compare. The token's own issuer must not be the former one: that would be a new subject at the same issuer, not a move. Returns null when the rule does not apply.
-    private async Task<SignInResult?> TryMoveAsync(Principal user, SignIn signIn, string? email, DateTimeOffset now, CancellationToken cancellationToken)
+    // address to compare. The token's own issuer must not be the former one: that would be a new subject at the same issuer, not a move. Returns the move, or the reason it did not happen.
+    private async Task<(SignInResult? Moved, string? Refusal)> TryMoveAsync(Principal user, SignIn signIn, string? email, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var rule = _options.FormerIssuer;
-        if (email is null || !rule.IsOn(now) || user.Status != PrincipalStatus.Active || user.Subject is null || !rule.IsFormer(user.Issuer) || rule.IsFormer(signIn.Issuer)
-            || !string.Equals(user.Email, email, StringComparison.Ordinal) || user.Email.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase))
+
+        // The reason when the rule does not decide: the row is disabled, or it is bound to another sign-in.
+        var otherwise = user.Status == PrincipalStatus.Disabled ? SignInRefusal.UserDisabled : string.Equals(user.Issuer, signIn.Issuer, StringComparison.Ordinal) ? SignInRefusal.BoundToOtherSubject : SignInRefusal.BoundToOtherIssuer;
+        if (email is null || user.Subject is null || !rule.IsFormer(user.Issuer) || rule.IsFormer(signIn.Issuer))
         {
-            return null;
+            return (null, otherwise);
+        }
+
+        // The user is bound to exactly the former issuer and the token comes from another one: the rule is the one that says no, and which of its conditions failed.
+        if (!rule.IsOn(now))
+        {
+            return (null, rule.UntilUtc is null ? otherwise : SignInRefusal.FormerIssuerUntilPassed);
+        }
+
+        if (user.Status != PrincipalStatus.Active)
+        {
+            return (null, SignInRefusal.FormerIssuerUserNotActive);
+        }
+
+        if (!string.Equals(user.Email, email, StringComparison.Ordinal) || user.Email.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, SignInRefusal.FormerIssuerAddressNotUsers);
         }
 
         // Condition 5 looks at the roles the user had before this token.
@@ -247,7 +344,7 @@ public class SignInResolver
         if (admin is not null && !rule.IsListed(email)
             && (await _store.GetAssignmentsOfPrincipalAsync(user.Id, cancellationToken).ConfigureAwait(false)).Any(a => a.RoleId == admin.Id))
         {
-            return null;
+            return (null, SignInRefusal.FormerIssuerAdministratorNotListed);
         }
 
         var (oldIssuer, oldSubject) = (user.Issuer, user.Subject);
@@ -260,7 +357,7 @@ public class SignInResolver
         // The automatic entry of the change keeps the user's own properties; this one names the old and the new binding and the address that matched, so the log shows what moved.
         _audit?.RecordUpdate("identity", "Principal", user.Id.ToString(), BindingChanges(oldIssuer, oldSubject, user.Issuer, user.Subject, email, email));
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return new SignInResult(user.Id, user.Id, Moved: true);
+        return (new SignInResult(user.Id, user.Id, Moved: true), null);
     }
 
     /// <summary>The change set of the explicit audit entry of a move or a reset: the issuer and subject and the address, old and new.</summary>

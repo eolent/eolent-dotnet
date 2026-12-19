@@ -4,6 +4,8 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **A refused sign-in says why in the log.** The identity module writes one `Information` line when it refuses a sign-in: `Sign-in refused: reason <code>, issuer ..., tenant ..., user ...`, with a reason code such as `no_user_no_invitation`, `user_disabled`, `bound_to_other_issuer` or `former_issuer_administrator_not_listed` (the list is in [docs/sign-in-problems.md](docs/sign-in-problems.md) and `SignInRefusal`). The line has no address, subject, name or token; the answer of the API is the same plain `401` as before, and there is no new setting. It is written per refused request. `SignInResult` has a new last property `Reason`, and `IdentitySignInTransformation` takes an optional logger. Not breaking.
+
 ## 0.2.0-alpha.13 (own records, a change of identity provider, mail with copies and attachments, inbound mail, `eolent deploy`)
 
 Released with eolent-react and eolent-kotlin at the same version. An entity can belong to a person or to a department, and each person sees only their own rows (hub ADR 0034), with departments in the identity module. People move to a new identity provider at their first sign-in, and an administrator can reset one person's sign-in (hub ADR 0037). Outgoing mail has copies, blind copies and attachments; inbound mail reaches a module's handler. The command line signs in to a Console and deploys an application (`eolent login`, `eolent deploy`, also as tools of `eolent mcp`). The files module can keep its content in an S3-compatible bucket.
