@@ -18,7 +18,7 @@ using Microsoft.AspNetCore.Routing;
 namespace Eolent.Identity.Api;
 
 /// <summary>A user as the API shows it. <c>version</c> is the concurrency token, also sent as the <c>ETag</c>.</summary>
-public sealed record UserResponse(Guid Id, string Email, string? DisplayName, string Status, string Source, IReadOnlyList<Guid> RoleIds, DateTimeOffset? LastSeenAt, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+public sealed record UserResponse(Guid Id, string Email, string? DisplayName, string Status, string Source, IReadOnlyList<Guid> RoleIds, DateTimeOffset? LastSeenAt, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, bool AwaitingMove);
 
 /// <summary>A role as the API shows it: its permissions are the stored grants, and for the administrator role every tenant permission of the installed modules.</summary>
 public sealed record RoleResponse(Guid Id, string Name, string? Description, bool IsAdministrator, IReadOnlyList<string> Permissions, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
@@ -46,7 +46,7 @@ public static class IdentityEndpoints
 
     private static readonly ListQuerySpec UserSpec = new()
     {
-        Filterable = [new ListFilterSpec("status")],
+        Filterable = [new ListFilterSpec("status"), new ListFilterSpec("awaitingMove")],
         Sortable = ["createdAt"],
         DefaultSort = new ListSort("createdAt", Descending: true),
         Searchable = true,
@@ -71,7 +71,7 @@ public static class IdentityEndpoints
 
         endpoints.MapGet("/api/v1/users", (Func<HttpContext, IdentityService, ListCursorCodec, Task<IResult>>)ListUsersAsync)
             .RequirePermission("Identity.Users.Read")
-            .EolentOperation(Module, "identityUsersList", Tenancy.TenantScoped, "Principal", "The users of the current tenant, newest first; filter[status]=invited, active or disabled; q searches e-mail address and display name.")
+            .EolentOperation(Module, "identityUsersList", Tenancy.TenantScoped, "Principal", "The users of the current tenant, newest first; filter[status]=invited, active or disabled; filter[awaitingMove]=true lists the users still bound to the former issuer while a change of identity provider is under way; q searches e-mail address and display name.")
             .EolentList(UserSpec)
             .Produces<UserListResponse>(StatusCodes.Status200OK);
         endpoints.MapPost("/api/v1/users", (Func<HttpContext, IdentityService, Task<IResult>>)InviteUserAsync)
@@ -101,6 +101,12 @@ public static class IdentityEndpoints
         endpoints.MapPost("/api/v1/users/{userId}/actions/enable", (Func<string, HttpContext, IdentityService, Task<IResult>>)EnableUserAsync)
             .RequirePermission("Identity.Users.Disable")
             .EolentOperation(Module, "identityUsersEnable", Tenancy.TenantScoped, "Principal", "Enable a disabled user again. Enabling an enabled user changes nothing.")
+            .EmitsETag()
+            .Produces<UserResponse>(StatusCodes.Status200OK);
+        endpoints.MapPost("/api/v1/users/{userId}/actions/reset-sign-in", (Func<string, HttpContext, IdentityService, Task<IResult>>)ResetSignInAsync)
+            .RequirePermission("Identity.Users.ResetSignIn")
+            .EolentOperation(Module, "identityUsersResetSignIn", Tenancy.TenantScoped, "Principal", "Take a user's issuer and subject away and invite the user again, with the same id and roles; the person accepts the invitation by a verified address as anybody does. An optional new email address (a tenant administrator only) hands the person to whoever controls it. The caller must hold every permission the user's roles give. Not for oneself, the last active administrator or a disabled user.")
+            .Accepts<ResetSignIn>(isOptional: true, "application/json")
             .EmitsETag()
             .Produces<UserResponse>(StatusCodes.Status200OK);
         endpoints.MapPut("/api/v1/users/{userId}/roles/{roleId}", (Func<string, string, HttpContext, IdentityService, Task<IResult>>)AssignRoleAsync)
@@ -165,8 +171,8 @@ public static class IdentityEndpoints
         return endpoints;
     }
 
-    private static UserResponse Show(Principal user, IReadOnlyList<Guid> roleIds)
-        => new(user.Id, user.Email, user.DisplayName, user.Status.ToString().ToLowerInvariant(), user.Source, roleIds, user.LastSeenAt, user.Version, user.CreatedAt, user.UpdatedAt);
+    private static UserResponse Show(Principal user, IReadOnlyList<Guid> roleIds, bool awaitingMove)
+        => new(user.Id, user.Email, user.DisplayName, user.Status.ToString().ToLowerInvariant(), user.Source, roleIds, user.LastSeenAt, user.Version, user.CreatedAt, user.UpdatedAt, awaitingMove);
 
     private static RoleResponse Show(Role role, IReadOnlyList<string> permissions)
         => new(role.Id, role.Name, role.Description, role.IsAdministrator, permissions, role.Version, role.CreatedAt, role.UpdatedAt);
@@ -174,7 +180,7 @@ public static class IdentityEndpoints
     private static async Task<UserResponse> ShowUserAsync(Principal user, IdentityService service, HttpContext context)
     {
         var roles = await service.RoleIdsOfAsync([user.Id], context.RequestAborted).ConfigureAwait(false);
-        return Show(user, roles.GetValueOrDefault(user.Id) ?? []);
+        return Show(user, roles.GetValueOrDefault(user.Id) ?? [], service.AwaitingMove(user));
     }
 
     private static async Task<RoleResponse> ShowRoleAsync(Role role, IdentityService service, HttpContext context)
@@ -212,6 +218,27 @@ public static class IdentityEndpoints
     private static async Task<IResult> DisableUserAsync(string userId, HttpContext context, IdentityService service)
     {
         var user = await service.DisableAsync(ParseId(userId), context.RequestAborted).ConfigureAwait(false);
+        context.Response.SetETag(user);
+        return Results.Ok(await ShowUserAsync(user, service, context).ConfigureAwait(false));
+    }
+
+    private static async Task<IResult> ResetSignInAsync(string userId, HttpContext context, IdentityService service)
+    {
+        var id = ParseId(userId);
+        ResetSignIn? request = null;
+        if (context.Request.ContentLength is > 0 || context.Request.Headers.ContainsKey("Transfer-Encoding"))
+        {
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<ResetSignIn>(context.RequestAborted).ConfigureAwait(false);
+            }
+            catch (JsonException)
+            {
+                throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
+            }
+        }
+
+        var user = await service.ResetSignInAsync(id, request?.Email, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(user);
         return Results.Ok(await ShowUserAsync(user, service, context).ConfigureAwait(false));
     }
@@ -316,12 +343,20 @@ public static class IdentityEndpoints
         }
 
         statuses = [.. statuses.Distinct()];
+        AwaitingMoveFilter? awaiting = null;
+        if (request.Equal.TryGetValue("awaitingMove", out var flags))
+        {
+            // Both values at once would be everybody: the filter is a single boolean.
+            var texts = flags.Select(static v => Convert.ToString(v, CultureInfo.InvariantCulture)).ToList();
+            awaiting = texts.Count == 1 && bool.TryParse(texts[0], out var wanted) ? service.AwaitingMoveFilterFor(wanted) : throw new EolentValidationException([ValidationItem.InvalidParameter("filter[awaitingMove]")]);
+        }
+
         var after = DecodePosition(codec, UserCursor, request);
-        int? total = request.IncludeTotal ? await service.CountUsersAsync(statuses, request.Search, context.RequestAborted).ConfigureAwait(false) : null;
-        var page = await service.ListUsersAsync(request.Limit, after, statuses, request.Search, context.RequestAborted).ConfigureAwait(false);
+        int? total = request.IncludeTotal ? await service.CountUsersAsync(statuses, request.Search, awaiting, context.RequestAborted).ConfigureAwait(false) : null;
+        var page = await service.ListUsersAsync(request.Limit, after, statuses, request.Search, awaiting, context.RequestAborted).ConfigureAwait(false);
         var roles = await service.RoleIdsOfAsync([.. page.Items.Select(static u => u.Id)], context.RequestAborted).ConfigureAwait(false);
         var next = page.HasMore ? EncodePosition(codec, UserCursor, request, page.Items[^1].CreatedAt, page.Items[^1].Id) : null;
-        return Results.Json(new UserListResponse([.. page.Items.Select(u => Show(u, roles.GetValueOrDefault(u.Id) ?? []))], next, total));
+        return Results.Json(new UserListResponse([.. page.Items.Select(u => Show(u, roles.GetValueOrDefault(u.Id) ?? [], service.AwaitingMove(u)))], next, total));
     }
 
     private static async Task<IResult> ListRolesAsync(HttpContext context, IdentityService service, ListCursorCodec codec)

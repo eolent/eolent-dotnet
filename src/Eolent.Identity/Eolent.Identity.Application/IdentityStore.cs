@@ -11,6 +11,11 @@ namespace Eolent.Identity.Application;
 /// <param name="Id">Its identifier, which breaks ties between items of the same instant.</param>
 public sealed record IdentityPosition(DateTimeOffset CreatedAt, Guid Id);
 
+/// <summary>The filter <c>awaitingMove</c> of the list of users: who is still bound to the former issuer while the rule is on.</summary>
+/// <param name="Wanted">True for the users who wait, false for the others.</param>
+/// <param name="FormerIssuer">The exact former issuer while the rule is on, or null when it is off (then nobody waits).</param>
+public sealed record AwaitingMoveFilter(bool Wanted, string? FormerIssuer);
+
 /// <summary>A page of principals, newest first.</summary>
 /// <param name="Items">The items of the page.</param>
 /// <param name="HasMore">Whether more items follow.</param>
@@ -44,8 +49,14 @@ public interface IIdentityStore
     /// <summary>A page of principals, newest first, filtered by status (any of <paramref name="statuses"/>; none given means every status) and by text (e-mail or display name, ignoring case).</summary>
     Task<PrincipalPage> ListPrincipalsAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken);
 
-    /// <summary>How many principals match the filters of <see cref="ListPrincipalsAsync"/>.</summary>
+    /// <summary>The same with the filter <c>awaitingMove</c>; null leaves it out.</summary>
+    Task<PrincipalPage> ListPrincipalsAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, AwaitingMoveFilter? awaitingMove, CancellationToken cancellationToken);
+
+    /// <summary>How many principals match the filters of <see cref="ListPrincipalsAsync(int, IdentityPosition?, IReadOnlyCollection{PrincipalStatus}, string?, CancellationToken)"/>.</summary>
     Task<int> CountPrincipalsAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken);
+
+    /// <summary>The same with the filter <c>awaitingMove</c>; null leaves it out.</summary>
+    Task<int> CountPrincipalsAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, AwaitingMoveFilter? awaitingMove, CancellationToken cancellationToken);
 
     /// <summary>Starts tracking a new principal.</summary>
     void AddPrincipal(Principal principal);

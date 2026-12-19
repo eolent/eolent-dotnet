@@ -12465,7 +12465,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "The users of the current tenant, newest first; filter[status]=invited, active or disabled; q searches e-mail address and display name.",
+        "summary": "The users of the current tenant, newest first; filter[status]=invited, active or disabled; filter[awaitingMove]=true lists the users still bound to the former issuer while a change of identity provider is under way; q searches e-mail address and display name.",
         "x-eolent-permission": "Identity.Users.Read",
         "x-eolent-tenancy": "tenantScoped",
         "security": [
@@ -12477,7 +12477,8 @@
           "createdAt"
         ],
         "x-eolent-filterable": [
-          "status"
+          "status",
+          "awaitingMove"
         ],
         "x-eolent-searchable": true,
         "parameters": [
@@ -12523,7 +12524,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The users of the current tenant, newest first; filter[status]=invited, active or disabled; q searches e-mail address and display name.",
+            "description": "The users of the current tenant, newest first; filter[status]=invited, active or disabled; filter[awaitingMove]=true lists the users still bound to the former issuer while a change of identity provider is under way; q searches e-mail address and display name.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12577,6 +12578,9 @@
                           "updatedAt": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "awaitingMove": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -12589,7 +12593,8 @@
                           "lastSeenAt",
                           "version",
                           "createdAt",
-                          "updatedAt"
+                          "updatedAt",
+                          "awaitingMove"
                         ]
                       }
                     },
@@ -12760,6 +12765,9 @@
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "awaitingMove": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -12772,7 +12780,8 @@
                     "lastSeenAt",
                     "version",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "awaitingMove"
                   ]
                 }
               }
@@ -12914,6 +12923,9 @@
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "awaitingMove": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -12926,7 +12938,8 @@
                     "lastSeenAt",
                     "version",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "awaitingMove"
                   ]
                 }
               }
@@ -13096,6 +13109,9 @@
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "awaitingMove": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -13108,7 +13124,8 @@
                     "lastSeenAt",
                     "version",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "awaitingMove"
                   ]
                 }
               }
@@ -13260,6 +13277,9 @@
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "awaitingMove": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -13272,7 +13292,8 @@
                     "lastSeenAt",
                     "version",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "awaitingMove"
                   ]
                 }
               }
@@ -13404,6 +13425,9 @@
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "awaitingMove": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -13416,7 +13440,175 @@
                     "lastSeenAt",
                     "version",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "awaitingMove"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The strong entity tag of the resource: its version in double quotes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or fails validation, or a tenant is required.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, the feature is off, or the tenant is suspended or does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{userId}/actions/reset-sign-in": {
+      "post": {
+        "operationId": "identityUsersResetSignIn",
+        "tags": [
+          "identity"
+        ],
+        "summary": "Take a user's issuer and subject away and invite the user again, with the same id and roles; the person accepts the invitation by a verified address as anybody does. An optional new email address (a tenant administrator only) hands the person to whoever controls it. The caller must hold every permission the user's roles give. Not for oneself, the last active administrator or a disabled user.",
+        "x-eolent-permission": "Identity.Users.ResetSignIn",
+        "x-eolent-tenancy": "tenantScoped",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Take a user's issuer and subject away and invite the user again, with the same id and roles; the person accepts the invitation by a verified address as anybody does. An optional new email address (a tenant administrator only) hands the person to whoever controls it. The caller must hold every permission the user's roles give. Not for oneself, the last active administrator or a disabled user.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "displayName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "roleIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "lastSeenAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "awaitingMove": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "email",
+                    "displayName",
+                    "status",
+                    "source",
+                    "roleIds",
+                    "lastSeenAt",
+                    "version",
+                    "createdAt",
+                    "updatedAt",
+                    "awaitingMove"
                   ]
                 }
               }
@@ -13633,6 +13825,9 @@
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "awaitingMove": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -13645,7 +13840,8 @@
                     "lastSeenAt",
                     "version",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "awaitingMove"
                   ]
                 }
               }

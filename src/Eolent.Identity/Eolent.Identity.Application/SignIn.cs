@@ -264,13 +264,13 @@ public class SignInResolver
     }
 
     /// <summary>The change set of the explicit audit entry of a move or a reset: the issuer and subject and the address, old and new.</summary>
-    internal static IReadOnlyList<AuditChange> BindingChanges(string? oldIssuer, string? oldSubject, string? newIssuer, string? newSubject, string oldEmail, string newEmail)
+    public static IReadOnlyList<AuditChange> BindingChanges(string? oldIssuer, string? oldSubject, string? newIssuer, string? newSubject, string oldEmail, string newEmail)
     {
         static System.Text.Json.Nodes.JsonNode? Node(string? text) => text is null ? null : System.Text.Json.Nodes.JsonValue.Create(text);
         return
         [
-            AuditChange.Changed("/issuer", Node(oldIssuer), Node(newIssuer)),
-            AuditChange.Changed("/subject", Node(oldSubject), Node(newSubject)),
+            newIssuer is null ? AuditChange.Removed("/issuer", Node(oldIssuer)) : AuditChange.Changed("/issuer", Node(oldIssuer), Node(newIssuer)),
+            newSubject is null ? AuditChange.Removed("/subject", Node(oldSubject)) : AuditChange.Changed("/subject", Node(oldSubject), Node(newSubject)),
             AuditChange.Changed("/email", Node(oldEmail), Node(newEmail)),
         ];
     }

@@ -178,9 +178,13 @@ public sealed class EfIdentityStore : IIdentityStore
     public Task<Principal?> FindPrincipalByEmailAsync(string email, CancellationToken cancellationToken) => _context.Set<Principal>().SingleOrDefaultAsync(e => e.Email == email, cancellationToken);
 
     /// <inheritdoc />
-    public async Task<PrincipalPage> ListPrincipalsAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken)
+    public Task<PrincipalPage> ListPrincipalsAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken)
+        => ListPrincipalsAsync(limit, after, statuses, text, null, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PrincipalPage> ListPrincipalsAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, AwaitingMoveFilter? awaitingMove, CancellationToken cancellationToken)
     {
-        var items = FilterPrincipals(statuses, text);
+        var items = FilterPrincipals(statuses, text, awaitingMove);
         if (after is not null)
         {
             var (at, id) = (after.CreatedAt, after.Id);
@@ -192,7 +196,11 @@ public sealed class EfIdentityStore : IIdentityStore
     }
 
     /// <inheritdoc />
-    public Task<int> CountPrincipalsAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken) => FilterPrincipals(statuses, text).CountAsync(cancellationToken);
+    public Task<int> CountPrincipalsAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken) => CountPrincipalsAsync(statuses, text, null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<int> CountPrincipalsAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, AwaitingMoveFilter? awaitingMove, CancellationToken cancellationToken)
+        => FilterPrincipals(statuses, text, awaitingMove).CountAsync(cancellationToken);
 
     /// <inheritdoc />
     public void AddPrincipal(Principal principal)
@@ -381,9 +389,18 @@ public sealed class EfIdentityStore : IIdentityStore
     }
 
     // The status filter and the text search: the e-mail (lower case) and the display name, both compared in lower case, so PostgreSQL (case-sensitive) and SQL Server agree.
-    private IQueryable<Principal> FilterPrincipals(IReadOnlyCollection<PrincipalStatus> statuses, string? text)
+    private IQueryable<Principal> FilterPrincipals(IReadOnlyCollection<PrincipalStatus> statuses, string? text, AwaitingMoveFilter? awaitingMove)
     {
         IQueryable<Principal> items = _context.Set<Principal>().AsNoTracking();
+        if (awaitingMove is not null)
+        {
+            // Who waits: bound to the former issuer while the rule is on. With the rule off nobody waits (the filter for the others is everybody). The database compares the text by its collation; the list shows the exact answer in each row.
+            var former = awaitingMove.FormerIssuer;
+            items = awaitingMove.Wanted
+                ? former is null ? items.Where(static e => false) : items.Where(e => e.Issuer == former)
+                : former is null ? items : items.Where(e => e.Issuer == null || e.Issuer != former);
+        }
+
         if (statuses.Count > 0)
         {
             var wanted = statuses.ToList();

@@ -36,6 +36,11 @@
       "parent": "Identity.Users"
     },
     {
+      "name": "Identity.Users.ResetSignIn",
+      "displayName": "Reset the sign-in of users",
+      "parent": "Identity.Users"
+    },
+    {
       "name": "Identity.Users.AssignRoles",
       "displayName": "Give roles to users and take them away",
       "parent": "Identity.Users"
@@ -542,7 +547,7 @@
       "operationId": "identityUsersList",
       "method": "GET",
       "path": "/api/v1/users",
-      "description": "The users of the current tenant, newest first; filter[status]=invited, active or disabled; q searches e-mail address and display name.",
+      "description": "The users of the current tenant, newest first; filter[status]=invited, active or disabled; filter[awaitingMove]=true lists the users still bound to the former issuer while a change of identity provider is under way; q searches e-mail address and display name.",
       "permission": "Identity.Users.Read",
       "tenancy": "tenantScoped",
       "entity": "Principal"
@@ -593,6 +598,15 @@
       "entity": "Principal"
     },
     {
+      "operationId": "identityUsersResetSignIn",
+      "method": "POST",
+      "path": "/api/v1/users/{userId}/actions/reset-sign-in",
+      "description": "Take a user's issuer and subject away and invite the user again, with the same id and roles; the person accepts the invitation by a verified address as anybody does. An optional new email address (a tenant administrator only) hands the person to whoever controls it. The caller must hold every permission the user's roles give. Not for oneself, the last active administrator or a disabled user.",
+      "permission": "Identity.Users.ResetSignIn",
+      "tenancy": "tenantScoped",
+      "entity": "Principal"
+    },
+    {
       "operationId": "identityUsersRolesUnassign",
       "method": "DELETE",
       "path": "/api/v1/users/{userId}/roles/{roleId}",
@@ -635,6 +649,16 @@
       "arguments": [
         "name"
       ]
+    },
+    {
+      "code": "Identity.Users.ResetSelf",
+      "status": 409,
+      "description": "A user cannot reset their own sign-in."
+    },
+    {
+      "code": "Identity.Users.ResetDisabled",
+      "status": 409,
+      "description": "The sign-in of a disabled user cannot be reset: enable the user first."
     },
     {
       "code": "Identity.Roles.SystemRole",

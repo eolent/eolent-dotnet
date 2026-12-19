@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Identity.Contracts;
 using Eolent.Identity.Domain;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Identifiers;
@@ -34,6 +35,12 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
     /// <summary>The module code of a change that would leave the tenant without an administrator.</summary>
     public const string LastAdministrator = "Identity.Roles.LastAdministrator";
 
+    /// <summary>The module code of a reset of the caller's own sign-in.</summary>
+    public const string ResetSelf = "Identity.Users.ResetSelf";
+
+    /// <summary>The module code of a reset of a disabled user.</summary>
+    public const string ResetDisabled = "Identity.Users.ResetDisabled";
+
     private readonly IIdentityStore _store;
     private readonly IUnitOfWork _unit;
     private readonly IIdGenerator _ids;
@@ -43,13 +50,16 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
     private readonly IPrincipalCache _cache;
     private readonly IPermissionChecker _checker;
     private readonly ICallerAccessor _callers;
+    private readonly IAuditTrail _audit;
+    private readonly IdentityOptions? _options;
 
     // Grants come from an external source: an invitation that names roles would edit data that decides nothing (409 Eolent.ExternallyManaged).
     private readonly bool _rolesManagedExternally;
 
     /// <summary>Creates the service.</summary>
-    public IdentityService(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache, IPermissionChecker checker, ICallerAccessor callers, IdentityOptions? options = null)
+    public IdentityService(IIdentityStore store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, IOutbox outbox, IPermissionCatalog catalog, IPrincipalCache cache, IPermissionChecker checker, ICallerAccessor callers, IAuditTrail audit, IdentityOptions? options = null)
     {
+        _options = options;
         _rolesManagedExternally = options?.ExternalGrants.Enabled == true;
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(unit);
@@ -60,6 +70,8 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(checker);
         ArgumentNullException.ThrowIfNull(callers);
+        ArgumentNullException.ThrowIfNull(audit);
+        _audit = audit;
         _store = store;
         _unit = unit;
         _ids = ids;
@@ -158,6 +170,25 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
     public Task<PrincipalPage> ListUsersAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken)
         => _store.ListPrincipalsAsync(limit, after, statuses, text, cancellationToken);
 
+    /// <summary>A page of users with the filter <c>awaitingMove</c> (the one of <see cref="AwaitingMoveFilterFor"/>).</summary>
+    public Task<PrincipalPage> ListUsersAsync(int limit, IdentityPosition? after, IReadOnlyCollection<PrincipalStatus> statuses, string? text, AwaitingMoveFilter? awaitingMove, CancellationToken cancellationToken)
+        => _store.ListPrincipalsAsync(limit, after, statuses, text, awaitingMove, cancellationToken);
+
+    /// <summary>How many users match, with the filter <c>awaitingMove</c>.</summary>
+    public Task<int> CountUsersAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, AwaitingMoveFilter? awaitingMove, CancellationToken cancellationToken)
+        => _store.CountPrincipalsAsync(statuses, text, awaitingMove, cancellationToken);
+
+    /// <summary>The filter for <c>filter[awaitingMove]=<paramref name="wanted"/></c>: the former issuer is named only while the rule is on.</summary>
+    public AwaitingMoveFilter AwaitingMoveFilterFor(bool wanted)
+        => new(wanted, _options?.FormerIssuer.IsOn(_time.GetUtcNow()) == true ? _options.FormerIssuer.Issuer : null);
+
+    /// <summary>Whether the user is still bound to the former issuer while the rule is on (hub ADR 0037, plan section 7): the person who has not moved yet.</summary>
+    public bool AwaitingMove(Principal user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        return _options?.FormerIssuer is { } rule && rule.IsOn(_time.GetUtcNow()) && rule.IsFormer(user.Issuer);
+    }
+
     /// <summary>How many users match.</summary>
     public Task<int> CountUsersAsync(IReadOnlyCollection<PrincipalStatus> statuses, string? text, CancellationToken cancellationToken) => _store.CountPrincipalsAsync(statuses, text, cancellationToken);
 
@@ -229,6 +260,97 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
         _cache.Invalidate(user.Id);
     }
+
+    /// <summary>
+    /// Takes the user's issuer and subject away and invites the user again (hub ADR 0037, plan change-of-issuer section 4): the same id, the same roles, status <c>invited</c>, with a new address when one is given. It
+    /// can hand a person's access to somebody else, so it is guarded like a grant: the caller holds every permission the user's roles give (<c>403 Eolent.PermissionNotHeld</c>), and only a tenant administrator may
+    /// give a new address (the same refusal). Not for oneself, not for the last active administrator, not for a disabled user, and not to an address another user has (<c>409</c>). The change, an audit entry with the old
+    /// and the new binding and address, and the event <c>identity.user.sign-in-reset</c> are one commit. Roles are not named, so it stays available where roles are managed externally.
+    /// </summary>
+    /// <param name="userId">The user.</param>
+    /// <param name="newEmail">The new address, or null to keep the one the user has.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    public async Task<Principal> ResetSignInAsync(Guid userId, string? newEmail, CancellationToken cancellationToken)
+    {
+        string? email = null;
+        if (newEmail is not null)
+        {
+            new InviteUserValidator().Validate(new InviteUser(newEmail)).ThrowIfInvalid();
+            email = newEmail.Trim().ToLowerInvariant();
+        }
+
+        var reset = await _unit.ExecuteSerializableAsync(
+            async token =>
+            {
+                var user = await GetUserAsync(userId, token).ConfigureAwait(false);
+                var caller = _callers.Current ?? throw EolentException.Forbidden();
+
+                // A grantor gives only what they hold: resetting hands the person to whoever signs in next, with every permission of their roles.
+                var assignments = await _store.GetAssignmentsOfPrincipalAsync(user.Id, token).ConfigureAwait(false);
+                var roles = assignments.Count == 0 ? [] : await _store.GetRolesAsync([.. assignments.Select(static a => a.RoleId)], token).ConfigureAwait(false);
+                await RequireHeldAsync(await PermissionsToGiveAsync([.. roles], token).ConfigureAwait(false), null, token).ConfigureAwait(false);
+
+                var changesAddress = email is not null && !string.Equals(email, user.Email, StringComparison.Ordinal);
+                if (changesAddress && !await CallerIsTenantAdministratorAsync(caller, token).ConfigureAwait(false))
+                {
+                    // A new address hands over the person, not only their permissions: whoever controls it signs in with their id and history.
+                    throw new EolentPermissionNotHeldException([ResetSignInPermission], ["/email"]);
+                }
+
+                if (caller.Id == user.Id || caller.OnBehalfOf == user.Id)
+                {
+                    throw EolentException.Of(ResetSelf, 409);
+                }
+
+                if (user.Status == PrincipalStatus.Disabled)
+                {
+                    throw EolentException.Of(ResetDisabled, 409);
+                }
+
+                // A person with a made-up address (no verified one at the first sign-in) cannot accept an invitation without one.
+                if (email is null && user.Email.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new EolentValidationException([new ValidationItem("Eolent.Validation.Required", "/email")]);
+                }
+
+                var admin = await _store.GetAdministratorRoleAsync(token).ConfigureAwait(false);
+                if (user.Status == PrincipalStatus.Active && admin is not null && assignments.Any(a => a.RoleId == admin.Id)
+                    && await _store.CountActiveHoldersOfRoleAsync(admin.Id, token).ConfigureAwait(false) <= 1)
+                {
+                    throw EolentException.Of(LastAdministrator, 409);
+                }
+
+                if (changesAddress && await _store.FindPrincipalByEmailAsync(email!, token).ConfigureAwait(false) is { } holder && holder.Id != user.Id)
+                {
+                    throw EolentException.Of(EmailTaken, 409, ("email", email!));
+                }
+
+                var (oldIssuer, oldSubject, oldEmail) = (user.Issuer, user.Subject, user.Email);
+                user.Issuer = null;
+                user.Subject = null;
+                user.Status = PrincipalStatus.Invited;
+                user.Source = PrincipalSources.Invited;
+                if (changesAddress)
+                {
+                    user.Email = email!;
+                }
+
+                user.UpdatedAt = _time.GetUtcNow();
+                _outbox.Publish(IdentityEvents.UserSignInReset, new UserSignInResetEventData(user.Id, changesAddress), user.Id.ToString());
+                _audit.RecordUpdate("identity", "Principal", user.Id.ToString(), SignInResolver.BindingChanges(oldIssuer, oldSubject, null, null, oldEmail, user.Email));
+                await CommitAsync(user.Email, token).ConfigureAwait(false);
+                return user;
+            },
+            cancellationToken).ConfigureAwait(false);
+        _cache.Invalidate(reset.Id);
+        return reset;
+    }
+
+    /// <summary>The permission of <see cref="ResetSignInAsync"/>.</summary>
+    public const string ResetSignInPermission = "Identity.Users.ResetSignIn";
+
+    private async Task<bool> CallerIsTenantAdministratorAsync(Caller caller, CancellationToken cancellationToken)
+        => caller.Kind == PrincipalKind.User && (await _store.GetEffectiveGrantsAsync(caller.Id, cancellationToken).ConfigureAwait(false)).IsTenantAdministrator;
 
     /// <inheritdoc />
     public async Task<PrincipalSummary?> GetAsync(Guid id, CancellationToken cancellationToken)
