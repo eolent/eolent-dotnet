@@ -136,6 +136,12 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
             var version = _cache.Version;
             var signIn = new SignIn(issuer, subject, principal.FindFirst(names.Email)?.Value, string.Equals(principal.FindFirst(names.EmailVerified)?.Value, "true", StringComparison.OrdinalIgnoreCase), principal.FindFirst(names.Name)?.Value);
             var result = await ResolveAsync(tenant, signIn).ConfigureAwait(false);
+            if (result.Moved && result.KnownPrincipalId is { } movedId)
+            {
+                // The person's binding changed: what this instance remembers under the old issuer goes (and the entry below is not written for the version read before).
+                _cache.Invalidate(movedId);
+            }
+
             if (result.KnownPrincipalId is { } known)
             {
                 _cache.Set(key, known, result.PrincipalId is not null, version);
@@ -197,11 +203,11 @@ public sealed class IdentitySignInTransformation : IClaimsTransformation
 
                 return await scope.ServiceProvider.GetRequiredService<SignInResolver>().ResolveAsync(signIn, CancellationToken.None).ConfigureAwait(false);
             }
-            catch (UniqueViolationException) when (attempt == 1)
+            catch (Exception failure) when (failure is UniqueViolationException or Eolent.Kernel.Errors.ConcurrencyConflictException && attempt == 1)
             {
-                // Repeat in a new scope.
+                // Repeat in a new scope: the winner is found by the pair. Two first requests that move or bind the same row meet the row's version, not the index.
             }
-            catch (UniqueViolationException)
+            catch (Exception failure) when (failure is UniqueViolationException or Eolent.Kernel.Errors.ConcurrencyConflictException)
             {
                 return SignInResult.Refused;
             }

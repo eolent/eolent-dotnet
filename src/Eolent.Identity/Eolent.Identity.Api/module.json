@@ -225,6 +225,12 @@
       "description": "A user was enabled again."
     },
     {
+      "name": "identity.user.moved",
+      "direction": "publishes",
+      "entity": "Principal",
+      "description": "A user was moved from the former issuer to the issuer and subject of the token at the first sign-in after a change of identity provider. The data is the user id only."
+    },
+    {
       "name": "identity.role.created",
       "direction": "publishes",
       "entity": "Role",

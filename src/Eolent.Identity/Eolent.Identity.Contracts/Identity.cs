@@ -54,6 +54,9 @@ public static class IdentityEvents
     /// <summary>A user signed in for the first time and was bound to its invitation (or created by auto-provisioning).</summary>
     public const string UserActivated = "identity.user.activated";
 
+    /// <summary>A user was moved to the token's issuer and subject at the first sign-in after a change of identity provider (the data is the user's id only).</summary>
+    public const string UserMoved = "identity.user.moved";
+
     /// <summary>A user was disabled.</summary>
     public const string UserDisabled = "identity.user.disabled";
 

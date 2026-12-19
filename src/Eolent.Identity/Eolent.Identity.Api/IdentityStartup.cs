@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,8 +7,12 @@ using Eolent.Identity.Application;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Eolent.Identity.Api;
 
@@ -15,17 +20,25 @@ namespace Eolent.Identity.Api;
 /// Checks the settings when the host starts and runs the development seed. A Production host refuses to start with the seed enabled or with issuers whose subject is the principal id (they are for tests, samples
 /// and conformance runs). The seed registers principals with their grants, per tenant, through the same use cases as the API; it runs after the application's schema exists and before the host accepts requests.
 /// </summary>
-public sealed class IdentityStartup : IHostedService
+public sealed partial class IdentityStartup : IHostedService
 {
     private readonly IServiceScopeFactory _scopes;
     private readonly IdentityOptions _options;
     private readonly IHostEnvironment _environment;
     private readonly IPermissionCatalog? _catalog;
     private readonly ITenancyMode? _tenancy;
+    private readonly TimeProvider _time;
+    private readonly ILogger<IdentityStartup>? _logger;
+    private readonly IOptionsMonitor<JwtBearerOptions>? _bearer;
+    private readonly IAuthenticationSchemeProvider? _schemes;
 
     /// <summary>Creates the startup step.</summary>
-    public IdentityStartup(IServiceScopeFactory scopes, IdentityOptions options, IHostEnvironment environment, IPermissionCatalog? catalog = null, ITenancyMode? tenancy = null)
+    public IdentityStartup(IServiceScopeFactory scopes, IdentityOptions options, IHostEnvironment environment, IPermissionCatalog? catalog = null, ITenancyMode? tenancy = null, TimeProvider? time = null, ILogger<IdentityStartup>? logger = null, IOptionsMonitor<JwtBearerOptions>? bearer = null, IAuthenticationSchemeProvider? schemes = null)
     {
+        _time = time ?? TimeProvider.System;
+        _logger = logger;
+        _bearer = bearer;
+        _schemes = schemes;
         _catalog = catalog;
         _tenancy = tenancy;
         ArgumentNullException.ThrowIfNull(scopes);
@@ -41,10 +54,13 @@ public sealed class IdentityStartup : IHostedService
     {
         var single = _tenancy is { Mode: TenancyMode.SingleTenant };
         var problems = _options.Problems(_environment.IsProduction(), single).Concat(_catalog is null ? [] : ExternalGrantChecks.Problems(_options.ExternalGrants, _catalog)).ToList();
+        problems.AddRange(await FormerIssuerProblemsAsync().ConfigureAwait(false));
         if (problems.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", problems));
         }
+
+        WarnAboutFormerIssuer();
 
         if (single)
         {
@@ -66,6 +82,76 @@ public sealed class IdentityStartup : IHostedService
             using var tenant = AmbientTenantContext.Use(principal.TenantId);
             var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
             await service.SeedAsync(principal.PrincipalId, principal.Email, principal.Administrator, [.. principal.Permissions], cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // The start-up checks of the former-issuer rule (plan change-of-issuer section 3): the pair and the 90 days, the former issuer is not the configured one, and the issuer of tokens is verified at all (without that
+    // the rule could not tell the two issuers apart).
+    private async Task<IReadOnlyList<string>> FormerIssuerProblemsAsync()
+    {
+        var rule = _options.FormerIssuer;
+        var problems = rule.Problems(_time.GetUtcNow()).ToList();
+        if (!rule.IsConfigured || string.IsNullOrWhiteSpace(rule.Issuer))
+        {
+            return problems;
+        }
+
+        var bearer = await BearerOptionsAsync().ConfigureAwait(false);
+        var parameters = bearer.TokenValidationParameters;
+        var verified = parameters.ValidateIssuer
+            && (parameters.IssuerValidator is not null || parameters.IssuerValidatorUsingConfiguration is not null || !string.IsNullOrEmpty(parameters.ValidIssuer) || parameters.ValidIssuers?.Any() == true
+                || !string.IsNullOrEmpty(bearer.Authority) || bearer.Configuration?.Issuer is { Length: > 0 });
+        if (!verified)
+        {
+            problems.Add("Identity:FormerIssuer is set but the issuer of tokens is not verified (JWT bearer with an Authority or ValidIssuer and ValidateIssuer on): without it the former issuer and the new one cannot be told apart.");
+            return problems;
+        }
+
+        var configured = new List<string?> { parameters.ValidIssuer, bearer.Authority, bearer.Configuration?.Issuer };
+        configured.AddRange(parameters.ValidIssuers ?? []);
+        configured.AddRange(_options.Issuers.Select(static i => i.Issuer));
+        if (configured.Any(rule.IsFormer))
+        {
+            problems.Add("Identity:FormerIssuer:Issuer is the issuer that tokens are verified against now: name the issuer people come from, not the one they move to.");
+        }
+
+        return problems;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Identity:FormerIssuer:Until has passed: nobody is moved from the former issuer any more. Remove Identity:FormerIssuer from the settings.")]
+    private static partial void LogUntilPassed(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Identity:FormerIssuer:Administrators lists no address: no tenant administrator can be moved, so nobody who administers gets in until an address is listed and the host is restarted (or an administrator is named under Identity:Bootstrap:TenantAdministrators in a single deployment, or invited by a host operator in a multi one).")]
+    private static partial void LogNoAdministrators(ILogger logger);
+
+    private async Task<JwtBearerOptions> BearerOptionsAsync()
+    {
+        if (_bearer is null)
+        {
+            return new JwtBearerOptions();
+        }
+
+        var scheme = _schemes is null ? null : await _schemes.GetDefaultAuthenticateSchemeAsync().ConfigureAwait(false);
+        return _bearer.Get(scheme?.Name ?? JwtBearerDefaults.AuthenticationScheme);
+    }
+
+    private void WarnAboutFormerIssuer()
+    {
+        var rule = _options.FormerIssuer;
+        if (!rule.IsConfigured || _logger is null)
+        {
+            return;
+        }
+
+        if (!rule.IsOn(_time.GetUtcNow()))
+        {
+            LogUntilPassed(_logger);
+            return;
+        }
+
+        if (rule.ListedAdministrators().Count == 0)
+        {
+            LogNoAdministrators(_logger);
         }
     }
 
