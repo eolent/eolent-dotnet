@@ -42,64 +42,64 @@ public sealed record SignInResult(Guid? PrincipalId, Guid? KnownPrincipalId = nu
 public static class SignInRefusal
 {
     /// <summary>The token has no issuer or no subject.</summary>
-    public const string NoSubject = "no_subject";
+    public const string NoSubject = "no-subject";
 
     /// <summary>The token is an agent's: agents never sign in through the person's mapping.</summary>
-    public const string AgentToken = "agent_token";
+    public const string AgentToken = "agent-token";
 
     /// <summary>The token has no tenant claim and the deployment is not a single one, and no host operator is bound to its issuer and subject.</summary>
-    public const string NoTenantClaimNoHostOperator = "no_tenant_claim_no_host_operator";
+    public const string NoTenantClaimNoHostOperator = "no-tenant-claim-no-host-operator";
 
     /// <summary>The token's tenant claim is not a UUID.</summary>
-    public const string TenantClaimInvalid = "tenant_claim_invalid";
+    public const string TenantClaimInvalid = "tenant-claim-invalid";
 
     /// <summary>The tenant that the token names does not exist in the tenant directory.</summary>
-    public const string UnknownTenant = "unknown_tenant";
+    public const string UnknownTenant = "unknown-tenant";
 
     /// <summary>The token's groups claim is refused (not an array of strings, no iat, or too long lived).</summary>
-    public const string GroupsRefused = "groups_refused";
+    public const string GroupsRefused = "groups-refused";
 
     /// <summary>The issuer or the subject is longer than the module stores.</summary>
-    public const string IdentifierTooLong = "identifier_too_long";
+    public const string IdentifierTooLong = "subject-unusable";
 
     /// <summary>The user (or host operator) bound to the token's issuer and subject, or holding the token's address, is disabled.</summary>
-    public const string UserDisabled = "user_disabled";
+    public const string UserDisabled = "user-disabled";
 
     /// <summary>The token carries no address (or one the module cannot use), so no invitation can match, and the tenant does not auto-provision.</summary>
-    public const string NoAddress = "no_address";
+    public const string NoAddress = "no-address";
 
     /// <summary>The token's address is not verified, so no invitation may bind, and the tenant does not auto-provision.</summary>
-    public const string AddressNotVerified = "address_not_verified";
+    public const string AddressNotVerified = "address-not-verified";
 
     /// <summary>No user is bound to the token's issuer and subject, there is no invitation for its verified address, and the tenant does not auto-provision.</summary>
-    public const string NoUserNoInvitation = "no_user_no_invitation";
+    public const string NoUserNoInvitation = "no-user";
 
     /// <summary>The user of the token's verified address is bound to another issuer (neither the token's nor, while the former-issuer rule is on, the former one).</summary>
-    public const string BoundToOtherIssuer = "bound_to_other_issuer";
+    public const string BoundToOtherIssuer = "other-issuer";
 
     /// <summary>The user of the token's verified address is bound to the token's own issuer, with another subject.</summary>
-    public const string BoundToOtherSubject = "bound_to_other_subject";
+    public const string BoundToOtherSubject = "other-subject";
 
     /// <summary>The user is bound to the former issuer but the rule's <c>Until</c> has passed.</summary>
-    public const string FormerIssuerUntilPassed = "former_issuer_until_passed";
+    public const string FormerIssuerUntilPassed = "former-issuer-until-passed";
 
     /// <summary>The former-issuer rule is on and the user is bound to the former issuer, but the user is not active.</summary>
-    public const string FormerIssuerUserNotActive = "former_issuer_user_not_active";
+    public const string FormerIssuerUserNotActive = "former-issuer-user-not-active";
 
     /// <summary>The former-issuer rule is on, but the token's address is not this user's (or the user's address is made up).</summary>
-    public const string FormerIssuerAddressNotUsers = "former_issuer_address_not_users";
+    public const string FormerIssuerAddressNotUsers = "former-issuer-address-not-users";
 
     /// <summary>The former-issuer rule is on, but the user holds the administrator role and the address is not listed.</summary>
-    public const string FormerIssuerAdministratorNotListed = "former_issuer_administrator_not_listed";
+    public const string FormerIssuerAdministratorNotListed = "former-issuer-administrator-not-listed";
 
     /// <summary>The address that the new user would hold belongs to another user (or to an invitation that cannot be bound).</summary>
-    public const string AddressTaken = "address_taken";
+    public const string AddressTaken = "address-taken";
 
     /// <summary>The tenant's auto-provisioning limit per minute is used up.</summary>
-    public const string AutoProvisionLimit = "auto_provision_limit";
+    public const string AutoProvisionLimit = "auto-provision-limit";
 
     /// <summary>The first request of a new person lost a race and the repeat lost too.</summary>
-    public const string ConcurrentConflict = "concurrent_conflict";
+    public const string ConcurrentConflict = "concurrent-conflict";
 }
 
 /// <summary>Remembers which principal a token belongs to, per instance, and forgets it when the principal changes on this instance.</summary>
