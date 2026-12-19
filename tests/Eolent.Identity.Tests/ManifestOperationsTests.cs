@@ -3,10 +3,13 @@ using System.IO;
 using System.Linq;
 using Eolent.Audit.Api;
 using Eolent.Identity.Api;
+using Eolent.Identity.Application;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Modules;
 using Eolent.Tenants.Api;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -60,6 +63,26 @@ public sealed class ManifestOperationsTests
         foreach (var id in pinned)
         {
             Assert.Contains(id, ids);
+        }
+    }
+
+    [Fact]
+    public void The_reset_of_a_sign_in_declares_the_409_it_answers_and_names_its_codes()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddEolent(b => b.AddModule(new TenantsModule()).AddModule(new AuditModule()).AddModule(new IdentityModule()));
+        builder.Services.AddEolentListQueries();
+        using var app = builder.Build();
+        app.MapEolentAudit();
+        app.MapEolentTenants();
+        app.MapEolentIdentity();
+        var reset = OpenApiDocument.Operations(((IEndpointRouteBuilder)app).DataSources).Single(static o => o.OperationId == "identityUsersResetSignIn");
+
+        // FormerIssuerTests run each of these refusals; the description must say the same (the 403 Eolent.PermissionNotHeld is the 403 every guarded operation has).
+        Assert.Contains(reset.Endpoint.Metadata.OfType<IProducesResponseTypeMetadata>(), static m => m.StatusCode == StatusCodes.Status409Conflict);
+        foreach (var code in new[] { IdentityService.ResetSelf, IdentityService.ResetDisabled, IdentityService.LastAdministrator, IdentityService.EmailTaken })
+        {
+            Assert.Contains(code, reset.Summary, StringComparison.Ordinal);
         }
     }
 }
