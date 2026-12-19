@@ -4,7 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
-- **The API description lists the `409` of the reset of a sign-in.** `identityUsersResetSignIn` (`POST /api/v1/users/{userId}/actions/reset-sign-in`) always answered `409` for oneself (`Identity.Users.ResetSelf`), a disabled user (`Identity.Users.ResetDisabled`), the last active administrator (`Identity.Roles.LastAdministrator`) and an address another user has (`Identity.Users.EmailTaken`), but the description listed only 200, 400, 401, 403 and 404. It now has a `409` problem response, and the summary of the operation (also in the module manifest) names the four codes; a test fails when the description and the codes differ. **An application with a copy of the OpenAPI description** (the kit's types) takes the new response; no behaviour changes.
+- **The API description lists the `409` of the reset of a sign-in.** `identityUsersResetSignIn` (`POST /api/v1/users/{userId}/actions/reset-sign-in`) always answered `409` for oneself (`Identity.Users.ResetSelf`), a disabled user (`Identity.Users.ResetDisabled`), the last active administrator (`Identity.Roles.LastAdministrator`) and an address another user has (`Identity.Users.EmailTaken`), but the description listed only 200, 400, 401, 403 and 404. It now has a `409` problem response, and the summary of the operation (also in the module manifest) names the four codes; a test checks that the `409` is declared and that the summary names each of the four codes. **An application with a copy of the OpenAPI description** (the kit's types) takes the new response; no behaviour changes.
 
 ## 0.2.0-alpha.13 (own records, a change of identity provider, mail with copies and attachments, inbound mail, `eolent deploy`)
 
