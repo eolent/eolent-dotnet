@@ -7,6 +7,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Links;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Settings;
@@ -81,6 +82,7 @@ public static class EolentDataProtectionServiceCollectionExtensions
 
         services.AddSingleton(options);
         services.TryAddSingleton<ISecretProtector, DataProtectionSecretProtector>();
+        services.TryAddSingleton<IRecordLinkSigner>(sp => new DataProtectionRecordLinkSigner(sp.GetRequiredService<IDataProtectionProvider>(), sp.GetService<TimeProvider>()));
         services.AddHostedService<KeyRingCheck>();
         return services;
     }
