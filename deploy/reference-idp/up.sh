@@ -5,6 +5,9 @@
 #   ./up.sh reset    stop and DELETE everything: data, generated secrets, claim target state
 #   ./up.sh status   show the containers
 #   ./up.sh logs     the logs of every container (for a failed run)
+# A second stack on the same machine (its own project, network, subnet and port): README.md, "Two stacks".
+#   EOLENT_IDP_PROJECT, EOLENT_IDP_NETWORK, EOLENT_IDP_SUBNET, EOLENT_IDP_PORT: set them for the first ./up.sh of a folder; they are kept (lib.sh)
+[ "${1:-}" != "reset" ] || IDP_RESETTING=1
 # shellcheck source=lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
@@ -28,14 +31,30 @@ case "${1:-up}" in
   up)
     refuse_unless_local
     mkdir -p "$STACK" "$SECRETS" "$CLAIMS_DIR" "$CLAIMS_STATE"
-    [ -f "$STACK/project" ] || echo "$PROJECT" > "$STACK/project"
-    # One stack at a time: they share the port 8080, the network name and the subnet. Say which other one runs instead of failing on a port.
-    other="$(docker ps --format '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}' | awk -F'|' -v p="$PROJECT" '$1 ~ /^eolent-idp(-[0-9a-f]+)?$/ && $1 != p {print; exit}')"
-    [ -z "$other" ] || die "another reference identity provider is running (compose project ${other%%|*}, stack ${other#*|}). Stop it with ./up.sh down in its folder first; its data is kept."
-    # A stack stopped with docker stop (not ./up.sh down) keeps the network zitadel.
-    net="$(docker network inspect zitadel --format '{{index .Labels "com.docker.compose.project"}}' 2>/dev/null || true)"
-    [ -z "$net" ] || [ "$net" = "$PROJECT" ] || die "the network zitadel belongs to another reference identity provider (compose project $net), which was stopped without ./up.sh down. Run ./up.sh down in its folder first; its data is kept."
+    # Say which other stack is in the way (the same network name, subnet or port) instead of failing in Docker. Stacks with their own network, subnet and port do not meet (README.md, "Two stacks").
+    hint="Give this folder's stack its own values (EOLENT_IDP_NETWORK, EOLENT_IDP_SUBNET, EOLENT_IDP_PORT, see README.md, \"Two stacks\"), or stop the other one with ./up.sh down in its folder (its data is kept)."
+    # A stack stopped with docker stop (not ./up.sh down) keeps its network.
+    net="$(docker network inspect "$NETWORK" --format '{{index .Labels "com.docker.compose.project"}}' 2>/dev/null || true)"
+    [ -z "$net" ] || [ "$net" = "$PROJECT" ] || die "the network $NETWORK belongs to another compose project ($net): it is running, or was stopped with docker stop instead of ./up.sh down. $hint"
+    for id in $(docker network ls -q); do
+      sub="$(docker network inspect "$id" --format '{{.Name}}|{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null || true)"
+      [ "${sub%%|*}" = "$NETWORK" ] || [[ " ${sub#*|}" != *" $IDP_SUBNET "* ]] || die "the subnet $IDP_SUBNET is already used by the Docker network ${sub%%|*}. $hint"
+    done
+    port="${EOLENT_IDP_PORT:-}"
+    if [ -f "$STACK/.env" ]; then
+      [ -z "$port" ] || [ "$port" = "$(env_value ZITADEL_EXTERNALPORT)" ] || die "EOLENT_IDP_PORT is $port but the stack of $STACK uses $(env_value ZITADEL_EXTERNALPORT). The port is fixed when the stack is created: run ./up.sh reset first to start again with the new value."
+      port="$(env_value PROXY_HTTP_PUBLISHED_PORT)"
+    else
+      port="${port:-8080}"
+      [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || die "EOLENT_IDP_PORT '$port' is not a port from 1024 to 65535"
+    fi
+    taken="$(docker ps --filter "publish=$port" --format '{{.Names}} (compose project {{.Label "com.docker.compose.project"}})' | grep -v "^$PROJECT-" | head -n 1 || true)"
+    [ -z "$taken" ] || die "the port $port is already published by the container $taken. $hint"
     refuse_copied_stack
+    # Kept only now that nothing refused the values: they are fixed from here on (lib.sh)
+    [ -f "$STACK/project" ] || echo "$PROJECT" > "$STACK/project"
+    [ -f "$STACK/network" ] || echo "$NETWORK" > "$STACK/network"
+    [ -f "$STACK/subnet" ] || echo "$IDP_SUBNET" > "$STACK/subnet"
     # ZITADEL's own files are fetched at the pinned tag and are not part of this repository (AGPL-3.0). A checksum file makes a changed tag fail loudly.
     for f in docker-compose.yml .env.example; do
       [ -f "$STACK/$f" ] || curl -fsSL -o "$STACK/$f" "$RAW/$f" || die "cannot fetch $RAW/$f"
@@ -45,6 +64,8 @@ case "${1:-up}" in
       cp "$STACK/.env.example" "$STACK/.env"
       pg="$(random_hex 16)"
       set_env ZITADEL_VERSION "$VERSION"
+      set_env ZITADEL_EXTERNALPORT "$port"
+      set_env PROXY_HTTP_PUBLISHED_PORT "$port"
       set_env ZITADEL_MASTERKEY "$(random_hex 16)"
       set_env LOGIN_SESSION_COOKIE_SECRET "$(random_hex 24)"
       set_env POSTGRES_ADMIN_PASSWORD "$pg"
@@ -65,7 +86,9 @@ case "${1:-up}" in
   reset)
     refuse_copied_stack
     if [ -f "$STACK/.env" ]; then dc down -v --remove-orphans || true; fi
-    docker image rm eolent-reference-idp-claims:local >/dev/null 2>&1 || true
+    # Only this stack's own image tag. The shared tag :local of earlier versions goes only when no container of any stack is left that uses it.
+    docker image rm "eolent-reference-idp-claims:$PROJECT" >/dev/null 2>&1 || true
+    [ -n "$(docker ps -a -q --filter ancestor=eolent-reference-idp-claims:local 2>/dev/null)" ] || docker image rm eolent-reference-idp-claims:local >/dev/null 2>&1 || true
     rm -rf "$STACK"
     echo "reset: the stack (compose project $PROJECT), its data and its generated secrets are gone"
     ;;

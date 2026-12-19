@@ -25,7 +25,7 @@ export $(./host-env.sh)   # the settings of a host that signs in with this provi
 ./up.sh reset      # stop and delete everything (data, generated secrets, the claim target's bindings)
 ```
 
-**One stack per folder, one running at a time.** Each folder's stack has its own Docker Compose project, `eolent-idp-<8 hex of the folder's path>`, kept in `.stack/project`, so its containers and volumes are its own: `./up.sh reset` in one clone never deletes another clone's data. A stack made before `.stack/project` existed keeps the old shared name `eolent-idp` until its next `./up.sh reset`. Two stacks cannot run at the same time (they share port 8080, the network `zitadel` and its subnet); `./up.sh` says which other one is running, and `./up.sh down` in that one's folder stops it and keeps its data. Do not copy a `.stack` folder to another clone: it carries the first folder's project. `./up.sh` and `./up.sh reset` refuse such a copy while the first folder's containers exist, but not after `./up.sh down` has removed them (volumes do not record their folder).
+**One stack per folder.** Each folder's stack has its own Docker Compose project, `eolent-idp-<8 hex of the folder's path>`, kept in `.stack/project`, so its containers and volumes are its own: `./up.sh reset` in one clone never deletes another clone's data. A stack made before `.stack/project` existed keeps the old shared name `eolent-idp` until its next `./up.sh reset`. With nothing set, every stack also uses the network `zitadel`, its subnet `172.30.250.0/24` and the port 8080, so two of them cannot run at the same time: `./up.sh` says which network, subnet or port is taken and by whom, and `./up.sh down` in the other folder stops it and keeps its data. To run two at once, see [Two stacks](#two-stacks). Do not copy a `.stack` folder to another clone: it carries the first folder's project. `./up.sh` and `./up.sh reset` refuse such a copy while the first folder's containers exist, but not after `./up.sh down` has removed them (volumes do not record their folder).
 
 Everything generated lives in the git-ignored `.stack/`: ZITADEL's own compose file and `.env` (new random master key, cookie secret and database password on the first run), `secrets/` (the host operator's password, the users' passwords in `users.tsv`, the machine users' client secrets in `service-<slug>.env`, the ids), `claims/` (the claim target's signing key and its service token) and `claims-state/` (its first-binding guard).
 
@@ -39,6 +39,34 @@ Everything generated lives in the git-ignored `.stack/`: ZITADEL's own compose f
 | Machine users | one per organisation, `<slug>-service`, client credentials (`./login.sh --service acme`) |
 
 ZITADEL project roles are **not** used: Eolent's permissions come from its own identity module, so the project asserts no roles into tokens.
+
+## Two stacks
+
+A rehearsal that moves people from one identity provider to another (hub ADR 0037) needs two providers at once. Give the second folder's stack its own values **the first time you run `./up.sh` there**; the folder keeps them in `.stack/` and every later script (`bootstrap.sh`, `login.sh`, `check.sh`, `reset`) uses them without the variables:
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `EOLENT_IDP_PROJECT` | `eolent-idp-<8 hex of the folder's path>` | the Docker Compose project: the names of the containers and volumes, and the tag of the claim target's image (`eolent-reference-idp-claims:<project>`) |
+| `EOLENT_IDP_NETWORK` | `zitadel` | the Docker network; the stack's Traefik routes only the containers of its own project, on this network |
+| `EOLENT_IDP_SUBNET` | `172.30.250.0/24` | the network's subnet, which is the one range the deny list opens (see [What it loosens](#what-it-loosens)); inside `172.16.0.0/12`, prefix length 16 to 28 |
+| `EOLENT_IDP_PORT` | `8080` | the port on the host, and so the issuer `http://localhost:<port>` (1024 to 65535) |
+
+```bash
+# the first stack, as always (folder: ~/work/idp-one)
+cd ~/work/idp-one/deploy/reference-idp && ./up.sh && ./bootstrap.sh      # http://localhost:8080
+
+# the second stack, from another clone or worktree of the repository (folder: ~/work/idp-two)
+cd ~/work/idp-two/deploy/reference-idp
+EOLENT_IDP_PROJECT=idp-two EOLENT_IDP_NETWORK=idp-two-net EOLENT_IDP_SUBNET=172.30.251.0/24 EOLENT_IDP_PORT=8081 ./up.sh
+./bootstrap.sh                                                          # http://localhost:8081; no variables needed any more
+./up.sh down      # or ./up.sh reset: only this stack's containers, volumes, network, image tag and .stack/
+```
+
+- The two stacks are two instances: separate users, organisations, project ids, client ids and claim targets. `./host-env.sh` and `./web-env.sh` in each folder print that stack's own issuer and ids.
+- `./up.sh` refuses only a real clash: a network name, subnet or port that another stack or container holds (it names it and points here), or a variable that disagrees with a stack that already exists (the values are fixed when the stack is created; `./up.sh reset` and start again to change them). Running `./up.sh` again in a folder is still harmless.
+- `./up.sh reset` removes the stack's own image tag. The tag `eolent-reference-idp-claims:local` of earlier versions is shared by the stacks that were made with them, so it is removed only when no container of any stack uses it any more.
+- Browsers keep cookies per host name, not per port, so two stacks on `localhost` can disturb each other's sign-in sessions: use a private window or another browser profile for each.
+- The default of every variable is the old value: a folder that sets none of them behaves as before. A stack that already exists keeps what it has.
 
 ## The session: renewal and lifetimes
 
@@ -69,9 +97,9 @@ ZITADEL's Actions v2 call it (a `restCall` target on the functions `preaccesstok
 
 ## What it loosens
 
-ZITADEL refuses to call private addresses from actions by default. The claim target runs on the compose network, so the setup **replaces** the default deny list of ZITADEL's outbound HTTP client (`ZITADEL_HTTPCLIENT_DENYLIST`) with the same list in which one range is opened: **the compose network's own subnet `172.30.250.0/24`** (fixed in `compose.override.yml`; `172.16.0.0/12` is split into the ranges around it). Everything else of the default stays denied: `localhost`, `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `192.168.0.0/16`, `198.18.0.0/15`, `::/128`, `::1/128`, `fc00::/7`, `fe80::/10`.
+ZITADEL refuses to call private addresses from actions by default. The claim target runs on the compose network, so the setup **replaces** the default deny list of ZITADEL's outbound HTTP client (`ZITADEL_HTTPCLIENT_DENYLIST`) with the same list in which one range is opened: **the compose network's own subnet `172.30.250.0/24`** (the default, or the stack's `EOLENT_IDP_SUBNET`, fixed per stack; `lib.sh` splits `172.16.0.0/12` into the ranges around it). Everything else of the default stays denied: `localhost`, `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `192.168.0.0/16`, `198.18.0.0/15`, `::/128`, `::1/128`, `fc00::/7`, `fe80::/10`.
 
-This is still a loosening: a ZITADEL that may call a private subnet lets whoever can create an action target make it call services there. **Never copy this setting to a deployment.** `check-denylist.py` compares the list in `lib.sh` with ZITADEL's own `defaults.yaml` at the pinned tag (CI runs it; run it again when `ZITADEL_VERSION` changes). `check.sh --full` proves that targets at private addresses outside the subnet are refused; in the wide mode it skips those probes and says so.
+This is still a loosening: a ZITADEL that may call a private subnet lets whoever can create an action target make it call services there. **Never copy this setting to a deployment.** `check-denylist.py` compares the list `lib.sh` builds (for the default subnet and for five others) with ZITADEL's own `defaults.yaml` at the pinned tag (CI runs it; run it again when `ZITADEL_VERSION` changes). `check.sh --full` proves that targets at private addresses outside the subnet are refused; in the wide mode it skips those probes and says so.
 
 If ZITADEL does not accept the list, `bootstrap.sh` fails with the reason; it does not fall back. A developer who accepts the wide state on purpose sets `EOLENT_IDP_WIDE_DENYLIST=yes` before `./up.sh` (the list is then `169.254.0.0/16` only, so ZITADEL's client may call every other private and loopback range) and `up.sh` prints a warning.
 

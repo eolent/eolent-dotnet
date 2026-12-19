@@ -365,6 +365,21 @@ jobs:
       - name: The deny list in lib.sh is ZITADEL's default one with only the compose subnet opened
         run: deploy/reference-idp/check-denylist.py
       - run: deploy/reference-idp/up.sh
+      # A second stack next to the first, from a copy of the folder (deploy/reference-idp/README.md, "Two stacks"): its own project, network, subnet and port. Both answer with their own issuer, a third
+      # stack that asks for the first one's network is refused with a pointer to the README, and the reset of the second leaves the first (and the shared image tag) alone. Not bootstrapped: it needs ZITADEL only.
+      - name: A second stack beside the first
+        run: |
+          second="$RUNNER_TEMP/second-idp"; third="$RUNNER_TEMP/third-idp"
+          for d in "$second" "$third"; do cp -R deploy/reference-idp "$d"; rm -rf "$d/.stack"; done
+          (cd "$second" && EOLENT_IDP_PROJECT=ci-idp-second EOLENT_IDP_NETWORK=ci-net-second EOLENT_IDP_SUBNET=172.30.251.0/24 EOLENT_IDP_PORT=8081 ./up.sh)
+          curl -fsS http://localhost:8081/.well-known/openid-configuration | jq -e '.issuer == "http://localhost:8081"'
+          curl -fsS http://localhost:8080/.well-known/openid-configuration | jq -e '.issuer == "http://localhost:8080"'
+          if err="$(cd "$third" && EOLENT_IDP_PROJECT=ci-idp-third ./up.sh 2>&1)"; then echo "a third stack on the first one's network, subnet and port was accepted"; exit 1; fi
+          grep -q 'Two stacks' <<<"$err" || { echo "the refusal does not point to the README: $err"; exit 1; }
+          (cd "$second" && ./up.sh reset)
+          curl -fsS http://localhost:8080/.well-known/openid-configuration | jq -e '.issuer == "http://localhost:8080"'
+          docker network inspect zitadel >/dev/null
+          [ -z "$(docker ps -aq --filter label=com.docker.compose.project=ci-idp-second)" ]
       - run: deploy/reference-idp/bootstrap.sh
       - run: deploy/reference-idp/check.sh --full
       # add-user.sh adds a person to an existing organisation (again: nothing changes), login.sh signs in as them with the Acme tenant, password.sh --show prints the password of users.tsv,
@@ -419,7 +434,9 @@ jobs:
         run: deploy/reference-idp/up.sh logs
       - name: Remove the stack
         if: always()
-        run: deploy/reference-idp/up.sh reset
+        run: |
+          [ ! -d "$RUNNER_TEMP/second-idp/.stack" ] || "$RUNNER_TEMP/second-idp/up.sh" reset
+          deploy/reference-idp/up.sh reset
 
   # Files this repository keeps as copies of the hub's must equal the hub's file at the commit of build/hub-ref.txt.
   # The MCP tools contract lives in the hub (spec/tooling/tools.v1.json, shared with eolent-kotlin); the copy here is what McpTests compares tools/list with.
