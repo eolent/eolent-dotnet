@@ -291,10 +291,11 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
                 await RequireHeldAsync(await PermissionsToGiveAsync([.. roles], token).ConfigureAwait(false), null, token).ConfigureAwait(false);
 
                 var changesAddress = email is not null && !string.Equals(email, user.Email, StringComparison.Ordinal);
-                if (changesAddress && !await CallerIsTenantAdministratorAsync(caller, token).ConfigureAwait(false))
+                if (changesAddress)
                 {
-                    // A new address hands over the person, not only their permissions: whoever controls it signs in with their id and history.
-                    throw new EolentPermissionNotHeldException([ResetSignInPermission], ["/email"]);
+                    // A new address hands over the person, not only their permissions: whoever controls it signs in with their id and history. The administrator role holds the permission
+                    // (every tenant permission, computed at check time); an agent holds it only when it was granted explicitly.
+                    await RequireHeldAsync([ResetSignInNewAddressPermission], ["/email"], token).ConfigureAwait(false);
                 }
 
                 if (caller.Id == user.Id || caller.OnBehalfOf == user.Id)
@@ -349,8 +350,8 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
     /// <summary>The permission of <see cref="ResetSignInAsync"/>.</summary>
     public const string ResetSignInPermission = "Identity.Users.ResetSignIn";
 
-    private async Task<bool> CallerIsTenantAdministratorAsync(Caller caller, CancellationToken cancellationToken)
-        => caller.Kind == PrincipalKind.User && (await _store.GetEffectiveGrantsAsync(caller.Id, cancellationToken).ConfigureAwait(false)).IsTenantAdministrator;
+    /// <summary>The permission to give a new e-mail address when resetting a sign-in: declared with no parent, so granting the group <c>Identity.Users</c> never gives it.</summary>
+    public const string ResetSignInNewAddressPermission = "Identity.Users.ResetSignIn.NewAddress";
 
     /// <inheritdoc />
     public async Task<PrincipalSummary?> GetAsync(Guid id, CancellationToken cancellationToken)

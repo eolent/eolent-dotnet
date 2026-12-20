@@ -503,7 +503,7 @@ public sealed class FormerIssuerTests : IDisposable
     }
 
     [Fact]
-    public async Task A_caller_who_is_no_administrator_cannot_give_a_new_address_and_one_without_a_permission_of_the_users_roles_cannot_reset()
+    public async Task A_caller_without_the_new_address_permission_cannot_give_a_new_address_and_one_without_a_permission_of_the_users_roles_cannot_reset()
     {
         var boss = await BossAsync();
         var plain = await BoundAsync("plain@alpha.example", "old-30");
@@ -517,7 +517,7 @@ public sealed class FormerIssuerTests : IDisposable
 
         // The resetter holds the permission, so a user with no roles can be reset, but not given a new address.
         var withAddress = await ResetAsync(helperToken, plain, new { email = "taken-over@alpha.example" });
-        Assert.Equal((HttpStatusCode.Forbidden, "Eolent.PermissionNotHeld"), (withAddress.StatusCode, await CodeAsync(withAddress)));
+        await AssertNewAddressRefusedAsync(withAddress);
         Assert.Equal(Former, (await LoadAsync(plain)).User.Issuer);
         Assert.Equal(HttpStatusCode.OK, (await ResetAsync(helperToken, plain)).StatusCode);
 
@@ -567,6 +567,211 @@ public sealed class FormerIssuerTests : IDisposable
         Assert.Equal((HttpStatusCode.Conflict, "Identity.Roles.LastAdministrator"), (last.StatusCode, await CodeAsync(last)));
         Assert.Equal(TestTokenIssuer.Issuer, (await LoadAsync(boss)).User.Issuer);
         Assert.Equal(Former, (await LoadAsync(plain)).User.Issuer);
+    }
+
+    private const string NewAddress = "Identity.Users.ResetSignIn.NewAddress";
+
+    // 403 Eolent.PermissionNotHeld with one item at /email that names the new-address permission.
+    private static async Task AssertNewAddressRefusedAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var body = await IdentityHost.ReadAsync(response);
+        Assert.Equal("urn:eolent:error:Eolent.PermissionNotHeld", body.GetProperty("type").GetString());
+        var item = Assert.Single(body.GetProperty("errors").EnumerateArray());
+        Assert.Equal(("Eolent.PermissionNotHeld", "/email"), (item.GetProperty("code").GetString(), item.GetProperty("pointer").GetString()));
+        Assert.Contains(NewAddress, item.GetProperty("detail").GetString(), StringComparison.Ordinal);
+    }
+
+    // Plan reset-new-address-permission, conformance case 1: the administrator role holds the permission with no stored grant, also for an administrator that existed before an upgrade added it.
+    [Fact]
+    public async Task The_administrator_gives_a_new_address_with_no_stored_grant_of_the_new_permission()
+    {
+        await BossAsync();
+        var clerk = await BoundAsync("clerk@alpha.example", "old-2", roleName: "Clerk");
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            using var established = AmbientTenantContext.Use(ConformanceFixture.TenantA);
+            var store = scope.ServiceProvider.GetRequiredService<IIdentityStore>();
+            var admin = await store.GetAdministratorRoleAsync(CancellationToken.None);
+            Assert.NotNull(admin);
+            Assert.DoesNotContain(NewAddress, (await store.GetGrantsOfRolesAsync([admin.Id], CancellationToken.None)).Select(static g => g.Permission));
+        }
+
+        var access = await IdentityHost.ReadAsync(await As(BossToken).GetAsync("/api/v1/me/access"));
+        Assert.Contains(NewAddress, access.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, (await ResetAsync(BossToken, clerk, new { email = "moved@alpha.example" })).StatusCode);
+    }
+
+    // Case 3: a role that was given the permission passes. (Case 2, a role with only ResetSignIn, is in the test before the one for the 409 codes.)
+    [Fact]
+    public async Task A_role_given_the_new_address_permission_by_a_caller_who_holds_it_passes_and_one_who_does_not_hold_it_cannot_give_it()
+    {
+        await BossAsync();
+        var plain = await BoundAsync("plain@alpha.example", "old-50");
+        var role = await RoleWithAsync(BossToken, "Help desk", "Identity.Users.ResetSignIn", NewAddress);
+        var helper = await BoundAsync("helper@alpha.example", "new-helper", issuer: TestTokenIssuer.Issuer);
+        await GiveAsync(BossToken, helper, role);
+        var helperToken = Token("new-helper", "helper@alpha.example");
+        Assert.Equal(HttpStatusCode.OK, (await ResetAsync(helperToken, plain, new { email = "moved@alpha.example" })).StatusCode);
+
+        // A role manager who lacks the permission cannot hand it on (ADR 0011).
+        var managerRole = await RoleWithAsync(BossToken, "Role manager", "Identity.Roles.Create", "Identity.Roles.Grant");
+        var manager = await BoundAsync("manager@alpha.example", "new-manager", issuer: TestTokenIssuer.Issuer);
+        await GiveAsync(BossToken, manager, managerRole);
+        var target = await RoleWithAsync(BossToken, "Another", "Identity.Users.ResetSignIn");
+        var refused = await As(Token("new-manager", "manager@alpha.example")).SendAsync(new HttpRequestMessage(HttpMethod.Post, $"/api/v1/roles/{target}/grants") { Content = IdentityHost.Json(new { permissions = new[] { NewAddress } }) });
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Contains(NewAddress, await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    // Case 4: an agent acting for the administrator passes only when it was granted the permission explicitly.
+    [Fact]
+    public async Task An_agent_acting_for_the_administrator_gives_a_new_address_only_when_it_was_granted_the_permission()
+    {
+        var boss = await BossAsync();
+        var plain = await BoundAsync("plain@alpha.example", "old-60");
+        var neither = await AgentAsync(boss);
+        var operationOnly = await AgentAsync(boss, "Identity.Users.ResetSignIn");
+        var both = await AgentAsync(boss, "Identity.Users.ResetSignIn", NewAddress);
+
+        await using var scope = _host.Services.CreateAsyncScope();
+        using var established = AmbientTenantContext.Use(ConformanceFixture.TenantA);
+        var checker = scope.ServiceProvider.GetRequiredService<Eolent.Kernel.Authorization.IPermissionChecker>();
+        var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
+
+        // Granted neither: the operation permission is not held, so the endpoint answers 403 Eolent.Forbidden whatever the body holds.
+        var held = await checker.GetEffectivePermissionsAsync(neither, CancellationToken.None);
+        Assert.DoesNotContain("Identity.Users.ResetSignIn", held);
+        Assert.DoesNotContain(NewAddress, held);
+
+        // Granted the operation only: the reset without an address passes the operation check, and one with an address is refused at /email.
+        Assert.Contains("Identity.Users.ResetSignIn", await checker.GetEffectivePermissionsAsync(operationOnly, CancellationToken.None));
+        using (Eolent.Kernel.Authorization.AmbientCaller.Use(operationOnly))
+        {
+            var refused = await Assert.ThrowsAsync<Eolent.Kernel.Errors.EolentPermissionNotHeldException>(() => service.ResetSignInAsync(plain, "moved@alpha.example", CancellationToken.None));
+            var item = Assert.Single(refused.Items);
+            Assert.Equal(("/email", NewAddress), (item.BodyPath, item.Arguments!["permission"]));
+            Assert.Equal(Former, (await LoadAsync(plain)).User.Issuer);
+        }
+
+        using (Eolent.Kernel.Authorization.AmbientCaller.Use(both))
+        {
+            var reset = await service.ResetSignInAsync(plain, "moved@alpha.example", CancellationToken.None);
+            Assert.Equal("moved@alpha.example", reset.Email);
+        }
+    }
+
+    private async Task<Eolent.Kernel.Authorization.Caller> AgentAsync(Guid user, params string[] permissions)
+    {
+        var agent = Guid.CreateVersion7();
+        var now = DateTimeOffset.UtcNow;
+        await using var scope = _host.Services.CreateAsyncScope();
+        using var established = AmbientTenantContext.Use(ConformanceFixture.TenantA);
+        var store = scope.ServiceProvider.GetRequiredService<IIdentityStore>();
+        store.AddPrincipal(new Principal { Id = agent, Kind = "agent", Email = $"agent-{agent:N}@alpha.example", Status = PrincipalStatus.Active, CreatedAt = now, UpdatedAt = now });
+        if (permissions.Length > 0)
+        {
+            var role = new Role { Id = Guid.CreateVersion7(), Name = "Agent " + agent, NormalizedName = "agent " + agent, CreatedAt = now, UpdatedAt = now };
+            store.AddRole(role);
+            foreach (var permission in permissions)
+            {
+                store.AddGrant(new RoleGrant { Id = Guid.CreateVersion7(), RoleId = role.Id, Permission = permission, CreatedAt = now });
+            }
+
+            store.AddAssignment(new RoleAssignment { Id = Guid.CreateVersion7(), PrincipalId = agent, RoleId = role.Id, CreatedAt = now });
+        }
+
+        await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+        return new Eolent.Kernel.Authorization.Caller(Eolent.Kernel.Authorization.PrincipalKind.Agent, agent, ConformanceFixture.TenantA, user);
+    }
+
+    // Case 5: without the operation permission the answer is 403 Eolent.Forbidden whatever the body holds.
+    [Fact]
+    public async Task A_caller_without_the_operation_permission_is_forbidden_whatever_the_body_holds_even_with_the_new_permission()
+    {
+        await BossAsync();
+        var plain = await BoundAsync("plain@alpha.example", "old-70");
+        var role = await RoleWithAsync(BossToken, "Only new address", NewAddress);
+        var caller = await BoundAsync("caller@alpha.example", "new-caller", issuer: TestTokenIssuer.Issuer);
+        await GiveAsync(BossToken, caller, role);
+        foreach (var body in new object?[] { null, new { email = "moved@alpha.example" }, new { email = "not an address" } })
+        {
+            var response = await ResetAsync(Token("new-caller", "caller@alpha.example"), plain, body);
+            Assert.Equal((HttpStatusCode.Forbidden, "Eolent.Forbidden"), (response.StatusCode, await CodeAsync(response)));
+        }
+
+        Assert.Equal(Former, (await LoadAsync(plain)).User.Issuer);
+    }
+
+    // Case 6: the new permission has no parent, so a group grant never expands to it.
+    [Fact]
+    public async Task Granting_the_group_Identity_Users_does_not_give_the_new_address_permission()
+    {
+        var catalog = _host.Services.GetRequiredService<Eolent.Kernel.Authorization.IPermissionCatalog>();
+        Assert.Null(catalog.FindPermission(NewAddress)!.Parent);
+        Assert.Equal(Eolent.Kernel.Manifests.PermissionScope.Tenant, catalog.FindPermission(NewAddress)!.Scope);
+        var below = catalog.Below("Identity.Users", Eolent.Kernel.Manifests.PermissionScope.Tenant);
+        Assert.Contains("Identity.Users.ResetSignIn", below);
+        Assert.DoesNotContain(NewAddress, below);
+
+        // A role that holds every permission below the group, as an interface that grants the group would give, cannot give a new address.
+        await BossAsync();
+        var plain = await BoundAsync("plain@alpha.example", "old-80");
+        var role = await RoleWithAsync(BossToken, "Whole group", [.. below]);
+        var holder = await BoundAsync("holder@alpha.example", "new-holder", issuer: TestTokenIssuer.Issuer);
+        await GiveAsync(BossToken, holder, role);
+        await AssertNewAddressRefusedAsync(await ResetAsync(Token("new-holder", "holder@alpha.example"), plain, new { email = "moved@alpha.example" }));
+
+        var listed = (await IdentityHost.ReadAsync(await As(BossToken).GetAsync("/api/v1/permissions"))).GetProperty("items").EnumerateArray().Single(static p => p.GetProperty("name").GetString() == NewAddress);
+        Assert.False(listed.TryGetProperty("parent", out var parent) && parent.ValueKind != JsonValueKind.Null);
+    }
+
+    // Case 7: the order of the refusals.
+    [Fact]
+    public async Task The_new_address_refusal_comes_after_404_and_the_roles_the_caller_lacks_and_before_every_409()
+    {
+        var boss = await BossAsync();
+        var plain = await BoundAsync("plain@alpha.example", "old-90");
+        var disabled = await BoundAsync("off@alpha.example", "old-91", status: PrincipalStatus.Disabled);
+        await BoundAsync("holder@alpha.example", "old-92");
+        var clerk = await BoundAsync("clerk@alpha.example", "old-93", roleName: "Clerk");
+        await GiveAsync(BossToken, clerk, await RoleWithAsync(BossToken, "Disabler", "Identity.Users.Disable"));
+
+        // Everything but the new permission: it holds every permission of the administrator role, so the guard on roles passes for the administrator.
+        var permissions = (await IdentityHost.ReadAsync(await As(BossToken).GetAsync("/api/v1/permissions"))).GetProperty("items").EnumerateArray().Select(static p => p.GetProperty("name").GetString()!).Where(static p => p != NewAddress).ToArray();
+        var deputy = await BoundAsync("deputy@alpha.example", "new-deputy", issuer: TestTokenIssuer.Issuer);
+        await GiveAsync(BossToken, deputy, await RoleWithAsync(BossToken, "Nearly everything", permissions));
+        var helperRole = await RoleWithAsync(BossToken, "Resetter", "Identity.Users.ResetSignIn");
+        var helper = await BoundAsync("helper@alpha.example", "new-helper", issuer: TestTokenIssuer.Issuer);
+        await GiveAsync(BossToken, helper, helperRole);
+        var deputyToken = Token("new-deputy", "deputy@alpha.example");
+        var helperToken = Token("new-helper", "helper@alpha.example");
+        var email = new { email = "moved@alpha.example" };
+
+        // 404 first.
+        Assert.Equal(HttpStatusCode.NotFound, (await ResetAsync(helperToken, Guid.NewGuid(), email)).StatusCode);
+
+        // A permission of the user's roles that the caller lacks next: the item names that permission, not the new address.
+        var lacking = await ResetAsync(helperToken, clerk, email);
+        Assert.Equal(HttpStatusCode.Forbidden, lacking.StatusCode);
+        var lackingBody = await lacking.Content.ReadAsStringAsync();
+        Assert.Contains("Identity.Users.Disable", lackingBody, StringComparison.Ordinal);
+        Assert.DoesNotContain(NewAddress, lackingBody, StringComparison.Ordinal);
+
+        // The new address before the 409 cases: oneself, a disabled user, a taken address, the last administrator.
+        await AssertNewAddressRefusedAsync(await ResetAsync(helperToken, helper, email));
+        await AssertNewAddressRefusedAsync(await ResetAsync(helperToken, disabled, email));
+        await AssertNewAddressRefusedAsync(await ResetAsync(helperToken, plain, new { email = "holder@alpha.example" }));
+
+        // The last administrator: the administrator role gives the new permission too, so a caller without it is refused by the guard on the roles (403 naming it), never 409.
+        var last = await ResetAsync(deputyToken, boss, email);
+        Assert.Equal(HttpStatusCode.Forbidden, last.StatusCode);
+        Assert.Contains(NewAddress, await last.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(TestTokenIssuer.Issuer, (await LoadAsync(boss)).User.Issuer);
+
+        // The same callers without an address reach the 409.
+        var self = await ResetAsync(helperToken, helper);
+        Assert.Equal((HttpStatusCode.Conflict, "Identity.Users.ResetSelf"), (self.StatusCode, await CodeAsync(self)));
     }
 
     [Fact]
