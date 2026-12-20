@@ -194,6 +194,58 @@ public sealed class WebDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task Action_add_collection_ui_runs_eolent_web_collection_action_after_the_action_is_written()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Directory.CreateDirectory(Path.Combine(Web, "src", "modules", "billing"));
+        File.WriteAllText(Path.Combine(Web, "src", "modules", "billing", "customer.tsx"), "// the page\n");
+        _runner.Commands.Clear();
+        Assert.Equal(0, await RunAsync("action", "add", "Billing", "Customer", "refresh-all", "--collection", "--response", "RefreshResult", "--request", "force:bool", "--ui"));
+        var web = $"{Npx} --yes --package @eolent/web@9.9.9-alpha.1 eolent-web collection-action --definition {Definition("Customer")} --verb RefreshAll --route refresh-all --body empty --web {Web} --json";
+        Assert.Contains(web, _runner.Commands);
+        Assert.True(File.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", "CustomerRefreshAllEndpoints.cs")));
+    }
+
+    [Theory]
+    [InlineData("--ui is for an action on the whole collection", new[] { "--ui" })]
+    [InlineData("--ui sends an empty request and force is required", new[] { "--collection", "--response", "R", "--request", "force:bool:required", "--ui" })]
+    public async Task Action_add_ui_is_refused_before_anything_is_written_when_it_cannot_work(string problem, string[] extra)
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Directory.CreateDirectory(Path.Combine(Web, "src", "modules", "billing"));
+        File.WriteAllText(Path.Combine(Web, "src", "modules", "billing", "customer.tsx"), "// the page\n");
+        _runner.Commands.Clear();
+        Assert.Equal(2, await RunAsync(["action", "add", "Billing", "Customer", "sync", .. extra]));
+        Assert.Contains(problem, _output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(_runner.Commands, static c => c.Contains("eolent-web", StringComparison.Ordinal));
+        Assert.False(File.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", "CustomerSyncEndpoints.cs")));
+    }
+
+    [Fact]
+    public async Task Action_add_ui_with_an_old_node_is_refused_before_anything_is_written()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Directory.CreateDirectory(Path.Combine(Web, "src", "modules", "billing"));
+        File.WriteAllText(Path.Combine(Web, "src", "modules", "billing", "customer.tsx"), "// the page\n");
+        _runner.NodeVersion = "v20.11.1";
+        Assert.Equal(2, await RunAsync("action", "add", "Billing", "Customer", "sync", "--collection", "--response", "SyncResult", "--ui"));
+        Assert.Contains("Node.js", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", "CustomerSyncEndpoints.cs")));
+    }
+
+    [Fact]
+    public async Task Action_add_collection_ui_needs_the_entity_s_screens()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Equal(2, await RunAsync("action", "add", "Billing", "Customer", "sync", "--collection", "--response", "SyncResult", "--ui"));
+        Assert.Contains("has no screens in the web project", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Without_ui_the_definition_is_written_and_nothing_runs()
     {
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required"));
