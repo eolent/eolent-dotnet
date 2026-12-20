@@ -26,7 +26,7 @@ public sealed partial class CliApp
     /// </summary>
     private static async Task<string?> ActionAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["request", "response", "prefix", "collection"], 5);
+        var problem = Check(args, ["request", "response", "prefix", "collection", "ui", "web"], 5);
         if (problem is not null)
         {
             return problem;
@@ -101,6 +101,23 @@ public sealed partial class CliApp
         if (moduleProblem is not null)
         {
             return moduleProblem;
+        }
+
+        // --ui: the button of a collection action on the entity's list screen, added by @eolent/web (decision 3 of the collection-actions plan).
+        string? web = null;
+        string? definitionPath = null;
+        if (args.Flag("ui"))
+        {
+            if (UiProblem(args, root, session.WorkingDirectory, moduleFolder, entity, collection, request, out web, out definitionPath) is { } uiProblem)
+            {
+                return uiProblem;
+            }
+
+            // Node.js is checked before anything is written, as entity add --ui does.
+            if (!session.DryRun && await WebTool.NodeProblemAsync(session, root).ConfigureAwait(false) is { } nodeProblem)
+            {
+                return nodeProblem;
+            }
         }
 
         var ns = prefix + "." + module;
@@ -182,6 +199,13 @@ public sealed partial class CliApp
         }
 
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
+        if (!session.Failed && web is not null && definitionPath is not null
+            && await WebTool.RunAsync(session, root, WebTool.ApplicationVersion(root), "collection-action", "--definition", definitionPath, "--verb", verb, "--route", route, "--body", request.Count > 0 ? "empty" : "none", "--web", web).ConfigureAwait(false))
+        {
+            session.Next.Add("eolent web sync   (the button is typed against the host's API description)");
+            session.Next.Add("cd web && npm run typecheck && npm test");
+        }
+
         if (!session.Failed)
         {
             session.Next.Add(collection
@@ -193,6 +217,45 @@ public sealed partial class CliApp
         }
 
         return null;
+    }
+
+    // What --ui needs before anything is written: a collection action whose request can be sent empty, the web project, a @eolent/web that has the command, and the entity's screens.
+    private static string? UiProblem(Args args, string root, string workingDirectory, string moduleFolder, string entity, bool collection, List<EntityField> request, out string? web, out string? definitionPath)
+    {
+        web = null;
+        definitionPath = null;
+        if (!collection)
+        {
+            return "--ui is for an action on the whole collection (--collection): the screens have a button for it in the list's actions";
+        }
+
+        if (request.Any(static f => f.Required))
+        {
+            return $"--ui sends an empty request and {request.First(static f => f.Required).Wire} is required: leave out --ui and write the button by hand, or make the property optional";
+        }
+
+        web = WebProject(root, workingDirectory, args.Get("web"), out var webProblem);
+        if (webProblem is not null)
+        {
+            return webProblem;
+        }
+
+        var version = WebTool.ApplicationVersion(root);
+        if (WebTool.VersionProblem(version) is { } versionProblem)
+        {
+            return versionProblem;
+        }
+
+        if (WebTool.Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && WebTool.IsOlder(version, WebDefinition.FirstCollectionActionRelease))
+        {
+            return $"the button of a collection action needs @eolent/web {WebDefinition.FirstCollectionActionRelease} or later and this application has {version}: raise EolentVersion in Directory.Packages.props, or leave out --ui";
+        }
+
+        definitionPath = WebDefinition.PathOf(moduleFolder, entity);
+        var page = Path.Combine(web!, "src", "modules", Kebab(Path.GetFileName(moduleFolder).Split('.')[^1]), Kebab(entity) + ".tsx");
+        return File.Exists(page) && File.Exists(definitionPath)
+            ? null
+            : $"{entity} has no screens in the web project ({page}): write them first with eolent entity add {entity} --ui (or leave out --ui here)";
     }
 
     private sealed record ActionRequest(string Prefix, string Module, string Entity, string Plural, string Verb, string Route, IReadOnlyList<EntityField> Request, string? Record, bool Collection = false)

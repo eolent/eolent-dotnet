@@ -21,6 +21,9 @@ internal static class WebDefinition
     /// </summary>
     public const int Version = 2;
 
+    /// <summary>The first Eolent release whose <c>@eolent/web</c> has <c>collection-action</c>, the button of an action on the whole collection.</summary>
+    public const string FirstCollectionActionRelease = "0.2.0-alpha.14";
+
     /// <summary>The first Eolent release whose <c>@eolent/web</c> reads definitions of version 2.</summary>
     public const string FirstVersion2Release = "0.2.0-alpha.7";
 

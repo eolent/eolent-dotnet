@@ -57,7 +57,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             Gives the records of an existing entity files (spec/files.md): the operations under /api/v1/<plural>/{id}/files, who may read the record lists and downloads them and who may update it adds and removes them, with their tests;
             the files go when the record is deleted. Writes new files and adds lines to the module's own; the first time it also puts the files module into the host (then: eolent migrations add AddFiles). Needs the entity's update operation.
         eolent client add <Module> <Service> [--base-address <https url>] [--auth none|key|bearer|basic] [--header <name>] [--prefix <Prefix>]
-        eolent action add <Module> <Entity> <verb> [--collection] [--request name:type[:required|:<length>],...] [--response entity|<Record>] [--prefix <Prefix>]
+        eolent action add <Module> <Entity> <verb> [--collection [--ui [--web <folder>]]] [--request name:type[:required|:<length>],...] [--response entity|<Record>] [--prefix <Prefix>]
             Adds POST /api/v1/<plural>/{id}/actions/<verb> to an entity: its request and answer, the permission <Module>.<Plural>.<Verb> after the entity's own, the use case <Entity><Verb>Action to fill in,
             its registration and mapping, and a test with and without the permission; then runs the module's tests so module.json gets the operation. The answer is the entity unless --response names a record.
         eolent job add <Module> <Name> [--tenancy perTenant|host|boundTenant] [--cron "<minute hour day month weekday>" [--time-zone <IANA zone>] [--calendar <name>]] [--no-run-permission] [--prefix <Prefix>]
