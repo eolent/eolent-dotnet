@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Files.Contracts</RootNamespace>
+    <Description>What other modules may use of the Files module: the files of a record, added and read through IRecordFiles (ADR 0009, ADR 0029).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+  </ItemGroup>
+
+</Project>

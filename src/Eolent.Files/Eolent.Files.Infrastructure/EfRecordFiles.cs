@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Files.Application;
+using Eolent.Files.Contracts;
 using Eolent.Files.Domain;
 using Eolent.Kernel.Audit;
 using Eolent.Kernel.Authorization;
@@ -39,7 +40,7 @@ public sealed partial class EfRecordFiles(
     private const string Pointer = "/file";
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<StoredFile>> ListAsync(FileOwner owner, FilePage page, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<RecordFile>> ListAsync(FileOwner owner, FilePage page, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(page);
         ArgumentOutOfRangeException.ThrowIfLessThan(page.Limit, 1, nameof(page));
@@ -68,7 +69,8 @@ public sealed partial class EfRecordFiles(
             FileSort.Size => down ? files.OrderByDescending(static f => f.Size) : files.OrderBy(static f => f.Size),
             _ => down ? files.OrderByDescending(static f => f.CreatedAt) : files.OrderBy(static f => f.CreatedAt),
         };
-        return await (down ? ordered.ThenByDescending(static f => f.Id) : ordered.ThenBy(static f => f.Id)).Take(page.Limit).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var found = await (down ? ordered.ThenByDescending(static f => f.Id) : ordered.ThenBy(static f => f.Id)).Take(page.Limit).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return found.ConvertAll(Show);
     }
 
     /// <inheritdoc />
@@ -81,8 +83,17 @@ public sealed partial class EfRecordFiles(
     }
 
     /// <inheritdoc />
-    public Task<StoredFile?> FindAsync(FileOwner owner, Guid fileId, CancellationToken cancellationToken = default)
+    public async Task<RecordFile?> FindAsync(FileOwner owner, Guid fileId, CancellationToken cancellationToken = default)
+    {
+        var file = await FindStoredAsync(owner, fileId, cancellationToken).ConfigureAwait(false);
+        return file is null ? null : Show(file);
+    }
+
+    private Task<StoredFile?> FindStoredAsync(FileOwner owner, Guid fileId, CancellationToken cancellationToken)
         => FindAsync(context.Set<StoredFile>().AsNoTracking(), owner, fileId, cancellationToken);
+
+    private static RecordFile Show(StoredFile file)
+        => new(file.Id, file.OwnerType, file.OwnerId, file.Name, file.ContentType, file.Size, file.CreatedAt, file.CreatedBy, file.CreatedByName);
 
     private static async Task<StoredFile?> FindAsync(IQueryable<StoredFile> files, FileOwner owner, Guid fileId, CancellationToken cancellationToken)
     {
@@ -96,7 +107,7 @@ public sealed partial class EfRecordFiles(
     private static bool Belongs(StoredFile file, FileOwner owner) => file.OwnerType == owner.Type && file.OwnerId == owner.Id;
 
     /// <inheritdoc />
-    public async Task<StoredFile> AddAsync(FileOwner owner, FileUpload upload, CancellationToken cancellationToken = default)
+    public async Task<RecordFile> AddAsync(FileOwner owner, FileUpload upload, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(upload);
@@ -156,7 +167,7 @@ public sealed partial class EfRecordFiles(
             context.Add(file);
             context.Add(new FileContentRow { StorageKey = key });
             Record(file, AuditKind.Create, static (path, value) => AuditChange.Created(path, value), "files.file.added");
-            return file;
+            return Show(file);
         }
     }
 
@@ -267,7 +278,7 @@ public sealed partial class EfRecordFiles(
     /// <inheritdoc />
     public async Task<OpenedFile?> OpenAsync(FileOwner owner, Guid fileId, CancellationToken cancellationToken = default)
     {
-        var file = await FindAsync(owner, fileId, cancellationToken).ConfigureAwait(false);
+        var file = await FindStoredAsync(owner, fileId, cancellationToken).ConfigureAwait(false);
         if (file is null)
         {
             return null;
@@ -306,7 +317,7 @@ public sealed partial class EfRecordFiles(
             throw new EolentUnavailableException("The opening of a file could not be recorded in the audit log, so the file was not opened.", exception);
         }
 
-        return new OpenedFile(file, content);
+        return new OpenedFile(Show(file), content);
     }
 
     private void Record(StoredFile file, AuditKind kind, Func<string, JsonNode?, AuditChange> change, string eventType)

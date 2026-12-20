@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <ProjectReference Include="..\Eolent.Files.Contracts\Eolent.Files.Contracts.csproj" />
     <ProjectReference Include="..\Eolent.Files.Domain\Eolent.Files.Domain.csproj" />
   </ItemGroup>
 

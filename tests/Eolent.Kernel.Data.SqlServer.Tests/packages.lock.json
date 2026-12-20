@@ -651,6 +651,7 @@
         "dependencies": {
           "Eolent.Files.Api": "[0.2.0-alpha.13, )",
           "Eolent.Files.Application": "[0.2.0-alpha.13, )",
+          "Eolent.Files.Contracts": "[0.2.0-alpha.13, )",
           "Eolent.Files.Domain": "[0.2.0-alpha.13, )",
           "Eolent.Files.Infrastructure": "[0.2.0-alpha.13, )"
         }
@@ -668,13 +669,18 @@
       "eolent.files.application": {
         "type": "Project",
         "dependencies": {
+          "Eolent.Files.Contracts": "[0.2.0-alpha.13, )",
           "Eolent.Files.Domain": "[0.2.0-alpha.13, )",
           "Eolent.Kernel": "[0.2.0-alpha.13, )"
         }
       },
+      "eolent.files.contracts": {
+        "type": "Project"
+      },
       "eolent.files.domain": {
         "type": "Project",
         "dependencies": {
+          "Eolent.Files.Contracts": "[0.2.0-alpha.13, )",
           "Eolent.Kernel": "[0.2.0-alpha.13, )"
         }
       },

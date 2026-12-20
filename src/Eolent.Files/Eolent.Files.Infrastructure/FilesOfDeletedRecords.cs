@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Files.Application;
+using Eolent.Files.Contracts;
 using Eolent.Kernel.Data;
 
 namespace Eolent.Files.Infrastructure;

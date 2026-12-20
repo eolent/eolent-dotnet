@@ -10,6 +10,7 @@ using Eolent.Audit.Api;
 using Eolent.Billing.Domain;
 using Eolent.Files.Api;
 using Eolent.Files.Application;
+using Eolent.Files.Contracts;
 using Eolent.Files.Domain;
 using Eolent.Files.Infrastructure;
 using Eolent.Kernel.Audit;
@@ -142,7 +143,7 @@ public abstract class FilesDataContract
             return result;
         }
 
-        public Task<StoredFile> AddAsync(string name = "contract.pdf", string content = "%PDF-1.7 hello", Guid? tenant = null, FileOwner? owner = null, bool commit = true)
+        public Task<RecordFile> AddAsync(string name = "contract.pdf", string content = "%PDF-1.7 hello", Guid? tenant = null, FileOwner? owner = null, bool commit = true)
             => RunAsync(tenant ?? TenantA, files => files.AddAsync(owner ?? Contract, new FileUpload(name, new MemoryStream(Encoding.UTF8.GetBytes(content)), "Jana Nová")), commit);
 
         public Task<string?> ReadAsync(Guid tenant, FileOwner owner, Guid id) => RunAsync(tenant, async files =>
@@ -229,8 +230,10 @@ public abstract class FilesDataContract
         var data = Assert.Single(await app.EventsAsync("files.file.added"));
         Assert.Equal(["fileId", "ownerType", "ownerId", "name", "contentType", "size"], data.EnumerateObject().Select(static p => p.Name));
         Assert.Equal(Contract.Id, data.GetProperty("ownerId").GetString());
-        Assert.DoesNotContain(file.StorageKey, data.GetRawText() + entry.GetRawText(), StringComparison.Ordinal);
-        Assert.DoesNotContain(file.Checksum, data.GetRawText() + entry.GetRawText(), StringComparison.Ordinal);
+        StoredFile? stored = null;
+        await app.ChangeAsync(TenantA, async db => stored = await db.Set<StoredFile>().AsNoTracking().SingleAsync(f => f.Id == added.Id), commit: false);
+        Assert.DoesNotContain(stored!.StorageKey, data.GetRawText() + entry.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain(stored.Checksum, data.GetRawText() + entry.GetRawText(), StringComparison.Ordinal);
     }
 
     [Fact]
