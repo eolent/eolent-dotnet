@@ -395,13 +395,16 @@ public static class OpenApiDocument
             }
         }
 
+        var declaresUnprocessable = metadata.GetMetadata<EolentIdempotentAttribute>() is not null
+            && metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Any(static p => p.StatusCode == StatusCodes.Status422UnprocessableEntity);
         if (metadata.GetMetadata<EolentIdempotentAttribute>() is not null)
         {
-            // A 422 the endpoint declares itself (ProducesProblem(422), described by the summary) keeps its text: both causes are named.
-            const string reuse = "The Idempotency-Key was used with a different request.";
-            responses["422"] = ProblemResponse(metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Any(static p => p.StatusCode == StatusCodes.Status422UnprocessableEntity)
-                ? $"{(operation.Summary ?? "The request failed.").TrimEnd('.')}. Also answered when the Idempotency-Key was used with a different request."
-                : reuse);
+            // A 422 the endpoint declares itself (ProducesProblem(422), Produces<T>(422)) is built below from its declaration, with its schema; the reuse is added to its text there.
+            if (!declaresUnprocessable)
+            {
+                responses["422"] = ProblemResponse(IdempotencyReuse);
+            }
+
             responses["503"] = ProblemResponse("A request with the same Idempotency-Key is still being processed, or the service is unavailable; retry after the number of seconds in the Retry-After header.");
         }
 
@@ -456,8 +459,15 @@ public static class OpenApiDocument
             }
         }
 
+        if (declaresUnprocessable && responses["422"] is JsonObject unprocessable)
+        {
+            unprocessable["description"] = $"{unprocessable["description"]?.GetValue<string>()?.TrimEnd('.')}. Also answered when the Idempotency-Key was used with a different request.";
+        }
+
         return responses;
     }
+
+    private const string IdempotencyReuse = "The Idempotency-Key was used with a different request.";
 
     private static JsonObject ProblemResponse(string description) => new()
     {
