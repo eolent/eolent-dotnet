@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Eolent.Files.Application;
+using Eolent.Files.Contracts;
 using Eolent.Files.Domain;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Errors;
@@ -152,7 +153,7 @@ public static class RecordFilesEndpoints
 
     private static FileOwner OwnerOf(HttpContext context) => (FileOwner)context.Items[OwnerKey]!;
 
-    private static FileResponse Show(StoredFile file) => new(file.Id, file.Name, file.ContentType, file.Size, file.CreatedAt, file.CreatedAt, file.CreatedBy, file.CreatedByName);
+    private static FileResponse Show(RecordFile file) => new(file.Id, file.Name, file.ContentType, file.Size, file.CreatedAt, file.CreatedAt, file.CreatedBy, file.CreatedByName);
 
     private static async Task<IResult> ListAsync(HttpContext context, [FromServices] IRecordFiles files, [FromServices] ListCursorCodec codec)
     {
@@ -176,7 +177,7 @@ public static class RecordFilesEndpoints
         return Results.Json(new FileListResponse([.. page.Select(Show)], next, total));
     }
 
-    private static string ValueOf(FileSort sort, StoredFile file) => sort switch
+    private static string ValueOf(FileSort sort, RecordFile file) => sort switch
     {
         FileSort.Name => file.Name,
         FileSort.Size => file.Size.ToString(CultureInfo.InvariantCulture),
