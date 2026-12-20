@@ -4,7 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
-## 0.2.0-alpha.14 (a refused sign-in says why, a new address for a reset is a permission, files of a record for other modules, actions on a whole collection)
+## 0.2.0-alpha.14 (a refused sign-in says why, a new address for a reset is a permission, a mail relay with a private authority, files of a record for other modules, actions on a whole collection)
 
 Released with eolent-react at the same version.
 
@@ -15,6 +15,7 @@ Released with eolent-react at the same version.
 - A web project: `npx --yes --package @eolent/web@0.2.0-alpha.14 eolent-web upgrade --web web --eolent-version 0.2.0-alpha.14`.
 - New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.14`.
 
+- **`MailOptions.CheckCertificateRevocation` (default `true`): a relay with a certificate from a private authority.** Set it to `false` only for a relay on a private network whose certificate comes from an authority of its own that publishes no revocation list. The chain, the name and the authority are still checked, and the transport is still required to be STARTTLS. No change while it stays `true`.
 - **The API description keeps the `422` an endpoint declares when the endpoint is idempotent.** The text of the `Idempotency-Key` reuse replaced the endpoint's own `422` text, so a summary that says "answers 422 when ... is not valid" contradicted the response it described. The `422` now names both causes (found in the review of eolent-erp-sample-dotnet#7).
 - **`Eolent.Files.Contracts`: other modules use the files of a record through a Contracts project** (ADR 0009, rule 2; ADR 0029). `IRecordFiles`, `FileOwner`, `FileUpload`, `FilePage`, `FilePosition`, `FileSort` and `OpenedFile` moved from `Eolent.Files.Application` to the new `Eolent.Files.Contracts` package, and the files come back as `RecordFile` (id, owner, name, type, size, who and when; never the storage key or the checksum) instead of the entity `StoredFile`. **Breaking (0.x):** change `using Eolent.Files.Application;` to `using Eolent.Files.Contracts;` where you use `IRecordFiles`, and read `RecordFile` where you read `StoredFile`. The behaviour is the same.
 - **`eolent action add … --collection --ui`: the button for it on the entity's list screen** (decision 3 of the collection-actions plan). After the action is written the command runs `eolent-web collection-action` of `@eolent/web` (needs the web project, Node.js 22.18 or later, the entity's screens from `entity add --ui` and `@eolent/web` 0.2.0-alpha.14 or later); it is refused before anything is written for a request with a required property (the button sends it empty), without `--collection`, or without the screens. CLI only: the `add_action` tool has no `ui` yet (it needs the hub's tool contract first).
