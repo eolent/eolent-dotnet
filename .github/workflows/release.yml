@@ -47,6 +47,9 @@ jobs:
           # Through the environment, not spliced into the script: the version is read from the tagged commit.
           VERSION: ${{ steps.version.outputs.version }}
         run: build/check-release-version.sh "$VERSION"
+      # The pending list (docs/plans/coupled-pr-ci.md of the hub, section 4.5): an operation on build/platform-pending.txt is not compared with the kit's description, so nothing is packed while the list holds an entry.
+      - name: The pending list is empty
+        run: build/check-platform-pending.sh
       - run: dotnet tool restore
       - run: dotnet restore --locked-mode
       # The documents of the hub travel in the command line tool (eolent mcp, search_docs): the checkout's commit is written next to them, so a package says which documents it holds.
