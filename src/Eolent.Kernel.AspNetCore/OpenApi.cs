@@ -397,7 +397,11 @@ public static class OpenApiDocument
 
         if (metadata.GetMetadata<EolentIdempotentAttribute>() is not null)
         {
-            responses["422"] = ProblemResponse("The Idempotency-Key was used with a different request.");
+            // A 422 the endpoint declares itself (ProducesProblem(422), described by the summary) keeps its text: both causes are named.
+            const string reuse = "The Idempotency-Key was used with a different request.";
+            responses["422"] = ProblemResponse(metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Any(static p => p.StatusCode == StatusCodes.Status422UnprocessableEntity)
+                ? $"{(operation.Summary ?? "The request failed.").TrimEnd('.')}. Also answered when the Idempotency-Key was used with a different request."
+                : reuse);
             responses["503"] = ProblemResponse("A request with the same Idempotency-Key is still being processed, or the service is unavailable; retry after the number of seconds in the Retry-After header.");
         }
 
