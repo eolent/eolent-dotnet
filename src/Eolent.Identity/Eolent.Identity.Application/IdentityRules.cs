@@ -12,7 +12,7 @@ namespace Eolent.Identity.Application;
 public sealed record InviteUser(string Email, string? DisplayName = null, IReadOnlyList<Guid>? RoleIds = null);
 
 /// <summary>What a client may send to reset a user's sign-in (the body is optional).</summary>
-/// <param name="Email">The user's new e-mail address, or null to keep the one the user has. Only a tenant administrator may give one.</param>
+/// <param name="Email">The user's new e-mail address, or null to keep the one the user has. Giving one needs the permission <c>Identity.Users.ResetSignIn.NewAddress</c>.</param>
 public sealed record ResetSignIn(string? Email = null);
 
 /// <summary>What a client sends to register a host operator: the identifiers the identity provider sends for the person.</summary>
