@@ -447,13 +447,14 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         return RunCliAsync(words, dryRun, cancellationToken);
     }
 
-    [Description("Adds an action on one row of an entity (POST /api/v1/<plural>/{id}/actions/<verb>): its request and answer records, the permission <Module>.<Plural>.<Verb> after the entity's own in module.json, the manifest operation, the use case <Entity><Verb>Action to fill in, its registration and mapping, and a test with and without the permission; then runs the module's tests so the manifest gets its operation. The answer is the entity after the action unless response names a record of its own.")]
+    [Description("Adds an action on one row of an entity (POST /api/v1/<plural>/{id}/actions/<verb>), or with collection: true an action on the whole collection (POST /api/v1/<plural>/actions/<verb>, for example a sync): its request and answer records, the permission <Module>.<Plural>.<Verb> after the entity's own in module.json, the manifest operation, the use case <Entity><Verb>Action (that of a collection action takes no row) to fill in, its registration and mapping, and a test with and without the permission; then runs the module's tests so the manifest gets its operation. The answer of a row action is the entity after the action unless response names a record of its own; a collection action always names its record (response is required), answers 200 and acts on a top-level entity only. One verb is a row action or a collection action of an entity, never both.")]
     private Task<CallToolResult> AddAction(
         [Description("The module of the entity.")] string module,
         [Description("The entity the action runs on; it must exist (add_entity).")] string entity,
         [Description("The verb: one word or words joined by hyphens (confirm, refresh-availability or RefreshAvailability); the route takes the hyphenated form, the permission and the classes the PascalCase one. Not Read, Create, Update or Delete.")] string verb,
+        [Description("True for an action on the whole collection, POST /api/v1/<plural>/actions/<verb> (default false: an action on one row). Needs response to name a record; the entity must be a top-level one; the verb must not already be a row action of the entity.")] bool collection = false,
         [Description("The fields of the request body (name, type, required, length, precision, scale); omit for an action without a body.")] ActionFieldInput[]? request = null,
-        [Description("entity (the default: the entity as it is after the action, with its ETag) or the name of a record of its own, PascalCase (for example RefreshResult), written beside the action with the entity's id to start from.")] string? response = null,
+        [Description("entity (the default of a row action: the entity as it is after the action, with its ETag) or the name of a record of its own, PascalCase (for example RefreshResult), written beside the action with the entity's id to start from. Required with collection: true, which refuses entity (there is no one row to answer with).")] string? response = null,
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
@@ -477,6 +478,11 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         {
             words.Add("--request");
             words.Add(string.Join(',', request.Select(static f => f.ToCommandLineText())));
+        }
+
+        if (collection)
+        {
+            words.Add("--collection");
         }
 
         words.AddRange(Opt("response", response));

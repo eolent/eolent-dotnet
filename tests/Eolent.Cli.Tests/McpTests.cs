@@ -256,6 +256,27 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
+    public async Task Add_action_with_collection_writes_an_action_on_the_collection_and_refuses_the_entity_as_its_answer()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            Assert.False((await client.CallToolAsync("add_entity", new Dictionary<string, object?> { ["entity"] = "Customer", ["module"] = "Billing" })).IsError);
+            var refused = await client.CallToolAsync("add_action", new Dictionary<string, object?> { ["module"] = "Billing", ["entity"] = "Customer", ["verb"] = "sync", ["collection"] = true, ["response"] = "entity" });
+            Assert.True(refused.IsError);
+            Assert.Contains("there is no one row to answer with", Text(refused), StringComparison.Ordinal);
+            var done = await client.CallToolAsync("add_action", new Dictionary<string, object?> { ["module"] = "Billing", ["entity"] = "Customer", ["verb"] = "sync", ["collection"] = true, ["response"] = "SyncResult" });
+            Assert.False(done.IsError);
+            var endpoints = File.ReadAllText(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", "CustomerSyncEndpoints.cs"));
+            Assert.Contains("MapPost(\"/api/v1/customers/actions/sync\"", endpoints, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await stop();
+        }
+    }
+
+    [Fact]
     public async Task Add_job_passes_its_arguments_to_the_command_line_and_writes_the_job()
     {
         Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Application"));

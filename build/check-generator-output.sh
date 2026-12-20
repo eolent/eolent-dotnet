@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves that what the eolent command line writes into an application of your own builds with warnings as errors, passes `dotnet format --verify-no-changes` and its tests (hub plan
 # client-of-an-outside-service, decisions 1, 2, 3 and 7): an application with its own tokens and a prefix that sorts after Microsoft (Octo), a module whose first entity is a mirror with a key and server fields,
-# an entity owned by a person and one owned by a department, a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two actions, an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host) and a client.
+# an entity owned by a person and one owned by a department, a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two row actions, a collection action, an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host) and a client.
 # Usage: build/check-generator-output.sh   (run from the repository root, after a restore and a Release build)
 set -euo pipefail
 
@@ -47,13 +47,15 @@ grep -q 'IsUnique()' src/Octo.Supply/Octo.Supply.Infrastructure/SupplierStore.cs
 grep -q 'is a mirror' src/Octo.Supply/AGENTS.md || { echo "The module's guide does not say how the mirror is written."; exit 1; }
 test -f tests/Octo.Supply.Tests/MemorySupplierStore.cs || { echo "The shared store in memory of Supplier was not written."; exit 1; }
 
-echo "2. A child mirror whose key is unique within its parent, an entity with a server field and native create and update, two actions, a job and a client."
+echo "2. A child mirror whose key is unique within its parent, an entity with a server field and native create and update, two row actions, a collection action, a job and a client."
 run entity add Offer --module Supply --plural Offers --field supplierId:guid:required:ref=Supplier --field sku:string:required --field price:decimal:precision=18,2 \
   --field syncedAt:datetime --server syncedAt --key sku --key-within supplierId --no-create --no-update --delete
 run entity add Order --module Supply --plural Orders --field number:string:required --field 'state:string:server:values=Draft|Sent:default=Draft' --field remoteId:string:server
 ! grep -q 'remoteId\|"state"' src/Octo.Supply/entities/Order.json || { echo "A server field of Order is in its web definition."; exit 1; }
 run action add Supply Supplier refresh --request note:string,force:bool
 run action add Supply Offer re-price --response RepriceResult
+run action add Supply Supplier sync --collection --request force:bool --response SyncResult
+grep -q '"Supply.Suppliers.Sync"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The permission of the collection action is not in module.json."; exit 1; }
 grep -q '"Supply.Offers.RePrice"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The permission of the action is not in module.json."; exit 1; }
 run entity add Contract --module Supply --plural Contracts --field name:string:required --delete --attachments
 grep -q 'eolent migrations add AddFiles' "$work/step.json" || { echo "The first entity with files does not name the migration."; exit 1; }
