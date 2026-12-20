@@ -48,7 +48,7 @@ done
 
 # --- the host -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 image="$(sed -n 's/^POSTGRES_IMAGE=//p' "$idp/.stack/.env")"
-. "$(dirname "${BASH_SOURCE[0]}")/../retry.sh"
+. "$here/../retry.sh"
 pull_image "$image"
 docker run -d --name "$pg" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=tickets_browser -p 127.0.0.1::5432 "$image" >/dev/null
 port="$(docker port "$pg" 5432/tcp | head -n 1 | sed 's/.*://')"
