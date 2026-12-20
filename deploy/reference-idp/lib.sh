@@ -151,11 +151,12 @@ base_url() { echo "http://$(env_value ZITADEL_DOMAIN):$(env_value ZITADEL_EXTERN
 
 # pull_stack_images: pull_image of each image of the stack's services that has no `build:` section (the claim target is built), before `dc up`
 pull_stack_images() {
-  local image
+  local image images
   command -v jq >/dev/null || return 0 # up.sh needs no jq otherwise; without it the pulls are left to Docker
+  images=$(dc config --format json | jq -r '.services[] | select(has("build") | not) | .image // empty' | sort -u) || return 1
   while IFS= read -r image; do
     [ -z "$image" ] || pull_image "$image"
-  done < <(dc config --format json | jq -r '.services[] | select(has("build") | not) | .image // empty' | sort -u)
+  done <<< "$images"
 }
 
 # read_volume_file FILE: a file of the bootstrap volume (ZITADEL's image has no shell, so a throwaway container reads it)
