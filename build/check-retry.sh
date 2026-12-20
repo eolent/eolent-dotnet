@@ -68,4 +68,7 @@ echo "ok    compose images: caddy:2-alpine and postgres:18 only"
 
 # A compose file that cannot be read stops the function: no silent "nothing to pull".
 : > "$FAKE_LOG"; if FAKE_COMPOSE_FAIL=1 pull_compose_images --env-file .env 2> /dev/null; then fail "pull_compose_images passed a compose file that cannot be read"; fi
+# The same without pipefail, as a caller that does not set it: a failing `docker compose config` must still fail the function.
+if ( set +o pipefail; : > "$FAKE_LOG"; FAKE_COMPOSE_FAIL=1 pull_compose_images --env-file .env 2> /dev/null ); then fail "pull_compose_images passed a failing compose config without pipefail"; fi
+[[ "$(count 'docker pull')" == 0 ]] || fail "pulled after a failing compose config"
 echo "ok    compose config failure: the function fails"
