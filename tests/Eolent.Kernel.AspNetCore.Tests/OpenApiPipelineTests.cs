@@ -97,6 +97,9 @@ public sealed class OpenApiPipelineTests
                     endpoints.MapPatch("/api/v1/patched/{id}", (string id) => Results.NoContent()).Accepts<PatchBody>("application/merge-patch+json", "application/json").Produces(204).EolentOperation("shop", "shopPatchedUpdate", Tenancy.None);
                     endpoints.MapGet("/api/v1/links/{token}", (string token) => Results.Ok()).EolentOperation("shop", "shopLinksOpen", Tenancy.None, null, "Open a link once; a used or unknown link is 410.").ProducesProblem(StatusCodes.Status410Gone);
                     endpoints.MapGet("/api/v1/holds/{id}", (string id) => Results.Ok()).EolentOperation("shop", "shopHoldsGet", Tenancy.None, null, "A hold; a released hold answers 409 with the hold that replaced it.").Produces<HoldConflict>(StatusCodes.Status409Conflict);
+                    endpoints.MapPost("/api/v1/delegations", () => Results.Created("/x", null)).Produces(201).EolentOperation("shop", "shopDelegationsCreate", Tenancy.None, null, "Create a delegation; answers 422 when the delegation is not valid.").ProducesProblem(StatusCodes.Status422UnprocessableEntity).Idempotent();
+                    endpoints.MapPost("/api/v1/holds", () => Results.Created("/x", null)).Produces(201).EolentOperation("shop", "shopHoldsCreate", Tenancy.None, null, "Create a hold; a hold that cannot be created answers 422 with the reason.").Produces<HoldConflict>(StatusCodes.Status422UnprocessableEntity).Idempotent();
+                    endpoints.MapPost("/api/v1/orders", () => Results.Created("/x", null)).Produces(201).EolentOperation("shop", "shopOrdersCreate", Tenancy.None).Idempotent();
                     endpoints.MapEolentOpenApi(options => options.CheckManifests = false);
                 });
             })).StartAsync();
@@ -153,6 +156,22 @@ public sealed class OpenApiPipelineTests
         var content = conflict.GetProperty("content");
         Assert.False(content.TryGetProperty("application/problem+json", out _));
         Assert.True(content.GetProperty("application/json").GetProperty("schema").GetProperty("properties").TryGetProperty("replacedBy", out _));
+    }
+
+    [Fact]
+    public async Task An_idempotent_operation_that_declares_its_own_422_names_both_causes()
+    {
+        var doc = await DescribeUpdatesAsync();
+
+        var paths = doc.GetProperty("paths");
+        var own = paths.GetProperty("/api/v1/delegations").GetProperty("post").GetProperty("responses").GetProperty("422").GetProperty("description").GetString();
+        Assert.Equal("Create a delegation; answers 422 when the delegation is not valid. Also answered when the Idempotency-Key was used with a different request.", own);
+        var typed = paths.GetProperty("/api/v1/holds").GetProperty("post").GetProperty("responses").GetProperty("422");
+        Assert.Equal("Create a hold; a hold that cannot be created answers 422 with the reason. Also answered when the Idempotency-Key was used with a different request.", typed.GetProperty("description").GetString());
+        Assert.True(typed.GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("properties").TryGetProperty("replacedBy", out _));
+        Assert.False(typed.GetProperty("content").TryGetProperty("application/problem+json", out _));
+        var plain = paths.GetProperty("/api/v1/orders").GetProperty("post").GetProperty("responses").GetProperty("422").GetProperty("description").GetString();
+        Assert.Equal("The Idempotency-Key was used with a different request.", plain);
     }
 
     private sealed record PatchBody(string Name, string? Note);
