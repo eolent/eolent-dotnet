@@ -65,6 +65,11 @@ dotnet restore src/Tickets.Host >/dev/null
 test -f src/Tickets.Host/packages.lock.json || { echo "The restore did not write the lock file."; exit 1; }
 
 echo "2. The image builds."
+# The base images of the Dockerfile and the two images the later steps run are pulled first, with retries (build/retry.sh).
+. "$root/build/retry.sh"
+pull_dockerfile_images Dockerfile
+pull_image postgres:17-alpine
+pull_image curlimages/curl
 docker build -t "eolent-image-check:$$" . > "$work/docker-build.log" 2>&1 || { grep -E "error|warn" "$work/docker-build.log" | sort -u | head -15; echo "docker build failed."; exit 1; }
 [ "$(docker run --rm --entrypoint id "eolent-image-check:$$" -u)" != 0 ] || { echo "The image runs as root."; exit 1; }
 

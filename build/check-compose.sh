@@ -15,6 +15,17 @@ auth="${CHECK_AUTH:-oidc}"
 [[ "$auth" == oidc || "$auth" == own ]] || { echo "CHECK_AUTH is oidc or own." >&2; exit 2; }
 work="$(mktemp -d)"
 project="eolent-k3-$$"
+. "$root/build/retry.sh"
+# pull_app_images: the base images of the application's Dockerfiles and the images of its services that are not built,
+# pulled with retries before `compose up --build` (which then pulls nothing).
+pull_app_images() {
+  (
+    cd "$work/Tickets/deploy"
+    pull_dockerfile_images ../Dockerfile
+    [ ! -f ../web/Dockerfile ] || pull_dockerfile_images ../web/Dockerfile
+    COMPOSE_PROJECT_NAME="$project" pull_compose_images --env-file .env
+  )
+}
 compose() { (cd "$work/Tickets/deploy" && COMPOSE_PROJECT_NAME="$project" docker compose --env-file .env "$@"); }
 cleanup() {
   local status=$?
@@ -124,6 +135,7 @@ rm -f deploy/.env.empty
 grep -q 'set POSTGRES_PASSWORD' <<<"$refusal" || { echo "compose does not refuse an empty POSTGRES_PASSWORD with its message: $refusal"; exit 1; }
 
 echo "3. docker compose up -d --build (the services of the profile: postgres, migrate, host${tarballs:+, caddy})."
+pull_app_images
 compose up -d --build > "$work/up.log" 2>&1 || { tail -n 40 "$work/up.log"; echo "compose up failed."; exit 1; }
 migrated="$(compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | awk '$1=="migrate"{print $2" "$3}')"
 [ "$migrated" = "exited 0" ] || { echo "migrate did not finish successfully: $migrated"; exit 1; }

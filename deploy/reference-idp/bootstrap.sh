@@ -75,6 +75,7 @@ fi
 # The target is started BEFORE ZITADEL is told its address: ZITADEL checks the address when the target is created (the name must resolve to an address its deny list allows). Until the signing key
 # and the token exist, the target answers 503.
 echo "building and starting the claim target"
+pull_dockerfile_images "$IDP_DIR/claims/Dockerfile"
 dc up -d --build claims
 for _ in $(seq 1 60); do
   [ "$(dc ps --status running --services 2>/dev/null | grep -c '^claims$')" = "1" ] && break

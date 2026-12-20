@@ -70,6 +70,8 @@ dotnet build src/Tickets.Host --no-restore -c Release >"$work/build.log" 2>&1 ||
 
 # --- a PostgreSQL and the host, configured by deploy/reference-idp/host-env.sh ------------------------------------------------------------------------------------------------------------
 image="$(sed -n 's/^POSTGRES_IMAGE=//p' "$idp/.stack/.env")"
+. "$root/build/retry.sh"
+pull_image "$image"
 docker run -d --name "$pg" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=probes -p 127.0.0.1::5432 "$image" >/dev/null
 port="$(docker port "$pg" 5432/tcp | head -n 1 | sed 's/.*://')"
 ready=0

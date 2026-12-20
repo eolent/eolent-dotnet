@@ -10,6 +10,18 @@ CLAIMS_DIR="$STACK/claims"
 CLAIMS_STATE="$STACK/claims-state"
 die() { echo "error: $*" >&2; exit 1; }
 
+# Docker Hub now and then answers a pull with a 502 or a timeout: the scripts pull the images first, through build/retry.sh (3 attempts), and `up` and `run` then find them locally. A copy of this folder outside the
+# repository (README.md, "Two stacks") has no build/retry.sh; there the pulls are left to Docker, as before.
+if [ -f "$IDP_DIR/../../build/retry.sh" ]; then
+  # shellcheck source=../../build/retry.sh
+  source "$IDP_DIR/../../build/retry.sh"
+else
+  pull_image() { :; }
+  pull_dockerfile_images() { :; }
+fi
+# ensure_image IMAGE: pull_image unless the image is already here (the stack's own images are, after up.sh: no registry call then)
+ensure_image() { docker image inspect "$1" >/dev/null 2>&1 || pull_image "$1"; }
+
 # The settings that tell this stack from another one on the same machine (README.md, "Two stacks"). Each has a default, may be set by a variable the first time `up.sh` runs in a folder, and is then
 # kept in a file of .stack/ (project, network, subnet; the port lives in .stack/.env). `up.sh reset` sets IDP_RESETTING so that it can still remove such a stack. A variable that names something else than the stack already has is refused: they cannot change under existing data.
 #   EOLENT_IDP_PROJECT  the Docker Compose project (names of containers and volumes)  default eolent-idp-<8 hex of the folder's path>
@@ -137,8 +149,20 @@ dc() {
 # The base URL of ZITADEL for the host (same as the issuer)
 base_url() { echo "http://$(env_value ZITADEL_DOMAIN):$(env_value ZITADEL_EXTERNALPORT)"; }
 
+# pull_stack_images: pull_image of each image of the stack's services that has no `build:` section (the claim target is built), before `dc up`
+pull_stack_images() {
+  local config image images
+  command -v jq >/dev/null || return 0 # up.sh needs no jq otherwise; without it the pulls are left to Docker
+  config=$(dc config --format json) || return 1
+  images=$(jq -r '.services[] | select(has("build") | not) | .image // empty' <<< "$config" | sort -u) || return 1
+  while IFS= read -r image; do
+    [ -z "$image" ] || pull_image "$image"
+  done <<< "$images"
+}
+
 # read_volume_file FILE: a file of the bootstrap volume (ZITADEL's image has no shell, so a throwaway container reads it)
 read_volume_file() {
+  ensure_image "$(env_value POSTGRES_IMAGE)"
   docker run --rm -v "${PROJECT}_zitadel-bootstrap:/b:ro" "$(env_value POSTGRES_IMAGE)" cat "/b/$1"
 }
 
