@@ -34,6 +34,9 @@ export HUB="${HUB:-}"
 command -v node >/dev/null || { echo "Node.js (22 or later) is needed for the conformance suite." >&2; exit 1; }
 "$IDP/login.sh" admin@acme.test >/dev/null 2>&1 || { echo "The reference identity provider is not up and bootstrapped (deploy/reference-idp/up.sh, bootstrap.sh)." >&2; exit 1; }
 docker info >/dev/null 2>&1 || { echo "Docker is not running." >&2; exit 1; }
+# The documents start their databases with `docker run ... postgres:17-alpine`: the image is pulled first, with retries, so that those commands find it locally.
+. "$root/build/retry.sh"
+pull_image postgres:17-alpine
 for port in 5190 5191; do
   if ss -ltn 2>/dev/null | grep -q ":$port " || (command -v lsof >/dev/null && lsof -iTCP:$port -sTCP:LISTEN >/dev/null 2>&1); then echo "Port $port is in use: the documents run their hosts on 5190 and 5191." >&2; exit 1; fi
 done

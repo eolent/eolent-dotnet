@@ -95,6 +95,7 @@ if [ "${1:-}" = "--full" ]; then
   fi
 
   # the target refuses an unsigned call (from inside the compose network; the target is not published)
+  ensure_image "$(env_value POSTGRES_IMAGE)"
   STATUS="$(docker run --rm --network "$NETWORK" "$(env_value POSTGRES_IMAGE)" sh -c "wget -S -q -O /dev/null --post-data='{}' http://claims:9999/ 2>&1 || true")"
   if grep -Eq 'HTTP/[0-9.]+ 401' <<<"$STATUS"; then ok "the claim target refuses an unsigned call (401)"; else bad "the claim target answered an unsigned call with: $STATUS"; fi
 fi

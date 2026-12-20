@@ -79,6 +79,7 @@ case "${1:-up}" in
     [ -f "$SECRETS/host-operator.password" ] || { umask 077; echo "Aa1!$(random_hex 12)" > "$SECRETS/host-operator.password"; }
     wide_denylist
     # The claim target is not started here: bootstrap.sh writes its key and token first.
+    pull_stack_images
     dc up -d --wait zitadel-api zitadel-login proxy postgres
     echo "ZITADEL $VERSION is up at $(base_url). Next: ./bootstrap.sh"
     ;;

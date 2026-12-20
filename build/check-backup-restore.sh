@@ -14,6 +14,17 @@ root="$(pwd)"
 work="$(mktemp -d)"
 project="eolent-k4-$$"
 app="$work/Tickets"
+. "$root/build/retry.sh"
+# pull_app_images: the base images of the application's Dockerfiles and the images of its services that are not built,
+# pulled with retries before `compose up --build` (which then pulls nothing).
+pull_app_images() {
+  (
+    cd "$app/deploy"
+    pull_dockerfile_images ../Dockerfile
+    [ ! -f ../web/Dockerfile ] || pull_dockerfile_images ../web/Dockerfile
+    COMPOSE_PROJECT_NAME="$project" pull_compose_images --env-file .env
+  )
+}
 compose() { (cd "$app/deploy" && COMPOSE_PROJECT_NAME="$project" docker compose --env-file .env "$@"); }
 deploy() { (cd "$app/deploy" && COMPOSE_PROJECT_NAME="$project" bash "$@"); }
 cleanup() {
@@ -70,6 +81,7 @@ TENANT_SLUG=acme
 TENANT_NAME=Acme
 TENANT_ADMINISTRATOR_EMAIL=admin@acme.test
 ENV
+pull_app_images
 compose up -d --build > "$work/up.log" 2>&1 || { tail -n 30 "$work/up.log"; echo "compose up failed."; exit 1; }
 ready() {
   for _ in $(seq 1 90); do

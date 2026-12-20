@@ -39,6 +39,7 @@ jobs:
         run: |
           build/check-release-version.sh --self-test
           build/check-platform-pending.sh --self-test
+          build/check-retry.sh
           build/check-release-version.sh "$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)"
           # The line is exactly the call: nothing after it (no `|| true`, no `; exit 0`) may keep the gate from failing the job.
           gate=$(awk '/- name: The trademark gate/ {f=1; next} f && /^      - / {exit} f && /^ *run: build\/check-release-version.sh "\$VERSION"$/ {print NR; exit}' .github/workflows/release.yml)
