@@ -126,6 +126,19 @@ if [[ "$auth" == own ]]; then
 else
   test "$(jq --arg core "$core" '[.paths | keys[] | select(test($core))] | length' "$work/host-platform.json")" -ge 10 || { echo "The host's description holds fewer platform operations than expected."; exit 1; }
 fi
+# The operations on build/platform-pending.txt (docs/plans/coupled-pr-ci.md of the hub, section 4.4) are left out on both sides: a description change that the kit has not got yet is green here, and the release gate
+# (build/check-platform-pending.sh) refuses to pack while the list holds anything. A path left without an operation goes with them.
+pending="$(grep -vE '^[[:space:]]*(#.*)?$' "$root/build/platform-pending.txt" | tr -d ' \t\r' || true)"
+if [[ -n "$pending" ]]; then
+  ! grep -qvE '^[A-Za-z0-9_.-]+$' <<< "$pending" || { echo "build/platform-pending.txt holds one operation id per line, letters, digits, _, . and - only."; exit 1; }
+  echo "Not compared (build/platform-pending.txt): $(tr '\n' ' ' <<< "$pending")"
+  pending_json="$(jq -R . <<< "$pending" | jq -s .)"
+  leave_out='.paths |= (with_entries(.value |= with_entries(select(((.value | objects | .operationId) // "") as $id | ($pending | index($id)) == null))) | with_entries(select((.value | keys | map(select(. != "parameters" and . != "summary" and . != "description" and . != "servers")) | length) > 0)))'
+  for side in kit host; do
+    jq -S --argjson pending "$pending_json" "$leave_out" "$work/$side-platform.json" > "$work/$side-platform.pending.json"
+    mv "$work/$side-platform.pending.json" "$work/$side-platform.json"
+  done
+fi
 diff -u "$work/kit-platform.json" "$work/host-platform.json" > "$work/platform.diff" || { head -n 40 "$work/platform.diff"; echo "The platform operations of the host are not the ones the kit's screens were written for (the diff above: - the kit, + the host)."; exit 1; }
 
 echo "5. The web project type-checks, passes its tests and builds."

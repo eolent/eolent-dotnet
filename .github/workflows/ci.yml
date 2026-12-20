@@ -38,6 +38,7 @@ jobs:
           TRADEMARK_CLEARED: ${{ vars.TRADEMARK_CLEARED }}
         run: |
           build/check-release-version.sh --self-test
+          build/check-platform-pending.sh --self-test
           build/check-release-version.sh "$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)"
           # The line is exactly the call: nothing after it (no `|| true`, no `; exit 0`) may keep the gate from failing the job.
           gate=$(awk '/- name: The trademark gate/ {f=1; next} f && /^      - / {exit} f && /^ *run: build\/check-release-version.sh "\$VERSION"$/ {print NR; exit}' .github/workflows/release.yml)
@@ -55,6 +56,12 @@ jobs:
           # Nothing in the gate step may change how its script runs or where.
           ! grep -qE '^ *(shell|working-directory|continue-on-error|if):' <<< "$step" || { echo "The trademark gate step must not set shell:, working-directory:, if: or continue-on-error:."; exit 1; }
           [[ -n "$gate" && -n "$pack" && "$gate" -lt "$pack" ]] || { echo "The release workflow must call build/check-release-version.sh before it packs."; exit 1; }
+          # The pending list gate (docs/plans/coupled-pr-ci.md of the hub, section 4.5): called in the pack job, after the trademark gate and before the restore and the pack, exactly as written.
+          pending=$(awk '/- name: The pending list is empty/ {f=1; next} f && /^      - / {exit} f && /^ *run: build\/check-platform-pending.sh$/ {print NR; exit}' .github/workflows/release.yml)
+          restore=$(grep -nE '^ *(- )?run: dotnet restore' .github/workflows/release.yml | head -n 1 | cut -d: -f1)
+          [[ -n "$pending" && -n "$restore" && "$gate" -lt "$pending" && "$pending" -lt "$restore" && "$pending" -lt "$pack" ]] || { echo "The release workflow must call build/check-platform-pending.sh after the trademark gate and before it restores and packs."; exit 1; }
+          pending_step=$(awk '/- name: The pending list is empty/ {f=1; next} f && /^      - / {exit} f {print}' .github/workflows/release.yml)
+          ! grep -qE '^ *(shell|working-directory|continue-on-error|if|env):' <<< "$pending_step" || { echo "The pending list step must not set shell:, working-directory:, if:, env: or continue-on-error:."; exit 1; }
 
   # Formatting (CONTRIBUTING.md): the code is laid out as `dotnet format` lays it out, by the rules in .editorconfig. The build already fails on the code-style and naming rules
   # (EnforceCodeStyleInBuild); this job also checks whitespace, line breaks and the order of usings. Fix a failure with `dotnet format` and commit the result.
@@ -294,61 +301,38 @@ jobs:
 
   # The web project of a generated application (docs/plans/entity-add-ui.md, GL1c): `eolent new --web`, a module and entities with `entity add --ui`, then `eolent web sync`, the type-check, the generated tests and the build, against the kit
   # packages of eolent-react (private, not on npm until GL3: its main is packed here with `pnpm check:packages`). eolent-react runs the same script with the browser proof when ITS code changes; this job runs it when the generator changes, so a
-  # pull request here cannot break the generated screens unnoticed. Like that job it needs a read token (EOLENT_REACT_READ_TOKEN: read access to the contents of eolent/eolent-react) and passes without being a gate when the secret is missing.
+  # pull request here cannot break the generated screens unnoticed. eolent-react is checked out at the commit in build/react-ref.txt, so the job is a gate for every pull request, forks included.
   web-template:
     name: web project (generated screens against the kit)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Is the read token for eolent-react available?
-        id: token
-        env:
-          EOLENT_REACT_READ_TOKEN: ${{ secrets.EOLENT_REACT_READ_TOKEN }}
-        run: |
-          if [ -n "$EOLENT_REACT_READ_TOKEN" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::The secret EOLENT_REACT_READ_TOKEN is not set: the web project check did NOT run, so this check is not a gate."
-          fi
       - uses: actions/checkout@v7
-        if: steps.token.outputs.available == 'true'
-      - uses: actions/checkout@v7
-        if: steps.token.outputs.available == 'true'
-        with:
-          repository: eolent/eolent-react
-          token: ${{ secrets.EOLENT_REACT_READ_TOKEN }}
-          persist-credentials: false
-          path: eolent-react
+      # eolent-react at the commit in build/react-ref.txt (docs/plans/coupled-pr-ci.md of the hub): by commit over https, no token.
+      - name: eolent-react at build/react-ref.txt
+        run: build/checkout-sibling.sh eolent-react build/react-ref.txt eolent-react
       - uses: pnpm/action-setup@v6
-        if: steps.token.outputs.available == 'true'
         with:
           package_json_file: eolent-react/package.json
       - uses: actions/setup-node@v7
-        if: steps.token.outputs.available == 'true'
         with:
           node-version: 24
           cache: pnpm
           cache-dependency-path: eolent-react/pnpm-lock.yaml
       - name: Pack the kit
-        if: steps.token.outputs.available == 'true'
         working-directory: eolent-react
         run: |
           pnpm install --frozen-lockfile
           pnpm check:packages
       - uses: actions/setup-dotnet@v6
-        if: steps.token.outputs.available == 'true'
         with:
           global-json-file: global.json
       - run: dotnet restore --locked-mode
-        if: steps.token.outputs.available == 'true'
       - run: dotnet build --no-restore -c Release
-        if: steps.token.outputs.available == 'true'
       - name: Generate an application with a web project and its screens, type-check, test and build it against the kit
-        if: steps.token.outputs.available == 'true'
         run: build/check-web-template.sh "$GITHUB_WORKSPACE/eolent-react/artifacts"
       - name: The same for an application with its own tokens (a password sign-in)
-        if: ${{ !cancelled() && steps.token.outputs.available == 'true' }}
+        if: ${{ !cancelled() }}
         env:
           CHECK_AUTH: own
         run: build/check-web-template.sh "$GITHUB_WORKSPACE/eolent-react/artifacts"
