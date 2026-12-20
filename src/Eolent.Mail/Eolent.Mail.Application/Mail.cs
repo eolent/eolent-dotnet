@@ -38,6 +38,12 @@ public sealed class MailOptions
     /// <summary>How long a message row (and so its key) is kept after it ended; at least 7 days, the time a key is kept (spec/mail.md section 3).</summary>
     public TimeSpan Retention { get; set; } = TimeSpan.FromDays(30);
 
+    /// <summary>
+    /// Whether the relay's certificate is checked for revocation (MailKit's default, on). Turn it off only for a relay on a private network whose certificate comes from an authority of its own, which publishes no
+    /// revocation list: the chain, the name and the authority are still checked, and the transport is still required to be STARTTLS.
+    /// </summary>
+    public bool CheckCertificateRevocation { get; set; } = true;
+
     /// <summary>Throws when a value is not allowed.</summary>
     public void Validate()
     {
