@@ -52,4 +52,13 @@ public sealed class MailTransportTests
         Assert.Contains("Content-Transfer-Encoding: base64", raw, StringComparison.Ordinal);
         Assert.All(raw.Split('\n'), static line => Assert.True(line.TrimEnd('\r').Length <= 998));
     }
+
+    [Fact]
+    public void The_relay_certificate_is_checked_for_revocation_unless_the_host_turns_it_off()
+    {
+        Assert.True(new MailOptions().CheckCertificateRevocation);
+        var options = new MailOptions { CheckCertificateRevocation = false };
+        options.Validate();
+        Assert.False(options.CheckCertificateRevocation);
+    }
 }

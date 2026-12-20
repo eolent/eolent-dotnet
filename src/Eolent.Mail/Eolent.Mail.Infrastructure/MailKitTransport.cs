@@ -43,7 +43,7 @@ public sealed class MailKitTransport(OutgoingAddressGuard guard, MailOptions opt
             }
 
             using var message = Build(mail);
-            using var client = new SmtpClient();
+            using var client = new SmtpClient { CheckCertificateRevocation = options.CheckCertificateRevocation };
             Socket? socket = null;
             foreach (var address in check.Addresses)
             {
