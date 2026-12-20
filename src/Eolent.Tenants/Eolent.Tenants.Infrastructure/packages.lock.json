@@ -124,7 +124,7 @@
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.13, )",
+          "Eolent.Kernel": "[0.2.0-alpha.14, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )"
         }
@@ -132,17 +132,17 @@
       "eolent.kernel.validation": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.13, )",
+          "Eolent.Kernel": "[0.2.0-alpha.14, )",
           "FluentValidation": "[12.2.0, )"
         }
       },
       "eolent.tenants.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.13, )",
-          "Eolent.Kernel.Validation": "[0.2.0-alpha.13, )",
-          "Eolent.Tenants.Contracts": "[0.2.0-alpha.13, )",
-          "Eolent.Tenants.Domain": "[0.2.0-alpha.13, )"
+          "Eolent.Kernel": "[0.2.0-alpha.14, )",
+          "Eolent.Kernel.Validation": "[0.2.0-alpha.14, )",
+          "Eolent.Tenants.Contracts": "[0.2.0-alpha.14, )",
+          "Eolent.Tenants.Domain": "[0.2.0-alpha.14, )"
         }
       },
       "eolent.tenants.contracts": {
@@ -151,7 +151,7 @@
       "eolent.tenants.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.13, )"
+          "Eolent.Kernel": "[0.2.0-alpha.14, )"
         }
       },
       "Cronos": {
