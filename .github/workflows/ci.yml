@@ -63,6 +63,18 @@ jobs:
           pending_step=$(awk '/- name: The pending list is empty/ {f=1; next} f && /^      - / {exit} f {print}' .github/workflows/release.yml)
           ! grep -qE '^ *(shell|working-directory|continue-on-error|if|env):' <<< "$pending_step" || { echo "The pending list step must not set shell:, working-directory:, if:, env: or continue-on-error:."; exit 1; }
 
+      # The bump workflow (docs/plans/coupled-pr-ci.md of the hub, section 6): the pin check is tested here, and the workflow keeps the shape that makes its App key safe to hold. This is a review aid like the checks above;
+      # the control is the review of every pull request that touches .github/workflows (AGENTS.md).
+      - name: The pin check behaves as written, and the bump workflow keeps its shape
+        run: |
+          build/check-pin-on-main.sh --self-test
+          triggers=$(awk '/^on:/ {f=1; next} f && /^[^ #]/ {exit} f && /^  [a-z_]+:/ {print $1}' .github/workflows/bump-refs.yml | tr -d ':' | sort | tr '\n' ' ')
+          [[ "$triggers" == "schedule workflow_dispatch " ]] || { echo "bump-refs.yml may be triggered only by schedule and workflow_dispatch (found: $triggers)."; exit 1; }
+          # (The name is written in two pieces so that this file does not name it.)
+          others=$(grep -lE 'BUMP_APP_PRIVATE''_KEY' .github/workflows/* | grep -vxF .github/workflows/bump-refs.yml || true)
+          [[ -z "$others" ]] || { echo "Only bump-refs.yml may use the bump App key (found in: $others)."; exit 1; }
+          grep -qxF '    environment: bump' .github/workflows/bump-refs.yml || { echo "bump-refs.yml must run in the environment bump."; exit 1; }
+
   # Formatting (CONTRIBUTING.md): the code is laid out as `dotnet format` lays it out, by the rules in .editorconfig. The build already fails on the code-style and naming rules
   # (EnforceCodeStyleInBuild); this job also checks whitespace, line breaks and the order of usings. Fix a failure with `dotnet format` and commit the result.
   format:
@@ -298,6 +310,21 @@ jobs:
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore -c Release
       - run: build/check-backup-restore.sh
+
+  # Warns, and never fails: is the commit that a pull request pins in a ref file on the default branch of the sibling? (docs/plans/coupled-pr-ci.md of the hub, sections 4.1 and 6.)
+  pin-on-main:
+    name: pins are on the sibling's main (warning only)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Is each changed pin an ancestor of the sibling's default branch
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: build/check-pin-on-main.sh "$BASE_SHA" HEAD
 
   # The web project of a generated application (docs/plans/entity-add-ui.md, GL1c): `eolent new --web`, a module and entities with `entity add --ui`, then `eolent web sync`, the type-check, the generated tests and the build, against the kit
   # packages of eolent-react (private, not on npm until GL3: its main is packed here with `pnpm check:packages`). eolent-react runs the same script with the browser proof when ITS code changes; this job runs it when the generator changes, so a
