@@ -109,6 +109,8 @@ public sealed class GeneratorOutputTests : IDisposable
 
         Assert.Equal(0, await RunAsync("action", "add", "Supply", "Supplier", "refresh", "--request", "note:string,force:bool"));
         Assert.Equal(0, await RunAsync("action", "add", "Supply", "Offer", "re-price", "--response", "RepriceResult"));
+        Assert.Equal(0, await RunAsync("action", "add", "Supply", "Offer", "sync", "--collection", "--request", "note:string,force:bool", "--response", "SyncResult"));
+        Assert.Equal(0, await RunAsync("action", "add", "Supply", "Supplier", "reload-all", "--collection", "--response", "ReloadResult"));
         await AssertFormattedAsync("action add");
 
         Assert.Equal(0, await RunAsync("entity", "add", "Contract", "--module", "Supply", "--field", "name:string:required", "--delete", "--attachments"));
@@ -241,6 +243,54 @@ public sealed class GeneratorOutputTests : IDisposable
         Assert.Contains("public sealed record ConfirmResult(Guid Id);", File.ReadAllText(Module("Octo.Supply.Application/OrderConfirmAction.cs")), StringComparison.Ordinal);
         Assert.Equal(2, await RunAsync("action", "add", "Supply", "Order", "delete"));
         Assert.Equal(2, await RunAsync("action", "add", "Supply", "Missing", "confirm"));
+    }
+
+    [Fact]
+    public async Task A_collection_action_is_a_literal_path_on_the_collection_with_its_permission_use_case_and_tests_and_answers_a_record()
+    {
+        Assert.Equal(0, await RunAsync("module", "add", "Supply", "--entity", "Supplier", "--plural", "Suppliers", "--field", "name:string:required"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Supply", "--field", "number:string:required"));
+        Assert.Equal(0, await RunAsync("action", "add", "Supply", "Supplier", "sync", "--collection", "--request", "force:bool", "--response", "SyncResult"));
+
+        var endpoints = File.ReadAllText(Module("Octo.Supply.Api/SupplierSyncEndpoints.cs"));
+        Assert.Contains("MapPost(\"/api/v1/suppliers/actions/sync\"", endpoints, StringComparison.Ordinal);
+        Assert.DoesNotContain("{supplierId}", endpoints, StringComparison.Ordinal);
+        Assert.Contains(".RequirePermission(\"Supply.Suppliers.Sync\")", endpoints, StringComparison.Ordinal);
+        Assert.Contains(".Produces<SyncResult>(StatusCodes.Status200OK)", endpoints, StringComparison.Ordinal);
+        Assert.DoesNotContain("EmitsETag", endpoints, StringComparison.Ordinal);
+        var action = File.ReadAllText(Module("Octo.Supply.Application/SupplierSyncAction.cs"));
+        Assert.Contains("public sealed record SyncResult(int Processed);", action, StringComparison.Ordinal);
+        Assert.Contains("public async Task<SyncResult> RunAsync(SupplierSyncRequest request, CancellationToken cancellationToken)", action, StringComparison.Ordinal);
+        Assert.Contains("services.TryAddScoped<SupplierSyncAction>();", File.ReadAllText(Module("Octo.Supply.Api/SupplyModule.cs")), StringComparison.Ordinal);
+        Assert.Contains("endpoints.MapSupplierSyncAction();", File.ReadAllText(Module("Octo.Supply.Api/SupplyEndpoints.cs")), StringComparison.Ordinal);
+        // The entity's own answer stays private: a collection action never shows one row.
+        Assert.DoesNotContain("internal static SupplierResponse Show", File.ReadAllText(Module("Octo.Supply.Api/SupplierEndpoints.cs")), StringComparison.Ordinal);
+        var test = File.ReadAllText(Tests("SupplierSyncActionTests.cs"));
+        Assert.Contains("/api/v1/suppliers/actions/sync", test, StringComparison.Ordinal);
+        Assert.Contains("HttpStatusCode.Forbidden", test, StringComparison.Ordinal);
+
+        // The permission sits after the entity's own, before the next entity's.
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Module("Octo.Supply.Api/module.json")));
+        var names = manifest.RootElement.GetProperty("permissions").EnumerateArray().Select(static p => p.GetProperty("name").GetString()!).ToList();
+        var at = names.IndexOf("Supply.Suppliers.Sync");
+        Assert.StartsWith("Supply.Suppliers", names[at - 1], StringComparison.Ordinal);
+        Assert.StartsWith("Supply.Orders", names[at + 1], StringComparison.Ordinal);
+
+        // There is no one row to answer with: a record of its own is required, and entity is refused.
+        Assert.Equal(2, await RunAsync("action", "add", "Supply", "Order", "sync", "--collection"));
+        Assert.Contains("--collection needs --response", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(2, await RunAsync("action", "add", "Supply", "Order", "sync", "--collection", "--response", "entity"));
+        Assert.Contains("--response entity is refused for a collection action", _output.ToString(), StringComparison.Ordinal);
+
+        // One verb is a row action or a collection action of an entity, never both.
+        Assert.Equal(2, await RunAsync("action", "add", "Supply", "Supplier", "sync"));
+        Assert.Contains("already a collection action", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await RunAsync("action", "add", "Supply", "Order", "confirm"));
+        Assert.Equal(2, await RunAsync("action", "add", "Supply", "Order", "confirm", "--collection", "--response", "ConfirmResult"));
+        Assert.Contains("already a row action", _output.ToString(), StringComparison.Ordinal);
+
+        // A repeat keeps what is there.
+        Assert.Equal(0, await RunAsync("action", "add", "Supply", "Supplier", "sync", "--collection", "--request", "force:bool", "--response", "SyncResult"));
     }
 
     [Fact]

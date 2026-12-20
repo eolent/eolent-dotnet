@@ -26,7 +26,7 @@ public sealed partial class CliApp
     /// </summary>
     private static async Task<string?> ActionAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["request", "response", "prefix"], 5);
+        var problem = Check(args, ["request", "response", "prefix", "collection"], 5);
         if (problem is not null)
         {
             return problem;
@@ -52,7 +52,15 @@ public sealed partial class CliApp
         }
 
         var route = Kebab(verb);
+        var collection = args.Flag("collection");
         var response = args.Get("response") ?? "entity";
+        if (collection && response == "entity")
+        {
+            return args.Get("response") is null
+                ? "--collection needs --response <Record>: an action on the whole collection answers a record of its own (for example SyncResult), never the list"
+                : "--response entity is refused for a collection action: there is no one row to answer with; give the name of a record of its own (for example SyncResult)";
+        }
+
         if (response != "entity" && !PascalName().IsMatch(response))
         {
             return "--response is entity (the default: the entity as it is after the action) or the name of a record of its own, one word starting with a capital letter (for example RefreshResult)";
@@ -123,7 +131,18 @@ public sealed partial class CliApp
             return null;
         }
 
-        var action = new ActionRequest(prefix, module, entity, plural, verb, route, request, response == "entity" ? null : response);
+        var action = new ActionRequest(prefix, module, entity, plural, verb, route, request, response == "entity" ? null : response, collection);
+        var existing = Path.Combine(application, action.ClassName + ".cs");
+        if (File.Exists(existing))
+        {
+            // One verb is a row action or a collection action of an entity, never both: the class and the operationId would be the same.
+            var isCollection = !File.ReadAllText(existing).Contains($"RunAsync({entity} entity", StringComparison.Ordinal);
+            if (isCollection != collection)
+            {
+                return $"{verb} is already a {(isCollection ? "collection" : "row")} action of {entity} ({action.ClassName}.cs); one verb is a row action or a collection action of an entity, never both: give this one a verb of its own";
+            }
+        }
+
         var files = new (string Path, string Text)[]
         {
             (Path.Combine(application, action.ClassName + ".cs"), ActionCode(action)),
@@ -149,7 +168,7 @@ public sealed partial class CliApp
             }
         }
 
-        if (action.Record is null)
+        if (action.Record is null && !collection)
         {
             session.Edit(entityEndpoints, "the answer of " + entity + " for its actions", code => code.Replace("private " + show, "internal " + show, StringComparison.Ordinal));
         }
@@ -165,14 +184,18 @@ public sealed partial class CliApp
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
         if (!session.Failed)
         {
-            session.Next.Add($"write what the action does in {files[0].Path} ({action.ClassName}.RunAsync): change the {entity}, call another service through its interface, commit once; a refusal is an EolentException with a code of the manifest's errors");
-            session.Next.Add($"grant {action.Permission} to the roles that may {route} a {entity} (POST /api/v1/{plural.ToLowerInvariant()}/{{{entity.ToLowerInvariant()}Id}}/actions/{route})");
+            session.Next.Add(collection
+                ? $"write what the action does in {files[0].Path} ({action.ClassName}.RunAsync): go through the {plural} (call another service or an outside service through its interface), change them, commit once, and answer {response} with what it did; a refusal is an EolentException with a code of the manifest's errors"
+                : $"write what the action does in {files[0].Path} ({action.ClassName}.RunAsync): change the {entity}, call another service through its interface, commit once; a refusal is an EolentException with a code of the manifest's errors");
+            session.Next.Add(collection
+                ? $"grant {action.Permission} to the roles that may {route} the {plural} (POST /api/v1/{plural.ToLowerInvariant()}/actions/{route})"
+                : $"grant {action.Permission} to the roles that may {route} a {entity} (POST /api/v1/{plural.ToLowerInvariant()}/{{{entity.ToLowerInvariant()}Id}}/actions/{route})");
         }
 
         return null;
     }
 
-    private sealed record ActionRequest(string Prefix, string Module, string Entity, string Plural, string Verb, string Route, IReadOnlyList<EntityField> Request, string? Record)
+    private sealed record ActionRequest(string Prefix, string Module, string Entity, string Plural, string Verb, string Route, IReadOnlyList<EntityField> Request, string? Record, bool Collection = false)
     {
         public string Ns => Prefix + "." + Module;
 
@@ -204,6 +227,11 @@ public sealed partial class CliApp
 
     private static string ActionCode(ActionRequest action)
     {
+        if (action.Collection)
+        {
+            return CollectionActionCode(action);
+        }
+
         var hasRequest = action.Request.Count > 0;
         var parameters = string.Join(", ", action.Request.Select(static f => $"{f.CreateType} {f.Name}"));
         var docs = string.Concat(action.Request.Select(static f => $"/// <param name=\"{f.Name}\">The {f.Wire}.</param>\n"));
@@ -289,6 +317,11 @@ public sealed partial class CliApp
 
     private static string ActionEndpointsCode(ActionRequest action)
     {
+        if (action.Collection)
+        {
+            return CollectionActionEndpointsCode(action);
+        }
+
         var hasRequest = action.Request.Count > 0;
         var entityKey = action.Entity.ToLowerInvariant();
         var path = $"/api/v1/{action.Plural.ToLowerInvariant()}/{{{entityKey}Id}}/actions/{action.Route}";
@@ -347,6 +380,11 @@ public sealed partial class CliApp
 
     private static string ActionTestCode(ActionRequest action)
     {
+        if (action.Collection)
+        {
+            return CollectionActionTestCode(action);
+        }
+
         var hasRequest = action.Request.Count > 0;
         var host = action.Module + "ApiHost";
         var body = hasRequest
