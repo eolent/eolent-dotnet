@@ -106,9 +106,18 @@ public sealed partial class CliApp
         // --ui: the button of a collection action on the entity's list screen, added by @eolent/web (decision 3 of the collection-actions plan).
         string? web = null;
         string? definitionPath = null;
-        if (args.Flag("ui") && UiProblem(args, root, session.WorkingDirectory, moduleFolder, entity, collection, request, out web, out definitionPath) is { } uiProblem)
+        if (args.Flag("ui"))
         {
-            return uiProblem;
+            if (UiProblem(args, root, session.WorkingDirectory, moduleFolder, entity, collection, request, out web, out definitionPath) is { } uiProblem)
+            {
+                return uiProblem;
+            }
+
+            // Node.js is checked before anything is written, as entity add --ui does.
+            if (!session.DryRun && await WebTool.NodeProblemAsync(session, root).ConfigureAwait(false) is { } nodeProblem)
+            {
+                return nodeProblem;
+            }
         }
 
         var ns = prefix + "." + module;
@@ -232,6 +241,11 @@ public sealed partial class CliApp
         }
 
         var version = WebTool.ApplicationVersion(root);
+        if (WebTool.VersionProblem(version) is { } versionProblem)
+        {
+            return versionProblem;
+        }
+
         if (WebTool.Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && WebTool.IsOlder(version, WebDefinition.FirstCollectionActionRelease))
         {
             return $"the button of a collection action needs @eolent/web {WebDefinition.FirstCollectionActionRelease} or later and this application has {version}: raise EolentVersion in Directory.Packages.props, or leave out --ui";

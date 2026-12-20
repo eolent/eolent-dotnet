@@ -224,6 +224,19 @@ public sealed class WebDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task Action_add_ui_with_an_old_node_is_refused_before_anything_is_written()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Directory.CreateDirectory(Path.Combine(Web, "src", "modules", "billing"));
+        File.WriteAllText(Path.Combine(Web, "src", "modules", "billing", "customer.tsx"), "// the page\n");
+        _runner.NodeVersion = "v20.11.1";
+        Assert.Equal(2, await RunAsync("action", "add", "Billing", "Customer", "sync", "--collection", "--response", "SyncResult", "--ui"));
+        Assert.Contains("Node.js", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", "CustomerSyncEndpoints.cs")));
+    }
+
+    [Fact]
     public async Task Action_add_collection_ui_needs_the_entity_s_screens()
     {
         MakeWebProject();
