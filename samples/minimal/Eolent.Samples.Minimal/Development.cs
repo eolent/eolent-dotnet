@@ -37,6 +37,13 @@ internal static class Development
         ("EOLENT_TOKEN_RA_AUDITOR", RecordAccessPrincipal("recordAccessAuditor", "c6")),
     ];
 
+    /// <summary>The two people of tenant A in the "sign-in reset" category (hub spec/permissions.md, section 2): an administrator and a delegate who holds no role; the fixtures' <c>signInReset.principals</c>.</summary>
+    public static readonly IReadOnlyList<(string Variable, TestPrincipal Principal)> SignInResetPrincipals =
+    [
+        ("EOLENT_TOKEN_SR_ADMIN", new TestPrincipal("signInResetAdmin", Guid.Parse("0192f000-0000-7000-8000-0000000000d1"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_SR_DELEGATE", new TestPrincipal("signInResetDelegate", Guid.Parse("0192f000-0000-7000-8000-0000000000d2"), ConformanceFixture.TenantA)),
+    ];
+
     private static TestPrincipal RecordAccessPrincipal(string name, string suffix) => new(name, Guid.Parse("0192f000-0000-7000-8000-0000000000" + suffix), ConformanceFixture.TenantA);
 
     /// <summary>
@@ -113,6 +120,9 @@ internal static class Development
             (ra[3], "ra-outsider@alpha.example", false, own),
             (ra[4], "ra-reader@alpha.example", false, reads),
             (ra[5], "ra-auditor@alpha.example", false, auditing),
+            // The sign-in reset category: the administrator has the tenant administrator role (so the new-address permission comes from the role), the delegate has no role at all; the suite gives the delegate roles of its own.
+            (SignInResetPrincipals[0].Principal, "sr-admin@alpha.example", true, []),
+            (SignInResetPrincipals[1].Principal, "sr-delegate@alpha.example", false, []),
             // On the bench the users of the tenants are administrators: they hold the users, roles and gadgets screens too.
             (ConformanceFixture.UserA, "user@alpha.example", external || bench, everything),
             (ConformanceFixture.UserB, "user@beta.example", bench, everything),
@@ -150,6 +160,7 @@ internal static class Development
         var external = provider.Issue(ProviderTokens.ExternalMember, ConformanceFixture.TenantA, null, TimeSpan.FromHours(1));
         File.WriteAllLines(path, issuer.ConformanceTokens().Select(static pair => $"{pair.Key}={pair.Value}")
             .Concat(RecordAccessPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
+            .Concat(SignInResetPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Append("EOLENT_TOKEN_EXTERNAL=" + external));
     }
 }

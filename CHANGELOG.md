@@ -4,6 +4,8 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- The conformance job (sample) runs the hub's category "sign-in reset" (capability `signInReset`), at the hub commit of `build/hub-ref.txt`.
+
 ## 0.2.0-alpha.14 (a refused sign-in says why, a new address for a reset is a permission, a mail relay with a private authority, files of a record for other modules, actions on a whole collection)
 
 Released with eolent-react at the same version.
