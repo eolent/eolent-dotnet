@@ -124,7 +124,8 @@
       "inboundMailBasic",
       "describedResponses",
       "files",
-      "recordAccess"
+      "recordAccess",
+      "signInReset"
     ],
     "culture": "cs"
   },
@@ -138,6 +139,13 @@
       "outsider": { "tokenEnv": "EOLENT_TOKEN_RA_OUTSIDER", "userId": "0192f000-0000-7000-8000-0000000000c4" },
       "reader": { "tokenEnv": "EOLENT_TOKEN_RA_READER", "userId": "0192f000-0000-7000-8000-0000000000c5" },
       "auditor": { "tokenEnv": "EOLENT_TOKEN_RA_AUDITOR", "userId": "0192f000-0000-7000-8000-0000000000c6" }
+    }
+  },
+  "signInReset": {
+    "emailDomain": "alpha.example",
+    "principals": {
+      "admin": { "tokenEnv": "EOLENT_TOKEN_SR_ADMIN", "userId": "0192f000-0000-7000-8000-0000000000d1" },
+      "delegate": { "tokenEnv": "EOLENT_TOKEN_SR_DELEGATE", "userId": "0192f000-0000-7000-8000-0000000000d2" }
     }
   },
   "mail": {
