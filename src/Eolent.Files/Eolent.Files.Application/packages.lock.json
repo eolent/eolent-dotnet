@@ -85,8 +85,7 @@
       "eolent.files.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Files.Contracts": "[0.2.0-alpha.14, )",
-          "Eolent.Kernel": "[0.2.0-alpha.14, )"
+          "Eolent.Kernel": "[0.2.0-alpha.15, )"
         }
       },
       "eolent.kernel": {

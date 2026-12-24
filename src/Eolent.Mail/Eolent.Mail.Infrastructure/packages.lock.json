@@ -267,7 +267,7 @@
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.14, )",
+          "Eolent.Kernel": "[0.2.0-alpha.15, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )"
         }
@@ -275,7 +275,7 @@
       "eolent.kernel.http": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.14, )",
+          "Eolent.Kernel": "[0.2.0-alpha.15, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Http.Resilience": "[10.11.1, )"
         }
@@ -283,14 +283,14 @@
       "eolent.mail.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.14, )",
-          "Eolent.Mail.Domain": "[0.2.0-alpha.14, )"
+          "Eolent.Kernel": "[0.2.0-alpha.15, )",
+          "Eolent.Mail.Domain": "[0.2.0-alpha.15, )"
         }
       },
       "eolent.mail.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.14, )"
+          "Eolent.Kernel": "[0.2.0-alpha.15, )"
         }
       },
       "Cronos": {
