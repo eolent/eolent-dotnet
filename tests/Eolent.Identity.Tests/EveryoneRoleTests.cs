@@ -136,6 +136,8 @@ public sealed class EveryoneRoleTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.OK, (await host.Client(IdentityHost.Admin).PostAsync($"/api/v1/users/{IdentityHost.Nobody}/actions/disable", null)).StatusCode);
 
         Assert.False(await HasAsync(host, User(IdentityHost.Nobody), Read));
+        Assert.DoesNotContain(Read, await EffectiveAsync(host, User(IdentityHost.Nobody)));
+        Assert.Contains(Read, await AccessAsync(host.Client(IdentityHost.Reader)));
     }
 
     // Case 4
