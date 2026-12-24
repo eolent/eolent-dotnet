@@ -77,6 +77,9 @@ public static class IdentityLimits
 
     /// <summary>The name of the built-in administrator role of every tenant; no other role may take it.</summary>
     public const string AdministratorRoleName = "Tenant administrator";
+
+    /// <summary>The name of the built-in Everyone role of every tenant (hub ADR 0038); no other role may take it.</summary>
+    public const string EveryoneRoleName = "Everyone";
 }
 
 /// <summary>The rules of an invitation.</summary>

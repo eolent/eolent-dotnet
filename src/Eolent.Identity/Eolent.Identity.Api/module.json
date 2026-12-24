@@ -481,7 +481,7 @@
       "operationId": "identityRolesList",
       "method": "GET",
       "path": "/api/v1/roles",
-      "description": "The roles of the current tenant, newest first, with their permissions.",
+      "description": "The roles of the current tenant, newest first, with their permissions; the built-in Everyone role (isEveryone, read-only, held by every active user) is the last item.",
       "permission": "Identity.Roles.Read",
       "tenancy": "tenantScoped",
       "entity": "Role"
@@ -499,7 +499,7 @@
       "operationId": "identityRolesDelete",
       "method": "DELETE",
       "path": "/api/v1/roles/{roleId}",
-      "description": "Delete a role nobody holds. The administrator role cannot be deleted.",
+      "description": "Delete a role nobody holds. The administrator role and the Everyone role cannot be deleted.",
       "permission": "Identity.Roles.Delete",
       "tenancy": "tenantScoped",
       "entity": "Role"
@@ -517,7 +517,7 @@
       "operationId": "identityRolesUpdate",
       "method": "PATCH",
       "path": "/api/v1/roles/{roleId}",
-      "description": "Rename a role or change its description (JSON Merge Patch). The administrator role cannot be changed.",
+      "description": "Rename a role or change its description (JSON Merge Patch). The administrator role and the Everyone role cannot be changed.",
       "permission": "Identity.Roles.Update",
       "tenancy": "tenantScoped",
       "entity": "Role"
