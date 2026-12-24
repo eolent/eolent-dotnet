@@ -20,7 +20,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Eolent.Identity.Tests;
 
 /// <summary>
-/// The built-in Everyone role (hub ADR 0038, conformance cases of the plan `everyone-role`). The real list holds `Identity.People.Read` only, which no module declares yet, so these tests install a
+/// The built-in Everyone role (hub ADR 0038, conformance cases of the plan `everyone-role`). The real list holds `Identity.People.Read` only, which the identity module declares (it is on every host of these tests), so these tests install a
 /// module of their own, `probe`, and replace the list for the manifest checks (an internal option: no host can do that).
 /// </summary>
 public sealed class EveryoneRoleTests : IAsyncDisposable
@@ -74,7 +74,7 @@ public sealed class EveryoneRoleTests : IAsyncDisposable
             store: store,
             modulesConfigure: modules => modules
                 .AddModule(new ProbeModule(Probe(everyone)))
-                .Options = new ManifestOptions { EveryonePermissionList = everyone.ToHashSet(StringComparer.Ordinal) });
+                .Options = new ManifestOptions { EveryonePermissionList = everyone.Append(EveryonePermissions.PeopleRead).ToHashSet(StringComparer.Ordinal) });
     }
 
     private static Caller User(Guid id) => new(PrincipalKind.User, id, ConformanceFixture.TenantA);
@@ -163,7 +163,7 @@ public sealed class EveryoneRoleTests : IAsyncDisposable
         Assert.Equal("Everyone", everyone.GetProperty("name").GetString());
         Assert.True(everyone.GetProperty("isEveryone").GetBoolean());
         Assert.False(everyone.GetProperty("isAdministrator").GetBoolean());
-        Assert.Equal([Read], everyone.GetProperty("permissions").EnumerateArray().Select(static e => e.GetString()));
+        Assert.Equal([EveryonePermissions.PeopleRead, Read], everyone.GetProperty("permissions").EnumerateArray().Select(static e => e.GetString()).Order(StringComparer.Ordinal));
         Assert.Equal(items.Count, roles.GetProperty("totalCount").GetInt32());
         Assert.Single(items, static r => r.GetProperty("isEveryone").GetBoolean());
         Assert.All(items.Where(static r => !r.GetProperty("isEveryone").GetBoolean()), static r => Assert.NotEqual(EveryoneRole.Id, r.GetProperty("id").GetGuid()));
@@ -238,7 +238,7 @@ public sealed class EveryoneRoleTests : IAsyncDisposable
 
         // Nothing changed.
         Assert.True(await HasAsync(_host, User(IdentityHost.Nobody), Read));
-        Assert.Equal([Read], (await IdentityHost.ReadAsync(await admin.GetAsync($"/api/v1/roles/{EveryoneRole.Id}"))).GetProperty("permissions").EnumerateArray().Select(static e => e.GetString()));
+        Assert.Equal([EveryonePermissions.PeopleRead, Read], (await IdentityHost.ReadAsync(await admin.GetAsync($"/api/v1/roles/{EveryoneRole.Id}"))).GetProperty("permissions").EnumerateArray().Select(static e => e.GetString()).Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -309,16 +309,18 @@ public sealed class EveryoneRoleTests : IAsyncDisposable
         Assert.Contains(Added, await AccessAsync(after.Client(IdentityHost.Nobody)));
     }
 
+    private static Task<IPermissionCatalog> CatalogOfAsync(IdentityHost host) => Task.FromResult(host.Services.GetRequiredService<IPermissionCatalog>());
+
     // Case 8
     [Fact]
     public async Task The_list_of_permissions_that_may_carry_the_property_is_the_one_of_the_spec_and_no_installed_module_goes_beyond_it()
     {
         Assert.Equal(["Identity.People.Read"], EveryonePermissions.Allowed);
 
-        // A host with the real list: every platform module's permissions with the property are on it (none has it yet).
+        // A host with the real list: every platform module's permissions with the property are on it (the identity module has exactly one).
         await using var real = new IdentityHost();
-        await using var scope = real.Services.CreateAsyncScope();
-        var catalog = scope.ServiceProvider.GetRequiredService<IPermissionCatalog>();
+        var catalog = await CatalogOfAsync(real);
+        Assert.Equal([EveryonePermissions.PeopleRead], catalog.EveryonePermissions.Order(StringComparer.Ordinal));
         Assert.All(catalog.EveryonePermissions, name => Assert.Contains(name, EveryonePermissions.Allowed));
         Assert.All(catalog.EveryonePermissions, name => Assert.Equal(PermissionScope.Tenant, catalog.FindPermission(name)!.Scope));
 

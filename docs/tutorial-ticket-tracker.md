@@ -171,7 +171,7 @@ invited
 
 **A grantor gives only what they hold.** Granting a permission to a role, giving a role to a user and inviting a user with roles all need the caller to hold every permission that is given: a user who may create roles and grant them cannot give themselves, or anyone, a permission they do not hold (`403 Eolent.PermissionNotHeld`), and only a caller who holds every tenant permission, in practice an administrator, can give the administrator role. To let a person manage roles without being an administrator, give them the manager permissions and the permissions they will hand out. The rule is section 2 of the hub's [permission contract](https://github.com/eolent/eolent/blob/main/spec/permissions.md).
 
-The user is `invited` until their first sign-in binds the invitation. Sign in as them and try:
+The user is `invited` until their first sign-in binds the invitation. Sign in as them and try (the list holds one more permission than the role gives: `Identity.People.Read`, which every active user holds through the built-in Everyone role, so that a person can pick a colleague by name):
 
 ```bash run
 READER=$("$IDP/login.sh" user@acme.test)
@@ -181,7 +181,7 @@ status "$READER" -X POST "$BASE/api/v1/tickets" -H 'Content-Type: application/js
 ```
 
 ```text output
-Tracker.Comments.Read,Tracker.Tickets.Read
+Identity.People.Read,Tracker.Comments.Read,Tracker.Tickets.Read
 200
 403
 ```

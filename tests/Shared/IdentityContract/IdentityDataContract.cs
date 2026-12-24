@@ -276,6 +276,55 @@ public abstract class IdentityDataContract
         }
     }
 
+    [Fact]
+    public async Task The_search_of_people_reads_only_active_users_of_the_tenant_and_orders_by_code_point_whatever_the_collation()
+    {
+        var database = Guid.NewGuid().ToString();
+        var names = new[] { "b", "B", "a", "\u00E1", "\uFF21 wide", "\U0001F600 smile", "ann@x.example", "Ann", "ann" };
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            for (var i = 0; i < names.Length; i++)
+            {
+                var person = NewPrincipal($"p{i}@x.example", "https://idp", "s" + i, PrincipalStatus.Active);
+                person.DisplayName = names[i];
+                db.Add(person);
+            }
+
+            var disabled = NewPrincipal("off@x.example", "https://idp", "off", PrincipalStatus.Disabled);
+            disabled.DisplayName = "Disabled";
+            var invited = NewPrincipal("in@x.example");
+            invited.DisplayName = "Invited";
+            db.AddRange(disabled, invited, NewPrincipal("unnamed@x.example", "https://idp", "un", PrincipalStatus.Active));
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            var other = NewPrincipal("other@y.example", "https://idp", "other", PrincipalStatus.Active);
+            other.DisplayName = "Other tenant";
+            db.Add(other);
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            var people = await new EfIdentityStore(db).GetActiveUserNamesAsync(default);
+            Assert.Equal(names.Length + 1, people.Count);
+            Assert.DoesNotContain(people, static p => p.DisplayName is "Disabled" or "Invited" or "Other tenant");
+
+            // Code point order: upper case before lower case, U+00E1 after "b", U+FF21 before the character above U+FFFF (a binary collation of UTF-16 would put the latter first), the names with an at sign and no name last.
+            var page = PrincipalSearch.Page(people, null, null, 200);
+            Assert.Equal(["Ann", "B", "a", "ann", "b", "\u00E1", "\uFF21 wide", "\U0001F600 smile", null, null], page.Items.Select(static i => i.DisplayName));
+
+            // Matching ignores case and sees no address.
+            Assert.Equal(["Ann", "ann"], PrincipalSearch.Page(people, "ANN", null, 200).Items.Select(static i => i.DisplayName));
+            Assert.Empty(PrincipalSearch.Page(people, "x.example", null, 200).Items);
+        }
+    }
+
     private sealed class ServiceContext(DbContextOptions<ServiceContext> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
         : EolentDbContext(options, tenant, catalog, models);
 

@@ -369,6 +369,10 @@ public sealed class EfIdentityStore : IIdentityStore
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<PersonName>> GetActiveUserNamesAsync(CancellationToken cancellationToken)
+        => await _context.Set<Principal>().AsNoTracking().Where(static e => e.Kind == PrincipalKinds.User && e.Status == PrincipalStatus.Active).Select(static e => new PersonName(e.Id, e.DisplayName)).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
     public Task<bool> IsActiveUserAsync(Guid principalId, CancellationToken cancellationToken)
         => _context.Set<Principal>().AsNoTracking().AnyAsync(e => e.Id == principalId && e.Kind == PrincipalKinds.User && e.Status == PrincipalStatus.Active, cancellationToken);
 
