@@ -434,7 +434,7 @@ public static class OpenApiDocument
             responses["404"] = ProblemResponse("The resource does not exist or is not visible to the caller.");
         }
 
-        // An error status the operation answers beyond the ones above, declared on the endpoint. ProducesProblem(status) gives a problem response (application/problem+json, the Problem schema); Produces<T>(status) keeps the schema of its own type, and Produces(status) has no body. Each is described by the operation's summary, which names when it happens. A status above already described keeps its description.
+        // An error status the operation answers beyond the ones above, declared on the endpoint. ProducesProblem(status) gives a problem response (application/problem+json, the Problem schema); Produces<T>(status) keeps the schema of its own type, and Produces(status) has no body. Each is described by WithResponseDescription for its status, else by the operation's summary, which names when it happens. A status above already described keeps its description.
         foreach (var declared in metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Where(static p => p.StatusCode >= 400))
         {
             var key = declared.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -443,7 +443,7 @@ public static class OpenApiDocument
                 continue;
             }
 
-            var summary = operation.Summary ?? "The request failed.";
+            var summary = metadata.GetOrderedMetadata<EolentResponseDescription>().LastOrDefault(d => d.StatusCode == declared.StatusCode)?.Description ?? operation.Summary ?? "The request failed.";
             if (declared.ContentTypes.Contains("application/problem+json", StringComparer.OrdinalIgnoreCase))
             {
                 responses[key] = ProblemResponse(summary);

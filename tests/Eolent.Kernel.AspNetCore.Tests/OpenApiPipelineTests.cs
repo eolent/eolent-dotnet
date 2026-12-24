@@ -99,6 +99,7 @@ public sealed class OpenApiPipelineTests
                     endpoints.MapGet("/api/v1/holds/{id}", (string id) => Results.Ok()).EolentOperation("shop", "shopHoldsGet", Tenancy.None, null, "A hold; a released hold answers 409 with the hold that replaced it.").Produces<HoldConflict>(StatusCodes.Status409Conflict);
                     endpoints.MapPost("/api/v1/delegations", () => Results.Created("/x", null)).Produces(201).EolentOperation("shop", "shopDelegationsCreate", Tenancy.None, null, "Create a delegation; answers 422 when the delegation is not valid.").ProducesProblem(StatusCodes.Status422UnprocessableEntity).Idempotent();
                     endpoints.MapPost("/api/v1/holds", () => Results.Created("/x", null)).Produces(201).EolentOperation("shop", "shopHoldsCreate", Tenancy.None, null, "Create a hold; a hold that cannot be created answers 422 with the reason.").Produces<HoldConflict>(StatusCodes.Status422UnprocessableEntity).Idempotent();
+                    endpoints.MapPost("/api/v1/transfers", () => Results.Created("/x", null)).Produces(201).EolentOperation("shop", "shopTransfersCreate", Tenancy.None, null, "Move a hold to another order.").ProducesProblem(StatusCodes.Status422UnprocessableEntity).WithResponseDescription(StatusCodes.Status422UnprocessableEntity, "Answers 422 when the hold cannot be moved.").Idempotent();
                     endpoints.MapPost("/api/v1/orders", () => Results.Created("/x", null)).Produces(201).EolentOperation("shop", "shopOrdersCreate", Tenancy.None).Idempotent();
                     endpoints.MapEolentOpenApi(options => options.CheckManifests = false);
                 });
@@ -156,6 +157,15 @@ public sealed class OpenApiPipelineTests
         var content = conflict.GetProperty("content");
         Assert.False(content.TryGetProperty("application/problem+json", out _));
         Assert.True(content.GetProperty("application/json").GetProperty("schema").GetProperty("properties").TryGetProperty("replacedBy", out _));
+    }
+
+    [Fact]
+    public async Task A_declared_error_uses_the_description_given_for_its_status_not_the_summary()
+    {
+        var doc = await DescribeUpdatesAsync();
+
+        var text = doc.GetProperty("paths").GetProperty("/api/v1/transfers").GetProperty("post").GetProperty("responses").GetProperty("422").GetProperty("description").GetString();
+        Assert.Equal("Answers 422 when the hold cannot be moved. Also answered when the Idempotency-Key was used with a different request.", text);
     }
 
     [Fact]
