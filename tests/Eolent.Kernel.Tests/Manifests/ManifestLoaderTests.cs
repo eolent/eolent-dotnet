@@ -296,16 +296,20 @@ public sealed class ManifestLoaderTests
     }
 
     [Fact]
-    public void An_operation_that_changes_a_boundTenant_entity_cannot_be_declared_here_at_all()
+    public void A_boundTenant_entity_cannot_be_declared_here_at_all_so_no_permission_held_by_everyone_can_change_one()
     {
-        // The kernel has no boundTenant entities, so the rule that a permission held by everyone cannot write one is met by the refusal of the entity itself.
+        // The kernel has no boundTenant entities, so the rule that a permission held by everyone cannot be used by an operation that changes one is met by the refusal of the entity itself.
+        var listed = new JsonObject { ["name"] = "Identity.People.Read", ["heldByEveryone"] = true };
         var json = Samples.Changed("identity", m =>
         {
-            m["permissions"]!.AsArray().Add(new JsonObject { ["name"] = "Identity.People.Read", ["heldByEveryone"] = true });
+            m["permissions"]!.AsArray().Add(listed.DeepClone());
             m["entities"]!.AsArray()[0]!.AsObject()["tenancy"] = "boundTenant";
         });
 
-        Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+
+        Assert.Contains(exception.Problems, p => p.Contains("tenancy", System.StringComparison.Ordinal) && p.Contains("boundTenant", System.StringComparison.Ordinal));
+        Assert.Contains("Identity.People.Read", ManifestLoader.Load(WithPermission("Identity.People.Read", host: false), "x").Permissions.Select(static p => p.Name));
     }
 
     [Fact]
