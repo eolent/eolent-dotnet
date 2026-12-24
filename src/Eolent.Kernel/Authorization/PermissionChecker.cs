@@ -111,17 +111,46 @@ internal sealed class PermissionChecker : IPermissionChecker
     {
         ArgumentNullException.ThrowIfNull(caller);
         // A host principal's permissions do not depend on the tenant it acts in, so it has one entry however many tenants it switches into.
-        var key = (caller.Kind, caller.Id, caller.Kind == PrincipalKind.Host ? null : caller.TenantId, caller.OnBehalfOf);
+        var key = CacheKey(caller);
         var now = _time.GetUtcNow();
+        IReadOnlySet<string> permissions;
         if (_cache.Entries.TryGetValue(key, out var cached) && cached.Expires > now)
         {
-            return cached.Permissions;
+            permissions = cached.Permissions;
+        }
+        else
+        {
+            permissions = await ComputeAsync(caller, cancellationToken).ConfigureAwait(false);
+            _cache.Entries[key] = (now + _options.CacheDuration, permissions);
+            _cache.SweepIfLarge(now, _options.CacheDuration);
         }
 
-        var permissions = await ComputeAsync(caller, cancellationToken).ConfigureAwait(false);
-        _cache.Entries[key] = (now + _options.CacheDuration, permissions);
-        _cache.SweepIfLarge(now, _options.CacheDuration);
-        return permissions;
+        // The Everyone role is never cached: whether the user is active is asked on every call, so a user disabled a moment ago holds nothing from it at once.
+        return await WithEveryoneAsync(caller, permissions, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlySet<string>> WithEveryoneAsync(Caller caller, IReadOnlySet<string> permissions, CancellationToken cancellationToken)
+    {
+        if (_everyone is null || _catalog.EveryonePermissions.Count == 0 || caller.TenantId is not { } tenant)
+        {
+            return permissions;
+        }
+
+        switch (caller.Kind)
+        {
+            case PrincipalKind.User when await _everyone.IsActiveUserAsync(caller.Id, tenant, cancellationToken).ConfigureAwait(false):
+                return new HashSet<string>(permissions, StringComparer.Ordinal).Also(_catalog.EveryonePermissions);
+
+            case PrincipalKind.Agent when caller.OnBehalfOf is { } user && await _everyone.IsActiveUserAsync(user, tenant, cancellationToken).ConfigureAwait(false):
+            {
+                // Never the role itself: only what was granted to the agent explicitly.
+                var agentGrants = await _grants.GetGrantsAsync(caller.Id, tenant, cancellationToken).ConfigureAwait(false);
+                return new HashSet<string>(permissions, StringComparer.Ordinal).Also(TenantOnly(agentGrants.Permissions).Where(_catalog.EveryonePermissions.Contains));
+            }
+
+            default:
+                return permissions;
+        }
     }
 
     public async Task<bool> HasAsync(Caller caller, string permission, CancellationToken cancellationToken)
@@ -134,9 +163,12 @@ internal sealed class PermissionChecker : IPermissionChecker
         }
 
         // An Everyone permission is answered here, without the grant store: a deployment whose grants come from an external source then passes it with that source down (spec/permissions.md section 2).
-        if (_catalog.EveryonePermissions.Contains(permission) && await HoldsThroughEveryoneAsync(caller, permission, cancellationToken).ConfigureAwait(false))
+        if (_catalog.EveryonePermissions.Contains(permission))
         {
-            return true;
+            if (await HoldsThroughEveryoneAsync(caller, permission, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
         }
 
         return (await GetEffectivePermissionsAsync(caller, cancellationToken).ConfigureAwait(false)).Contains(permission);
@@ -215,16 +247,14 @@ internal sealed class PermissionChecker : IPermissionChecker
         var grants = await _grants.GetGrantsAsync(userId, tenant, cancellationToken).ConfigureAwait(false);
 
         // The administrator's set is computed from the installed modules at check time, so a permission an upgrade adds reaches administrators without a grant.
-        var held = grants.IsTenantAdministrator ? new HashSet<string>(_catalog.TenantPermissions, StringComparer.Ordinal) : TenantOnly(grants.Permissions);
+        IReadOnlySet<string> held = grants.IsTenantAdministrator ? new HashSet<string>(_catalog.TenantPermissions, StringComparer.Ordinal) : TenantOnly(grants.Permissions);
 
-        // Everyone: every active user holds the permissions that declare heldByEveryone, computed here like the administrator's and never stored.
-        if (_catalog.EveryonePermissions.Count > 0 && _everyone is not null && await _everyone.IsActiveUserAsync(userId, tenant, cancellationToken).ConfigureAwait(false))
-        {
-            held.UnionWith(_catalog.EveryonePermissions);
-        }
-
+        // The Everyone role is not part of this cached set: GetEffectivePermissionsAsync adds it on every call.
         return held;
     }
+
+    private static (PrincipalKind Kind, Guid Id, Guid? Tenant, Guid? OnBehalfOf) CacheKey(Caller caller)
+        => (caller.Kind, caller.Id, caller.Kind == PrincipalKind.Host ? null : caller.TenantId, caller.OnBehalfOf);
 
     private static Guid RequireTenant(Caller caller)
         => caller.TenantId ?? throw new InvalidOperationException($"A {caller.Kind} caller acts in a tenant; none is set.");
@@ -240,4 +270,13 @@ internal sealed class PermissionChecker : IPermissionChecker
     // A tenant principal never holds a host permission, even if a grant for one exists in the store.
     private HashSet<string> TenantOnly(IEnumerable<string> names)
         => names.Where(n => _catalog.FindPermission(n) is { Scope: PermissionScope.Tenant }).ToHashSet(StringComparer.Ordinal);
+}
+
+internal static class HashSetExtensions
+{
+    public static HashSet<string> Also(this HashSet<string> set, IEnumerable<string> more)
+    {
+        set.UnionWith(more);
+        return set;
+    }
 }
