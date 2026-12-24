@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -40,8 +41,8 @@ public interface IPermissionCatalog
     /// <summary>Every permission with scope <c>tenant</c>: what the tenant administrator role holds (computed, not stored).</summary>
     IReadOnlySet<string> TenantPermissions { get; }
 
-    /// <summary>Every tenant permission whose declaration sets <c>heldByEveryone</c>: what the built-in Everyone role holds (computed, not stored). The manifest checks have refused any other.</summary>
-    IReadOnlySet<string> EveryonePermissions { get; }
+    /// <summary>Every tenant permission whose declaration sets <c>heldByEveryone</c>: what the built-in Everyone role holds (computed, not stored). The manifest checks have refused any other. An implementation of your own that does not override it has no Everyone permissions.</summary>
+    IReadOnlySet<string> EveryonePermissions => FrozenSet<string>.Empty;
 
     /// <summary>
     /// The permissions below a group at any depth (children, grandchildren and so on) whose scope suits <paramref name="scope"/>, for the interface that
