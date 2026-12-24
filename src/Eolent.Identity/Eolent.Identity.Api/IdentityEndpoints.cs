@@ -20,8 +20,8 @@ namespace Eolent.Identity.Api;
 /// <summary>A user as the API shows it. <c>version</c> is the concurrency token, also sent as the <c>ETag</c>.</summary>
 public sealed record UserResponse(Guid Id, string Email, string? DisplayName, string Status, string Source, IReadOnlyList<Guid> RoleIds, DateTimeOffset? LastSeenAt, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, bool AwaitingMove);
 
-/// <summary>A role as the API shows it: its permissions are the stored grants, and for the administrator role every tenant permission of the installed modules.</summary>
-public sealed record RoleResponse(Guid Id, string Name, string? Description, bool IsAdministrator, IReadOnlyList<string> Permissions, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+/// <summary>A role as the API shows it: its permissions are the stored grants, for the administrator role every tenant permission of the installed modules, and for the built-in Everyone role (<c>isEveryone</c>, read-only, not stored) those that declare <c>heldByEveryone</c>.</summary>
+public sealed record RoleResponse(Guid Id, string Name, string? Description, bool IsAdministrator, bool IsEveryone, IReadOnlyList<string> Permissions, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
 /// <summary>A permission that a role may be granted.</summary>
 public sealed record PermissionResponse(string Name, string? Parent, string Module);
@@ -124,7 +124,7 @@ public static class IdentityEndpoints
 
         endpoints.MapGet("/api/v1/roles", (Func<HttpContext, IdentityService, ListCursorCodec, Task<IResult>>)ListRolesAsync)
             .RequirePermission("Identity.Roles.Read")
-            .EolentOperation(Module, "identityRolesList", Tenancy.TenantScoped, "Role", "The roles of the current tenant, newest first, with their permissions.")
+            .EolentOperation(Module, "identityRolesList", Tenancy.TenantScoped, "Role", "The roles of the current tenant, newest first, with their permissions; the built-in Everyone role (isEveryone, read-only, held by every active user) is the last item.")
             .EolentList(RoleSpec)
             .Produces<RoleListResponse>(StatusCodes.Status200OK);
         endpoints.MapPost("/api/v1/roles", (Func<HttpContext, IdentityService, Task<IResult>>)CreateRoleAsync)
@@ -142,7 +142,7 @@ public static class IdentityEndpoints
             .Produces<RoleResponse>(StatusCodes.Status200OK);
         endpoints.MapPatch("/api/v1/roles/{roleId}", (Func<string, HttpContext, IdentityService, Task<IResult>>)UpdateRoleAsync)
             .RequirePermission("Identity.Roles.Update")
-            .EolentOperation(Module, "identityRolesUpdate", Tenancy.TenantScoped, "Role", "Rename a role or change its description (JSON Merge Patch). The administrator role cannot be changed.")
+            .EolentOperation(Module, "identityRolesUpdate", Tenancy.TenantScoped, "Role", "Rename a role or change its description (JSON Merge Patch). The administrator role and the Everyone role cannot be changed.")
             .ExternallyManaged()
             .Accepts<UpdateRole>("application/merge-patch+json", "application/json")
             .RequiresIfMatch()
@@ -150,7 +150,7 @@ public static class IdentityEndpoints
             .Produces<RoleResponse>(StatusCodes.Status200OK);
         endpoints.MapDelete("/api/v1/roles/{roleId}", (Func<string, HttpContext, IdentityService, Task<IResult>>)DeleteRoleAsync)
             .RequirePermission("Identity.Roles.Delete")
-            .EolentOperation(Module, "identityRolesDelete", Tenancy.TenantScoped, "Role", "Delete a role nobody holds. The administrator role cannot be deleted.")
+            .EolentOperation(Module, "identityRolesDelete", Tenancy.TenantScoped, "Role", "Delete a role nobody holds. The administrator role and the Everyone role cannot be deleted.")
             .ExternallyManaged()
             .Produces(StatusCodes.Status204NoContent);
         endpoints.MapPost("/api/v1/roles/{roleId}/grants", (Func<string, HttpContext, IdentityService, IPermissionCatalog, Task<IResult>>)GrantAsync)
@@ -176,7 +176,7 @@ public static class IdentityEndpoints
         => new(user.Id, user.Email, user.DisplayName, user.Status.ToString().ToLowerInvariant(), user.Source, roleIds, user.LastSeenAt, user.Version, user.CreatedAt, user.UpdatedAt, awaitingMove);
 
     private static RoleResponse Show(Role role, IReadOnlyList<string> permissions)
-        => new(role.Id, role.Name, role.Description, role.IsAdministrator, permissions, role.Version, role.CreatedAt, role.UpdatedAt);
+        => new(role.Id, role.Name, role.Description, role.IsAdministrator, EveryoneRole.Is(role), permissions, role.Version, role.CreatedAt, role.UpdatedAt);
 
     private static async Task<UserResponse> ShowUserAsync(Principal user, IdentityService service, HttpContext context)
     {

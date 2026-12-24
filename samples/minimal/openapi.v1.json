@@ -7830,7 +7830,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "The roles of the current tenant, newest first, with their permissions.",
+        "summary": "The roles of the current tenant, newest first, with their permissions; the built-in Everyone role (isEveryone, read-only, held by every active user) is the last item.",
         "x-eolent-permission": "Identity.Roles.Read",
         "x-eolent-tenancy": "tenantScoped",
         "security": [
@@ -7879,7 +7879,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The roles of the current tenant, newest first, with their permissions.",
+            "description": "The roles of the current tenant, newest first, with their permissions; the built-in Everyone role (isEveryone, read-only, held by every active user) is the last item.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7906,6 +7906,9 @@
                           "isAdministrator": {
                             "type": "boolean"
                           },
+                          "isEveryone": {
+                            "type": "boolean"
+                          },
                           "permissions": {
                             "type": "array",
                             "items": {
@@ -7929,6 +7932,7 @@
                           "name",
                           "description",
                           "isAdministrator",
+                          "isEveryone",
                           "permissions",
                           "version",
                           "createdAt",
@@ -8065,6 +8069,9 @@
                     "isAdministrator": {
                       "type": "boolean"
                     },
+                    "isEveryone": {
+                      "type": "boolean"
+                    },
                     "permissions": {
                       "type": "array",
                       "items": {
@@ -8088,6 +8095,7 @@
                     "name",
                     "description",
                     "isAdministrator",
+                    "isEveryone",
                     "permissions",
                     "version",
                     "createdAt",
@@ -8164,7 +8172,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Delete a role nobody holds. The administrator role cannot be deleted.",
+        "summary": "Delete a role nobody holds. The administrator role and the Everyone role cannot be deleted.",
         "x-eolent-permission": "Identity.Roles.Delete",
         "x-eolent-tenancy": "tenantScoped",
         "security": [
@@ -8184,7 +8192,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Delete a role nobody holds. The administrator role cannot be deleted."
+            "description": "Delete a role nobody holds. The administrator role and the Everyone role cannot be deleted."
           },
           "400": {
             "description": "The request is malformed or fails validation, or a tenant is required.",
@@ -8275,6 +8283,9 @@
                     "isAdministrator": {
                       "type": "boolean"
                     },
+                    "isEveryone": {
+                      "type": "boolean"
+                    },
                     "permissions": {
                       "type": "array",
                       "items": {
@@ -8298,6 +8309,7 @@
                     "name",
                     "description",
                     "isAdministrator",
+                    "isEveryone",
                     "permissions",
                     "version",
                     "createdAt",
@@ -8362,7 +8374,7 @@
         "tags": [
           "identity"
         ],
-        "summary": "Rename a role or change its description (JSON Merge Patch). The administrator role cannot be changed.",
+        "summary": "Rename a role or change its description (JSON Merge Patch). The administrator role and the Everyone role cannot be changed.",
         "x-eolent-permission": "Identity.Roles.Update",
         "x-eolent-tenancy": "tenantScoped",
         "security": [
@@ -8434,7 +8446,7 @@
         },
         "responses": {
           "200": {
-            "description": "Rename a role or change its description (JSON Merge Patch). The administrator role cannot be changed.",
+            "description": "Rename a role or change its description (JSON Merge Patch). The administrator role and the Everyone role cannot be changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8454,6 +8466,9 @@
                       ]
                     },
                     "isAdministrator": {
+                      "type": "boolean"
+                    },
+                    "isEveryone": {
                       "type": "boolean"
                     },
                     "permissions": {
@@ -8479,6 +8494,7 @@
                     "name",
                     "description",
                     "isAdministrator",
+                    "isEveryone",
                     "permissions",
                     "version",
                     "createdAt",
@@ -8628,6 +8644,9 @@
                     "isAdministrator": {
                       "type": "boolean"
                     },
+                    "isEveryone": {
+                      "type": "boolean"
+                    },
                     "permissions": {
                       "type": "array",
                       "items": {
@@ -8651,6 +8670,7 @@
                     "name",
                     "description",
                     "isAdministrator",
+                    "isEveryone",
                     "permissions",
                     "version",
                     "createdAt",

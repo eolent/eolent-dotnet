@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Identity.Application;
@@ -124,6 +125,120 @@ public sealed class EveryoneRoleTests : IAsyncDisposable
         Assert.Empty(await EffectiveAsync(_host, User(invited)));
         Assert.False(await HasAsync(_host, User(IdentityHost.Nobody), Read));
         Assert.DoesNotContain(Read, await EffectiveAsync(_host, User(IdentityHost.Nobody)));
+    }
+
+    private static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, string? ifMatch = null)
+    {
+        var request = new HttpRequestMessage(method, url);
+        if (body is not null)
+        {
+            request.Content = IdentityHost.Json(body, method == HttpMethod.Patch ? "application/merge-patch+json" : "application/json");
+        }
+
+        if (ifMatch is not null)
+        {
+            request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+        }
+
+        return request;
+    }
+
+    private static async Task<JsonElement> RolesAsync(HttpClient client, string query = "")
+    {
+        var response = await client.GetAsync("/api/v1/roles" + query);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await IdentityHost.ReadAsync(response);
+    }
+
+    // Roles list and role by id
+    [Fact]
+    public async Task The_roles_list_shows_Everyone_as_the_last_role_with_the_permissions_that_carry_the_property()
+    {
+        var admin = _host.Client(IdentityHost.Admin);
+        var roles = await RolesAsync(admin, "?includeTotal=true");
+        var items = roles.GetProperty("items").EnumerateArray().ToList();
+
+        var everyone = items[^1];
+        Assert.Equal(EveryoneRole.Id, everyone.GetProperty("id").GetGuid());
+        Assert.Equal("Everyone", everyone.GetProperty("name").GetString());
+        Assert.True(everyone.GetProperty("isEveryone").GetBoolean());
+        Assert.False(everyone.GetProperty("isAdministrator").GetBoolean());
+        Assert.Equal([Read], everyone.GetProperty("permissions").EnumerateArray().Select(static e => e.GetString()));
+        Assert.Equal(items.Count, roles.GetProperty("totalCount").GetInt32());
+        Assert.Single(items, static r => r.GetProperty("isEveryone").GetBoolean());
+        Assert.All(items.Where(static r => !r.GetProperty("isEveryone").GetBoolean()), static r => Assert.NotEqual(EveryoneRole.Id, r.GetProperty("id").GetGuid()));
+
+        var one = await admin.GetAsync($"/api/v1/roles/{EveryoneRole.Id}");
+        Assert.Equal(HttpStatusCode.OK, one.StatusCode);
+        Assert.NotNull(one.Headers.ETag);
+        Assert.True((await IdentityHost.ReadAsync(one)).GetProperty("isEveryone").GetBoolean());
+
+        // Held by nobody through an assignment: it is not among a user's roles.
+        var user = await IdentityHost.ReadAsync(await admin.GetAsync($"/api/v1/users/{IdentityHost.Nobody}"));
+        Assert.DoesNotContain(EveryoneRole.Id, user.GetProperty("roleIds").EnumerateArray().Select(static e => e.GetGuid()));
+    }
+
+    [Fact]
+    public async Task A_page_is_never_longer_than_the_limit_and_Everyone_comes_after_the_stored_roles_whatever_the_page_size()
+    {
+        var admin = _host.Client(IdentityHost.Admin);
+        var names = new List<string>();
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(HttpStatusCode.Created, (await admin.SendAsync(Request(HttpMethod.Post, "/api/v1/roles", new { name = $"Role {i}" }).WithKey())).StatusCode);
+        }
+
+        var all = (await RolesAsync(admin)).GetProperty("items").EnumerateArray().Select(static r => r.GetProperty("name").GetString()!).ToList();
+        Assert.True(all.Count >= 5);
+        Assert.Equal("Everyone", all[^1]);
+
+        foreach (var limit in new[] { 1, 2, 3, 4, 5, 6 })
+        {
+            var seen = new List<string>();
+            string? cursor = null;
+            do
+            {
+                var page = await RolesAsync(admin, $"?limit={limit}" + (cursor is null ? string.Empty : $"&cursor={Uri.EscapeDataString(cursor)}"));
+                var items = page.GetProperty("items").EnumerateArray().Select(static r => r.GetProperty("name").GetString()!).ToList();
+                Assert.InRange(items.Count, 1, limit);
+                seen.AddRange(items);
+                cursor = page.GetProperty("nextCursor").GetString();
+            }
+            while (cursor is not null);
+            Assert.Equal(all, seen);
+        }
+    }
+
+    // Case 3
+    [Fact]
+    public async Task Everyone_cannot_be_edited_assigned_taken_away_or_deleted()
+    {
+        var admin = _host.Client(IdentityHost.Admin);
+        var one = await admin.GetAsync($"/api/v1/roles/{EveryoneRole.Id}");
+        var tag = one.Headers.ETag!.Tag;
+
+        async Task RefusedAsync(HttpRequestMessage request)
+        {
+            var response = await admin.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Contains("Identity.Roles.SystemRole", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
+
+        await RefusedAsync(Request(HttpMethod.Patch, $"/api/v1/roles/{EveryoneRole.Id}", new { name = "All" }, tag));
+        await RefusedAsync(Request(HttpMethod.Delete, $"/api/v1/roles/{EveryoneRole.Id}"));
+        await RefusedAsync(Request(HttpMethod.Post, $"/api/v1/roles/{EveryoneRole.Id}/grants", new { permissions = new[] { Write } }));
+        await RefusedAsync(Request(HttpMethod.Delete, $"/api/v1/roles/{EveryoneRole.Id}/grants/{Read}"));
+        await RefusedAsync(Request(HttpMethod.Put, $"/api/v1/users/{IdentityHost.Nobody}/roles/{EveryoneRole.Id}"));
+        await RefusedAsync(Request(HttpMethod.Delete, $"/api/v1/users/{IdentityHost.Nobody}/roles/{EveryoneRole.Id}"));
+
+        // The name is the role's: no other role takes it, whatever its case.
+        var taken = await admin.SendAsync(Request(HttpMethod.Post, "/api/v1/roles", new { name = "EVERYONE" }).WithKey());
+        Assert.Equal(HttpStatusCode.Conflict, taken.StatusCode);
+        Assert.Contains("Identity.Roles.NameTaken", await taken.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // Nothing changed.
+        Assert.True(await HasAsync(_host, User(IdentityHost.Nobody), Read));
+        Assert.Equal([Read], (await IdentityHost.ReadAsync(await admin.GetAsync($"/api/v1/roles/{EveryoneRole.Id}"))).GetProperty("permissions").EnumerateArray().Select(static e => e.GetString()));
     }
 
     [Fact]
@@ -267,5 +382,16 @@ public sealed class EveryoneRoleTests : IAsyncDisposable
                 ? throw new ExternalGrantsUnavailableException("down on purpose")
                 : Task.FromResult<IReadOnlySet<ExternalCheck>>(new HashSet<ExternalCheck>());
         }
+    }
+
+}
+
+internal static class RequestExtensions
+{
+    // The create operations are idempotent: they ask for a key.
+    public static HttpRequestMessage WithKey(this HttpRequestMessage request)
+    {
+        request.Headers.TryAddWithoutValidation("Idempotency-Key", Guid.NewGuid().ToString());
+        return request;
     }
 }

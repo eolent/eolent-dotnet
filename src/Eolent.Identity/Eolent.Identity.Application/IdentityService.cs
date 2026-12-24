@@ -26,7 +26,7 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
     /// <summary>The module code of a role name that the tenant already has.</summary>
     public const string RoleNameTaken = "Identity.Roles.NameTaken";
 
-    /// <summary>The module code of a change to the built-in administrator role.</summary>
+    /// <summary>The module code of a change to a built-in role (the administrator role or Everyone), or of giving or taking away Everyone.</summary>
     public const string SystemRole = "Identity.Roles.SystemRole";
 
     /// <summary>The module code of a role that is still assigned.</summary>
@@ -406,22 +406,37 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
 
     /// <summary>One role of the tenant; <see cref="EolentException.NotFound"/> when there is none.</summary>
     public async Task<Role> GetRoleAsync(Guid id, CancellationToken cancellationToken)
-        => await _store.GetRoleAsync(id, cancellationToken).ConfigureAwait(false) ?? throw EolentException.NotFound();
+        => id == EveryoneRole.Id ? EveryoneRole.Create() : await _store.GetRoleAsync(id, cancellationToken).ConfigureAwait(false) ?? throw EolentException.NotFound();
 
-    /// <summary>A page of roles.</summary>
-    public Task<RolePage> ListRolesAsync(int limit, IdentityPosition? after, CancellationToken cancellationToken) => _store.ListRolesAsync(limit, after, cancellationToken);
+    /// <summary>
+    /// A page of roles, newest first, with the built-in Everyone role after the stored ones: it is the last item of the last page, and when the stored roles fill that page exactly the next page holds it alone,
+    /// so no page is longer than <paramref name="limit"/>. The cursor of a page is the position of its last stored role.
+    /// </summary>
+    public async Task<RolePage> ListRolesAsync(int limit, IdentityPosition? after, CancellationToken cancellationToken)
+    {
+        var page = await _store.ListRolesAsync(limit, after, cancellationToken).ConfigureAwait(false);
+        if (page.HasMore)
+        {
+            return page;
+        }
 
-    /// <summary>How many roles the tenant has.</summary>
-    public Task<int> CountRolesAsync(CancellationToken cancellationToken) => _store.CountRolesAsync(cancellationToken);
+        return page.Items.Count < limit
+            ? new RolePage([.. page.Items, EveryoneRole.Create()], false)
+            : new RolePage(page.Items, true);
+    }
 
-    /// <summary>The permissions of these roles by role id: stored grants, and for the administrator role every permission of tenant scope that the installed modules declare.</summary>
+    /// <summary>How many roles the tenant has, the built-in Everyone role included.</summary>
+    public async Task<int> CountRolesAsync(CancellationToken cancellationToken) => await _store.CountRolesAsync(cancellationToken).ConfigureAwait(false) + 1;
+
+    /// <summary>The permissions of these roles by role id: stored grants, for the administrator role every permission of tenant scope that the installed modules declare, and for the Everyone role those that declare <c>heldByEveryone</c>.</summary>
     public async Task<IReadOnlyDictionary<Guid, IReadOnlyList<string>>> PermissionsOfAsync(IReadOnlyCollection<Role> roles, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(roles);
         var grants = await _store.GetGrantsOfRolesAsync([.. roles.Select(static r => r.Id)], cancellationToken).ConfigureAwait(false);
         var byRole = grants.GroupBy(static g => g.RoleId).ToDictionary(static g => g.Key, static g => g.Select(static x => x.Permission).Order(StringComparer.Ordinal).ToList());
         var all = _catalog.TenantPermissions.Order(StringComparer.Ordinal).ToList();
-        return roles.ToDictionary(static r => r.Id, r => (IReadOnlyList<string>)(r.IsAdministrator ? all : byRole.GetValueOrDefault(r.Id) ?? []));
+        var everyone = _catalog.EveryonePermissions.Order(StringComparer.Ordinal).ToList();
+        return roles.ToDictionary(static r => r.Id, r => (IReadOnlyList<string>)(r.IsAdministrator ? all : r.Id == EveryoneRole.Id ? everyone : byRole.GetValueOrDefault(r.Id) ?? []));
     }
 
     /// <summary>Changes a role. The administrator role cannot be changed. The caller has checked the version.</summary>
@@ -545,6 +560,7 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(role);
+        EnsureNotEveryone(role);
         if (role.IsAdministrator && user.Kind != PrincipalKinds.User)
         {
             throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "roleId")]);
@@ -578,6 +594,7 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
             {
                 var user = await GetUserAsync(userId, token).ConfigureAwait(false);
                 var role = await GetRoleAsync(roleId, token).ConfigureAwait(false);
+                EnsureNotEveryone(role);
                 if (role.IsAdministrator)
                 {
                     // A role manager cannot demote administrators: taking the administrator role needs what giving it needs.
@@ -769,7 +786,7 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
             throw EolentException.Of(RoleNameTaken, 409, ("name", name));
         }
 
-        if (existing is null && normalized == Normalize(IdentityLimits.AdministratorRoleName))
+        if (existing is null && (normalized == Normalize(IdentityLimits.AdministratorRoleName) || normalized == Normalize(IdentityLimits.EveryoneRoleName)))
         {
             // The name of the built-in role is reserved for it, also in a tenant where it has not been created yet.
             throw EolentException.Of(RoleNameTaken, 409, ("name", name));
@@ -778,11 +795,21 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
 
     private static void EnsureNotSystem(Role role)
     {
-        if (role.IsAdministrator)
+        if (role.IsAdministrator || EveryoneRole.Is(role))
         {
             throw EolentException.Of(SystemRole, 409);
         }
     }
+
+    // The Everyone role is held by every active user and by nobody through an assignment: it cannot be given or taken away.
+    private static void EnsureNotEveryone(Role role)
+    {
+        if (EveryoneRole.Is(role))
+        {
+            throw EolentException.Of(SystemRole, 409);
+        }
+    }
+
 
     // A unique index that decided a race is the same conflict the check would have reported.
     private async Task CommitAsync(string value, CancellationToken cancellationToken)
