@@ -10,6 +10,12 @@ namespace Eolent.Identity.Contracts;
 /// <param name="DisplayName">The display name, or null.</param>
 public sealed record PrincipalSummary(Guid Id, string? DisplayName);
 
+/// <summary>A page of <see cref="IPrincipalLookup.SearchAsync"/>.</summary>
+/// <param name="Items">The people of the page, in the order of the search.</param>
+/// <param name="NextCursor">The cursor of the next page, or null on the last page. Opaque: pass it back unchanged with the same query.</param>
+/// <param name="TotalCount">How many people match the query, whatever the page.</param>
+public sealed record PrincipalSearchPage(IReadOnlyList<PrincipalSummary> Items, string? NextCursor, int TotalCount);
+
 /// <summary>The lookup other modules use instead of reading this module's tables (ADR 0009, rule 2). It returns only what the current tenant owns.</summary>
 public interface IPrincipalLookup
 {
@@ -21,6 +27,19 @@ public interface IPrincipalLookup
 
     /// <summary>The principals with these ids (at most <see cref="MaxItems"/>); an unknown id is left out.</summary>
     Task<IReadOnlyList<PrincipalSummary>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Searches the people of the current tenant by name, for picking one (hub <c>spec/permissions.md</c> section 2, "Picking a person"). It returns the <b>active users</b> only, each as an id and a display name, never an
+    /// e-mail address. <paramref name="query"/> matches the display name only, without regard to case; a display name that contains <c>@</c> counts as no name (it is never matched and is returned with a null name), and a user
+    /// with no name is returned only when the query is null or empty. The order is ascending by the masked display name (unnamed users last), compared ordinally by Unicode code point with no case folding and no locale
+    /// collation, then by id as the lowercase text of the guid, so it is total and the same on every database. Throws <see cref="ArgumentOutOfRangeException"/> for a <paramref name="limit"/> outside 1 to <see cref="MaxItems"/>
+    /// and <c>EolentValidationException</c> (<c>400 Eolent.Validation</c>) for a cursor that this method did not issue.
+    /// </summary>
+    /// <param name="query">The text to find in a display name, or null or empty for everybody.</param>
+    /// <param name="cursor">The <see cref="PrincipalSearchPage.NextCursor"/> of the previous page, or null for the first page.</param>
+    /// <param name="limit">The page size, 1 to <see cref="MaxItems"/>.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    Task<PrincipalSearchPage> SearchAsync(string? query, string? cursor, int limit, CancellationToken cancellationToken);
 }
 
 /// <summary>How to reach a principal of the current tenant: what a module needs to send it a message.</summary>

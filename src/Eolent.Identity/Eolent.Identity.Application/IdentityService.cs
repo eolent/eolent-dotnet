@@ -370,6 +370,13 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
     }
 
     /// <inheritdoc />
+    public async Task<PrincipalSearchPage> SearchAsync(string? query, string? cursor, int limit, CancellationToken cancellationToken)
+    {
+        var people = await _store.GetActiveUserNamesAsync(cancellationToken).ConfigureAwait(false);
+        return PrincipalSearch.Page(people, query, cursor, limit);
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<Guid>> GetRoleHolderIdsAsync(string roleName, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(roleName);

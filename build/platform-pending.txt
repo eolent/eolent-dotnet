@@ -2,3 +2,4 @@
 # One operationId per line. build/check-web-template.sh leaves the listed operations out of the comparison of this host's description with the kit's, on both sides.
 # Add an id in the pull request that changes the description; the pull request that bumps build/react-ref.txt to the kit that has the same change removes it.
 # The release workflow refuses to pack while this list holds anything but blank lines and comments (build/check-platform-pending.sh).
+identityPeopleList

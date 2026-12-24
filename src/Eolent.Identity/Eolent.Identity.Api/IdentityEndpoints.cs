@@ -26,6 +26,12 @@ public sealed record RoleResponse(Guid Id, string Name, string? Description, boo
 /// <summary>A permission that a role may be granted.</summary>
 public sealed record PermissionResponse(string Name, string? Parent, string Module);
 
+/// <summary>A person as the names-only lookup shows it: the id and the display name, nothing else. The name is null for a user with no name and for one whose name contains <c>@</c>.</summary>
+public sealed record PersonResponse(Guid Id, string? DisplayName);
+
+/// <summary>The envelope of the names-only list of people.</summary>
+public sealed record PersonListResponse(IReadOnlyList<PersonResponse> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
+
 /// <summary>The envelope of a list of users.</summary>
 public sealed record UserListResponse(IReadOnlyList<UserResponse> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
 
@@ -43,6 +49,15 @@ public static class IdentityEndpoints
 
     private const string UserCursor = "identity-users";
     private const string RoleCursor = "identity-roles";
+    private const string PeopleCursor = "identity-people";
+
+    // The names-only picker (hub spec/permissions.md section 2): q searches the display name only, the one sort is the display name, ascending, and there is no filter.
+    private static readonly ListQuerySpec PeopleSpec = new()
+    {
+        Sortable = ["displayName"],
+        DefaultSort = new ListSort("displayName", Descending: false),
+        Searchable = true,
+    };
 
     private static readonly ListQuerySpec UserSpec = new()
     {
@@ -74,6 +89,11 @@ public static class IdentityEndpoints
             .EolentOperation(Module, "identityUsersList", Tenancy.TenantScoped, "Principal", "The users of the current tenant, newest first; filter[status]=invited, active or disabled; filter[awaitingMove]=true lists the users still bound to the former issuer while a change of identity provider is under way; q searches e-mail address and display name.")
             .EolentList(UserSpec)
             .Produces<UserListResponse>(StatusCodes.Status200OK);
+        endpoints.MapGet("/api/v1/people", (Func<HttpContext, IdentityService, ListCursorCodec, Task<IResult>>)ListPeopleAsync)
+            .RequirePermission("Identity.People.Read")
+            .EolentOperation(Module, "identityPeopleList", Tenancy.TenantScoped, "Principal", "The active users of the current tenant as an id and a display name, nothing else, for picking a person; every active user may call it. q matches the display name only, without regard to case, never an e-mail address; a name that contains @ counts as no name (it is not matched and is returned as null), and a user with no name is returned only without q. Ordered by display name ascending, ordinally by Unicode code point, unnamed users last, then by id.")
+            .EolentList(PeopleSpec)
+            .Produces<PersonListResponse>(StatusCodes.Status200OK);
         endpoints.MapPost("/api/v1/users", (Func<HttpContext, IdentityService, Task<IResult>>)InviteUserAsync)
             .RequirePermission("Identity.Users.Invite")
             .EolentOperation(Module, "identityUsersInvite", Tenancy.TenantScoped, "Principal", "Invite a user: the person signs in at the identity provider with this e-mail address and is bound to the invitation.")
@@ -358,6 +378,21 @@ public static class IdentityEndpoints
         var roles = await service.RoleIdsOfAsync([.. page.Items.Select(static u => u.Id)], context.RequestAborted).ConfigureAwait(false);
         var next = page.HasMore ? EncodePosition(codec, UserCursor, request, page.Items[^1].CreatedAt, page.Items[^1].Id) : null;
         return Results.Json(new UserListResponse([.. page.Items.Select(u => Show(u, roles.GetValueOrDefault(u.Id) ?? [], service.AwaitingMove(u)))], next, total));
+    }
+
+    private static async Task<IResult> ListPeopleAsync(HttpContext context, IdentityService service, ListCursorCodec codec)
+    {
+        var request = ListQueryParser.Parse(context.Request, PeopleSpec);
+        if (request.Sort.Count > 1 || request.Sort[0].Descending)
+        {
+            // Ascending only: a descending sort is not offered.
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", null, "sort")]);
+        }
+
+        var position = request.Cursor is null ? null : codec.Decode(PeopleCursor, request, request.Cursor) is { Count: 1 } one ? one[0] : throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
+        var page = await service.SearchAsync(request.Search, position, request.Limit, context.RequestAborted).ConfigureAwait(false);
+        var next = page.NextCursor is null ? null : codec.Encode(PeopleCursor, request, [page.NextCursor]);
+        return Results.Json(new PersonListResponse([.. page.Items.Select(static p => new PersonResponse(p.Id, p.DisplayName))], next, request.IncludeTotal ? page.TotalCount : null));
     }
 
     private static async Task<IResult> ListRolesAsync(HttpContext context, IdentityService service, ListCursorCodec codec)

@@ -26,6 +26,11 @@ public sealed record PrincipalPage(IReadOnlyList<Principal> Items, bool HasMore)
 /// <param name="HasMore">Whether more items follow.</param>
 public sealed record RolePage(IReadOnlyList<Role> Items, bool HasMore);
 
+/// <summary>The id and display name of an active user, as the store reads them for a search.</summary>
+/// <param name="Id">The principal.</param>
+/// <param name="DisplayName">The stored display name, or null.</param>
+public sealed record PersonName(Guid Id, string? DisplayName);
+
 /// <summary>What a principal may do in the current tenant, as the stores hold it.</summary>
 /// <param name="IsTenantAdministrator">The principal holds the administrator role.</param>
 /// <param name="Permissions">The permissions of its other roles.</param>
@@ -129,6 +134,12 @@ public interface IIdentityStore
 
     /// <summary>Whether the principal is a user of the current tenant whose status is active (the built-in Everyone role asks only that).</summary>
     Task<bool> IsActiveUserAsync(Guid principalId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The id and display name of every active user of the current tenant (agents, invited and disabled users left out), in no particular order. The order and the matching are done by the caller
+    /// (<see cref="PrincipalSearch"/>), because the databases disagree on collation and case, and the picker's order must be the same on all of them.
+    /// </summary>
+    Task<IReadOnlyList<PersonName>> GetActiveUserNamesAsync(CancellationToken cancellationToken);
 
     /// <summary>What an active principal may do in the current tenant: the administrator flag and the permissions of its roles. Empty for a principal that is not active.</summary>
     Task<EffectiveGrants> GetEffectiveGrantsAsync(Guid principalId, CancellationToken cancellationToken);

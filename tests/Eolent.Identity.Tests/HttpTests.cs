@@ -81,12 +81,12 @@ public sealed class HttpTests : IDisposable
 
         // Holding Identity.Users.Read says nothing about its parent or its siblings (exact match).
         var access = await OkAsync(await reader.GetAsync("/api/v1/me/access"));
-        Assert.Equal(["Identity.Roles.Read", "Identity.Users.Read"], access.GetProperty("permissions").EnumerateArray().Select(static p => p.GetString()!).Order(StringComparer.Ordinal));
+        Assert.Equal(["Identity.People.Read", "Identity.Roles.Read", "Identity.Users.Read"], access.GetProperty("permissions").EnumerateArray().Select(static p => p.GetString()!).Order(StringComparer.Ordinal));
 
-        // A user with no role holds nothing, but may ask what it holds.
+        // A user with no role holds nothing but what everybody holds (the names-only lookup of people), and may ask what it holds.
         var nobody = _host.Client(IdentityHost.Nobody);
         Assert.Equal(HttpStatusCode.Forbidden, (await nobody.GetAsync("/api/v1/users")).StatusCode);
-        Assert.Empty((await OkAsync(await nobody.GetAsync("/api/v1/me/access"))).GetProperty("permissions").EnumerateArray());
+        Assert.Equal(["Identity.People.Read"], (await OkAsync(await nobody.GetAsync("/api/v1/me/access"))).GetProperty("permissions").EnumerateArray().Select(static p => p.GetString()));
     }
 
     [Fact]
