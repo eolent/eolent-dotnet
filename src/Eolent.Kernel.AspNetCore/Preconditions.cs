@@ -23,6 +23,9 @@ public sealed class EolentRetriesOnConflictAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
 public sealed class EolentETagAttribute : Attribute;
 
+/// <summary>The text of the response description of a declared error status (<c>ProducesProblem</c>, <c>Produces&lt;T&gt;</c>); read by the OpenAPI generator. Without it the description is the operation's summary.</summary>
+public sealed record EolentResponseDescription(int StatusCode, string Description);
+
 /// <summary>Optimistic concurrency at the HTTP edge: <c>ETag</c> on responses and <c>If-Match</c> on changes of an <see cref="IVersioned"/> resource.</summary>
 public static class EolentPreconditions
 {
@@ -66,6 +69,18 @@ public static class EolentPreconditions
     }
 
     private static readonly HashSet<string> ReservedQueryNames = new(["limit", "cursor", "sort", "includeTotal", "q"], StringComparer.Ordinal);
+
+    /// <summary>
+    /// Says in the generated description when the operation answers <paramref name="statusCode"/>, for a status declared with <c>ProducesProblem</c> or <c>Produces&lt;T&gt;</c>.
+    /// Without it the response is described by the operation's summary, which suits a summary that names the cause and misleads one that says what the operation does.
+    /// </summary>
+    public static TBuilder WithResponseDescription<TBuilder>(this TBuilder builder, int statusCode, string description)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        return builder.WithMetadata(new EolentResponseDescription(statusCode, description));
+    }
 
     /// <summary>Declares that the operation requires <c>If-Match</c>: the generated description lists the header as required and the <c>412</c> and <c>428</c> responses.</summary>
     public static TBuilder RequiresIfMatch<TBuilder>(this TBuilder builder)
