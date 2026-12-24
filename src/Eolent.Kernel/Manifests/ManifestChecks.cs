@@ -131,6 +131,17 @@ internal static class ManifestChecks
 
         foreach (var permission in manifest.Permissions)
         {
+            // The Everyone role holds tenant permissions that the spec lists (spec/permissions.md section 2).
+            if (permission.HeldByEveryone && permission.Scope != PermissionScope.Tenant)
+            {
+                problems.Add($"permission \"{permission.Name}\" is held by everyone but has scope \"host\"; only a tenant permission can be");
+            }
+
+            if (permission.HeldByEveryone && !options.EveryonePermissionList.Contains(permission.Name))
+            {
+                problems.Add($"permission \"{permission.Name}\" is held by everyone but is not on the list in spec/permissions.md section 2");
+            }
+
             if (permission.Parent is not null && !permissions.ContainsKey(permission.Parent))
             {
                 problems.Add($"permission \"{permission.Name}\" has undeclared parent \"{permission.Parent}\"");
@@ -184,6 +195,9 @@ internal static class ManifestChecks
 
             if (operation.Entity is not null)
             {
+                // Spec/permissions.md section 2 refuses a permission held by everyone on an operation that changes a boundTenant entity. This kernel has no such entity: its schema and model know tenantScoped
+                // and none only, so a manifest that declares a boundTenant entity is refused when it is read, before any permission is looked at. When boundTenant entities are supported, add the rule here
+                // (the hub's scripts/manifest-checks.mjs has it).
                 if (!entities.TryGetValue(operation.Entity, out var entity))
                 {
                     problems.Add($"operation \"{operation.OperationId}\" names undeclared entity \"{operation.Entity}\"");

@@ -116,6 +116,9 @@ public sealed record PermissionDeclaration
     public string? Parent { get; init; }
 
     public PermissionScope Scope { get; init; } = PermissionScope.Tenant;
+
+    /// <summary>Whether every active user of the tenant holds the permission through the built-in Everyone role (spec/permissions.md section 2).</summary>
+    public bool HeldByEveryone { get; init; }
 }
 
 public sealed record ManifestFeature

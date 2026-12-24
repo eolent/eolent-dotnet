@@ -4,6 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **A permission declaration may set `heldByEveryone` (hub ADR 0038, plan `everyone-role`, step E2, part 1).** A tenant permission with the property will be held by every active user of the tenant through the built-in Everyone role (the role itself follows in the next change; the property does nothing yet, and no module declares it). A manifest is refused when loaded if the property is set on a host permission or on a permission that is not on the hub's list (`EveryonePermissions.Allowed`, today `Identity.People.Read`). `PermissionDeclaration.HeldByEveryone`, `PermissionInfo.HeldByEveryone` and `IPermissionCatalog.EveryonePermissions` are new (the last has a default implementation, the empty set, so an `IPermissionCatalog` of your own still compiles). The vendored manifest schema and `build/hub-ref.txt` moved to the hub commit that has the property.
 - The conformance job (sample) runs the hub's category "sign-in reset" (capability `signInReset`), at the hub commit of `build/hub-ref.txt`.
 
 ## 0.2.0-alpha.14 (a refused sign-in says why, a new address for a reset is a permission, a mail relay with a private authority, files of a record for other modules, actions on a whole collection)
