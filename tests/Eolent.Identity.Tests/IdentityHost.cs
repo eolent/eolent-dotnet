@@ -72,7 +72,8 @@ public sealed class IdentityHost : IAsyncDisposable
     /// <param name="services">Changes to the services.</param>
     /// <param name="singleTenant">A single deployment.</param>
     /// <param name="store">A database that outlives the host (the move from single to multi, plan S5): the in-memory database of this name in this root, or a new one when null.</param>
-    public IdentityHost(Action<IDictionary<string, string?>>? configure = null, string environment = "Development", Action<IServiceCollection>? services = null, bool singleTenant = false, (InMemoryDatabaseRoot Root, string Name)? store = null)
+    /// <param name="modulesConfigure">More modules, or the manifest options (the list of permissions held by everyone), next to the host's own.</param>
+    public IdentityHost(Action<IDictionary<string, string?>>? configure = null, string environment = "Development", Action<IServiceCollection>? services = null, bool singleTenant = false, (InMemoryDatabaseRoot Root, string Name)? store = null, Action<EolentBuilder>? modulesConfigure = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
@@ -117,6 +118,7 @@ public sealed class IdentityHost : IAsyncDisposable
             }
 
             modules.AddModule(new AuditModule()).AddModule(new IdentityModule());
+            modulesConfigure?.Invoke(modules);
         });
         if (singleTenant)
         {

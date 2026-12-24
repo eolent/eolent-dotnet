@@ -369,6 +369,10 @@ public sealed class EfIdentityStore : IIdentityStore
     }
 
     /// <inheritdoc />
+    public Task<bool> IsActiveUserAsync(Guid principalId, CancellationToken cancellationToken)
+        => _context.Set<Principal>().AsNoTracking().AnyAsync(e => e.Id == principalId && e.Kind == PrincipalKinds.User && e.Status == PrincipalStatus.Active, cancellationToken);
+
+    /// <inheritdoc />
     public async Task<EffectiveGrants> GetEffectiveGrantsAsync(Guid principalId, CancellationToken cancellationToken)
     {
         var active = await _context.Set<Principal>().AsNoTracking().AnyAsync(e => e.Id == principalId && e.Status == PrincipalStatus.Active, cancellationToken).ConfigureAwait(false);
