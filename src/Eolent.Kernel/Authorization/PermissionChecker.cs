@@ -90,8 +90,9 @@ internal sealed class PermissionChecker : IPermissionChecker
     private readonly EffectivePermissionCache _cache;
     private readonly AuthorizationOptions _options;
     private readonly TimeProvider _time;
+    private readonly IEveryoneMembership? _everyone;
 
-    public PermissionChecker(IPermissionCatalog catalog, IGrantStore grants, EffectivePermissionCache cache, AuthorizationOptions options, TimeProvider time)
+    public PermissionChecker(IPermissionCatalog catalog, IGrantStore grants, EffectivePermissionCache cache, AuthorizationOptions options, TimeProvider time, IEveryoneMembership? everyone = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(grants);
@@ -103,6 +104,7 @@ internal sealed class PermissionChecker : IPermissionChecker
         _cache = cache;
         _options = options;
         _time = time;
+        _everyone = everyone;
     }
 
     public async Task<IReadOnlySet<string>> GetEffectivePermissionsAsync(Caller caller, CancellationToken cancellationToken)
@@ -131,6 +133,12 @@ internal sealed class PermissionChecker : IPermissionChecker
             throw new InvalidOperationException($"The permission \"{permission}\" is not declared by any installed module, so it does not exist and cannot be checked.");
         }
 
+        // An Everyone permission is answered here, without the grant store: a deployment whose grants come from an external source then passes it with that source down (spec/permissions.md section 2).
+        if (_catalog.EveryonePermissions.Contains(permission) && await HoldsThroughEveryoneAsync(caller, permission, cancellationToken).ConfigureAwait(false))
+        {
+            return true;
+        }
+
         return (await GetEffectivePermissionsAsync(caller, cancellationToken).ConfigureAwait(false)).Contains(permission);
     }
 
@@ -139,6 +147,36 @@ internal sealed class PermissionChecker : IPermissionChecker
         if (!await HasAsync(caller, permission, cancellationToken).ConfigureAwait(false))
         {
             throw EolentException.Forbidden();
+        }
+    }
+
+    // Whether the caller holds an Everyone permission by that role alone: an active user does; an agent only when the user it acts for is active and the permission was granted to the agent explicitly (an agent is
+    // never given the role). A false answer is not a refusal: the grants may still give the permission.
+    private async Task<bool> HoldsThroughEveryoneAsync(Caller caller, string permission, CancellationToken cancellationToken)
+    {
+        if (_everyone is null || caller.TenantId is not { } tenant)
+        {
+            return false;
+        }
+
+        switch (caller.Kind)
+        {
+            case PrincipalKind.User:
+                return await _everyone.IsActiveUserAsync(caller.Id, tenant, cancellationToken).ConfigureAwait(false);
+
+            case PrincipalKind.Agent when caller.OnBehalfOf is { } user:
+            {
+                if (!await _everyone.IsActiveUserAsync(user, tenant, cancellationToken).ConfigureAwait(false))
+                {
+                    return false;
+                }
+
+                var agentGrants = await _grants.GetGrantsAsync(caller.Id, tenant, cancellationToken).ConfigureAwait(false);
+                return TenantOnly(agentGrants.Permissions).Contains(permission);
+            }
+
+            default:
+                return false;
         }
     }
 
@@ -177,7 +215,15 @@ internal sealed class PermissionChecker : IPermissionChecker
         var grants = await _grants.GetGrantsAsync(userId, tenant, cancellationToken).ConfigureAwait(false);
 
         // The administrator's set is computed from the installed modules at check time, so a permission an upgrade adds reaches administrators without a grant.
-        return grants.IsTenantAdministrator ? new HashSet<string>(_catalog.TenantPermissions, StringComparer.Ordinal) : TenantOnly(grants.Permissions);
+        var held = grants.IsTenantAdministrator ? new HashSet<string>(_catalog.TenantPermissions, StringComparer.Ordinal) : TenantOnly(grants.Permissions);
+
+        // Everyone: every active user holds the permissions that declare heldByEveryone, computed here like the administrator's and never stored.
+        if (_catalog.EveryonePermissions.Count > 0 && _everyone is not null && await _everyone.IsActiveUserAsync(userId, tenant, cancellationToken).ConfigureAwait(false))
+        {
+            held.UnionWith(_catalog.EveryonePermissions);
+        }
+
+        return held;
     }
 
     private static Guid RequireTenant(Caller caller)

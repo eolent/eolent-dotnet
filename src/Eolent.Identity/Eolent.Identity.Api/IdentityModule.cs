@@ -56,6 +56,8 @@ public sealed class IdentityModule : EolentModule
         services.Replace(ServiceDescriptor.Scoped<IGrantStore>(static provider => provider.GetRequiredService<IdentityOptions>().ExternalGrants.Enabled
             ? provider.GetRequiredService<ExternalGrantStore>()
             : provider.GetRequiredService<IdentityGrantStore>()));
+        // The built-in Everyone role is held by every active user of the tenant; the permission checker asks this module who they are, never the external source (hub ADR 0038).
+        services.Replace(ServiceDescriptor.Scoped<IEveryoneMembership, IdentityEveryoneMembership>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IEventSubscriber, TenantCreatedSubscriber>());
 
         // Sign-in: the token of the identity provider becomes a caller of the kernel (the claims transformation), remembered per instance for a short time.

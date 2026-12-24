@@ -127,6 +127,9 @@ public interface IIdentityStore
     /// <summary>Removes an assignment.</summary>
     void RemoveAssignment(RoleAssignment assignment);
 
+    /// <summary>Whether the principal is a user of the current tenant whose status is active (the built-in Everyone role asks only that).</summary>
+    Task<bool> IsActiveUserAsync(Guid principalId, CancellationToken cancellationToken);
+
     /// <summary>What an active principal may do in the current tenant: the administrator flag and the permissions of its roles. Empty for a principal that is not active.</summary>
     Task<EffectiveGrants> GetEffectiveGrantsAsync(Guid principalId, CancellationToken cancellationToken);
 

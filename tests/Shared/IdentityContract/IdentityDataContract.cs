@@ -209,6 +209,38 @@ public abstract class IdentityDataContract
     }
 
     [Fact]
+    public async Task Only_an_active_user_of_the_tenant_is_a_member_of_the_Everyone_role_and_no_role_is_needed()
+    {
+        var database = Guid.NewGuid().ToString();
+        var active = NewPrincipal("active@x.example", "https://idp", "1", PrincipalStatus.Active);
+        var invited = NewPrincipal("invited@x.example");
+        var off = NewPrincipal("off@x.example", "https://idp", "3", PrincipalStatus.Disabled);
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.AddRange(active, invited, off);
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            var store = new EfIdentityStore(db);
+            Assert.True(await store.IsActiveUserAsync(active.Id, default));
+            Assert.False(await store.IsActiveUserAsync(invited.Id, default));
+            Assert.False(await store.IsActiveUserAsync(off.Id, default));
+            Assert.False(await store.IsActiveUserAsync(Guid.CreateVersion7(), default));
+        }
+
+        // The same person is nobody in another tenant.
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            Assert.False(await new EfIdentityStore(db).IsActiveUserAsync(active.Id, default));
+        }
+    }
+
+    [Fact]
     public async Task Paging_filtering_and_searching_users_translate_on_the_provider_and_ignore_case()
     {
         var database = Guid.NewGuid().ToString();
