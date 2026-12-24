@@ -292,7 +292,9 @@ public sealed class ManifestLoaderTests
         var manifest = ManifestLoader.Load(WithPermission("Identity.Users.Export", host: false), "x", options);
 
         Assert.True(manifest.Permissions.Single(p => p.Name == "Identity.Users.Export").HeldByEveryone);
-        Assert.DoesNotContain(typeof(ManifestOptions).GetProperties(), static p => p.Name == "EveryonePermissionList");
+        var property = typeof(ManifestOptions).GetProperty("EveryonePermissionList", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(property);
+        Assert.False(property.GetMethod!.IsPublic);
     }
 
     [Fact]
