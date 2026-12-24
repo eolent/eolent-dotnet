@@ -12,7 +12,8 @@ namespace Eolent.Kernel.Authorization;
 /// <param name="Scope">Who can hold it: a tenant principal or only a host principal.</param>
 /// <param name="Parent">The parent in the same module, which groups permissions and grants nothing.</param>
 /// <param name="Module">The manifest name of the declaring module.</param>
-public sealed record PermissionInfo(string Name, PermissionScope Scope, string? Parent, string Module);
+/// <param name="HeldByEveryone">Every active user of the tenant holds it through the built-in Everyone role (spec/permissions.md section 2).</param>
+public sealed record PermissionInfo(string Name, PermissionScope Scope, string? Parent, string Module, bool HeldByEveryone = false);
 
 /// <summary>A feature as a module's manifest declares it.</summary>
 /// <param name="Name">The feature name.</param>
@@ -39,6 +40,9 @@ public interface IPermissionCatalog
     /// <summary>Every permission with scope <c>tenant</c>: what the tenant administrator role holds (computed, not stored).</summary>
     IReadOnlySet<string> TenantPermissions { get; }
 
+    /// <summary>Every tenant permission whose declaration sets <c>heldByEveryone</c>: what the built-in Everyone role holds (computed, not stored). The manifest checks have refused any other.</summary>
+    IReadOnlySet<string> EveryonePermissions { get; }
+
     /// <summary>
     /// The permissions below a group at any depth (children, grandchildren and so on) whose scope suits <paramref name="scope"/>, for the interface that
     /// expands a group grant into one grant per permission. The group itself is not included.
@@ -54,11 +58,12 @@ internal sealed class PermissionCatalog : IPermissionCatalog
     public PermissionCatalog(IModuleCatalog modules)
     {
         ArgumentNullException.ThrowIfNull(modules);
-        _permissions = modules.Manifests.SelectMany(static m => m.Permissions.Select(p => new PermissionInfo(p.Name, p.Scope, p.Parent, m.Name)))
+        _permissions = modules.Manifests.SelectMany(static m => m.Permissions.Select(p => new PermissionInfo(p.Name, p.Scope, p.Parent, m.Name, p.HeldByEveryone)))
             .ToDictionary(static p => p.Name, StringComparer.Ordinal);
         _features = modules.Manifests.SelectMany(static m => m.Features.Select(f => new FeatureInfo(f.Name, f.ValueType, f.Default, m.Name)))
             .ToDictionary(static f => f.Name, StringComparer.Ordinal);
         TenantPermissions = _permissions.Values.Where(static p => p.Scope == PermissionScope.Tenant).Select(static p => p.Name).ToHashSet(StringComparer.Ordinal);
+        EveryonePermissions = _permissions.Values.Where(static p => p.Scope == PermissionScope.Tenant && p.HeldByEveryone).Select(static p => p.Name).ToHashSet(StringComparer.Ordinal);
     }
 
     public IReadOnlyCollection<PermissionInfo> Permissions => _permissions.Values;
@@ -66,6 +71,8 @@ internal sealed class PermissionCatalog : IPermissionCatalog
     public IReadOnlyCollection<FeatureInfo> Features => _features.Values;
 
     public IReadOnlySet<string> TenantPermissions { get; }
+
+    public IReadOnlySet<string> EveryonePermissions { get; }
 
     public PermissionInfo? FindPermission(string name) => _permissions.GetValueOrDefault(name);
 

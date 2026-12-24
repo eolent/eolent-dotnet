@@ -252,6 +252,62 @@ public sealed class ManifestLoaderTests
         Assert.True(accepted.Entities[0].AuditReads);
     }
 
+    private static string WithPermission(string name, bool host)
+        => Samples.Changed("identity", m => m["permissions"]!.AsArray().Add(new JsonObject { ["name"] = name, ["heldByEveryone"] = true, ["scope"] = host ? "host" : "tenant" }));
+
+    [Fact]
+    public void A_listed_tenant_permission_may_be_held_by_everyone_and_the_model_says_so()
+    {
+        var manifest = ManifestLoader.Load(WithPermission("Identity.People.Read", host: false), "x");
+
+        Assert.True(manifest.Permissions.Single(p => p.Name == "Identity.People.Read").HeldByEveryone);
+        Assert.All(manifest.Permissions.Where(p => p.Name != "Identity.People.Read"), p => Assert.False(p.HeldByEveryone));
+    }
+
+    [Fact]
+    public void The_list_of_permissions_held_by_everyone_is_the_spec_list_and_only_it()
+        => Assert.Equal(["Identity.People.Read"], Eolent.Kernel.Authorization.EveryonePermissions.Allowed);
+
+    [Fact]
+    public void A_permission_off_the_list_cannot_be_held_by_everyone()
+    {
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(WithPermission("Identity.Users.Export", host: false), "x"));
+
+        Assert.Contains("is not on the list", Assert.Single(exception.Problems), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_host_permission_cannot_be_held_by_everyone()
+    {
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(WithPermission("Identity.People.Read", host: true), "x"));
+
+        Assert.Contains("only a tenant permission can be", Assert.Single(exception.Problems), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_list_can_be_replaced_by_the_kernel_tests_only()
+    {
+        var options = new ManifestOptions { EveryonePermissionList = new System.Collections.Generic.HashSet<string> { "Identity.Users.Export" } };
+
+        var manifest = ManifestLoader.Load(WithPermission("Identity.Users.Export", host: false), "x", options);
+
+        Assert.True(manifest.Permissions.Single(p => p.Name == "Identity.Users.Export").HeldByEveryone);
+        Assert.DoesNotContain(typeof(ManifestOptions).GetProperties(), static p => p.Name == "EveryonePermissionList");
+    }
+
+    [Fact]
+    public void An_operation_that_changes_a_boundTenant_entity_cannot_be_declared_here_at_all()
+    {
+        // The kernel has no boundTenant entities, so the rule that a permission held by everyone cannot write one is met by the refusal of the entity itself.
+        var json = Samples.Changed("identity", m =>
+        {
+            m["permissions"]!.AsArray().Add(new JsonObject { ["name"] = "Identity.People.Read", ["heldByEveryone"] = true });
+            m["entities"]!.AsArray()[0]!.AsObject()["tenancy"] = "boundTenant";
+        });
+
+        Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
+    }
+
     [Fact]
     public void The_embedded_schema_is_the_manifest_format_the_kernel_reads()
     {
