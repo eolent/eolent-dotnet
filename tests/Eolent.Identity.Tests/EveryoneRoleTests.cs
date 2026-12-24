@@ -126,6 +126,18 @@ public sealed class EveryoneRoleTests : IAsyncDisposable
         Assert.DoesNotContain(Read, await EffectiveAsync(_host, User(IdentityHost.Nobody)));
     }
 
+    [Fact]
+    public async Task A_user_disabled_a_moment_ago_loses_the_permission_although_the_effective_set_was_cached()
+    {
+        await using var host = Host(services: services => services.AddEolentAuthorization(options => options.CacheDuration = TimeSpan.FromMinutes(1)));
+        Assert.True(await HasAsync(host, User(IdentityHost.Nobody), Read));
+        Assert.Contains(Read, await EffectiveAsync(host, User(IdentityHost.Nobody)));
+
+        Assert.Equal(HttpStatusCode.OK, (await host.Client(IdentityHost.Admin).PostAsync($"/api/v1/users/{IdentityHost.Nobody}/actions/disable", null)).StatusCode);
+
+        Assert.False(await HasAsync(host, User(IdentityHost.Nobody), Read));
+    }
+
     // Case 4
     [Fact]
     public async Task A_permission_without_the_property_is_held_only_through_a_role()

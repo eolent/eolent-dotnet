@@ -111,7 +111,7 @@ internal sealed class PermissionChecker : IPermissionChecker
     {
         ArgumentNullException.ThrowIfNull(caller);
         // A host principal's permissions do not depend on the tenant it acts in, so it has one entry however many tenants it switches into.
-        var key = (caller.Kind, caller.Id, caller.Kind == PrincipalKind.Host ? null : caller.TenantId, caller.OnBehalfOf);
+        var key = CacheKey(caller);
         var now = _time.GetUtcNow();
         if (_cache.Entries.TryGetValue(key, out var cached) && cached.Expires > now)
         {
@@ -134,9 +134,18 @@ internal sealed class PermissionChecker : IPermissionChecker
         }
 
         // An Everyone permission is answered here, without the grant store: a deployment whose grants come from an external source then passes it with that source down (spec/permissions.md section 2).
-        if (_catalog.EveryonePermissions.Contains(permission) && await HoldsThroughEveryoneAsync(caller, permission, cancellationToken).ConfigureAwait(false))
+        if (_catalog.EveryonePermissions.Contains(permission))
         {
-            return true;
+            if (await HoldsThroughEveryoneAsync(caller, permission, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+
+            // Not held through the role. A cached set from when the user was active may still list the permission (a user disabled a moment ago), so it is dropped and computed again.
+            if (_everyone is not null && caller.Kind != PrincipalKind.Host)
+            {
+                _cache.Entries.TryRemove(CacheKey(caller), out _);
+            }
         }
 
         return (await GetEffectivePermissionsAsync(caller, cancellationToken).ConfigureAwait(false)).Contains(permission);
@@ -225,6 +234,9 @@ internal sealed class PermissionChecker : IPermissionChecker
 
         return held;
     }
+
+    private static (PrincipalKind Kind, Guid Id, Guid? Tenant, Guid? OnBehalfOf) CacheKey(Caller caller)
+        => (caller.Kind, caller.Id, caller.Kind == PrincipalKind.Host ? null : caller.TenantId, caller.OnBehalfOf);
 
     private static Guid RequireTenant(Caller caller)
         => caller.TenantId ?? throw new InvalidOperationException($"A {caller.Kind} caller acts in a tenant; none is set.");
