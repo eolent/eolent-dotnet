@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,6 +16,7 @@ using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Jobs.Infrastructure;
 
@@ -102,24 +104,31 @@ public sealed class EfSoftDeletePurger : ISoftDeletePurger
         }
 
         var tenants = await TenantsAsync(cancellationToken).ConfigureAwait(false);
+        var logger = _services.GetService<ILoggerFactory>()?.CreateLogger<EfSoftDeletePurger>();
         var removed = 0;
+        var failed = 0;
         foreach (var (clr, tenantScoped) in types)
         {
             var method = PurgeBatch.MakeGenericMethod(clr);
             foreach (var tenant in tenantScoped ? tenants.Cast<Guid?>() : [null])
             {
-                int count;
+                // A record that cannot be purged stays at the front (the oldest first), so each batch skips the ones that failed in this run.
+                var stuck = 0;
+                BatchResult result;
                 do
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    count = await ((Task<int>)method.Invoke(null, [_scopes, tenant, before, cancellationToken])!).ConfigureAwait(false);
-                    removed += count;
+                    result = await ((Task<BatchResult>)method.Invoke(null, [_scopes, tenant, before, stuck, logger, cancellationToken])!).ConfigureAwait(false);
+                    removed += result.Removed;
+                    stuck += result.Failed;
+                    failed += result.Failed;
                 }
-                while (count == Batch);
+                while (result.Loaded == Batch);
             }
         }
 
-        return removed;
+        // The rest was purged; the run still fails, so the failure is seen and retried, and the log names each record.
+        return failed == 0 ? removed : throw new InvalidOperationException($"{failed} soft-deleted record(s) could not be purged; {removed} were. See the log for each record.");
     }
 
     private async Task<IReadOnlyList<Guid>> TenantsAsync(CancellationToken cancellationToken)
@@ -135,7 +144,31 @@ public sealed class EfSoftDeletePurger : ISoftDeletePurger
             : throw new InvalidOperationException("The soft delete purge needs an IActiveTenantList in a multi-tenant deployment (the tenants module registers one).");
     }
 
-    private static async Task<int> PurgeBatchAsync<T>(IServiceScopeFactory scopes, Guid? tenant, DateTimeOffset before, CancellationToken cancellationToken)
+    private static readonly Action<ILogger, int, string, Exception?> BatchFailed = LoggerMessage.Define<int, string>(LogLevel.Warning, new EventId(1, nameof(BatchFailed)), "A batch of {Count} soft-deleted {Type} records could not be purged; trying them one by one.");
+
+    private static readonly Action<ILogger, string, string, Exception?> RecordFailed = LoggerMessage.Define<string, string>(LogLevel.Error, new EventId(2, nameof(RecordFailed)), "The soft-deleted {Type} record with key {Key} could not be purged.");
+
+    // Find does not lift the query filters, so a deleted row is looked up by an expression over its key.
+    private static Expression<Func<T, bool>> KeyIs<T>(EolentDbContext context, object?[] values)
+        where T : class
+    {
+        var parameter = Expression.Parameter(typeof(T), "e");
+        var key = context.Model.FindEntityType(typeof(T))!.FindPrimaryKey()!;
+        Expression? body = null;
+        for (var i = 0; i < key.Properties.Count; i++)
+        {
+            var type = key.Properties[i].ClrType;
+            var property = Expression.Call(typeof(EF), nameof(EF.Property), [type], parameter, Expression.Constant(key.Properties[i].Name));
+            var equal = Expression.Equal(property, Expression.Constant(values[i], type));
+            body = body is null ? equal : Expression.AndAlso(body, equal);
+        }
+
+        return Expression.Lambda<Func<T, bool>>(body!, parameter);
+    }
+
+    private readonly record struct BatchResult(int Loaded, int Removed, int Failed);
+
+    private static async Task<BatchResult> PurgeBatchAsync<T>(IServiceScopeFactory scopes, Guid? tenant, DateTimeOffset before, int skip, ILogger? logger, CancellationToken cancellationToken)
         where T : class, ISoftDeletable
     {
         using var tenantScope = tenant is { } id ? AmbientTenantContext.Use(id) : null;
@@ -144,20 +177,68 @@ public sealed class EfSoftDeletePurger : ISoftDeletePurger
             ActorExtensions = new Dictionary<string, string> { ["x-component"] = SoftDeletePurgeJob.Name },
         });
         using var recordScope = AmbientRecordScope.UseSystem();
-        await using var scope = scopes.CreateAsyncScope();
-        var context = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
-        var rows = await context.Deleted<T>().Where(e => e.DeletedAt < before).OrderBy(e => e.DeletedAt).Take(Batch).ToListAsync(cancellationToken).ConfigureAwait(false);
-        if (rows.Count == 0)
+        List<object?[]> keys;
+        await using (var scope = scopes.CreateAsyncScope())
         {
-            return 0;
+            var context = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
+            var key = context.Model.FindEntityType(typeof(T))!.FindPrimaryKey()!;
+            var rows = await context.Deleted<T>().Where(e => e.DeletedAt < before).OrderBy(e => e.DeletedAt).Skip(skip).Take(Batch).ToListAsync(cancellationToken).ConfigureAwait(false);
+            if (rows.Count == 0)
+            {
+                return new BatchResult(0, 0, 0);
+            }
+
+            keys = [.. rows.Select(row => key.Properties.Select(p => context.Entry(row).Property(p.Name).CurrentValue).ToArray())];
+            try
+            {
+                using (context.Purging())
+                {
+                    context.RemoveRange(rows);
+                    await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                return new BatchResult(rows.Count, rows.Count, 0);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                if (logger is not null)
+                {
+                    BatchFailed(logger, rows.Count, typeof(T).Name, exception);
+                }
+            }
         }
 
-        using (context.Purging())
+        // The failed batch was rolled back: one record at a time, each in a scope of its own, so one that cannot be removed stops nothing else.
+        var removed = 0;
+        foreach (var values in keys)
         {
-            context.RemoveRange(rows);
-            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                var context = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
+                var row = await context.Deleted<T>().Where(KeyIs<T>(context, values)).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+                if (row is null)
+                {
+                    continue;
+                }
+
+                using (context.Purging())
+                {
+                    context.Remove(row);
+                    await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                removed++;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                if (logger is not null)
+                {
+                    RecordFailed(logger, typeof(T).Name, string.Join(',', values), exception);
+                }
+            }
         }
 
-        return rows.Count;
+        return new BatchResult(keys.Count, removed, keys.Count - removed);
     }
 }

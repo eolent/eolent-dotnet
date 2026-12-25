@@ -63,6 +63,12 @@ public sealed class SoftDeletePurgeTests
         public Task<IReadOnlyList<Guid>> ListActiveAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([TenantA, TenantB]);
     }
 
+    private sealed class RefuseStuck : IDeletionHandler
+    {
+        public Task DeletingAsync(IReadOnlyList<object> deleted, CancellationToken cancellationToken)
+            => deleted.OfType<Note>().Any(static n => n.Text == "stuck") ? throw new InvalidOperationException("stuck") : Task.CompletedTask;
+    }
+
     private sealed class Rig : IDisposable
     {
         private readonly ServiceProvider _provider;
@@ -79,6 +85,7 @@ public sealed class SoftDeletePurgeTests
             services.AddEolentData<NoteContext>((_, options) => options.UseInMemoryDatabase(database));
             services.AddSingleton<ISoftDeleteRetention>(new Days(retentionDays));
             services.AddSingleton<IActiveTenantList, Tenants>();
+            services.AddScoped<IDeletionHandler, RefuseStuck>();
             services.AddScoped<ISoftDeletePurger, EfSoftDeletePurger>();
             _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         }
@@ -196,5 +203,23 @@ public sealed class SoftDeletePurgeTests
 
         Assert.Equal(1203, await rig.PurgeAsync());
         Assert.Empty(await rig.AllAsync(TenantA));
+    }
+
+    [Fact]
+    public async Task One_record_that_cannot_be_purged_does_not_block_the_others_and_fails_the_run()
+    {
+        using var rig = new Rig(30);
+        var first = await rig.AddAsync(TenantA, "a");
+        var stuck = await rig.AddAsync(TenantA, "stuck");
+        var last = await rig.AddAsync(TenantA, "z");
+        await rig.DeleteAsync(TenantA, stuck);
+        await rig.DeleteAsync(TenantA, first);
+        await rig.DeleteAsync(TenantA, last);
+        rig.Time.Now = rig.Time.Now.AddDays(31);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(rig.PurgeAsync);
+
+        Assert.Contains("1 soft-deleted", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(["stuck"], await rig.AllAsync(TenantA));
     }
 }
