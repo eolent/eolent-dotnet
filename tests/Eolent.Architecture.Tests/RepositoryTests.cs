@@ -34,17 +34,17 @@ public sealed class RepositoryTests
     }
 
     [Fact]
-    public void Only_the_data_layer_lifts_the_soft_delete_filter()
+    public void Only_the_data_layer_lifts_a_query_filter()
     {
         // Hub ADR 0039 rule R1: a deleted row is hidden by one filter, and the code that must see deleted rows (restore, the deleted list, purge, the retention job) goes through
-        // EolentDbContext.Deleted<T>() and IncludingDeleted<T>(). Naming the filter anywhere else would bypass it.
+        // EolentDbContext.Deleted<T>() and IncludingDeleted<T>(). Any call of IgnoreQueryFilters outside the data layer would lift it (and the tenant and record access filters with it).
         var dataLayer = Path.Combine(Root, "src", "Eolent.Kernel.Data") + Path.DirectorySeparatorChar;
         var offenders = Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.cs", SearchOption.AllDirectories)
             .Where(p => !p.StartsWith(dataLayer, StringComparison.Ordinal) && !Path.GetRelativePath(Root, p).Split(Path.DirectorySeparatorChar).Contains("obj"))
-            .Where(static p => File.ReadAllText(p) is var text && text.Contains("IgnoreQueryFilters", StringComparison.Ordinal) && text.Contains("\"SoftDelete\"", StringComparison.Ordinal))
+            .Where(static p => File.ReadAllText(p).Contains("IgnoreQueryFilters", StringComparison.Ordinal))
             .Select(p => Path.GetRelativePath(Root, p)).ToList();
 
-        Assert.True(offenders.Count == 0, "These files name the SoftDelete filter in IgnoreQueryFilters; use EolentDbContext.Deleted<T>() or IncludingDeleted<T>() instead: " + string.Join(", ", offenders));
+        Assert.True(offenders.Count == 0, "These files call IgnoreQueryFilters outside Eolent.Kernel.Data; use EolentDbContext.Deleted<T>() or IncludingDeleted<T>() instead: " + string.Join(", ", offenders));
     }
 
     [Fact]

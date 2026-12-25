@@ -147,4 +147,20 @@ public sealed class SoftDeleteOperationsTests
         await using var check = services.CreateAsyncScope();
         Assert.Empty(await check.ServiceProvider.GetRequiredService<FolderContext>().IncludingDeleted<Folder>().ToListAsync());
     }
+
+    [Fact]
+    public async Task A_route_value_id_works_and_one_that_is_not_a_key_is_404()
+    {
+        var seen = new Seen();
+        await using var services = Services(seen);
+        var id = await CreateAsync(services);
+        await DeleteAsync(services, id);
+        await using var scope = services.CreateAsyncScope();
+        var operations = scope.ServiceProvider.GetRequiredService<SoftDeleteOperations<FolderContext>>();
+
+        Assert.Equal(404, (await Assert.ThrowsAsync<EolentException>(() => operations.RestoreAsync<Folder>("not-a-guid", CancellationToken.None))).Status);
+        var restored = await operations.RestoreAsync<Folder>(id.ToString(), CancellationToken.None);
+
+        Assert.Equal(id, restored.Id);
+    }
 }

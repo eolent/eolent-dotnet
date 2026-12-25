@@ -107,7 +107,7 @@ public sealed class SoftDeleteOperations<TContext>(TContext context, IUnitOfWork
         }
     }
 
-    /// <summary>The deleted record with this key, tracked, or null.</summary>
+    /// <summary>The deleted record with this key, tracked, or null (also for an id that is not a valid key, such as a malformed route value).</summary>
     public async Task<T?> FindDeletedAsync<T>(object id, CancellationToken cancellationToken)
         where T : class, ISoftDeletable
     {
@@ -117,9 +117,48 @@ public sealed class SoftDeleteOperations<TContext>(TContext context, IUnitOfWork
             : throw new InvalidOperationException($"{typeof(T).Name} has no single-column key.");
         var parameter = Expression.Parameter(typeof(T), "e");
         var property = Expression.Call(typeof(EF), nameof(EF.Property), [key.ClrType], parameter, Expression.Constant(key.Name));
-        var value = Convert.ChangeType(id, Nullable.GetUnderlyingType(key.ClrType) ?? key.ClrType, System.Globalization.CultureInfo.InvariantCulture);
+        if (!TryConvertKey(id, key.ClrType, out var value))
+        {
+            // An id that cannot be the key (a malformed route value) names no record.
+            return null;
+        }
+
         var predicate = Expression.Lambda<Func<T, bool>>(Expression.Equal(property, Expression.Constant(value, key.ClrType)), parameter);
         return await context.Deleted<T>().Where(predicate).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool TryConvertKey(object id, Type keyType, out object? value)
+    {
+        var target = Nullable.GetUnderlyingType(keyType) ?? keyType;
+        value = null;
+        if (target.IsInstanceOfType(id))
+        {
+            value = id;
+            return true;
+        }
+
+        try
+        {
+            if (id is string text)
+            {
+                if (target == typeof(Guid))
+                {
+                    var parsed = Guid.TryParse(text, out var guid);
+                    value = guid;
+                    return parsed;
+                }
+
+                value = System.ComponentModel.TypeDescriptor.GetConverter(target).ConvertFromInvariantString(text);
+                return value is not null;
+            }
+
+            value = Convert.ChangeType(id, target, System.Globalization.CultureInfo.InvariantCulture);
+            return true;
+        }
+        catch (Exception exception) when (exception is FormatException or InvalidCastException or OverflowException or NotSupportedException or ArgumentException)
+        {
+            return false;
+        }
     }
 }
 
