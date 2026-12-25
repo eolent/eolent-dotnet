@@ -141,6 +141,20 @@ public sealed class MailTests
     }
 
     [Fact]
+    public async Task A_development_relay_keeps_the_tenant_sender_rule_of_the_operators_relay()
+    {
+        var tenant = new Dictionary<(Guid, string), string> { [(TenantA, MailSettings.SenderAddress)] = "hello@shop.example.org" };
+
+        // The tenant's domain is not listed: the relay's own sender applies, as the global sender would for an operator's relay.
+        var refused = (await Resolver([], tenant, "Development", Catcher).ResolveAsync(TenantA, default)).Mail!;
+        Assert.Equal("noreply@example.test", refused.FromAddress);
+
+        var listed = new Dictionary<string, string> { [MailSettings.TenantDomains] = "shop.example.org" };
+        var allowed = (await Resolver(listed, tenant, "Development", Catcher).ResolveAsync(TenantA, default)).Mail!;
+        Assert.Equal("hello@shop.example.org", allowed.FromAddress);
+    }
+
+    [Fact]
     public async Task A_development_relay_is_ignored_outside_Development_and_when_the_operator_set_a_host()
     {
         Assert.Equal(MailFailure.NotConfigured, (await Resolver([], environment: "Production", relay: Catcher).ResolveAsync(TenantA, default)).Failure);

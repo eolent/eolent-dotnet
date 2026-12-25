@@ -186,6 +186,19 @@ public sealed partial class MailSettingsResolver(ISettings settings, IHostEnviro
         var user = (await settings.GetAsync<string>(MailSettings.User, global, cancellationToken).ConfigureAwait(false)).Trim();
         var password = user.Length == 0 ? null : await settings.GetAsync<string>(MailSettings.Password, global, cancellationToken).ConfigureAwait(false);
 
+        var (address, name) = await SelectSenderAsync(tenantId, global, cancellationToken).ConfigureAwait(false);
+
+        if (!Eolent.Kernel.Mail.MailLimits.IsAddress(address))
+        {
+            return (null, MailFailure.NotConfigured);
+        }
+
+        return (new ResolvedMail(new SmtpSettings(host, port, security == "starttls", user.Length == 0 ? null : user, password), address, name.Length == 0 ? null : name), null);
+    }
+
+    // The sender of a message: the tenant's own address when it is in a domain of Mail.Sender.TenantDomains, else the global one. Both the operator's relay and the development relay use it.
+    private async Task<(string Address, string Name)> SelectSenderAsync(Guid? tenantId, SettingContext global, CancellationToken cancellationToken)
+    {
         var tenant = tenantId is { } id ? new SettingContext(id) : global;
         var address = (await settings.GetAsync<string>(MailSettings.SenderAddress, tenant, cancellationToken).ConfigureAwait(false)).Trim();
         var name = (await settings.GetAsync<string>(MailSettings.SenderName, tenant, cancellationToken).ConfigureAwait(false)).Trim();
@@ -201,20 +214,13 @@ public sealed partial class MailSettingsResolver(ISettings settings, IHostEnviro
             }
         }
 
-        if (!Eolent.Kernel.Mail.MailLimits.IsAddress(address))
-        {
-            return (null, MailFailure.NotConfigured);
-        }
-
-        return (new ResolvedMail(new SmtpSettings(host, port, security == "starttls", user.Length == 0 ? null : user, password), address, name.Length == 0 ? null : name), null);
+        return (address, name);
     }
 
     // Mail.Smtp.Host is empty in a Development host that names a catcher (Mail:DevRelay): deliver to it, from the settings' sender when there is a valid one, else from the relay's sender address.
     private async Task<(ResolvedMail? Mail, string? Failure)> ResolveDevelopmentAsync(MailDevelopmentRelay relay, Guid? tenantId, CancellationToken cancellationToken)
     {
-        var tenant = tenantId is { } id ? new SettingContext(id) : SettingContext.Global;
-        var address = (await settings.GetAsync<string>(MailSettings.SenderAddress, tenant, cancellationToken).ConfigureAwait(false)).Trim();
-        var name = (await settings.GetAsync<string>(MailSettings.SenderName, tenant, cancellationToken).ConfigureAwait(false)).Trim();
+        var (address, name) = await SelectSenderAsync(tenantId, SettingContext.Global, cancellationToken).ConfigureAwait(false);
         if (!Eolent.Kernel.Mail.MailLimits.IsAddress(address))
         {
             address = relay.SenderAddress;
