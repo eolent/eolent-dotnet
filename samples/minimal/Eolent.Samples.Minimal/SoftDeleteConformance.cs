@@ -14,12 +14,15 @@ using Microsoft.Extensions.Hosting;
 namespace Eolent.Samples.Minimal;
 
 /// <summary>
-/// What the retention test of the "soft delete" category needs (spec/soft-delete.md section 5): two test-only operations outside <c>/api/</c>, for a tenant principal, refused in Production. One moves
+/// What the retention test of the "soft delete" category needs (spec/soft-delete.md section 5): two test-only operations outside <c>/api/</c>, for a caller who holds <c>Notes.Notes.Purge</c>, not mapped in Production. One moves
 /// <c>deletedAt</c> of a deleted note into the past, the other runs the purge job once over every tenant, as the scheduler would.
 /// </summary>
 internal static class SoftDeleteConformance
 {
     public const string BackdatePath = "/conformance/soft-delete/backdate";
+    // Only a caller who may purge notes can call them (the suite's tenant A user), so a signed-in person without that permission cannot start a purge of every tenant on a shared non-production host.
+    private const string Permission = "Notes.Notes.Purge";
+
     public const string RunPath = "/conformance/soft-delete/run-retention";
 
     internal sealed record BackdateRequest(Guid? Id, double? DaysAgo);
@@ -43,12 +46,12 @@ internal static class SoftDeleteConformance
             note.DeletedAt = time.GetUtcNow().AddDays(-days);
             await unit.CommitAsync(context.RequestAborted);
             return Results.NoContent();
-        }).RequireAuthenticatedCaller();
+        }).RequirePermission(Permission);
 
         endpoints.MapPost(RunPath, async (HttpContext context, ISoftDeletePurger purger) =>
         {
             await purger.PurgeExpiredAsync(context.RequestAborted);
             return Results.NoContent();
-        }).RequireAuthenticatedCaller();
+        }).RequirePermission(Permission);
     }
 }

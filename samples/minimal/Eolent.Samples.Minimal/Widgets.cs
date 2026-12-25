@@ -104,6 +104,7 @@ namespace Eolent.Samples.Minimal
                 note.Property(static n => n.Title).HasMaxLength(200).IsRequired();
                 note.Property(static n => n.Code).HasMaxLength(60);
                 // The code is unique in the tenant whether or not the note is deleted (spec/soft-delete.md section 3): a plain index, no filter, so a deleted note keeps its code.
+                // The sample runs on PostgreSQL, where NULLs are distinct, so notes without a code do not clash; on SQL Server a unique index treats NULLs as equal, and a module there adds a filter on Code IS NOT NULL.
                 note.HasIndex(static n => new { n.TenantId, n.Code }).IsUnique();
                 note.HasIndex(static n => new { n.TenantId, n.CreatedAt });
                 note.HasIndex(static n => new { n.TenantId, n.IsDeleted, n.DeletedAt });
