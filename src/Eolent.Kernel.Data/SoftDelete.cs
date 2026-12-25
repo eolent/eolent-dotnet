@@ -49,6 +49,16 @@ public static class SoftDelete
     }
 }
 
+/// <summary>
+/// The retention period of soft-deleted records in days (hub ADR 0039): the one value of the deployment. The jobs module implements it over its setting <c>Jobs.SoftDelete.RetentionDays</c> (default 30);
+/// without it the period is 30. <c>0</c> purges at once: a delete saved through the unit of work stays a real delete, so nothing is left to restore.
+/// </summary>
+public interface ISoftDeleteRetention
+{
+    /// <summary>The retention period in days, 0 or more.</summary>
+    Task<int> GetDaysAsync(CancellationToken cancellationToken);
+}
+
 /// <summary>Reading deleted rows, and the purge scope, on the context.</summary>
 public static class EolentDbContextSoftDelete
 {

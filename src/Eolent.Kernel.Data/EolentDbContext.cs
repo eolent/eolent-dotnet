@@ -182,15 +182,18 @@ public abstract class EolentDbContext : DbContext
         }
     }
 
+    // True while the unit of work saves with a retention period of 0: a delete of a soft-deletable row then stays a delete (a purge at once).
+    internal bool PurgeAtOnce { get; set; }
+
     /// <summary>
     /// The only place that turns the delete of a soft-deletable row into the flag (hub ADR 0039): the entry becomes a change of <c>IsDeleted</c>, <c>DeletedAt</c> and <c>DeletedBy</c> (the caller, none for the system).
-    /// Inside a <see cref="EolentDbContextSoftDelete.Purging"/> scope it does nothing, so the delete stays a delete. Called first by every save and by the unit of work before it runs the deletion handlers.
+    /// Inside a <see cref="EolentDbContextSoftDelete.Purging"/> scope, or while a retention period of 0 purges at once, it does nothing, so the delete stays a delete. Called first by every save and by the unit of work before it runs the deletion handlers.
     /// </summary>
     /// <remarks>Idempotent: a converted entry is no longer <c>Deleted</c>, so the second call (the unit of work's, then the save's) finds nothing; the handler loop in <c>EfUnitOfWork</c> relies on that order.</remarks>
     /// <param name="now">The time to stamp; the system clock for a save that does not go through the unit of work.</param>
     internal void ApplySoftDeletes(DateTimeOffset? now = null)
     {
-        if (SoftDelete.IsPurging)
+        if (SoftDelete.IsPurging || PurgeAtOnce)
         {
             return;
         }

@@ -103,6 +103,11 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     /// </summary>
     protected virtual IReadOnlyList<EventEnvelope> ChangeEvents() => [];
 
+    /// <summary>Called when a commit failed at any point, after its events were dropped; a store clears state that it set up for the save.</summary>
+    protected virtual void AfterCommitFailed()
+    {
+    }
+
     /// <summary>
     /// Saves the tracked changes and writes <paramref name="messages"/> and the <paramref name="deferred"/> events to the outbox table in the same transaction. A deferred event is built after the numbers
     /// of the save are taken and before the commit. A store that cannot do that refuses; the default refuses.
@@ -174,6 +179,7 @@ public abstract class UnitOfWorkBase : IUnitOfWork
             // Rolled back: the events of this attempt are never published, and this unit of work cannot be committed again.
             _failed = true;
             _outbox.Clear();
+            AfterCommitFailed();
             throw;
         }
     }

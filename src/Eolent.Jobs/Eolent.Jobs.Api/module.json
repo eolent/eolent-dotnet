@@ -50,6 +50,17 @@
       "scope": "host"
     },
     {
+      "name": "Jobs.HostSoftDelete",
+      "displayName": "Soft delete retention",
+      "scope": "host"
+    },
+    {
+      "name": "Jobs.HostSoftDelete.Purge",
+      "displayName": "Start the purge of deleted records",
+      "parent": "Jobs.HostSoftDelete",
+      "scope": "host"
+    },
+    {
       "name": "Jobs.HostSchedules",
       "displayName": "Host job schedules",
       "scope": "host"
@@ -59,6 +70,16 @@
       "displayName": "Pause and resume host job schedules",
       "parent": "Jobs.HostSchedules",
       "scope": "host"
+    }
+  ],
+  "settings": [
+    {
+      "name": "Jobs.SoftDelete.RetentionDays",
+      "displayName": "Days a deleted record can be restored",
+      "description": "How long a record deleted from an entity with soft delete is kept before the purge job removes it for good, in days. 0 removes it at once, so nothing can be restored. The default is 30.",
+      "valueType": "integer",
+      "default": 30,
+      "scope": "global"
     }
   ],
   "entities": [
@@ -122,6 +143,22 @@
       },
       "missedRuns": "runOnce",
       "runPermission": "Jobs.HostRuns.Prune"
+    },
+    {
+      "name": "Jobs.SoftDelete.Purge",
+      "displayName": "Remove deleted records after their retention period",
+      "schedule": {
+        "cron": "0 4 * * *",
+        "timeZone": "UTC"
+      },
+      "tenancy": "host",
+      "timeout": "PT2H",
+      "retry": {
+        "maxAttempts": 3,
+        "backoff": "PT10M"
+      },
+      "missedRuns": "runOnce",
+      "runPermission": "Jobs.HostSoftDelete.Purge"
     }
   ],
   "operations": [
