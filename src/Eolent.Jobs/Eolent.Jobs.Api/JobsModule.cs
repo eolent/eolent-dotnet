@@ -31,6 +31,9 @@ public sealed class JobsModule : EolentModule
         services.TryAddScoped<JobService>();
         services.TryAddScoped<IJobStarter>(static provider => provider.GetRequiredService<JobService>());
         services.TryAddScoped<HolidayService>();
+        services.TryAddScoped<ISoftDeleteRetention, SettingsSoftDeleteRetention>();
+        services.TryAddScoped<ISoftDeletePurger, EfSoftDeletePurger>();
         services.AddEolentJob<PruneJob>(PruneJob.Name);
+        services.AddEolentJob<SoftDeletePurgeJob>(SoftDeletePurgeJob.Name);
     }
 }

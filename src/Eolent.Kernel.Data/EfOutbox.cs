@@ -54,6 +54,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         // A handler may delete rows that concern another handler, so this goes on until nothing new is deleted.
         var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
         List<IDeletionHandler>? handlers = null;
+        await ChooseSoftDeleteModeAsync(cancellationToken).ConfigureAwait(false);
         while (true)
         {
             // A soft delete is a change, not a deletion: it is converted here, so only a purge reaches the handlers.
@@ -72,6 +73,25 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
                 await handler.DeletingAsync(deleted, cancellationToken).ConfigureAwait(false);
             }
         }
+    }
+
+    // With a retention period of 0 a delete is a purge at once (spec/soft-delete.md section 5): the entries stay deleted, so the handlers run and nothing is left to restore. The period is asked only
+    // when a soft-deletable row is being deleted, and not in the constructor (the settings store saves through a unit of work, which would be a circle).
+    private async Task ChooseSoftDeleteModeAsync(CancellationToken cancellationToken)
+    {
+        _context.PurgeAtOnce = false;
+        if (_services?.GetService<ISoftDeleteRetention>() is not { } retention)
+        {
+            return;
+        }
+
+        _context.ChangeTracker.DetectChanges();
+        if (!_context.ChangeTracker.Entries<ISoftDeletable>().Any(static e => e.State == EntityState.Deleted))
+        {
+            return;
+        }
+
+        _context.PurgeAtOnce = await retention.GetDaysAsync(cancellationToken).ConfigureAwait(false) == 0;
     }
 
     /// <inheritdoc />
@@ -114,9 +134,11 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         try
         {
             await SaveAsync(messages, cancellationToken).ConfigureAwait(false);
+            _context.PurgeAtOnce = false;
         }
         catch
         {
+            _context.PurgeAtOnce = false;
             // A failure before the save ran (the claims could not be read, say) leaves neither the placeholder rows nor their hooks behind for a later save on this context.
             _context.AfterNumbering.Clear();
             foreach (var row in rows)
