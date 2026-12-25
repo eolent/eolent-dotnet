@@ -93,6 +93,7 @@ public abstract class EolentDbContext : DbContext
         // base.OnModelCreating is isolated too.
         configurationBuilder.Conventions.Add(_ => new TenantModelConvention(this, _catalog));
         configurationBuilder.Conventions.Add(_ => new RecordAccessModelConvention(this, _catalog));
+        configurationBuilder.Conventions.Add(static _ => new SoftDeleteModelConvention());
         configurationBuilder.Conventions.Add(static _ => new VersionModelConvention());
     }
 
@@ -110,6 +111,7 @@ public abstract class EolentDbContext : DbContext
     /// <inheritdoc />
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        ApplySoftDeletes();
         EnforceAppendOnly();
         EnforceTenancy();
         RecordAccessChecks.Enforce(this, _catalog);
@@ -143,6 +145,7 @@ public abstract class EolentDbContext : DbContext
     /// <inheritdoc />
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        ApplySoftDeletes();
         EnforceAppendOnly();
         EnforceTenancy();
         RecordAccessChecks.Enforce(this, _catalog);
@@ -176,6 +179,40 @@ public abstract class EolentDbContext : DbContext
         finally
         {
             AfterNumbering.Clear();
+        }
+    }
+
+    /// <summary>
+    /// The only place that turns the delete of a soft-deletable row into the flag (hub ADR 0039): the entry becomes a change of <c>IsDeleted</c>, <c>DeletedAt</c> and <c>DeletedBy</c> (the caller, none for the system).
+    /// Inside a <see cref="EolentDbContextSoftDelete.Purging"/> scope it does nothing, so the delete stays a delete. Called first by every save and by the unit of work before it runs the deletion handlers.
+    /// </summary>
+    /// <param name="now">The time to stamp; the system clock when null.</param>
+    internal void ApplySoftDeletes(DateTimeOffset? now = null)
+    {
+        if (SoftDelete.IsPurging)
+        {
+            return;
+        }
+
+        ChangeTracker.DetectChanges();
+        var entries = ChangeTracker.Entries<Eolent.Kernel.Domain.ISoftDeletable>().Where(static e => e.State == EntityState.Deleted).ToList();
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        var at = now ?? DateTimeOffset.UtcNow;
+        var by = AmbientRecordScope.Current?.UserId;
+        foreach (var entry in entries)
+        {
+            // Unchanged first: only the three properties are written, not the whole row.
+            entry.State = EntityState.Unchanged;
+            entry.Entity.IsDeleted = true;
+            entry.Entity.DeletedAt = at;
+            entry.Entity.DeletedBy = by;
+            entry.Property(nameof(Eolent.Kernel.Domain.ISoftDeletable.IsDeleted)).IsModified = true;
+            entry.Property(nameof(Eolent.Kernel.Domain.ISoftDeletable.DeletedAt)).IsModified = true;
+            entry.Property(nameof(Eolent.Kernel.Domain.ISoftDeletable.DeletedBy)).IsModified = true;
         }
     }
 
@@ -372,6 +409,7 @@ internal static class ManifestTenancy
         var types = clrTypes.ToList();
         problems.AddRange(ModuleNamespaces.Misplaced(catalog, types));
         problems.AddRange(RecordAccessChecks.Check(types, catalog));
+        problems.AddRange(SoftDeleteChecks.Check(types, catalog));
         foreach (var type in types)
         {
             if (ModuleNamespaces.Find(catalog, type) is not var (manifest, entity))

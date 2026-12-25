@@ -46,6 +46,10 @@ namespace Eolent.Shop.Domain
 
         public bool IsDeleted { get; set; }
 
+        public DateTimeOffset? DeletedAt { get; set; }
+
+        public Guid? DeletedBy { get; set; }
+
         [Eolent.Kernel.Audit.AuditIgnore]
         public DateTimeOffset? UpdatedAt { get; set; }
     }
@@ -408,13 +412,66 @@ namespace Eolent.Kernel.Data.Tests
                 return Task.CompletedTask;
             });
             await host.CommitAsync(async db => (await db.Customers.SingleAsync(c => c.Id == id)).IsDeleted = true);
-            await host.CommitAsync(async db => (await db.Customers.SingleAsync(c => c.Id == id)).IsDeleted = false);
+            await host.CommitAsync(async db => (await db.IncludingDeleted<Customer>().SingleAsync(c => c.Id == id)).IsDeleted = false);
             await host.CommitAsync(async db => db.Customers.Remove(await db.Customers.SingleAsync(c => c.Id == id)));
 
             var kinds = (await host.EventsAsync()).Select(e => Entry(e).GetProperty("kind").GetString()).ToList();
 
             Assert.Equal(["create", "delete", "restore", "delete"], kinds);
             Assert.All((await host.EventsAsync()).Skip(1), e => Assert.False(Entry(e).TryGetProperty("changes", out _)));
+        }
+
+        [Fact]
+        public async Task A_tracked_remove_is_a_soft_delete_and_a_purge_is_a_delete_with_the_action_purge()
+        {
+            using var host = new Host();
+            Guid id = default;
+            await host.CommitAsync(db =>
+            {
+                var customer = new Customer { Name = "Jana" };
+                id = customer.Id;
+                db.Customers.Add(customer);
+                return Task.CompletedTask;
+            });
+            await host.CommitAsync(async db => db.Customers.Remove(await db.Customers.SingleAsync(c => c.Id == id)));
+            await host.CommitAsync(async db =>
+            {
+                Assert.Empty(await db.Customers.ToListAsync());
+                var row = await db.Deleted<Customer>().SingleAsync(c => c.Id == id);
+                Assert.True(row.IsDeleted);
+                Assert.NotNull(row.DeletedAt);
+                Assert.Null(row.DeletedBy);
+            });
+            using (SoftDelete.Purging())
+            {
+                await host.CommitAsync(async db => db.Customers.Remove(await db.Deleted<Customer>().SingleAsync(c => c.Id == id)));
+            }
+
+            var entries = (await host.EventsAsync()).Select(Entry).ToList();
+
+            Assert.Equal(["create", "delete", "delete"], entries.Select(e => e.GetProperty("kind").GetString()));
+            Assert.False(entries[1].TryGetProperty("action", out _));
+            Assert.Equal("purge", entries[2].GetProperty("action").GetString());
+        }
+
+        [Fact]
+        public async Task A_soft_delete_does_not_list_the_deletion_stamps_as_changes()
+        {
+            using var host = new Host();
+            Guid id = default;
+            await host.CommitAsync(db =>
+            {
+                var customer = new Customer { Name = "Jana" };
+                id = customer.Id;
+                db.Customers.Add(customer);
+                return Task.CompletedTask;
+            });
+            await host.CommitAsync(async db => db.Customers.Remove(await db.Customers.SingleAsync(c => c.Id == id)));
+
+            var deletion = Entry((await host.EventsAsync())[1]);
+
+            Assert.Equal("delete", deletion.GetProperty("kind").GetString());
+            Assert.False(deletion.TryGetProperty("changes", out _));
         }
 
         [Fact]

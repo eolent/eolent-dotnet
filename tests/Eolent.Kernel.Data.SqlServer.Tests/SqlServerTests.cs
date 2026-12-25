@@ -104,6 +104,14 @@ public sealed class SqlServerVersioningTests(SqlServerFixture fixture) : Version
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The soft delete contract on a real SQL Server.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerSoftDeleteTests(SqlServerFixture fixture) : SoftDeleteContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
 /// <summary>The unit of work and the outbox on a real SQL Server, including a rollback that only a database transaction gives.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
@@ -150,7 +158,7 @@ public sealed class SqlServerConflictRetryTests(SqlServerFixture fixture) : Conf
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
-/// <summary>The Serializable contract on a real SqlServer.</summary>
+/// <summary>The Serializable contract on a real SQL Server.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
 public sealed class SqlServerSerializableTests(SqlServerFixture fixture) : SerializableContract
@@ -158,7 +166,7 @@ public sealed class SqlServerSerializableTests(SqlServerFixture fixture) : Seria
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
-/// <summary>The UniqueViolation contract on a real SqlServer.</summary>
+/// <summary>The UniqueViolation contract on a real SQL Server.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
 public sealed class SqlServerUniqueViolationTests(SqlServerFixture fixture) : UniqueViolationContract
@@ -166,7 +174,7 @@ public sealed class SqlServerUniqueViolationTests(SqlServerFixture fixture) : Un
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
-/// <summary>The AfterNumbering contract on a real SqlServer.</summary>
+/// <summary>The AfterNumbering contract on a real SQL Server.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
 public sealed class SqlServerAfterNumberingTests(SqlServerFixture fixture) : AfterNumberingContract
