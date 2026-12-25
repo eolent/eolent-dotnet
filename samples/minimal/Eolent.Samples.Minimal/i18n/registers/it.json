@@ -1,0 +1,6 @@
+{
+  "Registers.Registers.Title": "Registri",
+  "Registers.Tickets.Title": "Ticket",
+  "Registers.Registers.NumberTaken.Title": "Il numero del registro è già in uso",
+  "Registers.Registers.NumberTaken.Detail": "In questo tenant esiste già un registro con il numero {number}."
+}

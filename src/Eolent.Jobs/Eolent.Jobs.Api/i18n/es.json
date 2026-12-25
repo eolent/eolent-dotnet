@@ -1,0 +1,4 @@
+{
+  "Jobs.Runs.AlreadyRunning.Title": "La tarea ya se está ejecutando",
+  "Jobs.Runs.AlreadyRunning.Detail": "La tarea {job} tiene una ejecución en curso. Vuelva a iniciarla cuando esa ejecución haya terminado."
+}

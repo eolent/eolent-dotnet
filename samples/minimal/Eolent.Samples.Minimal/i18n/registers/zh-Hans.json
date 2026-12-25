@@ -1,0 +1,6 @@
+{
+  "Registers.Registers.Title": "登记簿",
+  "Registers.Tickets.Title": "工单",
+  "Registers.Registers.NumberTaken.Title": "该登记簿编号已被使用",
+  "Registers.Registers.NumberTaken.Detail": "此租户中已存在编号为 {number} 的登记簿。"
+}

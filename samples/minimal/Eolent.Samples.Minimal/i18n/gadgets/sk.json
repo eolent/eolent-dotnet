@@ -1,0 +1,11 @@
+{
+  "Gadgets.Gadgets.Title": "Gadgety",
+  "Gadgets.Gadget.NameTaken.Detail": "Gadget s týmto názvom už existuje: {existingId}. Ak ide o iný, potvrďte to.",
+  "Gadgets.Gadget.Cycle.Detail": "Gadget nemôže byť sám pod sebou.",
+  "Gadgets.Gadget.ParentNotFound.Detail": "Nadradený gadget neexistuje.",
+  "Gadgets.Gadget.CountryCode.Detail": "Kód krajiny má dve veľké písmená, napríklad SK.",
+  "Gadgets.Gadget.CurrencyCode.Detail": "Kód meny má tri veľké písmená, napríklad CZK.",
+  "Gadgets.Link.WidgetNotFound.Detail": "Widget neexistuje.",
+  "Gadgets.Link.Overlap.Detail": "Tento gadget je už s týmto widgetom v tomto období prepojený.",
+  "Gadgets.Link.EndsBeforeStart.Detail": "Prepojenie nemôže skončiť skôr, než začne."
+}

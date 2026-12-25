@@ -1,0 +1,11 @@
+{
+  "Gadgets.Gadgets.Title": "ガジェット",
+  "Gadgets.Gadget.NameTaken.Detail": "この名前のガジェットは既に存在します: {existingId}。別のものである場合は、確認してください。",
+  "Gadgets.Gadget.Cycle.Detail": "ガジェットを自分自身の下に置くことはできません。",
+  "Gadgets.Gadget.ParentNotFound.Detail": "親のガジェットが存在しません。",
+  "Gadgets.Gadget.CountryCode.Detail": "国コードは、CZ のように大文字2文字です。",
+  "Gadgets.Gadget.CurrencyCode.Detail": "通貨コードは、CZK のように大文字3文字です。",
+  "Gadgets.Link.WidgetNotFound.Detail": "ウィジェットが存在しません。",
+  "Gadgets.Link.Overlap.Detail": "このガジェットは、この期間に既にこのウィジェットにリンクされています。",
+  "Gadgets.Link.EndsBeforeStart.Detail": "リンクは開始前に終了できません。"
+}

@@ -1,0 +1,11 @@
+{
+  "Gadgets.Gadgets.Title": "小工具",
+  "Gadgets.Gadget.NameTaken.Detail": "已存在同名的小工具：{existingId}。如果这是另一个小工具，请确认。",
+  "Gadgets.Gadget.Cycle.Detail": "小工具不能位于其自身之下。",
+  "Gadgets.Gadget.ParentNotFound.Detail": "上级小工具不存在。",
+  "Gadgets.Gadget.CountryCode.Detail": "国家代码由两个大写字母组成，例如 CZ。",
+  "Gadgets.Gadget.CurrencyCode.Detail": "货币代码由三个大写字母组成，例如 CZK。",
+  "Gadgets.Link.WidgetNotFound.Detail": "该小部件不存在。",
+  "Gadgets.Link.Overlap.Detail": "此小工具在此期间已与该小部件关联。",
+  "Gadgets.Link.EndsBeforeStart.Detail": "关联的结束时间不能早于开始时间。"
+}

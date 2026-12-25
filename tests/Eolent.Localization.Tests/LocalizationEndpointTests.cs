@@ -149,7 +149,7 @@ public sealed class LocalizationEndpointTests
         using var host = await StartAsync();
 
         var (region, regionBody) = await Get(host, "/api/v1/localization/resources/cs-CZ");
-        var (unsupported, unsupportedBody) = await Get(host, "/api/v1/localization/resources/fr");
+        var (unsupported, unsupportedBody) = await Get(host, "/api/v1/localization/resources/sv");
 
         Assert.Equal("cs", regionBody.GetProperty("culture").GetString());
         Assert.Equal("cs", Assert.Single(region.Content.Headers.ContentLanguage));
@@ -165,7 +165,7 @@ public sealed class LocalizationEndpointTests
         await store.SetAsync("Localization.DefaultCulture", SettingLevel.Global, null, null, JsonSerializer.SerializeToElement("cs"), default);
         using var host = await StartAsync(store);
 
-        var (_, body) = await Get(host, "/api/v1/localization/resources/fr");
+        var (_, body) = await Get(host, "/api/v1/localization/resources/sv");
 
         Assert.Equal("cs", body.GetProperty("culture").GetString());
     }
@@ -174,10 +174,10 @@ public sealed class LocalizationEndpointTests
     public async Task A_deployment_default_without_files_is_not_claimed_as_the_culture_of_the_response()
     {
         var store = new InMemorySettingStore();
-        await store.SetAsync("Localization.DefaultCulture", SettingLevel.Global, null, null, JsonSerializer.SerializeToElement("de"), default);
+        await store.SetAsync("Localization.DefaultCulture", SettingLevel.Global, null, null, JsonSerializer.SerializeToElement("sv"), default);
         using var host = await StartAsync(store);
 
-        var (response, body) = await Get(host, "/api/v1/localization/resources/fr");
+        var (response, body) = await Get(host, "/api/v1/localization/resources/sv");
 
         Assert.Equal("en", body.GetProperty("culture").GetString());
         Assert.Equal("en", Assert.Single(response.Content.Headers.ContentLanguage));

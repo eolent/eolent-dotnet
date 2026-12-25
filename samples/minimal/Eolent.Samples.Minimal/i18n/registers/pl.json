@@ -1,0 +1,6 @@
+{
+  "Registers.Registers.Title": "Rejestry",
+  "Registers.Tickets.Title": "Zgłoszenia",
+  "Registers.Registers.NumberTaken.Title": "Numer rejestru jest już używany",
+  "Registers.Registers.NumberTaken.Detail": "Rejestr o numerze {number} już istnieje u tego dzierżawcy."
+}
