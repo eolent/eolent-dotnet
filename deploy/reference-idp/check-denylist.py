@@ -2,14 +2,26 @@
 """Checks that idp_denylist (lib.sh) gives ZITADEL's own default deny list (cmd/defaults.yaml, HTTPClient.DenyList, at the version in ZITADEL_VERSION)
 with 172.16.0.0/12 split so that only the compose subnet is left open, for the default subnet and for others. Run it when ZITADEL_VERSION changes; CI runs it on every change.
 Usage: check-denylist.py [path-to-defaults.yaml [path-to-docker-compose.yml]]   (without an argument the file is fetched at the pinned tag)"""
-import ipaddress, pathlib, re, subprocess, sys, urllib.request
+import ipaddress, pathlib, re, subprocess, sys, time, urllib.error, urllib.request
 
 here = pathlib.Path(__file__).resolve().parent
+
+def fetch(url):
+    """GitHub's raw host answers 503 now and then (\"Backend.max_conn reached\"): try a few times, with a growing wait, before failing the check."""
+    for attempt in range(5):
+        try:
+            return urllib.request.urlopen(url, timeout=30).read().decode()
+        except (urllib.error.URLError, TimeoutError) as error:
+            if attempt == 4 or (isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429):
+                raise
+            print(f"fetching {url} failed ({error}); trying again", file=sys.stderr)
+            time.sleep(2 ** attempt * 3)
+
 version = (here / "ZITADEL_VERSION").read_text().strip()
 if len(sys.argv) > 1:
     text = pathlib.Path(sys.argv[1]).read_text()
 else:
-    text = urllib.request.urlopen(f"https://raw.githubusercontent.com/zitadel/zitadel/{version}/cmd/defaults.yaml", timeout=30).read().decode()
+    text = fetch(f"https://raw.githubusercontent.com/zitadel/zitadel/{version}/cmd/defaults.yaml")
 
 block = text.split("HTTPClient:")[1].split("DefaultInstance:")[0].split("DenyList:")[1]
 default = [re.match(r'\s*-\s*"?([^"\s#]+)', line).group(1) for line in block.split("\n") if line.strip().startswith("-")]
@@ -40,7 +52,7 @@ def proxy_command(text):
         if not m: break
         items.append(m.group(1))
     return items
-compose_text = pathlib.Path(sys.argv[2]).read_text() if len(sys.argv) > 2 else urllib.request.urlopen(f"https://raw.githubusercontent.com/zitadel/zitadel/{version}/deploy/compose/docker-compose.yml", timeout=30).read().decode()
+compose_text = pathlib.Path(sys.argv[2]).read_text() if len(sys.argv) > 2 else fetch(f"https://raw.githubusercontent.com/zitadel/zitadel/{version}/deploy/compose/docker-compose.yml")
 keep = lambda items: [i for i in items if not i.startswith(("--providers.docker.network=", "--providers.docker.constraints="))]
 if keep(proxy_command(compose_text)) != keep(proxy_command((here / "compose.override.yml").read_text())):
     print(f"the proxy command in compose.override.yml differs from ZITADEL {version}'s docker-compose.yml (apart from the network and the constraint): update it.", file=sys.stderr)
