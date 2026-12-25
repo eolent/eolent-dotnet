@@ -61,6 +61,10 @@ namespace Eolent.Samples.Minimal
 
         public DbSet<Eolent.Registers.Domain.Ticket> Tickets => Set<Eolent.Registers.Domain.Ticket>();
 
+        public DbSet<Eolent.Notes.Domain.Note> Notes => Set<Eolent.Notes.Domain.Note>();
+
+        public DbSet<Eolent.Notes.Domain.Stamp> Stamps => Set<Eolent.Notes.Domain.Stamp>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -91,6 +95,26 @@ namespace Eolent.Samples.Minimal
                 ticket.Property(static t => t.Id).ValueGeneratedNever();
                 ticket.Property(static t => t.Title).HasMaxLength(200).IsRequired();
                 ticket.HasIndex(static t => new { t.TenantId, t.CreatedAt });
+            });
+            modelBuilder.Entity<Eolent.Notes.Domain.Note>(note =>
+            {
+                note.ToTable("notes");
+                note.HasKey(static n => n.Id);
+                note.Property(static n => n.Id).ValueGeneratedNever();
+                note.Property(static n => n.Title).HasMaxLength(200).IsRequired();
+                note.Property(static n => n.Code).HasMaxLength(60);
+                // The code is unique in the tenant whether or not the note is deleted (spec/soft-delete.md section 3): a plain index, no filter, so a deleted note keeps its code.
+                note.HasIndex(static n => new { n.TenantId, n.Code }).IsUnique();
+                note.HasIndex(static n => new { n.TenantId, n.CreatedAt });
+                note.HasIndex(static n => new { n.TenantId, n.IsDeleted, n.DeletedAt });
+            });
+            modelBuilder.Entity<Eolent.Notes.Domain.Stamp>(stamp =>
+            {
+                stamp.ToTable("stamps");
+                stamp.HasKey(static s => s.Id);
+                stamp.Property(static s => s.Id).ValueGeneratedNever();
+                stamp.Property(static s => s.Title).HasMaxLength(200).IsRequired();
+                stamp.HasIndex(static s => new { s.TenantId, s.CreatedAt });
             });
             if (!_bench)
             {

@@ -1,0 +1,6 @@
+{
+  "Notes.Notes.Title": "Poznámky",
+  "Notes.Stamps.Title": "Pečiatky",
+  "Notes.Notes.CodeTaken.Title": "Kód poznámky sa už používa",
+  "Notes.Notes.CodeTaken.Detail": "Poznámka s kódom {code} už v tomto tenantovi existuje (môže byť vymazaná)."
+}
