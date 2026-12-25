@@ -400,6 +400,19 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void The_application_guide_tells_how_to_turn_mail_on_in_development_and_in_production()
+    {
+        // eolent-dotnet#319: a new application had no mail relay and the three settings of a local catcher were found by hand.
+        var mail = TemplateFile("eolent-app", "content", "docs", "agents", "mail.md");
+        Assert.Contains("Mail__DevRelay__Host", mail, StringComparison.Ordinal);
+        Assert.Contains("Mail__DevRelay__Port", mail, StringComparison.Ordinal);
+        Assert.Contains("Mail.Smtp.Host", mail, StringComparison.Ordinal);
+        Assert.Contains("new MailModule()", mail, StringComparison.Ordinal);
+        Assert.Contains("docs/agents/mail.md", TemplateFile("eolent-app", "content", "AGENTS.md"), StringComparison.Ordinal);
+        Assert.Contains("docs/agents/mail.md", TemplateFile("eolent-app", "content", "DEPLOYMENT.md"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_templates_carry_a_CLAUDE_md_that_imports_their_AGENTS_md()
     {
         // Claude Code reads CLAUDE.md, not AGENTS.md; the import keeps one set of rules for every agent (Copilot CLI then loads the guide twice, noted in the app's CLAUDE.md).

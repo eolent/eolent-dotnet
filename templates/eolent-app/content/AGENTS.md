@@ -157,6 +157,8 @@ The `Eolent.*` packages come from nuget.org and the `@eolent/*` web kit from npm
 You need a PostgreSQL database and an identity provider; the quickest is the **reference identity provider** (a local ZITADEL, for local use only). The host runs with `ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/AppPrefix.Host` (listens on http://localhost:5000). The commands, the first sign-in and how to use your own provider: [docs/agents/run-locally.md](docs/agents/run-locally.md).
 <!--#endif-->
 
+**E-mail** (a module that sends it, such as Approvals or the CRM, needs the mail module, and a relay): in development set `Mail__DevRelay__Host` and `Mail__DevRelay__Port` to a local mail catcher and nothing else; how to add the module, the catcher and the production settings: [docs/agents/mail.md](docs/agents/mail.md).
+
 ## Checks
 
 ```bash

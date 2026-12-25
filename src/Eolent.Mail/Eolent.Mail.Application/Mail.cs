@@ -142,8 +142,27 @@ public interface IMailTransport
 /// <param name="FromName">The sender name, or null.</param>
 public sealed record ResolvedMail(SmtpSettings Smtp, string FromAddress, string? FromName);
 
+/// <summary>
+/// A development relay that stands in for the operator's settings while <c>Mail.Smtp.Host</c> is empty (configuration section <c>Mail:DevRelay</c>, honoured only in the Development environment): a mail catcher
+/// on a host and port, no encryption, and a sender address that applies when no valid <c>Mail.Sender.Address</c> is set. An operator's own <c>Mail.Smtp.Host</c> always wins, and in any other environment it is ignored.
+/// </summary>
+/// <param name="Host">The catcher's host; empty means no development relay.</param>
+/// <param name="Port">The catcher's SMTP port.</param>
+/// <param name="SenderAddress">The <c>From</c> address used while no sender setting is set.</param>
+public sealed record MailDevelopmentRelay(string Host, int Port, string SenderAddress)
+{
+    /// <summary>The sender used when the configuration names none; <c>.test</c> is never deliverable.</summary>
+    public const string DefaultSenderAddress = "noreply@example.test";
+
+    /// <summary>No development relay.</summary>
+    public static MailDevelopmentRelay Off { get; } = new(string.Empty, 0, DefaultSenderAddress);
+
+    /// <summary>Whether a catcher is configured.</summary>
+    public bool IsOn => Host.Length > 0 && Port is > 0 and <= 65535;
+}
+
 /// <summary>Reads the module's settings for a tenant (or for the host) and applies the rules of spec/mail.md section 2.</summary>
-public sealed partial class MailSettingsResolver(ISettings settings, IHostEnvironment environment, ILogger<MailSettingsResolver> logger)
+public sealed partial class MailSettingsResolver(ISettings settings, IHostEnvironment environment, ILogger<MailSettingsResolver> logger, MailDevelopmentRelay? developmentRelay = null)
 {
     /// <summary>The settings for <paramref name="tenantId"/>, or the failure reason when mail cannot be sent.</summary>
     public async Task<(ResolvedMail? Mail, string? Failure)> ResolveAsync(Guid? tenantId, CancellationToken cancellationToken)
@@ -152,7 +171,9 @@ public sealed partial class MailSettingsResolver(ISettings settings, IHostEnviro
         var host = (await settings.GetAsync<string>(MailSettings.Host, global, cancellationToken).ConfigureAwait(false)).Trim();
         if (host.Length == 0)
         {
-            return (null, MailFailure.NotConfigured);
+            return developmentRelay is { IsOn: true } relay && environment.IsDevelopment()
+                ? await ResolveDevelopmentAsync(relay, tenantId, cancellationToken).ConfigureAwait(false)
+                : (null, MailFailure.NotConfigured);
         }
 
         var security = (await settings.GetAsync<string>(MailSettings.Security, global, cancellationToken).ConfigureAwait(false)).Trim().ToLowerInvariant();
@@ -186,6 +207,22 @@ public sealed partial class MailSettingsResolver(ISettings settings, IHostEnviro
         }
 
         return (new ResolvedMail(new SmtpSettings(host, port, security == "starttls", user.Length == 0 ? null : user, password), address, name.Length == 0 ? null : name), null);
+    }
+
+    // Mail.Smtp.Host is empty in a Development host that names a catcher (Mail:DevRelay): deliver to it, from the settings' sender when there is a valid one, else from the relay's sender address.
+    private async Task<(ResolvedMail? Mail, string? Failure)> ResolveDevelopmentAsync(MailDevelopmentRelay relay, Guid? tenantId, CancellationToken cancellationToken)
+    {
+        var tenant = tenantId is { } id ? new SettingContext(id) : SettingContext.Global;
+        var address = (await settings.GetAsync<string>(MailSettings.SenderAddress, tenant, cancellationToken).ConfigureAwait(false)).Trim();
+        var name = (await settings.GetAsync<string>(MailSettings.SenderName, tenant, cancellationToken).ConfigureAwait(false)).Trim();
+        if (!Eolent.Kernel.Mail.MailLimits.IsAddress(address))
+        {
+            address = relay.SenderAddress;
+        }
+
+        return Eolent.Kernel.Mail.MailLimits.IsAddress(address)
+            ? (new ResolvedMail(new SmtpSettings(relay.Host, relay.Port, false, null, null), address, name.Length == 0 ? null : name), null)
+            : (null, MailFailure.NotConfigured);
     }
 
     private async Task<bool> TenantMayUseAsync(string address, SettingContext global, CancellationToken cancellationToken)
