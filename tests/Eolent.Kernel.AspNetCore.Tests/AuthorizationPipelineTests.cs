@@ -92,7 +92,16 @@ public sealed class AuthorizationPipelineTests
         public InMemoryFeatureOverrideStore Overrides { get; } = new();
     }
 
-    private static async Task<(IHost Host, Stores Stores)> StartAsync()
+    /// <summary>A resolver whose source of grants is down: resolving the record scope fails with 503, as with an external permission service that does not answer.</summary>
+    private sealed class DownScopeResolver : Eolent.Kernel.RecordAccess.IRecordScopeResolver
+    {
+        public bool AnyOwnedEntity => true;
+
+        public Task<Eolent.Kernel.RecordAccess.RecordScope> ResolveAsync(Caller caller, CancellationToken cancellationToken)
+            => throw new Eolent.Kernel.Errors.EolentUnavailableException("The permission service did not answer.", new InvalidOperationException("down"));
+    }
+
+    private static async Task<(IHost Host, Stores Stores)> StartAsync(bool scopeSourceDown = false)
     {
         var stores = new Stores();
         var host = new HostBuilder().ConfigureWebHost(web => web
@@ -110,6 +119,10 @@ public sealed class AuthorizationPipelineTests
                 services.AddSingleton<ITenantDirectory, Directory>();
                 services.AddSingleton<IGrantStore>(stores.Grants);
                 services.AddSingleton<IFeatureOverrideStore>(stores.Overrides);
+                if (scopeSourceDown)
+                {
+                    services.AddSingleton<Eolent.Kernel.RecordAccess.IRecordScopeResolver, DownScopeResolver>();
+                }
             })
             .Configure(app =>
             {
@@ -143,6 +156,7 @@ public sealed class AuthorizationPipelineTests
                 app.UseEndpoints(endpoints =>
                 {
                     endpoints.MapGet("/api/v1/orders", () => "orders").RequirePermission("Shop.Orders");
+                    endpoints.MapGet("/api/v1/owned", () => Eolent.Kernel.RecordAccess.AmbientRecordScope.Current!.SeesAll("shop.Order") ? "all" : "own").RequirePermission("Shop.Orders");
                     endpoints.MapGet("/api/v1/orders/read", () => "read").RequirePermission("Shop.Orders.Read");
                     endpoints.MapGet("/api/v1/premium", () => "premium").RequirePermission("Shop.Orders").RequireFeature("Shop.Premium");
                     endpoints.MapGet("/api/v1/whoami", (ICallerAccessor accessor) => accessor.Current is { } c ? $"{c.Kind}:{c.Id}" : "nobody").WithMetadata(new EolentTenancyAttribute(Tenancy.None));
@@ -179,6 +193,22 @@ public sealed class AuthorizationPipelineTests
 
             Assert.Equal(401, (int)response.StatusCode);
             Assert.Equal("Eolent.Unauthenticated", body.GetProperty("code").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task A_record_scope_that_cannot_be_resolved_fails_only_the_operation_that_reads_it()
+    {
+        var (host, stores) = await StartAsync(scopeSourceDown: true);
+        using (host)
+        {
+            stores.Grants.Set(Admin, TenantA, false, "Shop.Orders");
+
+            var (untouched, _) = await Get(host, "/api/v1/orders", AsUser(Admin, TenantA));
+            var (reads, readsBody) = await Get(host, "/api/v1/owned", AsUser(Admin, TenantA));
+
+            Assert.Equal(200, (int)untouched.StatusCode);
+            Assert.Equal((503, "Eolent.Unavailable"), ((int)reads.StatusCode, readsBody.GetProperty("code").GetString()));
         }
     }
 

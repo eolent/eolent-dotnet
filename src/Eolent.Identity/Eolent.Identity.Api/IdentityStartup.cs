@@ -81,7 +81,7 @@ public sealed partial class IdentityStartup : IHostedService
             await using var scope = _scopes.CreateAsyncScope();
             using var tenant = AmbientTenantContext.Use(principal.TenantId);
             var service = scope.ServiceProvider.GetRequiredService<IdentityService>();
-            await service.SeedAsync(principal.PrincipalId, principal.Email, principal.Administrator, [.. principal.Permissions], cancellationToken).ConfigureAwait(false);
+            await service.SeedAsync(principal.PrincipalId, principal.Email, principal.Administrator, [.. principal.Permissions], principal.Disabled, cancellationToken).ConfigureAwait(false);
         }
     }
 

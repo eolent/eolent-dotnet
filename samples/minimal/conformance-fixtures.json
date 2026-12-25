@@ -125,7 +125,9 @@
       "describedResponses",
       "files",
       "recordAccess",
-      "signInReset"
+      "signInReset",
+      "everyoneRole",
+      "peopleLookup"
     ],
     "culture": "cs"
   },
@@ -146,6 +148,15 @@
     "principals": {
       "admin": { "tokenEnv": "EOLENT_TOKEN_SR_ADMIN", "userId": "0192f000-0000-7000-8000-0000000000d1" },
       "delegate": { "tokenEnv": "EOLENT_TOKEN_SR_DELEGATE", "userId": "0192f000-0000-7000-8000-0000000000d2" }
+    }
+  },
+  "everyoneRole": {
+    "userId": "a0000000-0000-4000-8000-000000000002"
+  },
+  "peopleLookup": {
+    "emailDomain": "alpha.example",
+    "principals": {
+      "disabledMember": { "tokenEnv": "EOLENT_TOKEN_PL_DISABLED", "userId": "0192f000-0000-7000-8000-0000000000f1" }
     }
   },
   "mail": {

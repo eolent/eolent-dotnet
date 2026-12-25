@@ -228,7 +228,15 @@ public sealed partial class AuthorizationMiddleware
             return null;
         }
 
-        return await resolver.ResolveAsync(caller, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await resolver.ResolveAsync(caller, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Eolent.Kernel.Errors.EolentUnavailableException unavailable)
+        {
+            // A source of the caller's grants did not answer. Only an owned entity needs the scope: it fails with 503 when the filter reads it, while an operation that touches none (an Everyone permission) is served.
+            return Eolent.Kernel.RecordAccess.RecordScope.Unresolved(unavailable);
+        }
     }
 
     // Getting the recorder can fail (a dependency that cannot be built) as well as running it; neither may turn the refusal into another response.

@@ -712,15 +712,25 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
     /// Registers a principal of the development seed with its grants: an active user with the given id, the administrator role or a role of its own with the permissions listed. Idempotent. Never call it
     /// from a request: the host refuses the seed in Production.
     /// </summary>
-    public async Task SeedAsync(Guid principalId, string email, bool administrator, IReadOnlyCollection<string> permissions, CancellationToken cancellationToken)
+    public Task SeedAsync(Guid principalId, string email, bool administrator, IReadOnlyCollection<string> permissions, CancellationToken cancellationToken)
+        => SeedAsync(principalId, email, administrator, permissions, disabled: false, cancellationToken);
+
+    /// <summary>The same, and with <paramref name="disabled"/> the user is created disabled (a person of a conformance run whose token still verifies and who is refused with 403).</summary>
+    public async Task SeedAsync(Guid principalId, string email, bool administrator, IReadOnlyCollection<string> permissions, bool disabled, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(permissions);
         var now = _time.GetUtcNow();
         var principal = await _store.GetPrincipalAsync(principalId, cancellationToken).ConfigureAwait(false);
         if (principal is null)
         {
-            principal = new Principal { Id = principalId, Email = email.Trim().ToLowerInvariant(), Status = PrincipalStatus.Active, Source = PrincipalSources.Seed, CreatedAt = now, UpdatedAt = now };
+            principal = new Principal { Id = principalId, Email = email.Trim().ToLowerInvariant(), Status = disabled ? PrincipalStatus.Disabled : PrincipalStatus.Active, Source = PrincipalSources.Seed, CreatedAt = now, UpdatedAt = now };
             _store.AddPrincipal(principal);
+        }
+        else if (disabled && principal.Status != PrincipalStatus.Disabled)
+        {
+            // The seed says this person is disabled: an earlier run (or an auto-provisioned sign-in) made the user active, and the seed is what the development host is told to be.
+            principal.Status = PrincipalStatus.Disabled;
+            principal.UpdatedAt = now;
         }
 
         Role role;

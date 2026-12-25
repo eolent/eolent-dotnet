@@ -476,6 +476,9 @@ public sealed class SeedPrincipal
     /// <summary>Whether the principal is a tenant administrator.</summary>
     public bool Administrator { get; set; }
 
+    /// <summary>Whether the principal is seeded as a disabled user (a test person whose token still verifies, for a conformance run).</summary>
+    public bool Disabled { get; set; }
+
     /// <summary>The permissions of its own role, for a principal that is not an administrator.</summary>
     public IList<string> Permissions { get; } = [];
 }
