@@ -210,6 +210,7 @@ public sealed class EfSoftDeletePurger : ISoftDeletePurger
 
         // The failed batch was rolled back: one record at a time, each in a scope of its own, so one that cannot be removed stops nothing else.
         var removed = 0;
+        var gone = 0;
         foreach (var values in keys)
         {
             try
@@ -219,6 +220,8 @@ public sealed class EfSoftDeletePurger : ISoftDeletePurger
                 var row = await context.Deleted<T>().Where(KeyIs<T>(context, values)).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
                 if (row is null)
                 {
+                    // Restored or purged by someone else since the batch was read: neither removed nor failed.
+                    gone++;
                     continue;
                 }
 
@@ -239,6 +242,6 @@ public sealed class EfSoftDeletePurger : ISoftDeletePurger
             }
         }
 
-        return new BatchResult(keys.Count, removed, keys.Count - removed);
+        return new BatchResult(keys.Count, removed, keys.Count - removed - gone);
     }
 }
