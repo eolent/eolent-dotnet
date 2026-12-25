@@ -60,7 +60,8 @@ case "${1:-up}" in
     [ -f "$STACK/subnet" ] || echo "$IDP_SUBNET" > "$STACK/subnet"
     # ZITADEL's own files are fetched at the pinned tag and are not part of this repository (AGPL-3.0). A checksum file makes a changed tag fail loudly.
     for f in docker-compose.yml .env.example; do
-      [ -f "$STACK/$f" ] || curl -fsSL -o "$STACK/$f" "$RAW/$f" || die "cannot fetch $RAW/$f"
+      # raw.githubusercontent.com answers an error now and then (a 503 on 2026-12-25): try again (only errors that can pass: 408, 429, 5xx, a dropped connection) before the run fails
+      [ -f "$STACK/$f" ] || curl -fsSL --retry 5 --retry-delay 10 -o "$STACK/$f" "$RAW/$f" || die "cannot fetch $RAW/$f"
     done
     (cd "$STACK" && sha256_check "$IDP_DIR/ZITADEL_FILES.sha256") >/dev/null || die "the downloaded files do not match ZITADEL_FILES.sha256 (version $VERSION). Do not use them. If you changed ZITADEL_VERSION on purpose, update the checksums after reading the diff."
     if [ ! -f "$STACK/.env" ]; then
