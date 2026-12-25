@@ -29,6 +29,7 @@ public static class EolentDataServiceCollectionExtensions
         services.TryAddScoped<EolentDbContext>(static sp => sp.GetRequiredService<TContext>());
         services.TryAddScoped<IUnitOfWork, EfUnitOfWork<TContext>>();
         services.TryAddScoped<IOutboxStore, EfOutboxStore<TContext>>();
+        services.TryAddScoped<SoftDeleteOperations<TContext>>();
         services.TryAddScoped<EfSequenceAdmin<TContext>>();
         services.TryAddScoped<Eolent.Kernel.Numbering.ISequenceAdmin>(static sp => sp.GetRequiredService<EfSequenceAdmin<TContext>>());
         services.TryAddScoped<EfIdempotencyStore<TContext>>();

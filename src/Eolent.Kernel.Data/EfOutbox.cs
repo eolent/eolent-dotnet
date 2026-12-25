@@ -56,6 +56,8 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         List<IDeletionHandler>? handlers = null;
         while (true)
         {
+            // A soft delete is a change, not a deletion: it is converted here, so only a purge reaches the handlers.
+            _context.ApplySoftDeletes(Now);
             _context.ChangeTracker.DetectChanges();
             var deleted = _context.ChangeTracker.Entries().Where(static e => e.State == EntityState.Deleted).Select(static e => e.Entity).Where(seen.Add).ToList();
             if (deleted.Count == 0)

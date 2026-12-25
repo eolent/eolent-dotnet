@@ -20,12 +20,15 @@ public sealed class BillingContext(DbContextOptions<BillingContext> options, ITe
 
     public DbSet<Ticket> Tickets => Set<Ticket>();
 
+    public DbSet<Memo> Memos => Set<Memo>();
+
     public DbSet<LateEntity> Late => Set<LateEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.Entity<Currency>();
+        modelBuilder.Entity<Memo>().HasIndex(static n => new { n.TenantId, n.Code }).IsUnique();
         modelBuilder.Entity<Account>().HasIndex(static a => new { a.TenantId, a.Code }).IsUnique();
         modelBuilder.Entity<Charge>(charge => charge.OwnsMoney(static c => c.Price).OwnsMoney(static c => c.Tax));
         modelBuilder.Entity<LateEntity>(); // after the base call, on purpose

@@ -55,9 +55,9 @@ public sealed class AuditChangeRecorder
             var resourceType = ManifestNaming.PascalModule(module.Name) + "." + entity.Name;
             var resourceId = ResourceId(entry);
             var tenantId = TenantOf(entry, entity);
-            foreach (var (kind, changes) in Describe(entry, entity))
+            foreach (var (kind, changes, action) in Describe(entry, entity))
             {
-                events.Add(_factory.CreateChange(kind, resourceType, resourceId, tenantId, changes));
+                events.Add(_factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action));
             }
         }
 
@@ -115,14 +115,15 @@ public sealed class AuditChangeRecorder
         return property.IsTemporary || (property.Metadata.ValueGenerated.HasFlag(ValueGenerated.OnAdd) && Equals(value, clrDefault));
     }
 
-    private static List<(AuditKind Kind, List<AuditChange> Changes)> Describe(EntityEntry entry, ManifestEntity entity)
+    private static List<(AuditKind Kind, List<AuditChange> Changes, string? Action)> Describe(EntityEntry entry, ManifestEntity entity)
     {
         if (entry.State == EntityState.Deleted)
         {
-            return [(AuditKind.Delete, [])];
+            // A tracked delete of a soft-deletable row that stayed a delete is a purge (the scope of EolentDbContextSoftDelete.Purging).
+            return [(AuditKind.Delete, [], entry.Entity is ISoftDeletable ? "purge" : null)];
         }
 
-        var result = new List<(AuditKind, List<AuditChange>)>();
+        var result = new List<(AuditKind, List<AuditChange>, string?)>();
         var skip = new HashSet<string>(StringComparer.Ordinal);
         if (entry.State == EntityState.Modified && entry.Entity is ISoftDeletable)
         {
@@ -131,8 +132,10 @@ public sealed class AuditChangeRecorder
             if (was != now)
             {
                 // The flag is what the delete or restore entry says; any other property changed in the same save is an update of its own.
-                result.Add((now ? AuditKind.Delete : AuditKind.Restore, []));
+                result.Add((now ? AuditKind.Delete : AuditKind.Restore, [], null));
                 skip.Add(nameof(ISoftDeletable.IsDeleted));
+                skip.Add(nameof(ISoftDeletable.DeletedAt));
+                skip.Add(nameof(ISoftDeletable.DeletedBy));
             }
         }
 
@@ -159,7 +162,7 @@ public sealed class AuditChangeRecorder
         // Modified with no property that changed (only the tenant stamp or a concurrency token): nothing to record.
         if (added || changes.Count > 0)
         {
-            result.Add((added ? AuditKind.Create : AuditKind.Update, changes));
+            result.Add((added ? AuditKind.Create : AuditKind.Update, changes, null));
         }
 
         return result;

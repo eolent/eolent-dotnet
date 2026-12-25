@@ -81,3 +81,21 @@ public sealed class Account : ITenantScoped
 
     public string Code { get; set; } = string.Empty;
 }
+
+/// <summary>A tenant-scoped record that is soft-deleted (hub ADR 0039): the contract of the soft delete filter, the conversion, the purge and restore.</summary>
+public sealed class Memo : ITenantScoped, IVersioned, ISoftDeletable
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid TenantId { get; set; }
+
+    public string Code { get; set; } = string.Empty;
+
+    public string Version { get; set; } = string.Empty;
+
+    public bool IsDeleted { get; set; }
+
+    public DateTimeOffset? DeletedAt { get; set; }
+
+    public Guid? DeletedBy { get; set; }
+}

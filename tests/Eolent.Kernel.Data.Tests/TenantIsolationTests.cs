@@ -34,6 +34,12 @@ public sealed class InMemoryVersioningTests : VersioningContract
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseInMemoryDatabase(database);
 }
 
+/// <summary>The soft delete contract on the in-memory provider.</summary>
+public sealed class InMemorySoftDeleteTests : SoftDeleteContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseInMemoryDatabase(database);
+}
+
 /// <summary>The unconditional update and the retry helper on the in-memory provider (no transactions: the rollback of a lost attempt is checked on the real databases).</summary>
 public sealed class InMemoryConflictRetryTests : ConflictRetryContract
 {
@@ -61,6 +67,20 @@ public sealed class ModelCheckTests
         : EolentDbContext(options, tenant, catalog)
     {
         public DbSet<Receipt> Receipts => Set<Receipt>();
+    }
+
+    private sealed class MemoContext(DbContextOptions<MemoContext> options, ITenantContext tenant, IModuleCatalog catalog)
+        : EolentDbContext(options, tenant, catalog)
+    {
+        public DbSet<Memo> Memos => Set<Memo>();
+    }
+
+    private sealed class InvoiceAndMemoContext(DbContextOptions<InvoiceAndMemoContext> options, ITenantContext tenant, IModuleCatalog catalog)
+        : EolentDbContext(options, tenant, catalog)
+    {
+        public DbSet<Invoice> Invoices => Set<Invoice>();
+
+        public DbSet<Memo> Memos => Set<Memo>();
     }
 
     private static DbContextOptions<T> Options<T>(string database)
@@ -113,6 +133,29 @@ public sealed class ModelCheckTests
         var exception = Assert.Throws<ManifestException>(() => db.Model);
 
         Assert.Contains("implements ITenantScoped", Assert.Single(exception.Problems), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_soft_deletable_class_whose_manifest_has_no_softDelete_stops_the_model_from_building()
+    {
+        var catalog = Catalog("""[{ "name": "Memo" }]""");
+        using var db = new MemoContext(Options<MemoContext>(Guid.NewGuid().ToString()), new AmbientTenantContext(), catalog);
+
+        var exception = Assert.Throws<ManifestException>(() => db.Model);
+
+        Assert.Contains("does not set softDelete", Assert.Single(exception.Problems), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_soft_deletable_class_that_the_manifest_declares_softDelete_for_is_accepted_and_one_that_is_not_soft_deletable_is_refused()
+    {
+        var catalog = Catalog("""[{ "name": "Invoice", "softDelete": true }, { "name": "Memo", "softDelete": true }]""");
+        using var db = new InvoiceAndMemoContext(Options<InvoiceAndMemoContext>(Guid.NewGuid().ToString()), new AmbientTenantContext(), catalog);
+
+        var exception = Assert.Throws<ManifestException>(() => db.Model);
+
+        Assert.Contains("Invoice", Assert.Single(exception.Problems), StringComparison.Ordinal);
+        Assert.Contains("does not implement ISoftDeletable", exception.Problems[0], StringComparison.Ordinal);
     }
 
     [Fact]

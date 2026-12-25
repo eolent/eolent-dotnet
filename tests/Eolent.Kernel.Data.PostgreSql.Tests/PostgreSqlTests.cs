@@ -111,6 +111,22 @@ public sealed class PostgreSqlVersioningTests(PostgreSqlFixture fixture) : Versi
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The soft delete contract on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlSoftDeleteTests(PostgreSqlFixture fixture) : SoftDeleteContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
+/// <summary>A deleted row keeps its unique key, on a real PostgreSQL.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlSoftDeleteUniqueKeyTests(PostgreSqlFixture fixture) : SoftDeleteUniqueKeyContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
 /// <summary>The unit of work and the outbox on a real PostgreSQL, including a rollback that only a database transaction gives.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
