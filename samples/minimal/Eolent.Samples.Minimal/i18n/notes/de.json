@@ -1,0 +1,6 @@
+{
+  "Notes.Notes.Title": "Notizen",
+  "Notes.Stamps.Title": "Stempel",
+  "Notes.Notes.CodeTaken.Title": "Der Notizcode wird bereits verwendet",
+  "Notes.Notes.CodeTaken.Detail": "Eine Notiz mit dem Code {code} existiert in diesem Mandanten bereits (sie kann gelöscht sein)."
+}

@@ -47,6 +47,14 @@ internal static class Development
     /// <summary>A user of tenant A who is disabled and whose token still verifies: the fixtures' <c>peopleLookup.principals.disabledMember</c> (hub category "People lookup").</summary>
     public static readonly (string Variable, TestPrincipal Principal) DisabledMember = ("EOLENT_TOKEN_PL_DISABLED", new TestPrincipal("disabledMember", Guid.Parse("0192f000-0000-7000-8000-0000000000f1"), ConformanceFixture.TenantA));
 
+    /// <summary>The three people of tenant A in the "soft delete" category (hub spec/soft-delete.md): one holds Restore, one Purge, one neither; the fixtures' <c>softDelete.principals</c>.</summary>
+    public static readonly IReadOnlyList<(string Variable, TestPrincipal Principal)> SoftDeletePrincipals =
+    [
+        ("EOLENT_TOKEN_SD_RESTORER", new TestPrincipal("softDeleteRestorer", Guid.Parse("0192f000-0000-7000-8000-0000000000e1"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_SD_PURGER", new TestPrincipal("softDeletePurger", Guid.Parse("0192f000-0000-7000-8000-0000000000e2"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_SD_PLAIN", new TestPrincipal("softDeletePlain", Guid.Parse("0192f000-0000-7000-8000-0000000000e3"), ConformanceFixture.TenantA)),
+    ];
+
     private static TestPrincipal RecordAccessPrincipal(string name, string suffix) => new(name, Guid.Parse("0192f000-0000-7000-8000-0000000000" + suffix), ConformanceFixture.TenantA);
 
     /// <summary>
@@ -109,7 +117,10 @@ internal static class Development
     public static IReadOnlyDictionary<string, string?> IdentitySettings(string? permissionService, bool bench)
     {
         var external = !string.IsNullOrEmpty(permissionService);
-        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Identity.Users.Invite", "Identity.Users.Read", "Identity.Users.Update", "Identity.Users.Disable", "Identity.Users.AssignRoles", "Identity.Roles.Read", "Identity.Roles.Create", "Identity.Roles.Update", "Identity.Roles.Delete", "Identity.Roles.Grant", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage"];
+        // The soft delete category: tenants A and B hold everything of notes and stamps (Restore and Purge included); the three people of tenant A hold the ordinary permissions and, one each, Restore or Purge.
+        string[] notesEverything = ["Notes.Notes", "Notes.Notes.Read", "Notes.Notes.Create", "Notes.Notes.Update", "Notes.Notes.Delete", "Notes.Notes.Restore", "Notes.Notes.Purge", "Notes.Stamps", "Notes.Stamps.Read", "Notes.Stamps.Create", "Notes.Stamps.Delete"];
+        string[] notesOrdinary = ["Notes.Notes", "Notes.Notes.Read", "Notes.Notes.Create", "Notes.Notes.Update", "Notes.Notes.Delete"];
+        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Identity.Users.Invite", "Identity.Users.Read", "Identity.Users.Update", "Identity.Users.Disable", "Identity.Users.AssignRoles", "Identity.Roles.Read", "Identity.Roles.Create", "Identity.Roles.Update", "Identity.Roles.Delete", "Identity.Roles.Grant", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage", .. notesEverything];
         // The own records category: the administrator holds every tenant permission (departments, ReadAll and WriteAll included); the members and the outsider use registers and tickets in their own scope; the reader
         // adds ReadAll but not WriteAll; the auditor belongs to no department, may create a register (to be refused for want of one) and reads the audit log without holding ReadAll.
         string[] own = ["Registers.Registers", "Registers.Registers.Read", "Registers.Registers.Create", "Registers.Registers.Update", "Registers.Tickets", "Registers.Tickets.Read", "Registers.Tickets.Create", "Registers.Tickets.Update"];
@@ -123,6 +134,9 @@ internal static class Development
             (ra[3], "ra-outsider@alpha.example", false, own),
             (ra[4], "ra-reader@alpha.example", false, reads),
             (ra[5], "ra-auditor@alpha.example", false, auditing),
+            (SoftDeletePrincipals[0].Principal, "sd-restorer@alpha.example", false, [.. notesOrdinary, "Notes.Notes.Restore"]),
+            (SoftDeletePrincipals[1].Principal, "sd-purger@alpha.example", false, [.. notesOrdinary, "Notes.Notes.Purge"]),
+            (SoftDeletePrincipals[2].Principal, "sd-plain@alpha.example", false, notesOrdinary),
             // The sign-in reset category: the administrator has the tenant administrator role (so the new-address permission comes from the role), the delegate has no role at all; the suite gives the delegate roles of its own.
             (SignInResetPrincipals[0].Principal, "sr-admin@alpha.example", true, []),
             (SignInResetPrincipals[1].Principal, "sr-delegate@alpha.example", false, []),
@@ -167,6 +181,7 @@ internal static class Development
         var external = provider.Issue(ProviderTokens.ExternalMember, ConformanceFixture.TenantA, null, TimeSpan.FromHours(1));
         File.WriteAllLines(path, issuer.ConformanceTokens().Select(static pair => $"{pair.Key}={pair.Value}")
             .Concat(RecordAccessPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
+            .Concat(SoftDeletePrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(SignInResetPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Append($"{DisabledMember.Variable}={issuer.Issue(DisabledMember.Principal)}")
             .Append("EOLENT_TOKEN_EXTERNAL=" + external));

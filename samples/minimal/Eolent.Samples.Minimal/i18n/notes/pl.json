@@ -1,0 +1,6 @@
+{
+  "Notes.Notes.Title": "Notatki",
+  "Notes.Stamps.Title": "Pieczątki",
+  "Notes.Notes.CodeTaken.Title": "Kod notatki jest już używany",
+  "Notes.Notes.CodeTaken.Detail": "Notatka z kodem {code} już istnieje w tym tenancie (może być usunięta)."
+}

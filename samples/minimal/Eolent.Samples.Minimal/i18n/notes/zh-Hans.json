@@ -1,0 +1,6 @@
+{
+  "Notes.Notes.Title": "笔记",
+  "Notes.Stamps.Title": "印章",
+  "Notes.Notes.CodeTaken.Title": "笔记代码已被使用",
+  "Notes.Notes.CodeTaken.Detail": "此租户中已存在代码为 {code} 的笔记 (可能已被删除)。"
+}

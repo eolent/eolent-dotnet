@@ -1,0 +1,6 @@
+{
+  "Notes.Notes.Title": "Notas",
+  "Notes.Stamps.Title": "Sellos",
+  "Notes.Notes.CodeTaken.Title": "El código de la nota ya está en uso",
+  "Notes.Notes.CodeTaken.Detail": "Ya existe una nota con el código {code} en este inquilino (puede estar eliminada)."
+}

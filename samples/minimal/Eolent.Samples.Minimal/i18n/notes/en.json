@@ -1,0 +1,6 @@
+{
+  "Notes.Notes.Title": "Notes",
+  "Notes.Stamps.Title": "Stamps",
+  "Notes.Notes.CodeTaken.Title": "The note code is already used",
+  "Notes.Notes.CodeTaken.Detail": "A note with the code {code} already exists in this tenant (it may be deleted)."
+}

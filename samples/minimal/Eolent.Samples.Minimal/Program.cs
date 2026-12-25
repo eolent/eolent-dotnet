@@ -51,6 +51,7 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new FilesModule(builder.Configuration));
     modules.AddModule(new WidgetsModule());
     modules.AddModule(new RegistersModule());
+    modules.AddModule(new NotesModule());
     if (bench)
     {
         modules.AddModule(new GadgetsModule());
@@ -115,6 +116,8 @@ app.MapEolentSettings();
 app.MapEolentWebhooks();
 app.MapEolentWidgets();
 app.MapEolentRegisters();
+app.MapEolentNotes();
+SoftDeleteConformance.Map(app, app.Environment);
 if (bench)
 {
     app.MapEolentGadgets();
