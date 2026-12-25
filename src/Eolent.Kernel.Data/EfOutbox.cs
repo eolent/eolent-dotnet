@@ -54,44 +54,57 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         // A handler may delete rows that concern another handler, so this goes on until nothing new is deleted.
         var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
         List<IDeletionHandler>? handlers = null;
-        await ChooseSoftDeleteModeAsync(cancellationToken).ConfigureAwait(false);
-        while (true)
+        _context.PurgeAtOnce = false;
+        int? days = null;
+        try
         {
-            // A soft delete is a change, not a deletion: it is converted here, so only a purge reaches the handlers.
-            _context.ApplySoftDeletes(Now);
-            _context.ChangeTracker.DetectChanges();
-            var deleted = _context.ChangeTracker.Entries().Where(static e => e.State == EntityState.Deleted).Select(static e => e.Entity).Where(seen.Add).ToList();
-            if (deleted.Count == 0)
+            while (true)
             {
-                return;
-            }
+                // Decided on every pass: a deletion handler may delete a soft-deletable row that the first pass did not see.
+                days = await ChooseSoftDeleteModeAsync(days, cancellationToken).ConfigureAwait(false);
+                // A soft delete is a change, not a deletion: it is converted here, so only a purge reaches the handlers.
+                _context.ApplySoftDeletes(Now);
+                _context.ChangeTracker.DetectChanges();
+                var deleted = _context.ChangeTracker.Entries().Where(static e => e.State == EntityState.Deleted).Select(static e => e.Entity).Where(seen.Add).ToList();
+                if (deleted.Count == 0)
+                {
+                    return;
+                }
 
-            // Not in the constructor: a handler may need a service that saves through this unit of work (the settings store does), which would be a circle.
-            handlers ??= _services?.GetServices<IDeletionHandler>().ToList() ?? [];
-            foreach (var handler in handlers)
-            {
-                await handler.DeletingAsync(deleted, cancellationToken).ConfigureAwait(false);
+                // Not in the constructor: a handler may need a service that saves through this unit of work (the settings store does), which would be a circle.
+                handlers ??= _services?.GetServices<IDeletionHandler>().ToList() ?? [];
+                foreach (var handler in handlers)
+                {
+                    await handler.DeletingAsync(deleted, cancellationToken).ConfigureAwait(false);
+                }
             }
+        }
+        catch
+        {
+            // The flag stays on after a normal return, for the save that follows; a failure must not leave it on for a later save of this context.
+            _context.PurgeAtOnce = false;
+            throw;
         }
     }
 
     // With a retention period of 0 a delete is a purge at once (spec/soft-delete.md section 5): the entries stay deleted, so the handlers run and nothing is left to restore. The period is asked only
     // when a soft-deletable row is being deleted, and not in the constructor (the settings store saves through a unit of work, which would be a circle).
-    private async Task ChooseSoftDeleteModeAsync(CancellationToken cancellationToken)
+    private async Task<int?> ChooseSoftDeleteModeAsync(int? known, CancellationToken cancellationToken)
     {
-        _context.PurgeAtOnce = false;
-        if (_services?.GetService<ISoftDeleteRetention>() is not { } retention)
+        if (_context.PurgeAtOnce || _services?.GetService<ISoftDeleteRetention>() is not { } retention)
         {
-            return;
+            return known;
         }
 
         _context.ChangeTracker.DetectChanges();
         if (!_context.ChangeTracker.Entries<ISoftDeletable>().Any(static e => e.State == EntityState.Deleted))
         {
-            return;
+            return known;
         }
 
-        _context.PurgeAtOnce = await retention.GetDaysAsync(cancellationToken).ConfigureAwait(false) == 0;
+        known ??= await retention.GetDaysAsync(cancellationToken).ConfigureAwait(false);
+        _context.PurgeAtOnce = known == 0;
+        return known;
     }
 
     /// <inheritdoc />

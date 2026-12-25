@@ -95,6 +95,18 @@ public sealed class SoftDeletePurgeTests
             return note.Id;
         }
 
+        public async Task AddAndDeleteManyAsync(Guid tenant, int count)
+        {
+            using var _ = AmbientTenantContext.Use(tenant);
+            await using var scope = _provider.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<NoteContext>();
+            var notes = Enumerable.Range(0, count).Select(static i => new Note { Text = "n" + i }).ToList();
+            context.AddRange(notes);
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+            context.RemoveRange(notes);
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+        }
+
         public async Task DeleteAsync(Guid tenant, Guid id)
         {
             using var _ = AmbientTenantContext.Use(tenant);
@@ -172,6 +184,17 @@ public sealed class SoftDeletePurgeTests
 
         await rig.DeleteAsync(TenantA, id);
 
+        Assert.Empty(await rig.AllAsync(TenantA));
+    }
+
+    [Fact]
+    public async Task More_than_one_batch_is_removed_in_one_run()
+    {
+        using var rig = new Rig(30);
+        await rig.AddAndDeleteManyAsync(TenantA, 1203);
+        rig.Time.Now = rig.Time.Now.AddDays(31);
+
+        Assert.Equal(1203, await rig.PurgeAsync());
         Assert.Empty(await rig.AllAsync(TenantA));
     }
 }

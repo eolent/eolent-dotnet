@@ -129,7 +129,10 @@ public sealed class EfSoftDeletePurger : ISoftDeletePurger
             return _mode.BuiltInTenantId is { } builtIn ? [builtIn] : [];
         }
 
-        return _services.GetService<IActiveTenantList>() is { } list ? await list.ListActiveAsync(cancellationToken).ConfigureAwait(false) : [];
+        // Failing is better than a job that succeeds and purges nothing: the scheduler refuses perTenant jobs without the list for the same reason.
+        return _services.GetService<IActiveTenantList>() is { } list
+            ? await list.ListActiveAsync(cancellationToken).ConfigureAwait(false)
+            : throw new InvalidOperationException("The soft delete purge needs an IActiveTenantList in a multi-tenant deployment (the tenants module registers one).");
     }
 
     private static async Task<int> PurgeBatchAsync<T>(IServiceScopeFactory scopes, Guid? tenant, DateTimeOffset before, CancellationToken cancellationToken)
