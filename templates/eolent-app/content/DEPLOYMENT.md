@@ -211,6 +211,10 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 - **The outbox does not grow for ever**: every event the application publishes is a row in `eolent_outbox` until it is delivered, and delivered rows are deleted by the host after `OUTBOX_RETAIN_DELIVERED` (seven days) in batches, once an hour; a log line says how many went. A row that is waiting, has failed or is **dead** is never deleted: a dead one is logged as an error when it dies and stays for you to look at (`select id, type, attempts, last_error from eolent_outbox where dead`).
 - **Telemetry**: set `OTEL_EXPORTER_OTLP_ENDPOINT` (and `OTEL_SERVICE_NAME`) in `.env` and the host exports traces and metrics over OTLP; with nothing set, nothing is exported.
 
+## E-mail
+
+If a module sends e-mail (the mail module is installed), the application sends nothing until the operator sets a relay: `Mail.Smtp.Host`, `Port`, `Security`, `User` and `Password`, and `Mail.Sender.Address`, through the settings API as a settings administrator. Until then every queued message ends `Failed / not-configured`. `Mail:DevRelay` is for development only and is ignored here. The table of settings, and a relay on a private network (`AllowedNetworks` for the client `mail`): [docs/agents/mail.md](docs/agents/mail.md).
+
 ## 9. A checklist before you let people in
 
 - [ ] `.env` is not in git and is readable by you only; the database password is long and random.
@@ -225,6 +229,7 @@ bash restore-drill.sh               # restores the newest dump into a scratch da
 <!--#else-->
 - [ ] The refresh token's lifetime and rotation are set at your provider as "Sign in in production" in docs/agents/sign-in.md says.
 <!--#endif-->
+- [ ] If the application sends e-mail: the relay settings are set and a test message arrived (see "E-mail" above).
 - [ ] A backup ran, **the drill said PASS**, and a copy is somewhere else.
 - [ ] You know who gets the log line when a backup or the drill fails.
 

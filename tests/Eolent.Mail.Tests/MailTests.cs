@@ -52,8 +52,10 @@ public sealed class MailTests
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
-    private static MailSettingsResolver Resolver(Dictionary<string, string> global, Dictionary<(Guid, string), string>? tenant = null, string environment = "Production")
-        => new(new FakeSettings(global, tenant), new Environment(environment), NullLogger<MailSettingsResolver>.Instance);
+    private static MailSettingsResolver Resolver(Dictionary<string, string> global, Dictionary<(Guid, string), string>? tenant = null, string environment = "Production", MailDevelopmentRelay? relay = null)
+        => new(new FakeSettings(global, tenant), new Environment(environment), NullLogger<MailSettingsResolver>.Instance, relay);
+
+    private static readonly MailDevelopmentRelay Catcher = new("localhost", 2525, MailDevelopmentRelay.DefaultSenderAddress);
 
     private static Dictionary<string, string> Configured() => new()
     {
@@ -118,5 +120,49 @@ public sealed class MailTests
     {
         Assert.Throws<InvalidOperationException>(() => new MailOptions { Retention = TimeSpan.FromDays(6) }.Validate());
         new MailOptions { Retention = TimeSpan.FromDays(7) }.Validate();
+    }
+
+    [Fact]
+    public async Task A_development_relay_is_used_in_Development_while_no_host_is_set_and_needs_no_other_setting()
+    {
+        var resolved = (await Resolver([], environment: "Development", relay: Catcher).ResolveAsync(TenantA, default)).Mail!;
+
+        Assert.Equal("localhost", resolved.Smtp.Host);
+        Assert.Equal(2525, resolved.Smtp.Port);
+        Assert.False(resolved.Smtp.StartTls);
+        Assert.Null(resolved.Smtp.User);
+        Assert.Equal("noreply@example.test", resolved.FromAddress);
+
+        // A sender the settings hold still wins over the relay's.
+        var settings = new Dictionary<string, string> { [MailSettings.SenderAddress] = "shop@example.test", [MailSettings.SenderName] = "Shop" };
+        var own = (await Resolver(settings, environment: "Development", relay: Catcher).ResolveAsync(null, default)).Mail!;
+        Assert.Equal("shop@example.test", own.FromAddress);
+        Assert.Equal("Shop", own.FromName);
+    }
+
+    [Fact]
+    public async Task A_development_relay_keeps_the_tenant_sender_rule_of_the_operators_relay()
+    {
+        var tenant = new Dictionary<(Guid, string), string> { [(TenantA, MailSettings.SenderAddress)] = "hello@shop.example.org" };
+
+        // The tenant's domain is not listed: the relay's own sender applies, as the global sender would for an operator's relay.
+        var refused = (await Resolver([], tenant, "Development", Catcher).ResolveAsync(TenantA, default)).Mail!;
+        Assert.Equal("noreply@example.test", refused.FromAddress);
+
+        var listed = new Dictionary<string, string> { [MailSettings.TenantDomains] = "shop.example.org" };
+        var allowed = (await Resolver(listed, tenant, "Development", Catcher).ResolveAsync(TenantA, default)).Mail!;
+        Assert.Equal("hello@shop.example.org", allowed.FromAddress);
+    }
+
+    [Fact]
+    public async Task A_development_relay_is_ignored_outside_Development_and_when_the_operator_set_a_host()
+    {
+        Assert.Equal(MailFailure.NotConfigured, (await Resolver([], environment: "Production", relay: Catcher).ResolveAsync(TenantA, default)).Failure);
+        Assert.Equal(MailFailure.NotConfigured, (await Resolver([], environment: "Staging", relay: Catcher).ResolveAsync(TenantA, default)).Failure);
+        Assert.Equal(MailFailure.NotConfigured, (await Resolver([], environment: "Development", relay: MailDevelopmentRelay.Off).ResolveAsync(TenantA, default)).Failure);
+
+        var resolved = (await Resolver(Configured(), environment: "Development", relay: Catcher).ResolveAsync(TenantA, default)).Mail!;
+        Assert.Equal("smtp.example.com", resolved.Smtp.Host);
+        Assert.Equal("noreply@example.com", resolved.FromAddress);
     }
 }
