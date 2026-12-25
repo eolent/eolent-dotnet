@@ -112,6 +112,14 @@ public sealed class SqlServerSoftDeleteTests(SqlServerFixture fixture) : SoftDel
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>A deleted row keeps its unique key, on a real SQL Server.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerSoftDeleteUniqueKeyTests(SqlServerFixture fixture) : SoftDeleteUniqueKeyContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
 /// <summary>The unit of work and the outbox on a real SQL Server, including a rollback that only a database transaction gives.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

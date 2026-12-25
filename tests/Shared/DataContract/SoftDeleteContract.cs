@@ -148,21 +148,40 @@ public abstract class SoftDeleteContract
         // The key is free again.
         await CreateAsync(database, "n-1");
     }
+}
+
+/// <summary>
+/// A deleted row keeps its unique key (spec/soft-delete.md section 6). Only for providers that enforce unique indexes: the in-memory provider does not, so it has no derived class and the
+/// test does not pass there without asserting anything.
+/// </summary>
+public abstract class SoftDeleteUniqueKeyContract
+{
+    private static readonly Guid TenantA = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
+
+    /// <summary>Configures the provider for the database called <paramref name="database"/>.</summary>
+    protected abstract void UseProvider(DbContextOptionsBuilder builder, string database);
+
+    private BillingContext Context(string database)
+    {
+        var builder = new DbContextOptionsBuilder<BillingContext>();
+        UseProvider(builder, database);
+        return new BillingContext(builder.Options, new AmbientTenantContext());
+    }
+
+    private async Task<Guid> CreateAsync(string database, string code)
+    {
+        await using var db = Context(database);
+        var memo = new Memo { Code = code };
+        db.Memos.Add(memo);
+        await db.SaveChangesAsync();
+        return memo.Id;
+    }
 
     [Fact]
     public async Task A_deleted_row_keeps_its_unique_key_so_a_second_record_with_it_is_refused()
     {
         var database = Guid.NewGuid().ToString();
         using var _ = AmbientTenantContext.Use(TenantA);
-        await using (var setup = Context(database))
-        {
-            if (!setup.Database.IsRelational())
-            {
-                // The in-memory provider has no unique indexes.
-                return;
-            }
-        }
-
         var id = await CreateAsync(database, "n-1");
         await using (var db = Context(database))
         {
