@@ -44,6 +44,9 @@ internal static class Development
         ("EOLENT_TOKEN_SR_DELEGATE", new TestPrincipal("signInResetDelegate", Guid.Parse("0192f000-0000-7000-8000-0000000000d2"), ConformanceFixture.TenantA)),
     ];
 
+    /// <summary>A user of tenant A who is disabled and whose token still verifies: the fixtures' <c>peopleLookup.principals.disabledMember</c> (hub category "People lookup").</summary>
+    public static readonly (string Variable, TestPrincipal Principal) DisabledMember = ("EOLENT_TOKEN_PL_DISABLED", new TestPrincipal("disabledMember", Guid.Parse("0192f000-0000-7000-8000-0000000000f1"), ConformanceFixture.TenantA));
+
     private static TestPrincipal RecordAccessPrincipal(string name, string suffix) => new(name, Guid.Parse("0192f000-0000-7000-8000-0000000000" + suffix), ConformanceFixture.TenantA);
 
     /// <summary>
@@ -106,7 +109,7 @@ internal static class Development
     public static IReadOnlyDictionary<string, string?> IdentitySettings(string? permissionService, bool bench)
     {
         var external = !string.IsNullOrEmpty(permissionService);
-        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Identity.Users.Invite", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage"];
+        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Identity.Users.Invite", "Identity.Users.Read", "Identity.Users.Update", "Identity.Users.Disable", "Identity.Users.AssignRoles", "Identity.Roles.Read", "Identity.Roles.Create", "Identity.Roles.Update", "Identity.Roles.Delete", "Identity.Roles.Grant", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage"];
         // The own records category: the administrator holds every tenant permission (departments, ReadAll and WriteAll included); the members and the outsider use registers and tickets in their own scope; the reader
         // adds ReadAll but not WriteAll; the auditor belongs to no department, may create a register (to be refused for want of one) and reads the audit log without holding ReadAll.
         string[] own = ["Registers.Registers", "Registers.Registers.Read", "Registers.Registers.Create", "Registers.Registers.Update", "Registers.Tickets", "Registers.Tickets.Read", "Registers.Tickets.Create", "Registers.Tickets.Update"];
@@ -128,12 +131,16 @@ internal static class Development
             (ConformanceFixture.UserB, "user@beta.example", bench, everything),
             (ConformanceFixture.UserALimited, "limited@alpha.example", false, []),
             (ConformanceFixture.AgentA, "agent@alpha.example", false, ["Widgets.Widgets.Read"]),
-            (HandMember, "hand-member@alpha.example", false, ["Widgets.Widgets.Read"])), StringComparer.Ordinal)
+            (HandMember, "hand-member@alpha.example", false, ["Widgets.Widgets.Read"]),
+            (DisabledMember.Principal, "disabled-member@alpha.example", false, [])), StringComparer.Ordinal)
         {
             ["Identity:AutoProvision"] = "true",
             ["Identity:GroupRoles:TenantRoles:conformance-readers"] = "seed:hand-member@alpha.example",
             ["Identity:GroupRoles:TenantRoles:conformance-admins"] = "@administrator",
         };
+        // The disabled member is seeded as a disabled user (the seed has no other way to say it).
+        var disabledKey = settings.First(static pair => pair.Key.EndsWith(":PrincipalId", StringComparison.Ordinal) && pair.Value == DisabledMember.Principal.Subject.ToString()).Key;
+        settings[disabledKey[..^"PrincipalId".Length] + "Disabled"] = "true";
         if (external)
         {
             settings["Identity:ExternalGrants:CheckUri"] = permissionService!.TrimEnd('/') + "/check?subject={subject}&tenant={tenant}&resource={resource}&verb={verb}";
@@ -161,6 +168,7 @@ internal static class Development
         File.WriteAllLines(path, issuer.ConformanceTokens().Select(static pair => $"{pair.Key}={pair.Value}")
             .Concat(RecordAccessPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(SignInResetPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
+            .Append($"{DisabledMember.Variable}={issuer.Issue(DisabledMember.Principal)}")
             .Append("EOLENT_TOKEN_EXTERNAL=" + external));
     }
 }

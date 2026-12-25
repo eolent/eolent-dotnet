@@ -29,27 +29,47 @@ public sealed class RecordScope
     /// <summary>A scope that sees every row of every owned entity: for code with no caller that says so explicitly (a job, a migration).</summary>
     public static RecordScope System { get; } = new(null, [], new HashSet<string>(), new HashSet<string>(), isSystem: true);
 
+    private readonly Errors.EolentUnavailableException? _unresolved;
+    private readonly Guid? _userId;
+    private readonly IReadOnlyList<Guid?> _departmentIds;
+    private readonly IReadOnlySet<string> _readAll;
+    private readonly IReadOnlySet<string> _writeAll;
+
     /// <summary>Creates the scope of a caller.</summary>
     public RecordScope(Guid? userId, IReadOnlyList<Guid> departmentIds, IReadOnlySet<string> readAll, IReadOnlySet<string> writeAll, bool isSystem = false)
     {
-        UserId = userId;
-        DepartmentIds = [.. departmentIds.Select(static d => (Guid?)d)];
-        ReadAll = readAll;
-        WriteAll = writeAll;
+        _userId = userId;
+        _departmentIds = [.. departmentIds.Select(static d => (Guid?)d)];
+        _readAll = readAll;
+        _writeAll = writeAll;
         IsSystem = isSystem;
     }
 
+    private RecordScope(Errors.EolentUnavailableException unresolved)
+    {
+        _unresolved = unresolved;
+        _departmentIds = [];
+        _readAll = new HashSet<string>();
+        _writeAll = new HashSet<string>();
+    }
+
+    /// <summary>
+    /// A scope that could not be resolved because a source of the caller's grants (an external permission service) did not answer. A request that touches no owned entity never reads it, so it is served
+    /// (an Everyone permission passes with the source down); the first read of it, by the filter of an owned entity, fails with <c>503 Eolent.Unavailable</c>, never with a wider or a narrower answer.
+    /// </summary>
+    public static RecordScope Unresolved(Errors.EolentUnavailableException cause) => new(cause ?? throw new ArgumentNullException(nameof(cause)));
+
     /// <summary>The user, or null when the caller is not a user.</summary>
-    public Guid? UserId { get; }
+    public Guid? UserId => _unresolved is null ? _userId : throw Unavailable();
 
     /// <summary>The active departments the user belongs to (nullable items so that a nullable column compares directly).</summary>
-    public IReadOnlyList<Guid?> DepartmentIds { get; }
+    public IReadOnlyList<Guid?> DepartmentIds => _unresolved is null ? _departmentIds : throw Unavailable();
 
     /// <summary>The entities (<c>Module.Entity</c>) whose rows the caller sees all of.</summary>
-    public IReadOnlySet<string> ReadAll { get; }
+    public IReadOnlySet<string> ReadAll => _unresolved is null ? _readAll : throw Unavailable();
 
     /// <summary>The entities (<c>Module.Entity</c>) whose rows the caller may change and give away although they are not its own.</summary>
-    public IReadOnlySet<string> WriteAll { get; }
+    public IReadOnlySet<string> WriteAll => _unresolved is null ? _writeAll : throw Unavailable();
 
     /// <summary>True for <see cref="System"/>.</summary>
     public bool IsSystem { get; }
@@ -59,6 +79,8 @@ public sealed class RecordScope
 
     /// <summary>Whether the caller may change every row it sees of the entity.</summary>
     public bool WritesAll(string entity) => IsSystem || WriteAll.Contains(entity);
+
+    private Errors.EolentUnavailableException Unavailable() => new(_unresolved!.Message, _unresolved);
 }
 
 /// <summary>The scope of the current request, job or handler. No scope means the caller sees no owned row (ADR 0034 R1: the filter fails closed).</summary>
