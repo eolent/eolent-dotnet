@@ -1,0 +1,6 @@
+{
+  "Registers.Registers.Title": "登録簿",
+  "Registers.Tickets.Title": "チケット",
+  "Registers.Registers.NumberTaken.Title": "この登録簿番号は既に使用されています",
+  "Registers.Registers.NumberTaken.Detail": "番号 {number} の登録簿は、このテナントに既に存在します。"
+}

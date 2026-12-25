@@ -1,0 +1,11 @@
+{
+  "Gadgets.Gadgets.Title": "Gadżety",
+  "Gadgets.Gadget.NameTaken.Detail": "Gadżet o tej nazwie już istnieje: {existingId}. Jeśli to inny gadżet, potwierdź to.",
+  "Gadgets.Gadget.Cycle.Detail": "Gadżet nie może być podrzędny wobec samego siebie.",
+  "Gadgets.Gadget.ParentNotFound.Detail": "Gadżet nadrzędny nie istnieje.",
+  "Gadgets.Gadget.CountryCode.Detail": "Kod kraju składa się z dwóch wielkich liter, na przykład CZ.",
+  "Gadgets.Gadget.CurrencyCode.Detail": "Kod waluty składa się z trzech wielkich liter, na przykład CZK.",
+  "Gadgets.Link.WidgetNotFound.Detail": "Widget nie istnieje.",
+  "Gadgets.Link.Overlap.Detail": "Ten gadżet jest już powiązany z tym widgetem w tym okresie.",
+  "Gadgets.Link.EndsBeforeStart.Detail": "Powiązanie nie może kończyć się przed rozpoczęciem."
+}

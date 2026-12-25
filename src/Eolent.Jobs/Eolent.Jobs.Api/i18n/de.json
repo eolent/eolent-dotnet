@@ -1,0 +1,4 @@
+{
+  "Jobs.Runs.AlreadyRunning.Title": "Der Auftrag läuft bereits",
+  "Jobs.Runs.AlreadyRunning.Detail": "Der Auftrag {job} hat einen laufenden Lauf. Starten Sie ihn erneut, wenn dieser Lauf beendet ist."
+}

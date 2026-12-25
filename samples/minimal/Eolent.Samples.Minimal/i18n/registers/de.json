@@ -1,0 +1,6 @@
+{
+  "Registers.Registers.Title": "Register",
+  "Registers.Tickets.Title": "Tickets",
+  "Registers.Registers.NumberTaken.Title": "Die Registernummer wird bereits verwendet",
+  "Registers.Registers.NumberTaken.Detail": "Ein Register mit der Nummer {number} existiert in diesem Mandanten bereits."
+}

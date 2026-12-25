@@ -1,0 +1,11 @@
+{
+  "Gadgets.Gadgets.Title": "Gadgets",
+  "Gadgets.Gadget.NameTaken.Detail": "Er bestaat al een gadget met deze naam: {existingId}. Als dit een ander gadget is, bevestig dat dan.",
+  "Gadgets.Gadget.Cycle.Detail": "Een gadget kan niet onder zichzelf vallen.",
+  "Gadgets.Gadget.ParentNotFound.Detail": "Het bovenliggende gadget bestaat niet.",
+  "Gadgets.Gadget.CountryCode.Detail": "Een landcode bestaat uit twee hoofdletters, zoals CZ.",
+  "Gadgets.Gadget.CurrencyCode.Detail": "Een valutacode bestaat uit drie hoofdletters, zoals CZK.",
+  "Gadgets.Link.WidgetNotFound.Detail": "De widget bestaat niet.",
+  "Gadgets.Link.Overlap.Detail": "Dit gadget is in deze periode al aan deze widget gekoppeld.",
+  "Gadgets.Link.EndsBeforeStart.Detail": "Een koppeling kan niet eindigen voordat ze begint."
+}

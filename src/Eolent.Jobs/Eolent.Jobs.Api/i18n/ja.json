@@ -1,0 +1,4 @@
+{
+  "Jobs.Runs.AlreadyRunning.Title": "ジョブは既に実行中です",
+  "Jobs.Runs.AlreadyRunning.Detail": "ジョブ {job} の実行が進行中です。その実行が終了してから、もう一度開始してください。"
+}

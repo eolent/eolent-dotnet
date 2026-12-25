@@ -1,0 +1,6 @@
+{
+  "Registers.Registers.Title": "Registros",
+  "Registers.Tickets.Title": "Tickets",
+  "Registers.Registers.NumberTaken.Title": "O número do registro já está em uso",
+  "Registers.Registers.NumberTaken.Detail": "Já existe um registro com o número {number} neste locatário."
+}
