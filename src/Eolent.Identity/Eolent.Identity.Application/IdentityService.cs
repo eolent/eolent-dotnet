@@ -726,6 +726,12 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
             principal = new Principal { Id = principalId, Email = email.Trim().ToLowerInvariant(), Status = disabled ? PrincipalStatus.Disabled : PrincipalStatus.Active, Source = PrincipalSources.Seed, CreatedAt = now, UpdatedAt = now };
             _store.AddPrincipal(principal);
         }
+        else if (disabled && principal.Status != PrincipalStatus.Disabled)
+        {
+            // The seed says this person is disabled: an earlier run (or an auto-provisioned sign-in) made the user active, and the seed is what the development host is told to be.
+            principal.Status = PrincipalStatus.Disabled;
+            principal.UpdatedAt = now;
+        }
 
         Role role;
         if (administrator)
