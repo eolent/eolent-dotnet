@@ -108,6 +108,9 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
     }
 
     /// <inheritdoc />
+    protected override void AfterCommitFailed() => _context.PurgeAtOnce = false;
+
+    /// <inheritdoc />
     protected override IReadOnlyList<EventEnvelope> ChangeEvents()
     {
         if (_audit is null)
