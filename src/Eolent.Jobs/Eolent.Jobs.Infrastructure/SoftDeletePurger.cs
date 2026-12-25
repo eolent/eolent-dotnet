@@ -135,7 +135,7 @@ public sealed class EfSoftDeletePurger : ISoftDeletePurger
     {
         if (_mode.Mode == TenancyMode.SingleTenant)
         {
-            return _mode.BuiltInTenantId is { } builtIn ? [builtIn] : [];
+            return _mode.BuiltInTenantId is { } builtIn ? [builtIn] : throw new InvalidOperationException("A single-tenant deployment has no built-in tenant id, so the soft delete purge cannot tell whose records to purge.");
         }
 
         // Failing is better than a job that succeeds and purges nothing: the scheduler refuses perTenant jobs without the list for the same reason.
