@@ -452,6 +452,35 @@ jobs:
           [ ! -d "$RUNNER_TEMP/second-idp/.stack" ] || "$RUNNER_TEMP/second-idp/up.sh" reset
           deploy/reference-idp/up.sh reset
 
+  # The API path registry of the hub (docs/plans/api-path-registry.md of the hub, step R3): this repository's kernel manifests, swapped into the hub's list of every
+  # route, operationId, permission, event and error code of the kernel and the catalogued add-ons (pinned in the hub's modules/registry-inputs.json), must not
+  # clash with any add-on. The release pull request is the one that moves the pins to the newest add-on versions, so a clash like alpha.16's fails here, not in a host.
+  registry:
+    name: registry
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: The commit of the hub
+        id: hubref
+        run: |
+          ref=$(tr -d '[:space:]' < build/hub-ref.txt)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "build/hub-ref.txt must hold the 40 character commit of eolent/eolent."; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: eolent/eolent
+          ref: ${{ steps.hubref.outputs.ref }}
+          path: hub
+      - name: The kernel's manifests against the list
+        run: |
+          shopt -s nullglob
+          args=()
+          for f in src/Eolent.*/Eolent.*.Api/module.json; do args+=(--manifest "$f" --stack dotnet --kernel); done
+          [[ ${#args[@]} -gt 0 ]] || { echo "No kernel manifest found under src/."; exit 1; }
+          node hub/scripts/registry/check.mjs "${args[@]}"
   # Files this repository keeps as copies of the hub's must equal the hub's file at the commit of build/hub-ref.txt.
   # The MCP tools contract lives in the hub (spec/tooling/tools.v1.json, shared with eolent-kotlin); the copy here is what McpTests compares tools/list with.
   hub-copies:
