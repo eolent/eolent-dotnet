@@ -313,13 +313,13 @@ EOLENT_BASE_URL="$BASE" EOLENT_FIXTURES="$WORK/fixtures.json" EOLENT_AUDIT_WAIT_
 ```
 
 ```text output
-ℹ pass 47
+ℹ pass 48
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 21
 ```
 
-What ran: 47 tests passed, none failed. What did **not** run, and why (the suite skips a test whose principal, capability or deployment it does not have, and says so): **assignments from groups** (12) and **external grants** (6), because the fixtures do not claim the capabilities `groups` and `externalGrants` (the reference identity provider's tokens carry no groups, and no permission service is configured); and **the host-only operations of a multi deployment** (1), because the fixtures name no `deployment.hostOnlyPaths`; and **the invitation with a bad role id** (1), because the fixtures name no `userInvitation`; and **the Everyone role and the people lookup** (1, in all), because the fixtures do not claim `everyoneRole` and `peopleLookup`. The categories for a bound tenant, imported entities and the single mode are skipped as a whole (the fixtures have no imported module, and the deployment is multi), so they add no tests to the counts. The host operators' tests call `GET /api/v1/me/access`, which needs no permission, because a host operator holds host permissions only (the specification, `permissions.md`): the operator acts within Acme without being able to read its tickets, and every such request leaves a `tenantSwitch` entry in Acme's audit log.
+What ran: 48 tests passed, none failed. What did **not** run, and why (the suite skips a test whose principal, capability or deployment it does not have, and says so): **assignments from groups** (12) and **external grants** (6), because the fixtures do not claim the capabilities `groups` and `externalGrants` (the reference identity provider's tokens carry no groups, and no permission service is configured); and **the host-only operations of a multi deployment** (1), because the fixtures name no `deployment.hostOnlyPaths`; and **the invitation with a bad role id** (1), because the fixtures name no `userInvitation`; and **the Everyone role and the people lookup** (1, in all), because the fixtures do not claim `everyoneRole` and `peopleLookup`. The categories for a bound tenant, imported entities and the single mode are skipped as a whole (the fixtures have no imported module, and the deployment is multi), so they add no tests to the counts. The host operators' tests call `GET /api/v1/me/access`, which needs no permission, because a host operator holds host permissions only (the specification, `permissions.md`): the operator acts within Acme without being able to read its tickets, and every such request leaves a `tenantSwitch` entry in Acme's audit log.
 
 The fixtures file and the tokens are yours; to run it against a deployed application, change `EOLENT_BASE_URL` and the five tokens.
 
