@@ -4,6 +4,8 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **The names-only lookup of people moved from `GET /api/v1/people` (0.2.0-alpha.16) to `GET /api/v1/user-lookup`.** It collided with the people resource of the Parties module: a host that mounted Identity and Parties together failed to start on `0.2.0-alpha.16` ("declared by both identity and parties"). The operationId `identityPeopleList`, the permission `Identity.People.Read`, the `peopleLookup` conformance capability, the query parameters and the response (`{ id, displayName }`) are unchanged; only the path changed. A client that calls the path (the React `PersonPicker` through `@eolent/identity`) moves with the same version. A test now fails when two modules of a composed host declare the same method and path.
+
 ## 0.2.0-alpha.16 (soft delete with restore and purge, a names-only lookup of people, a development mail relay, twelve languages)
 
 Released with eolent-react at the same version.

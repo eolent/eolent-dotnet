@@ -68,7 +68,7 @@
       "verb": "create",
       "permission": "Widgets.Widgets.Create"
     },
-    "everyonePath": "/api/v1/people",
+    "everyonePath": "/api/v1/user-lookup",
     "reportPrincipal": "host"
   },
   "deployment": {

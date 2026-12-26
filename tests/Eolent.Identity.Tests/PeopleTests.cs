@@ -17,7 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Eolent.Identity.Tests;
 
 /// <summary>
-/// The names-only lookup of people (hub <c>spec/permissions.md</c> section 2, "Picking a person"; conformance cases 1 to 8 of the plan <c>people-picker</c>): <c>GET /api/v1/people</c>, <c>IPrincipalLookup.SearchAsync</c>
+/// The names-only lookup of people (hub <c>spec/permissions.md</c> section 2, "Picking a person"; conformance cases 1 to 8 of the plan <c>people-picker</c>): <c>GET /api/v1/user-lookup</c>, <c>IPrincipalLookup.SearchAsync</c>
 /// and the permission <c>Identity.People.Read</c>. The paging, the order and the matching are tested on the in-memory provider here and on PostgreSQL and SQL Server in the data contract.
 /// </summary>
 public sealed class PeopleTests : IAsyncDisposable
@@ -77,7 +77,7 @@ public sealed class PeopleTests : IAsyncDisposable
 
     private static async Task<JsonElement> ListAsync(HttpClient client, string query = "", HttpStatusCode expected = HttpStatusCode.OK)
     {
-        var response = await client.GetAsync("/api/v1/people" + query);
+        var response = await client.GetAsync("/api/v1/user-lookup" + query);
         Assert.Equal(expected, response.StatusCode);
         return await IdentityHost.ReadAsync(response);
     }
@@ -123,7 +123,7 @@ public sealed class PeopleTests : IAsyncDisposable
         Assert.False(await HasAsync(new Caller(PrincipalKind.Agent, Plain, ConformanceFixture.TenantA, IdentityHost.Nobody)));
 
         // A disabled user's token no longer gets in: the answer is a refusal, never the list.
-        Assert.NotEqual(HttpStatusCode.OK, (await _host.Client(Ids[^1]).GetAsync("/api/v1/people")).StatusCode);
+        Assert.NotEqual(HttpStatusCode.OK, (await _host.Client(Ids[^1]).GetAsync("/api/v1/user-lookup")).StatusCode);
 
         // The permission has no parent: granting the whole group Identity.Users never gives it, and it is a tenant permission.
         var catalog = _host.Services.GetRequiredService<IPermissionCatalog>();
