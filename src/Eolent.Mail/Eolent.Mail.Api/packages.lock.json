@@ -258,7 +258,7 @@
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.16, )",
+          "Eolent.Kernel": "[0.2.0-alpha.17, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )"
         }
@@ -266,7 +266,7 @@
       "eolent.kernel.http": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.16, )",
+          "Eolent.Kernel": "[0.2.0-alpha.17, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Http.Resilience": "[10.11.1, )"
         }
@@ -274,23 +274,23 @@
       "eolent.mail.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.16, )",
-          "Eolent.Mail.Domain": "[0.2.0-alpha.16, )"
+          "Eolent.Kernel": "[0.2.0-alpha.17, )",
+          "Eolent.Mail.Domain": "[0.2.0-alpha.17, )"
         }
       },
       "eolent.mail.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.16, )"
+          "Eolent.Kernel": "[0.2.0-alpha.17, )"
         }
       },
       "eolent.mail.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel.Data": "[0.2.0-alpha.16, )",
-          "Eolent.Kernel.Http": "[0.2.0-alpha.16, )",
-          "Eolent.Mail.Application": "[0.2.0-alpha.16, )",
-          "Eolent.Mail.Domain": "[0.2.0-alpha.16, )",
+          "Eolent.Kernel.Data": "[0.2.0-alpha.17, )",
+          "Eolent.Kernel.Http": "[0.2.0-alpha.17, )",
+          "Eolent.Mail.Application": "[0.2.0-alpha.17, )",
+          "Eolent.Mail.Domain": "[0.2.0-alpha.17, )",
           "MailKit": "[5.1.0, )"
         }
       },
