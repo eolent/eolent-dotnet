@@ -454,6 +454,24 @@ jobs:
 
   # Files this repository keeps as copies of the hub's must equal the hub's file at the commit of build/hub-ref.txt.
   # The MCP tools contract lives in the hub (spec/tooling/tools.v1.json, shared with eolent-kotlin); the copy here is what McpTests compares tools/list with.
+  # The API path registry of the hub (docs/plans/api-path-registry.md of the hub, step R3): this repository's kernel manifests, swapped into the hub's list of every
+  # route, operationId, permission, event and error code of the kernel and the catalogued add-ons (pinned in the hub's modules/registry-inputs.json), must not
+  # clash with any add-on. The release pull request is the one that moves the pins to the newest add-on versions, so a clash like alpha.16's fails here, not in a host.
+  registry:
+    name: registry
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: build/checkout-sibling.sh eolent build/hub-ref.txt hub
+      - name: The kernel's manifests against the list
+        run: |
+          args=()
+          for f in src/Eolent.*/Eolent.*.Api/module.json; do args+=(--manifest "$f" --stack dotnet --kernel); done
+          [[ ${#args[@]} -gt 0 ]] || { echo "No kernel manifest found under src/."; exit 1; }
+          node hub/scripts/registry/check.mjs "${args[@]}"
   hub-copies:
     name: hub copies
     runs-on: ubuntu-latest
