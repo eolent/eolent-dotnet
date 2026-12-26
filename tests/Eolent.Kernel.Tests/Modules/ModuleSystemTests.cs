@@ -230,6 +230,24 @@ public sealed class ModuleSystemTests
     }
 
     [Fact]
+    public void Two_modules_cannot_declare_the_same_method_and_path()
+    {
+        // The Identity people lookup and the Parties people resource once both mapped GET /api/v1/people; the host failed to start.
+        static string WithOperation(string name, string operationId) => Samples.Minimal(name).Replace(
+            "\"version\"",
+            $$"""
+            "operations": [{ "operationId": "{{operationId}}", "method": "GET", "path": "/api/v1/people", "description": "People.", "tenancy": "tenantScoped" }], "version"
+            """,
+            StringComparison.Ordinal);
+
+        var exception = Assert.Throws<ManifestException>(() => Compose(
+            new FakeModule(WithOperation("identity", "identityPeopleList")),
+            new FakeModule(WithOperation("parties", "partiesPeopleList"))));
+
+        Assert.Equal("method and path \"GET /api/v1/people\" is declared by both \"identity\" and \"parties\"", Assert.Single(exception.Problems));
+    }
+
+    [Fact]
     public void Two_modules_cannot_declare_the_same_name()
     {
         // Module "a" may declare names that start with "A." and module "a.b" names that start with "A.B.", so "A.B.Read" fits both prefixes.

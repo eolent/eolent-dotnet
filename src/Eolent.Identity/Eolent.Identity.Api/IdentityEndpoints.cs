@@ -89,7 +89,7 @@ public static class IdentityEndpoints
             .EolentOperation(Module, "identityUsersList", Tenancy.TenantScoped, "Principal", "The users of the current tenant, newest first; filter[status]=invited, active or disabled; filter[awaitingMove]=true lists the users still bound to the former issuer while a change of identity provider is under way; q searches e-mail address and display name.")
             .EolentList(UserSpec)
             .Produces<UserListResponse>(StatusCodes.Status200OK);
-        endpoints.MapGet("/api/v1/people", (Func<HttpContext, IdentityService, ListCursorCodec, Task<IResult>>)ListPeopleAsync)
+        endpoints.MapGet("/api/v1/user-lookup", (Func<HttpContext, IdentityService, ListCursorCodec, Task<IResult>>)ListPeopleAsync)
             .RequirePermission("Identity.People.Read")
             .EolentOperation(Module, "identityPeopleList", Tenancy.TenantScoped, "Principal", "The active users of the current tenant as an id and a display name, nothing else, for picking a person; every active user may call it. q matches the display name only, without regard to case, never an e-mail address; a name that contains @ counts as no name (it is not matched and is returned as null), and a user with no name is returned only without q. Ordered by display name ascending, ordinally by Unicode code point, unnamed users last, then by id.")
             .EolentList(PeopleSpec)

@@ -7953,151 +7953,6 @@
         }
       }
     },
-    "/api/v1/people": {
-      "get": {
-        "operationId": "identityPeopleList",
-        "tags": [
-          "identity"
-        ],
-        "summary": "The active users of the current tenant as an id and a display name, nothing else, for picking a person; every active user may call it. q matches the display name only, without regard to case, never an e-mail address; a name that contains @ counts as no name (it is not matched and is returned as null), and a user with no name is returned only without q. Ordered by display name ascending, ordinally by Unicode code point, unnamed users last, then by id.",
-        "x-eolent-permission": "Identity.People.Read",
-        "x-eolent-tenancy": "tenantScoped",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-eolent-sortable": [
-          "displayName"
-        ],
-        "x-eolent-filterable": [],
-        "x-eolent-searchable": true,
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200,
-              "default": 50
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "sort",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "includeTotal",
-            "in": "query",
-            "schema": {
-              "type": "boolean",
-              "default": false
-            }
-          },
-          {
-            "name": "q",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The active users of the current tenant as an id and a display name, nothing else, for picking a person; every active user may call it. q matches the display name only, without regard to case, never an e-mail address; a name that contains @ counts as no name (it is not matched and is returned as null), and a user with no name is returned only without q. Ordered by display name ascending, ordinally by Unicode code point, unnamed users last, then by id.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "displayName": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "displayName"
-                        ]
-                      }
-                    },
-                    "nextCursor": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "totalCount": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
-                      "default": null
-                    }
-                  },
-                  "required": [
-                    "items",
-                    "nextCursor"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is malformed or fails validation, or a tenant is required.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid or expired credentials.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller lacks the permission, the feature is off, or the tenant is suspended or does not match.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/permissions": {
       "get": {
         "operationId": "identityPermissionsList",
@@ -12755,6 +12610,151 @@
           },
           "428": {
             "description": "If-Match is required and missing.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user-lookup": {
+      "get": {
+        "operationId": "identityPeopleList",
+        "tags": [
+          "identity"
+        ],
+        "summary": "The active users of the current tenant as an id and a display name, nothing else, for picking a person; every active user may call it. q matches the display name only, without regard to case, never an e-mail address; a name that contains @ counts as no name (it is not matched and is returned as null), and a user with no name is returned only without q. Ordered by display name ascending, ordinally by Unicode code point, unnamed users last, then by id.",
+        "x-eolent-permission": "Identity.People.Read",
+        "x-eolent-tenancy": "tenantScoped",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-eolent-sortable": [
+          "displayName"
+        ],
+        "x-eolent-filterable": [],
+        "x-eolent-searchable": true,
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeTotal",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The active users of the current tenant as an id and a display name, nothing else, for picking a person; every active user may call it. q matches the display name only, without regard to case, never an e-mail address; a name that contains @ counts as no name (it is not matched and is returned as null), and a user with no name is returned only without q. Ordered by display name ascending, ordinally by Unicode code point, unnamed users last, then by id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "displayName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "displayName"
+                        ]
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "totalCount": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "default": null
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or fails validation, or a tenant is required.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, the feature is off, or the tenant is suspended or does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
