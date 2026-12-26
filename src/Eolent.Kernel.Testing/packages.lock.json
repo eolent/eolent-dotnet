@@ -91,7 +91,7 @@
       "eolent.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.16, )",
+          "Eolent.Kernel": "[0.2.0-alpha.17, )",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.16, )"
         }
       },

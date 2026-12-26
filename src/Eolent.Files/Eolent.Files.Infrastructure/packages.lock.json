@@ -140,9 +140,9 @@
       "eolent.files.application": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Files.Contracts": "[0.2.0-alpha.16, )",
-          "Eolent.Files.Domain": "[0.2.0-alpha.16, )",
-          "Eolent.Kernel": "[0.2.0-alpha.16, )"
+          "Eolent.Files.Contracts": "[0.2.0-alpha.17, )",
+          "Eolent.Files.Domain": "[0.2.0-alpha.17, )",
+          "Eolent.Kernel": "[0.2.0-alpha.17, )"
         }
       },
       "eolent.files.contracts": {
@@ -151,7 +151,7 @@
       "eolent.files.domain": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.16, )"
+          "Eolent.Kernel": "[0.2.0-alpha.17, )"
         }
       },
       "eolent.kernel": {
@@ -169,7 +169,7 @@
       "eolent.kernel.data": {
         "type": "Project",
         "dependencies": {
-          "Eolent.Kernel": "[0.2.0-alpha.16, )",
+          "Eolent.Kernel": "[0.2.0-alpha.17, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )"
         }
