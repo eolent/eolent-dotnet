@@ -478,6 +478,7 @@ jobs:
           path: hub
       - name: The kernel's manifests against the list
         run: |
+          shopt -s nullglob
           args=()
           for f in src/Eolent.*/Eolent.*.Api/module.json; do args+=(--manifest "$f" --stack dotnet --kernel); done
           [[ ${#args[@]} -gt 0 ]] || { echo "No kernel manifest found under src/."; exit 1; }
