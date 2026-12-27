@@ -161,7 +161,13 @@ public sealed class AttachmentsAddTests : IDisposable
         Assert.Equal(0, await RunAsync("entity", "add", "Contract", "--module", "Supply", "--delete", "--attachments"));
         Assert.DoesNotContain("AddFiles", _output.ToString(), StringComparison.Ordinal);
         Assert.Equal(2, Text("src/Octo.Host/Program.cs").Split("new FilesModule(").Length);
-        Assert.Contains("The_files_go_with_the_contract", Text(Tests + "ContractFilesTests.cs"), StringComparison.Ordinal);
+        // The delete keeps the row, so its files stay (hidden) until a purge.
+        Assert.Contains("The_files_are_hidden_with_a_deleted_contract_come_back_with_a_restore_and_go_with_a_purge", Text(Tests + "ContractFilesTests.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain("The_files_go_with_the_contract", Text(Tests + "ContractFilesTests.cs"), StringComparison.Ordinal);
+
+        // With --hard-delete the files go with the row at once.
+        Assert.Equal(0, await RunAsync("entity", "add", "Receipt", "--module", "Supply", "--delete", "--hard-delete", "--attachments"));
+        Assert.Contains("The_files_go_with_the_receipt", Text(Tests + "ReceiptFilesTests.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
