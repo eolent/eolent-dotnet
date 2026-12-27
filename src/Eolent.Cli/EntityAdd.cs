@@ -238,7 +238,7 @@ public sealed partial class CliApp
         session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update, entity.Owned, entity.SoftDelete));
         AddSecrets(session, moduleClass, manifest, entity);
         AddMirrorNote(session, moduleFolder, entity);
-        var owner = new FilesOwner(prefix, module, name, plural, entity.Delete);
+        var owner = new FilesOwner(prefix, module, name, plural, entity.Delete, entity.SoftDelete);
         var wiredFiles = attachments && !session.Failed && AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
         {
