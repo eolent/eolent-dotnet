@@ -25,7 +25,8 @@ public sealed partial class CliApp
     /// <param name="Entity">The entity.</param>
     /// <param name="Plural">Its plural.</param>
     /// <param name="Delete">Whether it has a delete operation.</param>
-    private sealed record FilesOwner(string Prefix, string Module, string Entity, string Plural, bool Delete)
+    /// <param name="Soft">Whether that delete keeps the row (restore and purge): the files then stay, hidden with the record, until a purge.</param>
+    private sealed record FilesOwner(string Prefix, string Module, string Entity, string Plural, bool Delete, bool Soft = false)
     {
         public string Ns => Prefix + "." + Module;
 
@@ -102,7 +103,7 @@ public sealed partial class CliApp
             return $"{entity}: {AttachmentsNeedUpdate}";
         }
 
-        var owner = new FilesOwner(prefix, module, entity, plural, text.Contains($"MapDelete(\"/api/v1/{plural.ToLowerInvariant()}/{{", StringComparison.Ordinal));
+        var owner = new FilesOwner(prefix, module, entity, plural, text.Contains($"MapDelete(\"/api/v1/{plural.ToLowerInvariant()}/{{", StringComparison.Ordinal), text.Contains("MapSoftDeleteActions(", StringComparison.Ordinal));
         WriteApiTestSupport(session, root, moduleFolder, prefix, module, new EntityDefinition(entity, plural, []));
         var wired = AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
@@ -455,6 +456,55 @@ public sealed partial class CliApp
 
             """
             : string.Empty;
+        // A delete that keeps the row keeps its files too, hidden with the record: a restore brings them back, a purge removes them (hub ADR 0039 decision 5).
+        if (owner.Soft)
+        {
+            deleted = $$"""
+
+                [Fact]
+                public async Task The_files_are_hidden_with_a_deleted_{{owner.Key}}_come_back_with_a_restore_and_go_with_a_purge()
+                {
+                    await using var host = new {{host}}();
+                    var id = await AddAsync(host, {{host}}.TenantA);
+                    using var client = host.Client({{host}}.AdminA, {{host}}.TenantA);
+                    await UploadAsync(client, id);
+                    using (var request = new HttpRequestMessage(HttpMethod.Delete, new Uri($"{{route}}/{id}", UriKind.Relative)))
+                    {
+                        request.Headers.TryAddWithoutValidation("If-Match", "*");
+                        using var deleted = await client.SendAsync(request);
+                        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+                    }
+
+                    using (var hidden = await client.GetAsync(Files(id)))
+                    {
+                        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+                    }
+
+                    await host.InTenantAsync({{host}}.TenantA, static context => Assert.Single(context.Set<StoredFile>()));
+                    using (var restored = await client.PostAsync(new Uri($"{{route}}/{id}/actions/restore", UriKind.Relative), null))
+                    {
+                        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
+                    }
+
+                    Assert.Equal(1, await CountAsync(client, id));
+                    using (var request = new HttpRequestMessage(HttpMethod.Delete, new Uri($"{{route}}/{id}", UriKind.Relative)))
+                    {
+                        request.Headers.TryAddWithoutValidation("If-Match", "*");
+                        using var deleted = await client.SendAsync(request);
+                        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+                    }
+
+                    using (var purged = await client.PostAsync(new Uri($"{{route}}/{id}/actions/purge", UriKind.Relative), null))
+                    {
+                        Assert.Equal(HttpStatusCode.NoContent, purged.StatusCode);
+                    }
+
+                    await host.InTenantAsync({{host}}.TenantA, static context => Assert.Empty(context.Set<StoredFile>()));
+                }
+
+            """;
+        }
+
         return $$"""
             using System;
             using System.Net;

@@ -185,7 +185,16 @@ jobs:
             --field title:string:required --field body:string:300 --field orderId:guid:required:ref=Order --delete | tee entity-delete.json
           grep -q '"ok": true' entity-delete.json
           grep -q '"operationId": "probeNotesDelete"' src/Eolent.Probe/Eolent.Probe.Api/module.json
-          grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 13
+          # A delete keeps the row by default (hub ADR 0039, plan soft-delete-generator): restore and purge come with it, and the generated tests (the API test runs the real unit of work and SoftDeleteOperations<EolentDbContext>) pass.
+          grep -q '"operationId": "probeNotesRestore"' src/Eolent.Probe/Eolent.Probe.Api/module.json
+          grep -q '"operationId": "probeNotesPurge"' src/Eolent.Probe/Eolent.Probe.Api/module.json
+          grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 15
+          # --hard-delete is the delete of earlier releases: the row is removed, no restore, no purge.
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Stamp --module Probe --prefix Eolent --plural Stamps --json \
+            --field title:string:required --delete --hard-delete | tee entity-hard-delete.json
+          grep -q '"ok": true' entity-hard-delete.json
+          ! grep -q 'Stamps.Restore\|Stamps.Purge' src/Eolent.Probe/Eolent.Probe.Api/module.json
+          grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 20
           dotnet build -c Release
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release

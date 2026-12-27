@@ -75,6 +75,73 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains(manifest.RootElement.GetProperty("permissions").EnumerateArray(), static p => p.GetProperty("name").GetString() == "Billing.Customers.Delete" && p.GetProperty("parent").GetString() == "Billing.Customers");
     }
 
+    [Fact]
+    public async Task With_delete_the_row_is_kept_by_default_and_the_entity_gets_restore_purge_and_the_deleted_list()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--delete"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        string Read(string path) => File.ReadAllText(Path.Combine(module, path));
+
+        Assert.Contains("ISoftDeletable", Read("Acme.Billing.Domain/Customer.cs"), StringComparison.Ordinal);
+        Assert.Contains("Deleted<Customer>()", Read("Acme.Billing.Infrastructure/CustomerStore.cs"), StringComparison.Ordinal);
+        Assert.Contains("e.TenantId, e.IsDeleted", Read("Acme.Billing.Infrastructure/CustomerStore.cs"), StringComparison.Ordinal);
+        var endpoints = Read("Acme.Billing.Api/CustomerEndpoints.cs");
+        Assert.Contains("MapSoftDeleteActions(new SoftDeleteActions<CustomerResponse>", endpoints, StringComparison.Ordinal);
+        Assert.Contains("SoftDeleteOperations<EolentDbContext>", endpoints, StringComparison.Ordinal);
+        Assert.Contains("SoftDeleteEndpoints.DeletedFilter", endpoints, StringComparison.Ordinal);
+        Assert.Contains("RequestsDeletedAsync(context, request, \"Billing.Customers.Restore\", \"Billing.Customers.Purge\")", endpoints, StringComparison.Ordinal);
+        Assert.Contains("DeletedAt, Guid? DeletedBy", endpoints, StringComparison.Ordinal);
+        Assert.Contains("A_deleted_customer_is_hidden_listed_as_deleted_restored_and_purged", Read("../../tests/Acme.Billing.Tests/CustomerApiTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("A_deleted_row_is_hidden_from_the_list_and_listed_as_deleted", Read("../../tests/Acme.Billing.Tests/CustomerStoreTests.cs"), StringComparison.Ordinal);
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Api("module.json")));
+        var permissions = manifest.RootElement.GetProperty("permissions").EnumerateArray().Select(static p => p.GetProperty("name").GetString()).ToList();
+        Assert.Contains("Billing.Customers.Delete", permissions);
+        Assert.Contains("Billing.Customers.Restore", permissions);
+        Assert.Contains("Billing.Customers.Purge", permissions);
+        Assert.Contains(manifest.RootElement.GetProperty("entities").EnumerateArray(), static e => e.GetProperty("name").GetString() == "Customer" && e.TryGetProperty("softDelete", out var soft) && soft.GetBoolean());
+        using var definition = JsonDocument.Parse(File.ReadAllText(Path.Combine(module, "entities", "Customer.json")));
+        Assert.True(definition.RootElement.GetProperty("softDelete").GetBoolean());
+    }
+
+    [Fact]
+    public async Task With_hard_delete_the_row_is_removed_for_good_and_nothing_of_soft_delete_is_written()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--delete", "--hard-delete"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        foreach (var file in Directory.GetFiles(module, "Customer*.cs", SearchOption.AllDirectories).Concat(Directory.GetFiles(Path.Combine(_root, "tests"), "Customer*.cs", SearchOption.AllDirectories)))
+        {
+            var text = File.ReadAllText(file);
+            Assert.DoesNotContain("ISoftDeletable", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("SoftDelete", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Restore", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Deleted", text.Replace("A_deleted_customer_is_removed_and_committed", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
+        }
+
+        var manifest = File.ReadAllText(Api("module.json"));
+        Assert.Contains("Billing.Customers.Delete", manifest, StringComparison.Ordinal);
+        Assert.DoesNotContain("Restore", manifest, StringComparison.Ordinal);
+        Assert.DoesNotContain("Purge", manifest, StringComparison.Ordinal);
+        Assert.DoesNotContain("softDelete", manifest, StringComparison.Ordinal);
+        Assert.DoesNotContain("softDelete", File.ReadAllText(Path.Combine(module, "entities", "Customer.json")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Hard_delete_without_delete_is_refused_and_nothing_is_written()
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--hard-delete"));
+        Assert.Contains("--hard-delete", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("give --delete too", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Customer.cs")));
+    }
+
+    [Fact]
+    public async Task Without_delete_nothing_of_soft_delete_is_written_either()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing"));
+        Assert.DoesNotContain("softDelete", File.ReadAllText(Api("module.json")), StringComparison.Ordinal);
+        Assert.DoesNotContain("ISoftDeletable", File.ReadAllText(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Customer.cs")), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("len=100000")]
     [InlineData("4001")]

@@ -125,6 +125,12 @@ internal static class WebDefinition
             json.WriteBoolean("update", entity.Update);
             json.WriteBoolean("delete", entity.Delete);
             json.WriteString("deletePermission", entity.DeletePermission);
+            if (entity.SoftDelete)
+            {
+                // Only a soft entity says so: the screens (DL5) show Restore and Purge for it, and a definition without the property is what every earlier release wrote.
+                json.WriteBoolean("softDelete", true);
+            }
+
             json.WriteStartObject("references");
             foreach (var field in entity.Fields.Where(static f => f.Reference is not null))
             {
