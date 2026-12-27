@@ -4,6 +4,22 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+## 0.2.0-alpha.18 (soft delete in the entity generator and in MCP, a CI check of the kernel's manifests against the API path registry)
+
+Released with eolent-react and eolent-kotlin at the same version.
+
+**Upgrade from `0.2.0-alpha.17`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.18`. Restore, and commit the `packages.lock.json` files it changes.
+- No migration is needed for the packages. An entity that you convert with `eolent entity soft-delete` (or generate with `entity add --delete`) gets columns for `DeletedAt` and `DeletedBy`: run `eolent migrations add SoftDelete<Entity>` as the command says.
+- **`eolent entity add --delete` now writes a delete that keeps the row** (see below); a script or an agent that relied on the old output must pass `--hard-delete`.
+- A web project: `npx --yes --package @eolent/web@0.2.0-alpha.18 eolent-web upgrade --web web --eolent-version 0.2.0-alpha.18`.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.18`.
+
+- **Soft delete in the entity generator (DL3, steps G1 and G2; plan `docs/plans/soft-delete-generator.md`, hub ADR 0039).** **A breaking change of the generator:** `eolent entity add --delete` writes a delete that keeps the row; `--hard-delete` writes the old output, byte for byte (`--hard-delete` without `--delete` is refused). For a soft entity the generator writes `ISoftDeletable` and an index on (tenant, `IsDeleted`), the store's `ListDeletedAsync` and `CountDeletedAsync`, `MapSoftDeleteActions` (restore and purge), `filter[deleted]=true` on the list (403 without Restore or Purge), `deletedAt` and `deletedBy` in the response, the permissions `<Module>.<Plural>.Restore` and `.Purge`, `softDelete: true` in the manifest and in the web definition, and tests for the store and over HTTP. `AddEolentData` now also registers `SoftDeleteOperations<EolentDbContext>`, so a module need not know that type.
+- **`eolent entity soft-delete <Module> <Entity>` converts the delete of an existing entity so that it keeps the row.** It changes the class, store, service, endpoints, manifest, web definition and tests, and the result is byte for byte what `entity add --delete` writes for a new entity. It never adds a delete, refuses an entity without one, checks every anchor before it writes (a hand-written change it cannot find stops it with the line to change and nothing half-done), and a repeat changes nothing. It prints that from now on a delete keeps the row and names the migration to add.
+- **MCP: the tool `soft_delete_entity` and the `hardDelete` property of `add_entity`.** `soft_delete_entity` is `eolent entity soft-delete`; `add_entity` with `delete` now writes a soft delete, and `hardDelete` asks for the old one. The tool list is the hub's contract (`spec/tooling/tools.v1.json`).
+- **CI: the kernel's manifests are checked against the hub's API path registry (R3).** The new `registry` job runs on every pull request and fails on a duplicate or shadowed route, a duplicate `operationId`, permission, event or error code, or a reserved name. CI only: no package changes.
+
 ## 0.2.0-alpha.17 (the lookup of people moved to /api/v1/user-lookup; fixes alpha.16)
 
 Released with eolent-react and eolent-kotlin at the same version.
