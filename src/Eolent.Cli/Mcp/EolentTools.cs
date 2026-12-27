@@ -375,8 +375,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The plural of the entity.")] string? plural = null,
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
         [Description("Also write the screens of the entity (list, create form, detail, texts, tests) into the web project and register them, with @eolent/web from the entity's definition; needs web/ and Node.js 22.18 or later. Run eolent web sync afterwards.")] bool ui = false,
-        [Description("Also write the delete operation (DELETE with If-Match, the Delete permission, the service method and the store's Remove). The delete keeps the row, hidden, until it is restored or purged (soft delete): the entity also gets the Restore and Purge permissions and operations, filter[deleted]=true on its list, and the columns IsDeleted, DeletedAt and DeletedBy (a migration is needed); hardDelete removes the row for good instead. With ui, the detail screen gets a Remove button.")] bool delete = false,
-        [Description("With delete: remove the row for good (the output of earlier releases) instead of keeping it for a restore; no Restore or Purge permission, no deleted list.")] bool hardDelete = false,
+        [Description("Also write the delete operation (DELETE with If-Match, the Delete permission, the service method and the store's Remove); with ui, the detail screen gets a Remove button.")] bool delete = false,
         [Description("Leave out the native create (POST): no endpoint, no Create permission, and with ui no create form. The service keeps CreateAsync for the application's own code.")] bool noCreate = false,
         [Description("Leave out the native update (PATCH): no endpoint, no Update permission, and with ui a read-only detail. The service keeps UpdateAsync.")] bool noUpdate = false,
         [Description("With delete: the permission of the delete operation and of the Remove button, as one word (for example Moderate gives <Module>.<Plural>.Moderate); Delete when omitted.")] string? deletePermission = null,
@@ -414,7 +413,6 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             words.Add("--delete");
         }
 
-        words.AddRange(Flag("hard-delete", hardDelete));
         if (noCreate)
         {
             words.Add("--no-create");

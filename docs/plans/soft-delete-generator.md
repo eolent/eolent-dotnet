@@ -33,7 +33,7 @@ Status: proposed 2026-12-26. Step DL3 of the [undo delete plan](https://github.c
 
 ## The command line and MCP
 
-`entity add` gets `--hard-delete`; `entity soft-delete` is new (`CliApp` usage text, `Args` checks, `--json` and `--dry-run` like the others); the MCP tools `add_entity` (a `hardDelete` parameter) and a new `soft_delete_entity`, with their descriptions; the doc index and `llms.txt` of the template mention restore, purge and `filter[deleted]`. `module add` makes its first entity without a delete, as today, so it has no flag.
+`entity add` gets `--hard-delete`; `entity soft-delete` is new (`CliApp` usage text, `Args` checks, `--json` and `--dry-run` like the others); the MCP tools `add_entity` (a `hardDelete` parameter; the tool list is the hub's contract `spec/tooling/tools.v1.json`, so that change goes into the hub first and its own small pull request here follows, not G1) and a new `soft_delete_entity`, with their descriptions; the doc index and `llms.txt` of the template mention restore, purge and `filter[deleted]`. `module add` makes its first entity without a delete, as today, so it has no flag.
 
 ## Pull requests
 
