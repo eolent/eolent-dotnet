@@ -76,6 +76,9 @@ grep -q 'ISoftDeletable' src/Octo.Supply/Octo.Supply.Domain/Contract.cs || { ech
 grep -q '"Supply.Contracts.Restore"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The manifest of Contract has no Restore permission."; exit 1; }
 run entity add Receipt --module Supply --plural Receipts --field number:string:required --delete --hard-delete
 ! grep -q 'ISoftDeletable' src/Octo.Supply/Octo.Supply.Domain/Receipt.cs || { echo "Receipt (--hard-delete) is soft-deletable."; exit 1; }
+run entity soft-delete Supply Receipt
+grep -q 'ISoftDeletable' src/Octo.Supply/Octo.Supply.Domain/Receipt.cs || { echo "Receipt is not soft-deletable after entity soft-delete."; exit 1; }
+grep -q '"Supply.Receipts.Purge"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The manifest of Receipt has no Purge permission after entity soft-delete."; exit 1; }
 run entity add Dossier --module Supply --plural Dossiers --field title:string:required --owned department --delete --attachments
 grep -q 'IOwnedByDepartment' src/Octo.Supply/Octo.Supply.Domain/Dossier.cs || { echo "Dossier is not owned by a department."; exit 1; }
 

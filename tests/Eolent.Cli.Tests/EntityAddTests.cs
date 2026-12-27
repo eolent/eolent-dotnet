@@ -76,6 +76,52 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task Soft_delete_converts_a_hard_entity_to_what_a_new_soft_entity_gets_and_a_repeat_changes_nothing()
+    {
+        string[] fields = ["--field", "name:string:required", "--field", "rank:int"];
+        Assert.Equal(0, await RunAsync(["entity", "add", "Customer", "--module", "Billing", "--delete", "--hard-delete", .. fields]));
+
+        Assert.Equal(0, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
+        Assert.Contains(CliApp.SoftDeleteSentence, _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("eolent migrations add SoftDeleteCustomer", _output.ToString(), StringComparison.Ordinal);
+
+        // Every file is what the generator writes for a new entity with a soft delete.
+        var (parsed, problem) = EntityDefinition.ParseFields(["name:string:required", "rank:int"]);
+        Assert.Null(problem);
+        var expected = EntityGenerator.Files("Acme", "Billing", new EntityDefinition("Customer", "Customers", parsed, Delete: true, SoftDelete: true));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        foreach (var (path, text) in expected.Where(static f => !f.Path.EndsWith("Rules.cs", StringComparison.Ordinal) && !f.Path.EndsWith("Lookup.cs", StringComparison.Ordinal) && !f.Path.EndsWith("ServiceTests.cs", StringComparison.Ordinal)))
+        {
+            Assert.Equal(CSharpUsings.Sort(text), CSharpUsings.Sort(File.ReadAllText(Path.Combine(module, path))));
+        }
+
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Api("module.json")));
+        Assert.Contains(manifest.RootElement.GetProperty("permissions").EnumerateArray(), static p => p.GetProperty("name").GetString() == "Billing.Customers.Restore");
+        Assert.Contains(manifest.RootElement.GetProperty("permissions").EnumerateArray(), static p => p.GetProperty("name").GetString() == "Billing.Customers.Purge");
+        Assert.Contains(manifest.RootElement.GetProperty("entities").EnumerateArray(), static e => e.GetProperty("name").GetString() == "Customer" && e.TryGetProperty("softDelete", out var flag) && flag.GetBoolean());
+
+        var before = Directory.GetFiles(_root, "*", SearchOption.AllDirectories).ToDictionary(static p => p, File.ReadAllText);
+        Assert.Equal(0, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
+        Assert.Equal(before, Directory.GetFiles(_root, "*", SearchOption.AllDirectories).ToDictionary(static p => p, File.ReadAllText));
+    }
+
+    [Fact]
+    public async Task Soft_delete_refuses_an_entity_without_a_delete_and_one_that_changed_by_hand_names_the_line_and_writes_nothing()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing"));
+        Assert.Equal(2, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
+        Assert.Contains("no delete operation", _output.ToString(), StringComparison.Ordinal);
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--delete", "--hard-delete"));
+        var store = Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Infrastructure", "OrderStore.cs");
+        File.WriteAllText(store, File.ReadAllText(store).Replace("_context.Set<Order>().Remove(entity);", "_context.Remove(entity);", StringComparison.Ordinal));
+        var before = Directory.GetFiles(_root, "*", SearchOption.AllDirectories).ToDictionary(static p => p, File.ReadAllText);
+        Assert.Equal(1, await RunAsync("entity", "soft-delete", "Billing", "Order"));
+        Assert.Contains("Remove(entity);", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(before, Directory.GetFiles(_root, "*", SearchOption.AllDirectories).ToDictionary(static p => p, File.ReadAllText));
+    }
+
+    [Fact]
     public async Task With_delete_the_row_is_kept_by_default_and_the_entity_gets_restore_purge_and_the_deleted_list()
     {
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--delete"));

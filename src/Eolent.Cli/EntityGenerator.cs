@@ -110,6 +110,10 @@ internal static class EntityGenerator
         return text + "\n";
     }
 
+    /// <summary>The text of one soft-delete snippet for an entity that exists (<c>entity soft-delete</c> puts it into files that are there): the same text the generator writes, starting with a blank line.</summary>
+    internal static string SoftSnippetText(string name, string prefix, string module, string entity, string plural)
+        => Replace(DeleteSnippets[name], prefix, module, new EntityDefinition(entity, plural, [new EntityField("Name", FieldType.String, true, 100, 0, 0)], Delete: true, SoftDelete: true));
+
     private static string Replace(string template, string prefix, string module, EntityDefinition entity)
         => Marker.Replace(OperationBlock.Replace(template, block => (block.Groups[1].Value switch { "Create" => entity.Create, "Update" => entity.Update, _ => entity.Lookup }) ? block.Groups["body"].Value : string.Empty), match => Snippet(entity, match.Groups[1].Value))
             .Replace("@Ns@", prefix + "." + module, StringComparison.Ordinal)
