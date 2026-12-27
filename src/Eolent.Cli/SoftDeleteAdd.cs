@@ -81,7 +81,7 @@ public sealed partial class CliApp
             {
                 _ = edit.Change(File.ReadAllText(edit.Path));
             }
-            catch (InvalidOperationException exception)
+            catch (Exception exception) when (exception is InvalidOperationException or JsonException)
             {
                 session.Fail($"{edit.Path}: {exception.Message}");
                 return null;
@@ -113,7 +113,7 @@ public sealed partial class CliApp
         }
 
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
-        if (!already)
+        if (!already && !session.Failed)
         {
             session.Next.Add($"eolent migrations add SoftDelete{entity}   (three columns: IsDeleted, DeletedAt, DeletedBy; existing rows are not deleted)");
             session.Next.Add($"a person with {module}.{plural}.Restore or .Purge lists the deleted rows (GET /api/v1/{plural.ToLowerInvariant()}?filter[deleted]=true) and restores or purges one (POST .../actions/restore, .../actions/purge); the administrator holds both");
@@ -282,7 +282,7 @@ public sealed partial class CliApp
 
         code = code.Insert(filterable.Index + filterable.Length - 2, ", SoftDeleteEndpoints.DeletedFilter");
         code = ReplaceOnce(code, "        var sort = request.Sort[0];\n", $"        var sort = request.Sort[0];\n        // filter[deleted]=true lists the deleted rows (403 unless the caller may restore or purge); false is no filter.\n        var deleted = await SoftDeleteEndpoints.RequestsDeletedAsync(context, request, \"{module}.{plural}.Restore\", \"{module}.{plural}.Purge\").ConfigureAwait(false);\n\n", "the list handler: after var sort = request.Sort[0]; add the deleted check (see the generated code of a new entity)");
-        code = code.Replace("request.Search is null)", "request.Search is null && !deleted)", StringComparison.Ordinal);
+        code = code.Replace("sort.Property == \"sortOrder\" && !sort.Descending && request.Search is null)", "sort.Property == \"sortOrder\" && !sort.Descending && request.Search is null && !deleted)", StringComparison.Ordinal);
         var filter = Regex.Match(code, @"        var filter = new " + entity + @"Filter\([^\r\n]*\);\n", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         if (!filter.Success)
         {
@@ -324,7 +324,16 @@ public sealed partial class CliApp
 
     private static string SoftManifest(string json, string module, string entity, string plural)
     {
-        var root = JsonNode.Parse(json) as JsonObject ?? throw new InvalidOperationException("module.json is not a JSON object");
+        JsonObject root;
+        try
+        {
+            root = JsonNode.Parse(json) as JsonObject ?? throw new InvalidOperationException("module.json is not a JSON object");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidOperationException("module.json is not JSON: " + exception.Message);
+        }
+
         var permissions = root["permissions"] as JsonArray ?? throw new InvalidOperationException("module.json has no permissions");
         var group = $"{module}.{plural}";
         foreach (var (suffix, display) in new[] { ("Restore", "Restore deleted "), ("Purge", "Purge deleted ") })
@@ -386,7 +395,7 @@ public sealed partial class CliApp
             return;
         }
 
-        if (parsed is not JsonObject definition || definition["softDelete"]?.GetValue<bool>() == true)
+        if (parsed is not JsonObject definition || definition["softDelete"] is JsonValue flag && flag.TryGetValue<bool>(out var marked) && marked)
         {
             return;
         }
