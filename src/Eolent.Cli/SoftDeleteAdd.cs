@@ -113,12 +113,11 @@ public sealed partial class CliApp
         }
 
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
-        if (!already && !session.Failed)
-        {
-            session.Next.Add($"eolent migrations add SoftDelete{entity}   (three columns: IsDeleted, DeletedAt, DeletedBy; existing rows are not deleted)");
-            session.Next.Add($"a person with {module}.{plural}.Restore or .Purge lists the deleted rows (GET /api/v1/{plural.ToLowerInvariant()}?filter[deleted]=true) and restores or purges one (POST .../actions/restore, .../actions/purge); the administrator holds both");
-            session.Next.Add($"the unique index of {entity} keeps a deleted row's key: a new record with it is refused until the deleted one is purged (the retention period is the setting Jobs.SoftDelete.RetentionDays)");
-        }
+
+        // The hints say what the entity is now, not what this run changed: a repeat (after a failed test run, say) names the migration again, and a failed test run does not hide it.
+        session.Next.Add($"eolent migrations add SoftDelete{entity}   (three columns: IsDeleted, DeletedAt, DeletedBy; existing rows are not deleted)");
+        session.Next.Add($"a person with {module}.{plural}.Restore or .Purge lists the deleted rows (GET /api/v1/{plural.ToLowerInvariant()}?filter[deleted]=true) and restores or purges one (POST .../actions/restore, .../actions/purge); the administrator holds both");
+        session.Next.Add($"the unique index of {entity} keeps a deleted row's key: a new record with it is refused until the deleted one is purged (the retention period is the setting Jobs.SoftDelete.RetentionDays)");
 
         return null;
     }

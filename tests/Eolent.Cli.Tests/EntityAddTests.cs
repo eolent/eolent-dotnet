@@ -103,6 +103,9 @@ public sealed class EntityAddTests : IDisposable
         var before = Directory.GetFiles(_root, "*", SearchOption.AllDirectories).ToDictionary(static p => p, File.ReadAllText);
         Assert.Equal(0, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
         Assert.Equal(before, Directory.GetFiles(_root, "*", SearchOption.AllDirectories).ToDictionary(static p => p, File.ReadAllText));
+
+        // The migration is named again by a repeat: a first run whose tests failed would have hidden it.
+        Assert.Equal(2, _output.ToString().Split("eolent migrations add SoftDeleteCustomer").Length - 1);
     }
 
     [Fact]
