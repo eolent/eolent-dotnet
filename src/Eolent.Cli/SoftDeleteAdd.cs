@@ -282,7 +282,12 @@ public sealed partial class CliApp
 
         code = code.Insert(filterable.Index + filterable.Length - 2, ", SoftDeleteEndpoints.DeletedFilter");
         code = ReplaceOnce(code, "        var sort = request.Sort[0];\n", $"        var sort = request.Sort[0];\n        // filter[deleted]=true lists the deleted rows (403 unless the caller may restore or purge); false is no filter.\n        var deleted = await SoftDeleteEndpoints.RequestsDeletedAsync(context, request, \"{module}.{plural}.Restore\", \"{module}.{plural}.Purge\").ConfigureAwait(false);\n\n", "the list handler: after var sort = request.Sort[0]; add the deleted check (see the generated code of a new entity)");
-        code = code.Replace("sort.Property == \"sortOrder\" && !sort.Descending && request.Search is null)", "sort.Property == \"sortOrder\" && !sort.Descending && request.Search is null && !deleted)", StringComparison.Ordinal);
+        const string Shortcut = "sort.Property == \"sortOrder\" && !sort.Descending && request.Search is null)";
+        if (code.Contains("\"sortOrder\"", StringComparison.Ordinal))
+        {
+            // A lookup lists by its order through a shortcut that reads live rows only: the deleted list must not take it.
+            code = ReplaceOnce(code, Shortcut, Shortcut[..^1] + " && !deleted)", "the sortOrder shortcut of the list: add && !deleted to its condition");
+        }
         var filter = Regex.Match(code, @"        var filter = new " + entity + @"Filter\([^\r\n]*\);\n", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         if (!filter.Success)
         {
@@ -290,7 +295,15 @@ public sealed partial class CliApp
         }
 
         code = code.Insert(filter.Index + filter.Length, "        // The deleted rows have no search (and no other order than newest first): q with filter[deleted]=true is refused, not ignored.\n        if (deleted && request.Search is not null)\n        {\n            throw new EolentValidationException([ValidationItem.InvalidParameter(\"q\")]);\n        }\n\n");
-        code = ReplaceOnce(code, "await service.CountAsync(filter, context.RequestAborted).ConfigureAwait(false) : null;", "await (deleted ? service.CountDeletedAsync(filter, context.RequestAborted) : service.CountAsync(filter, context.RequestAborted)).ConfigureAwait(false) : null;", "the total of the list: use CountDeletedAsync when deleted");
+        // A lookup has a second handler (ListInOrderAsync) with the same total: the first one is the handler of the list.
+        const string Total = "await service.CountAsync(filter, context.RequestAborted).ConfigureAwait(false) : null;";
+        var total = code.IndexOf(Total, StringComparison.Ordinal);
+        if (total < 0)
+        {
+            throw new InvalidOperationException("not found: \"" + Total + "\"; change by hand: the total of the list: use CountDeletedAsync when deleted");
+        }
+
+        code = code.Remove(total, Total.Length).Insert(total, "await (deleted ? service.CountDeletedAsync(filter, context.RequestAborted) : service.CountAsync(filter, context.RequestAborted)).ConfigureAwait(false) : null;");
         code = ReplaceOnce(code, "await service.ListAsync(request.Limit, after, filter, context.RequestAborted).ConfigureAwait(false);", "await (deleted ? service.ListDeletedAsync(request.Limit, after, filter, context.RequestAborted) : service.ListAsync(request.Limit, after, filter, context.RequestAborted)).ConfigureAwait(false);", "the page of the list: use ListDeletedAsync when deleted");
 
         // The delete operation's description and the restore and purge.

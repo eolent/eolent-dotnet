@@ -106,6 +106,23 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task Soft_delete_converts_a_lookup_to_what_a_new_soft_lookup_gets()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Priority", "--module", "Billing", "--plural", "Priorities", "--lookup", "--delete", "--hard-delete"));
+        var converted = await RunAsync("entity", "soft-delete", "Billing", "Priority");
+        Assert.True(converted == 0, string.Join("\n", _output.ToString().Split('\n').Where(static l => !l.StartsWith("[done]", StringComparison.Ordinal))));
+
+        var (parsed, problem) = EntityDefinition.ParseFields(["name:string:required", "code:string:required", "sortOrder:int:required"]);
+        Assert.Null(problem);
+        var definition = new EntityDefinition("Priority", "Priorities", parsed, Delete: true, SoftDelete: true, Lookup: true);
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        foreach (var (path, text) in EntityGenerator.Files("Acme", "Billing", definition).Where(static f => f.Path.EndsWith("Endpoints.cs", StringComparison.Ordinal) || f.Path.EndsWith("Service.cs", StringComparison.Ordinal) && !f.Path.Contains("Tests", StringComparison.Ordinal)))
+        {
+            Assert.Equal(CSharpUsings.Sort(text), CSharpUsings.Sort(File.ReadAllText(Path.Combine(module, path))));
+        }
+    }
+
+    [Fact]
     public async Task Soft_delete_refuses_an_entity_without_a_delete_and_one_that_changed_by_hand_names_the_line_and_writes_nothing()
     {
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing"));
