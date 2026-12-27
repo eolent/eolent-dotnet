@@ -10,7 +10,7 @@ namespace Eolent.Cli;
 /// <summary>The edits that put a new entity into its module: the registration, the endpoint mapping and the manifest. Each is idempotent and refuses, naming what to add by hand, when the file does not look like the template's.</summary>
 internal static class ModuleWiring
 {
-    private static readonly JsonSerializerOptions ManifestJson = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    internal static readonly JsonSerializerOptions ManifestJson = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>Adds the registrations of the entity at the end of <c>ConfigureServices</c> of the module class.</summary>
     public static string AddRegistration(string code, string entity, bool lookup = false)

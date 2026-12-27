@@ -195,6 +195,14 @@ jobs:
           grep -q '"ok": true' entity-hard-delete.json
           ! grep -q 'Stamps.Restore\|Stamps.Purge' src/Eolent.Probe/Eolent.Probe.Api/module.json
           grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 20
+          # entity soft-delete turns that delete into one that keeps the row (restore, purge, the deleted list), and a repeat changes nothing.
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity soft-delete Probe Stamp --prefix Eolent --json | tee entity-soft-delete.json
+          grep -q '"ok": true' entity-soft-delete.json
+          grep -q 'ISoftDeletable' src/Eolent.Probe/Eolent.Probe.Domain/Stamp.cs
+          grep -q '"Probe.Stamps.Restore"' src/Eolent.Probe/Eolent.Probe.Api/module.json
+          grep -c '"operationId"' src/Eolent.Probe/Eolent.Probe.Api/module.json | grep -qx 22
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity soft-delete Probe Stamp --prefix Eolent --json | tee entity-soft-delete-again.json
+          ! grep -q '"status": "done"' entity-soft-delete-again.json
           dotnet build -c Release
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
