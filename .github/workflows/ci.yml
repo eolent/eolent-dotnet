@@ -159,6 +159,21 @@ jobs:
           dotnet build -c Release
           dotnet test tests/Eolent.Probe.Tests --no-build -c Release
           dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
+      # A delete keeps the row by default (hub ADR 0039, plan soft-delete-generator): the entity gets restore, purge and the deleted list, and its generated tests (use case, store, API over HTTP with the real unit of work and
+      # SoftDeleteOperations<EolentDbContext>) pass; --hard-delete is the delete of earlier releases and writes none of it.
+      - name: Add entities with a soft and a hard delete and test the module
+        run: |
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Note --module Probe --prefix Eolent --plural Notes --json \
+            --field title:string:required --field code:string:40 --delete | tee entity-soft.json
+          grep -q '"ok": true' entity-soft.json
+          dotnet src/Eolent.Cli/bin/Release/net10.0/Eolent.Cli.dll entity add Stamp --module Probe --prefix Eolent --plural Stamps --json \
+            --field title:string:required --delete --hard-delete | tee entity-hard.json
+          grep -q '"ok": true' entity-hard.json
+          grep -q '"Probe.Notes.Restore"' src/Eolent.Probe/Eolent.Probe.Api/module.json
+          ! grep -q 'Stamps.Restore' src/Eolent.Probe/Eolent.Probe.Api/module.json
+          dotnet build -c Release
+          dotnet test tests/Eolent.Probe.Tests --no-build -c Release
+          dotnet test tests/Eolent.Architecture.Tests --no-build -c Release
       # The first entity of a new module with a secret: the generator writes over the template's files, registers the column and gives the new test host its key ring.
       - name: Add a module whose first entity has a secret and test it
         run: |

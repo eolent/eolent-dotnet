@@ -66,7 +66,7 @@ internal static class EntityGenerator
     private static string Tidy(string text) => ExtraBlankLines.Replace(text, "\n");
 
     // A marker stands alone on a line; with --delete it becomes the snippet (which starts with a blank line), without it the line is gone.
-    private static readonly System.Text.RegularExpressions.Regex Marker = new(@"^[ \t]*@(Delete\w+)@\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly System.Text.RegularExpressions.Regex Marker = new(@"^[ \t]*@((?:Delete|Soft)\w+)@\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private static readonly Dictionary<string, string> DeleteSnippets = new(StringComparer.Ordinal)
     {
@@ -79,13 +79,39 @@ internal static class EntityGenerator
         ["DeleteFake"] = "\n    /// <inheritdoc />\n    public void Remove(@Entity@ entity) => Rows.Remove(entity);",
         ["DeleteTest"] = "\n    [Fact]\n    public async Task A_deleted_@entity@_is_removed_and_committed()\n    {\n        var (service, store, unit) = Create();\n        var created = await service.CreateAsync(Valid(), CancellationToken.None);\n        await service.DeleteAsync(created, CancellationToken.None);\n        Assert.Empty(store.Rows);\n        Assert.Equal(2, unit.Commits);\n    }",
         ["DeleteStoreTest"] = "\n    [Fact]\n    public async Task A_removed_row_is_gone_after_the_save()\n    {\n        var database = Guid.NewGuid().ToString();\n        await AddAsync(database, TenantA, \"Alpha\", DateTimeOffset.UtcNow);\n        using var scope = AmbientTenantContext.Use(TenantA);\n        await using var context = Create(database);\n        var store = new Ef@Entity@Store(context);\n        var row = Assert.Single(await store.SearchAsync(string.Empty, 10, CancellationToken.None));\n        store.Remove(row);\n        await context.SaveChangesAsync();\n        Assert.Equal(0, await store.CountAsync(new @Entity@Filter(), CancellationToken.None));\n    }",
+
+        // What an entity that is deleted by a flag adds (hub ADR 0039): the deleted list in the store and the service, restore and purge through the kernel's operations, the tests.
+        ["SoftStore"] = "\n    /// <summary>A page of the current tenant's deleted rows that pass the filter, newest first (the rows a delete keeps until they are restored or purged).</summary>\n    Task<@Entity@Page> ListDeletedAsync(int limit, @Entity@Position? after, @Entity@Filter filter, CancellationToken cancellationToken);\n\n    /// <summary>How many deleted rows of the current tenant pass the filter.</summary>\n    Task<int> CountDeletedAsync(@Entity@Filter filter, CancellationToken cancellationToken);",
+        ["SoftInfra"] = "\n    /// <inheritdoc />\n    public async Task<@Entity@Page> ListDeletedAsync(int limit, @Entity@Position? after, @Entity@Filter filter, CancellationToken cancellationToken)\n    {\n        // Deleted<T>() lifts the soft-delete filter alone: the tenant (and any record access) filter still applies.\n        var items = Filtered(_context.Deleted<@Entity@>().AsNoTracking(), filter);\n        if (after is not null)\n        {\n            var (at, id) = (after.CreatedAt, after.Id);\n            items = items.Where(e => e.CreatedAt < at || (e.CreatedAt == at && e.Id.CompareTo(id) < 0));\n        }\n\n        var rows = await items.OrderByDescending(static e => e.CreatedAt).ThenByDescending(static e => e.Id)\n            .Take(limit + 1)\n            .ToListAsync(cancellationToken).ConfigureAwait(false);\n        return new @Entity@Page(rows.Take(limit).ToList(), rows.Count > limit);\n    }\n\n    /// <inheritdoc />\n    public Task<int> CountDeletedAsync(@Entity@Filter filter, CancellationToken cancellationToken) => Filtered(_context.Deleted<@Entity@>(), filter).CountAsync(cancellationToken);",
+        ["SoftService"] = "\n    /// <summary>A page of the deleted rows: what a person who may restore or purge sees (<c>filter[deleted]=true</c>).</summary>\n    public Task<@Entity@Page> ListDeletedAsync(int limit, @Entity@Position? after, @Entity@Filter filter, CancellationToken cancellationToken)\n        => _store.ListDeletedAsync(limit, after, filter, cancellationToken);\n\n    /// <summary>How many deleted rows pass the filter.</summary>\n    public Task<int> CountDeletedAsync(@Entity@Filter filter, CancellationToken cancellationToken) => _store.CountDeletedAsync(filter, cancellationToken);",
+        ["SoftMap"] = "\n        // Restore and purge are the kernel's: they find the deleted row through the data layer and commit (404 for a row that is not deleted).\n        endpoints.MapSoftDeleteActions(new SoftDeleteActions<@Entity@Response>\n        {\n            Module = Module,\n            Entity = \"@Entity@\",\n            RecordPath = \"/api/v1/@plural@/{@entity@Id}\",\n            OperationPrefix = \"@modulekey@@Plural@\",\n            RestorePermission = \"@Module@.@Plural@.Restore\",\n            PurgePermission = \"@Module@.@Plural@.Purge\",\n            Restore = static async (context, id) => Show(await context.RequestServices.GetRequiredService<SoftDeleteOperations<EolentDbContext>>().RestoreAsync<@Entity@>(ParseId(id), context.RequestAborted).ConfigureAwait(false)),\n            Purge = static (context, id) => context.RequestServices.GetRequiredService<SoftDeleteOperations<EolentDbContext>>().PurgeAsync<@Entity@>(ParseId(id), context.RequestAborted),\n        });",
+        ["SoftFake"] = "\n    /// <inheritdoc />\n    public Task<@Entity@Page> ListDeletedAsync(int limit, @Entity@Position? after, @Entity@Filter filter, CancellationToken cancellationToken) => Task.FromResult(new @Entity@Page([], false));\n\n    /// <inheritdoc />\n    public Task<int> CountDeletedAsync(@Entity@Filter filter, CancellationToken cancellationToken) => Task.FromResult(0);",
+        ["SoftStoreTest"] = "\n    [Fact]\n    public async Task A_deleted_row_is_hidden_from_the_list_and_listed_as_deleted()\n    {\n        var database = Guid.NewGuid().ToString();\n        await AddAsync(database, TenantA, \"Alpha\", DateTimeOffset.UtcNow);\n        await AddAsync(database, TenantB, \"Beta\", DateTimeOffset.UtcNow);\n        using var scope = AmbientTenantContext.Use(TenantA);\n        await using var context = Create(database);\n        var store = new Ef@Entity@Store(context);\n        var row = Assert.Single(await store.SearchAsync(string.Empty, 10, CancellationToken.None));\n        Assert.Empty((await store.ListDeletedAsync(10, null, new @Entity@Filter(), CancellationToken.None)).Items);\n        store.Remove(row);\n        await context.SaveChangesAsync();\n        // The row is kept, flagged, and the filter of the data layer hides it from everything but the deleted list, which shows the tenant's own deleted rows only.\n        Assert.Empty(await store.SearchAsync(string.Empty, 10, CancellationToken.None));\n        Assert.Null(await store.GetAsync(row.Id, CancellationToken.None));\n        Assert.Equal(0, await store.CountAsync(new @Entity@Filter(), CancellationToken.None));\n        var deleted = Assert.Single((await store.ListDeletedAsync(10, null, new @Entity@Filter(), CancellationToken.None)).Items);\n        Assert.Equal(row.Id, deleted.Id);\n        Assert.True(deleted.IsDeleted);\n        Assert.NotNull(deleted.DeletedAt);\n        Assert.Equal(1, await store.CountDeletedAsync(new @Entity@Filter(), CancellationToken.None));\n    }",
+        ["SoftApiTest"] = "\n    [Fact]\n    public async Task A_deleted_@entity@_is_hidden_listed_as_deleted_restored_and_purged()\n    {\n        await using var host = new @Module@ApiHost();\n        var id = await CreateAsync(host, @Module@ApiHost.AdminA, @Module@ApiHost.TenantA);\n        var row = new Uri($\"/api/v1/@plural@/{id}\", UriKind.Relative);\n        using var client = host.Client(@Module@ApiHost.AdminA, @Module@ApiHost.TenantA);\n        string version;\n        using (var read = await client.GetAsync(row))\n        {\n            version = read.Headers.ETag!.Tag;\n        }\n\n        using (var request = new HttpRequestMessage(HttpMethod.Delete, row))\n        {\n            request.Headers.TryAddWithoutValidation(\"If-Match\", version);\n            using var removed = await client.SendAsync(request);\n            Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);\n        }\n\n        // Deleted: not found, not listed, and a restore or a purge of a record that is not deleted is 404 too.\n        using (var gone = await client.GetAsync(row))\n        {\n            Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);\n        }\n\n        using (var live = await client.GetAsync(new Uri(\"/api/v1/@plural@\", UriKind.Relative)))\n        {\n            Assert.Equal(0, (await @Module@ApiHost.ReadAsync(live)).GetProperty(\"items\").GetArrayLength());\n        }\n\n        using (var deleted = await client.GetAsync(new Uri(\"/api/v1/@plural@?filter[deleted]=true\", UriKind.Relative)))\n        {\n            Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);\n            var item = Assert.Single((await @Module@ApiHost.ReadAsync(deleted)).GetProperty(\"items\").EnumerateArray());\n            Assert.Equal(id, item.GetProperty(\"id\").GetGuid());\n            Assert.NotEqual(System.Text.Json.JsonValueKind.Null, item.GetProperty(\"deletedAt\").ValueKind);\n        }\n\n        using var otherTenant = host.Client(@Module@ApiHost.AdminB, @Module@ApiHost.TenantB);\n        using (var other = await otherTenant.PostAsync(new Uri($\"/api/v1/@plural@/{id}/actions/restore\", UriKind.Relative), null))\n        {\n            Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);\n        }\n\n        using (var restored = await client.PostAsync(new Uri($\"/api/v1/@plural@/{id}/actions/restore\", UriKind.Relative), null))\n        {\n            Assert.Equal(HttpStatusCode.OK, restored.StatusCode);\n        }\n\n        using (var again = await client.PostAsync(new Uri($\"/api/v1/@plural@/{id}/actions/restore\", UriKind.Relative), null))\n        {\n            Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);\n        }\n\n        using (var back = await client.GetAsync(row))\n        {\n            Assert.Equal(HttpStatusCode.OK, back.StatusCode);\n            version = back.Headers.ETag!.Tag;\n        }\n\n        using (var request = new HttpRequestMessage(HttpMethod.Delete, row))\n        {\n            request.Headers.TryAddWithoutValidation(\"If-Match\", version);\n            using var removed = await client.SendAsync(request);\n            Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);\n        }\n\n        using (var purged = await client.PostAsync(new Uri($\"/api/v1/@plural@/{id}/actions/purge\", UriKind.Relative), null))\n        {\n            Assert.Equal(HttpStatusCode.NoContent, purged.StatusCode);\n        }\n\n        using (var deleted = await client.GetAsync(new Uri(\"/api/v1/@plural@?filter[deleted]=true\", UriKind.Relative)))\n        {\n            Assert.Equal(0, (await @Module@ApiHost.ReadAsync(deleted)).GetProperty(\"items\").GetArrayLength());\n        }\n\n        // The person without a role may neither list the deleted nor restore or purge.\n        using var nobody = host.Client(@Module@ApiHost.NoRoleA, @Module@ApiHost.TenantA);\n        using (var denied = await nobody.GetAsync(new Uri(\"/api/v1/@plural@?filter[deleted]=true\", UriKind.Relative)))\n        {\n            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);\n        }\n\n        using (var denied = await nobody.PostAsync(new Uri($\"/api/v1/@plural@/{id}/actions/restore\", UriKind.Relative), null))\n        {\n            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);\n        }\n    }",
     };
 
     // A block between @CreateBegin@ and @CreateEnd@ (or the same for Update) stays unless the entity is made without that operation (--no-create, --no-update): then the markers and what is between them go.
     private static readonly System.Text.RegularExpressions.Regex OperationBlock = new(@"^[ \t]*@(Create|Update|Lookup)Begin@\r?\n(?<body>[\s\S]*?)^[ \t]*@\1End@\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
+    // A marker becomes its snippet when the entity has the operation it belongs to: Delete... with --delete, Soft... when that delete keeps the row (the default; --hard-delete removes it).
+    private static string Snippet(EntityDefinition entity, string name)
+    {
+        if (name.StartsWith("Soft", StringComparison.Ordinal) ? !entity.SoftDelete : !entity.Delete)
+        {
+            return string.Empty;
+        }
+
+        var text = DeleteSnippets[name];
+        if (entity.SoftDelete && name == "DeleteMap")
+        {
+            text = text.Replace("\"Delete a @Entity@.\"", "\"Delete a @Entity@: it is hidden and can be restored until the retention period ends.\"", StringComparison.Ordinal);
+        }
+
+        return text + "\n";
+    }
+
     private static string Replace(string template, string prefix, string module, EntityDefinition entity)
-        => Marker.Replace(OperationBlock.Replace(template, block => (block.Groups[1].Value switch { "Create" => entity.Create, "Update" => entity.Update, _ => entity.Lookup }) ? block.Groups["body"].Value : string.Empty), match => entity.Delete ? DeleteSnippets[match.Groups[1].Value] + "\n" : string.Empty)
+        => Marker.Replace(OperationBlock.Replace(template, block => (block.Groups[1].Value switch { "Create" => entity.Create, "Update" => entity.Update, _ => entity.Lookup }) ? block.Groups["body"].Value : string.Empty), match => Snippet(entity, match.Groups[1].Value))
             .Replace("@Ns@", prefix + "." + module, StringComparison.Ordinal)
             .Replace("@DeletePermission@", entity.DeletePermission, StringComparison.Ordinal)
             .Replace("@Module@", module, StringComparison.Ordinal)
@@ -111,7 +137,7 @@ internal static class EntityGenerator
             namespace @Ns@.Domain;
 
             /// <summary>The @Entity@ of the @Module@ module. It is tenant-scoped, so the data layer isolates its rows by tenant, and versioned, so a change must say which version it is based on.</summary>
-            public sealed class @Entity@ : ITenantScoped, IVersioned{{(entity.Owned == "person" ? ", IOwnedByPerson" : entity.Owned == "department" ? ", IOwnedByDepartment" : string.Empty)}}
+            public sealed class @Entity@ : ITenantScoped, IVersioned{{(entity.Owned == "person" ? ", IOwnedByPerson" : entity.Owned == "department" ? ", IOwnedByDepartment" : string.Empty)}}{{(entity.SoftDelete ? ", ISoftDeletable" : string.Empty)}}
             {
                 /// <summary>The identifier, a UUIDv7 from <c>IIdGenerator</c>.</summary>
                 public Guid Id { get; set; }
@@ -123,7 +149,7 @@ internal static class EntityGenerator
 
                 /// <summary>When the row was created.</summary>
                 public DateTimeOffset CreatedAt { get; set; }
-
+            {{(entity.SoftDelete ? "\n    /// <summary>Whether the row is deleted: a delete keeps it, hidden, until it is restored or purged (hub ADR 0039). The data layer sets it.</summary>\n    public bool IsDeleted { get; set; }\n\n    /// <summary>When the row was deleted; the data layer sets it.</summary>\n    public DateTimeOffset? DeletedAt { get; set; }\n\n    /// <summary>Who deleted the row (null when the system did); the data layer sets it.</summary>\n    public Guid? DeletedBy { get; set; }\n" : string.Empty)}}
                 /// <summary>The concurrency token and the version the API shows; the data layer sets it on every change. Not audited: it changes with every change.</summary>
                 [AuditIgnore]
                 public string Version { get; set; } = string.Empty;
@@ -171,7 +197,7 @@ internal static class EntityGenerator
         => string.Join(", ", FilterFields(entity).Select(static f => f.Wire).Prepend("id").Select(static name => $"Ids(request, \"{name}\")"));
 
     private static string FilterableLine(EntityDefinition entity)
-        => "        Filterable = [" + string.Join(", ", FilterFields(entity).Select(static f => f.Wire).Prepend("id").Select(static name => $"new ListFilterSpec(\"{name}\", ListFilterType.Uuid)")) + "],";
+        => "        Filterable = [" + string.Join(", ", FilterFields(entity).Select(static f => f.Wire).Prepend("id").Select(static name => $"new ListFilterSpec(\"{name}\", ListFilterType.Uuid)").Concat(entity.SoftDelete ? ["SoftDeleteEndpoints.DeletedFilter"] : [])) + "],";
 
     private const string IdsHelper =
         "    // The ids of a filter (filter[id]=a,b, or that of a reference field), or null when it is not given; the parser has already checked that each is a UUID.\n    private static Guid[]? Ids(ListRequest request, string name)\n        => request.Equal.TryGetValue(name, out var values) ? [.. values.Cast<Guid>()] : null;\n";
@@ -543,6 +569,7 @@ internal static class EntityGenerator
             void Add(@Entity@ entity);
         {{KeyStoreMembers(entity).TrimEnd('\n')}}
         @DeleteStore@
+        @SoftStore@
         }
 
         """;
@@ -688,6 +715,7 @@ internal static class EntityGenerator
                 }
             @LookupEnd@
             @DeleteService@
+            @SoftService@
 
                 /// <summary>How many rows of the current tenant pass the filter.</summary>
                 public Task<int> CountAsync(@Entity@Filter filter, CancellationToken cancellationToken) => _store.CountAsync(filter, cancellationToken);
@@ -830,6 +858,7 @@ internal static class EntityGenerator
             {{props.ToString().TrimEnd('\n')}}
             {{(entity.KeyField == entity.Display && entity.KeyWithin is null ? string.Empty : "            entity.HasIndex(static e => new { e.TenantId, e.@Display@ });")}}
                         entity.HasIndex(static e => new { e.TenantId, e.CreatedAt });
+            {{(entity.SoftDelete ? "            entity.HasIndex(static e => new { e.TenantId, e.IsDeleted });" : string.Empty)}}
             {{ReferenceIndexes(entity)}}
             {{KeyIndex(entity)}}
                         @LookupBegin@
@@ -940,6 +969,7 @@ internal static class EntityGenerator
                 }
             {{KeyInfrastructureMembers(entity).TrimEnd('\n')}}
             @DeleteInfra@
+            @SoftInfra@
             }
 
             """;
@@ -961,19 +991,19 @@ internal static class EntityGenerator
             @UpdateEnd@
             using System.Text.Json.Serialization;
             using System.Threading.Tasks;
-            using Eolent.Kernel.AspNetCore;
+            using Eolent.Kernel.AspNetCore;{{(entity.SoftDelete ? "\nusing Eolent.Kernel.Data;" : string.Empty)}}
             using Eolent.Kernel.Errors;
             using Eolent.Kernel.Manifests;
             using @Ns@.Application;
             using @Ns@.Domain;
             using Microsoft.AspNetCore.Builder;
             using Microsoft.AspNetCore.Http;
-            using Microsoft.AspNetCore.Routing;
+            using Microsoft.AspNetCore.Routing;{{(entity.SoftDelete ? "\nusing Microsoft.Extensions.DependencyInjection;" : string.Empty)}}
 
             namespace @Ns@.Api;
 
             /// <summary>A @Entity@ as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4); <c>version</c> is the concurrency token.</summary>
-            public sealed record @Entity@Response(Guid Id, {{responseParams}}, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+            public sealed record @Entity@Response(Guid Id, {{responseParams}}, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt{{(entity.SoftDelete ? ", DateTimeOffset? DeletedAt, Guid? DeletedBy" : string.Empty)}});
 
             /// <summary>The envelope of a list (spec/api-conventions.md section 5).</summary>
             public sealed record @Entity@ListResponse(IReadOnlyList<@Entity@Response> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
@@ -1026,10 +1056,11 @@ internal static class EntityGenerator
                         .Produces<@Entity@Response>(StatusCodes.Status200OK);
             @UpdateEnd@
             @DeleteMap@
+            @SoftMap@
                     return endpoints;
                 }
 
-                private static @Entity@Response Show(@Entity@ entity) => new(entity.Id, {{show}}, entity.Version, entity.CreatedAt, entity.UpdatedAt);
+                private static @Entity@Response Show(@Entity@ entity) => new(entity.Id, {{show}}, entity.Version, entity.CreatedAt, entity.UpdatedAt{{(entity.SoftDelete ? ", entity.DeletedAt, entity.DeletedBy" : string.Empty)}});
 
             @CreateBegin@
                 private static async Task<IResult> CreateAsync(HttpContext context, @Entity@Service service)
@@ -1123,9 +1154,9 @@ internal static class EntityGenerator
                 private static async Task<IResult> ListAsync(HttpContext context, @Entity@Service service, ListCursorCodec codec)
                 {
                     var request = ListQueryParser.Parse(context.Request, Spec);
-                    var sort = request.Sort[0];
+                    var sort = request.Sort[0];{{(entity.SoftDelete ? "\n        // filter[deleted]=true lists the deleted rows (403 unless the caller may restore or purge); false is no filter.\n        var deleted = await SoftDeleteEndpoints.RequestsDeletedAsync(context, request, \"@Module@.@Plural@.Restore\", \"@Module@.@Plural@.Purge\").ConfigureAwait(false);\n" : string.Empty)}}
             @LookupBegin@
-                    if (request.Sort.Count == 1 && sort.Property == "sortOrder" && !sort.Descending && request.Search is null)
+                    if (request.Sort.Count == 1 && sort.Property == "sortOrder" && !sort.Descending && request.Search is null{{(entity.SoftDelete ? " && !deleted" : string.Empty)}})
                     {
                         return await ListInOrderAsync(context, service, codec, request).ConfigureAwait(false);
                     }
@@ -1137,7 +1168,7 @@ internal static class EntityGenerator
                         throw new EolentValidationException([ValidationItem.InvalidParameter("sort")]);
                     }
 
-                    var filter = new @Entity@Filter({{FilterArgs(entity)}});
+                    var filter = new @Entity@Filter({{FilterArgs(entity)}});{{(entity.SoftDelete ? "\n        // The deleted rows have no search (and no other order than newest first): q with filter[deleted]=true is refused, not ignored.\n        if (deleted && request.Search is not null)\n        {\n            throw new EolentValidationException([ValidationItem.InvalidParameter(\"q\")]);\n        }\n\n" : string.Empty)}}
                     if (request.Search is { } text)
                     {
                         // A search is by its text only: a filter with it is refused, not ignored.
@@ -1180,8 +1211,8 @@ internal static class EntityGenerator
                         after = new @Entity@Position(created, id);
                     }
 
-                    int? total = request.IncludeTotal ? await service.CountAsync(filter, context.RequestAborted).ConfigureAwait(false) : null;
-                    var page = await service.ListAsync(request.Limit, after, filter, context.RequestAborted).ConfigureAwait(false);
+                    int? total = request.IncludeTotal ? await {{(entity.SoftDelete ? "(deleted ? service.CountDeletedAsync(filter, context.RequestAborted) : service.CountAsync(filter, context.RequestAborted))" : "service.CountAsync(filter, context.RequestAborted)")}}.ConfigureAwait(false) : null;
+                    var page = await {{(entity.SoftDelete ? "(deleted ? service.ListDeletedAsync(request.Limit, after, filter, context.RequestAborted) : service.ListAsync(request.Limit, after, filter, context.RequestAborted))" : "service.ListAsync(request.Limit, after, filter, context.RequestAborted)")}}.ConfigureAwait(false);
                     string? next = null;
                     if (page.HasMore)
                     {
@@ -1695,6 +1726,7 @@ internal static class EntityGenerator
                 /// <inheritdoc />
                 public void Add(@Entity@ entity) => Rows.Add(entity);
             @DeleteFake@
+            @SoftFake@
             }
 
             """;
@@ -1875,6 +1907,7 @@ internal static class EntityGenerator
         {{FilterStoreTest(entity)}}
         {{KeyStoreTest(entity)}}
         @DeleteStoreTest@
+        @SoftStoreTest@
         }
 
         """;

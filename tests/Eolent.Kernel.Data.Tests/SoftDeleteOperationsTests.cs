@@ -83,6 +83,21 @@ public sealed class SoftDeleteOperationsTests
     }
 
     [Fact]
+    public async Task The_operations_resolve_for_the_base_context_so_a_generated_module_need_not_know_the_applications_context()
+    {
+        // The endpoints that `eolent entity add` writes ask for SoftDeleteOperations<EolentDbContext>: it is the same scoped context and unit of work as the application's own, so a restore through it works.
+        var seen = new Seen();
+        await using var services = Services(seen);
+        var id = await CreateAsync(services);
+        await DeleteAsync(services, id);
+        await using var scope = services.CreateAsyncScope();
+        Assert.Same(scope.ServiceProvider.GetRequiredService<FolderContext>(), scope.ServiceProvider.GetRequiredService<EolentDbContext>());
+        var restored = await scope.ServiceProvider.GetRequiredService<SoftDeleteOperations<EolentDbContext>>().RestoreAsync<Folder>(id, CancellationToken.None);
+        Assert.False(restored.IsDeleted);
+        Assert.Single(await scope.ServiceProvider.GetRequiredService<FolderContext>().Set<Folder>().ToListAsync());
+    }
+
+    [Fact]
     public async Task A_delete_through_the_unit_of_work_stamps_the_caller_and_does_not_run_the_deletion_handlers()
     {
         var seen = new Seen();

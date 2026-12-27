@@ -349,7 +349,12 @@
           "default": false
         },
         "delete": {
-          "description": "Also write the delete operation (DELETE with If-Match, the Delete permission, the service method and the store\u0027s Remove); with ui, the detail screen gets a Remove button.",
+          "description": "Also write the delete operation (DELETE with If-Match, the Delete permission, the service method and the store\u0027s Remove). The delete keeps the row, hidden, until it is restored or purged (soft delete): the entity also gets the Restore and Purge permissions and operations, filter[deleted]=true on its list, and the columns IsDeleted, DeletedAt and DeletedBy (a migration is needed); hardDelete removes the row for good instead. With ui, the detail screen gets a Remove button.",
+          "type": "boolean",
+          "default": false
+        },
+        "hardDelete": {
+          "description": "With delete: remove the row for good (the output of earlier releases) instead of keeping it for a restore; no Restore or Purge permission, no deleted list.",
           "type": "boolean",
           "default": false
         },
