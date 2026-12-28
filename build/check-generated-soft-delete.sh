@@ -12,11 +12,12 @@ db_name=""
 cleanup() {
   [[ -z "$host_pid" ]] || { pkill -P "$host_pid" 2>/dev/null || true; kill "$host_pid" 2>/dev/null || true; }
   [[ -z "$db_name" ]] || docker rm -f "$db_name" >/dev/null 2>&1 || true
-  dotnet new uninstall Eolent.Templates >/dev/null 2>&1 || true
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
 }
 trap cleanup EXIT
-dotnet new uninstall Eolent.Templates >/dev/null 2>&1 || true
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the installed templates of the machine alone.
+export DOTNET_CLI_HOME="$work/home"
+export DOTNET_NOLOGO=1
 feed="$work/feed"
 mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"
@@ -58,7 +59,7 @@ NUGET
 "$eolent" module add Archive --entity Folder --plural Folders --field name:string:required >/dev/null
 "$eolent" entity add Document --module Archive --plural Documents --field title:string:required:100 --delete >/dev/null
 grep -q 'ISoftDeletable' src/Vault.Archive/Vault.Archive.Domain/Document.cs || { echo "Document (--delete) is not soft-deletable."; exit 1; }
-! grep -rq 'IOwnedBy' src/Vault.Archive/Vault.Archive.Domain || { echo "The application has an owned entity: the check would not prove what it is for."; exit 1; }
+! grep -rq 'IOwnedBy' src || { echo "The application has an owned entity: the check would not prove what it is for."; exit 1; }
 dotnet restore Vault.slnx >/dev/null
 dotnet build Vault.slnx --no-restore -c Release >/dev/null || { dotnet build Vault.slnx --no-restore -c Release | grep -E 'error' | sort -u | head -20; exit 1; }
 

@@ -288,6 +288,7 @@ jobs:
   generated-soft-delete:
     name: soft delete in a generated application
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
