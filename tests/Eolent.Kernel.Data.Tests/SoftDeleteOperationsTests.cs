@@ -140,6 +140,33 @@ public sealed class SoftDeleteOperationsTests
     }
 
     [Fact]
+    public async Task A_delete_names_the_caller_itself_the_agent_for_an_agent_and_the_operator_for_a_host_principal()
+    {
+        // spec/soft-delete.md section 2: deletedBy is the principal whose token made the request, not the user an agent acts for.
+        var seen = new Seen();
+        await using var services = Services(seen);
+        var user = Guid.NewGuid();
+        var agent = Guid.NewGuid();
+        var operatorId = Guid.NewGuid();
+        var byAgent = await CreateAsync(services);
+        using (AmbientCaller.Use(new Caller(PrincipalKind.Agent, agent, Guid.NewGuid(), user)))
+        {
+            await DeleteAsync(services, byAgent);
+        }
+
+        var byOperator = await CreateAsync(services);
+        using (AmbientCaller.Use(new Caller(PrincipalKind.Host, operatorId)))
+        {
+            await DeleteAsync(services, byOperator);
+        }
+
+        await using var scope = services.CreateAsyncScope();
+        var rows = await scope.ServiceProvider.GetRequiredService<FolderContext>().Deleted<Folder>().ToListAsync();
+        Assert.Equal(agent, rows.Single(r => r.Id == byAgent).DeletedBy);
+        Assert.Equal(operatorId, rows.Single(r => r.Id == byOperator).DeletedBy);
+    }
+
+    [Fact]
     public async Task Restore_brings_the_record_back_and_a_record_that_is_not_deleted_is_404()
     {
         var seen = new Seen();

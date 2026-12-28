@@ -4,6 +4,8 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **Soft delete: `DeletedBy` is the caller itself.** A delete by an agent now records the agent's own id (before: the user the agent acts for, and nothing for an application with no owned entity, which #413 fixed); a host principal records the operator (before: nothing). The user an agent acts for stays in the audit entry of the delete (`onBehalfOf`). This is hub `spec/soft-delete.md` section 2, which Kotlin already followed. **A breaking change** for code that reads `deletedBy` of rows that agents deleted and expects the user; rows already deleted keep their value.
+
 ## 0.2.0-alpha.18 (soft delete in the entity generator and in MCP, a CI check of the kernel's manifests against the API path registry)
 
 Released with eolent-react and eolent-kotlin at the same version.

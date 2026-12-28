@@ -144,7 +144,8 @@ internal static class Development
             (ConformanceFixture.UserA, "user@alpha.example", external || bench, everything),
             (ConformanceFixture.UserB, "user@beta.example", bench, everything),
             (ConformanceFixture.UserALimited, "limited@alpha.example", false, []),
-            (ConformanceFixture.AgentA, "agent@alpha.example", false, ["Widgets.Widgets.Read"]),
+            // The agent also holds the ordinary permissions of notes: the soft delete category deletes a note with it (fixtures softDelete.agent) to see whose id deletedBy names.
+            (ConformanceFixture.AgentA, "agent@alpha.example", false, ["Widgets.Widgets.Read", .. notesOrdinary]),
             (HandMember, "hand-member@alpha.example", false, ["Widgets.Widgets.Read"]),
             (DisabledMember.Principal, "disabled-member@alpha.example", false, [])), StringComparer.Ordinal)
         {
