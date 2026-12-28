@@ -207,7 +207,7 @@ public abstract class EolentDbContext : DbContext
         }
 
         var at = now ?? DateTimeOffset.UtcNow;
-        var by = CallerUserId();
+        var by = CallerId();
         foreach (var entry in entries)
         {
             // Unchanged first: only the three properties are written, not the whole row.
@@ -221,24 +221,25 @@ public abstract class EolentDbContext : DbContext
         }
     }
 
-    // The person for DeletedBy. A scope whose grants could not be resolved throws when asked for the user (RecordScope); a delete of a row that nobody owns is still served in that case,
-    // so the stamp is then left empty like the system's rather than failing an unrelated save.
-    private static Guid? CallerUserId()
+    // The principal for DeletedBy (spec/soft-delete.md section 2): the caller itself, whose token made the request. For an agent that is the agent, never the user it acts for (the audit entry
+    // names that user), and for a host principal the operator. Null for the system. A scope with no caller (code that sets a record scope by hand) names its user. A scope whose grants could not
+    // be resolved throws when asked for the user (RecordScope); a delete of a row that nobody owns is still served in that case, so the stamp is then left empty like the system's rather than
+    // failing an unrelated save.
+    private static Guid? CallerId()
     {
+        if (new AmbientCaller().Current is { } caller)
+        {
+            return caller.Id;
+        }
+
         try
         {
-            if (AmbientRecordScope.Current is { } scope)
-            {
-                return scope.UserId;
-            }
+            return AmbientRecordScope.Current?.UserId;
         }
         catch (EolentUnavailableException)
         {
             return null;
         }
-
-        // No record scope: an application without an owned entity never resolves one. The caller is then known from the ambient caller (the same person the scope would name).
-        return new AmbientCaller().Current is { } caller ? RecordScopeResolver.UserOf(caller) : null;
     }
 
     private List<(IRequiresNumber Entity, string Key)> NumberRequests()
