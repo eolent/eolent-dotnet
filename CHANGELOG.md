@@ -4,7 +4,20 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+## 0.2.0-alpha.19 (soft delete: DeletedBy is the caller itself, also without a record scope)
+
+Released with eolent-react and eolent-kotlin at the same version.
+
+**Upgrade from `0.2.0-alpha.18`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.19`. Restore, and commit the `packages.lock.json` files it changes.
+- No migration is needed. **`DeletedBy` of a delete by an agent is now the agent itself**, not the user it acts for (see below): code that reads `deletedBy` of rows that agents delete must expect that. Rows already deleted keep their value.
+- A web project: `npx --yes --package @eolent/web@0.2.0-alpha.19 eolent-web upgrade --web web --eolent-version 0.2.0-alpha.19`.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.19`.
+
 - **Soft delete: `DeletedBy` is the caller itself.** A delete by an agent now records the agent's own id (before: the user the agent acts for, and nothing for an application with no owned entity, which #413 fixed); a host principal records the operator (before: nothing). The user an agent acts for stays in the audit entry of the delete (`onBehalfOf`). This is hub `spec/soft-delete.md` section 2, which Kotlin already followed. **A breaking change** for code that reads `deletedBy` of rows that agents deleted and expects the user; rows already deleted keep their value.
+- **Soft delete in an application without an owned entity (#413).** Such an application never resolves a record scope, so a soft delete left `DeletedBy` empty. `ApplySoftDeletes` now falls back to the ambient caller, so `deletedBy` is set there too.
+- **CI: soft delete is checked in a generated application (#414)** (`build/check-generated-soft-delete.sh`): it generates an application with its own tokens, adds a soft-deletable entity, starts the host on a real PostgreSQL and checks delete, `deletedBy`, restore and purge. The conformance job runs against the sample, which has owned entities, so this case had no check. CI only: no package changes.
+- **Conformance pins:** the hub pin (`build/hub-ref.txt`) is at the commit that has the audit conformance fix (hub#244, #412) and the `deletedBy` case (hub#252), and the eolent-react pin at its head.
 
 ## 0.2.0-alpha.18 (soft delete in the entity generator and in MCP, a CI check of the kernel's manifests against the API path registry)
 
