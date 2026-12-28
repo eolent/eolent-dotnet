@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
@@ -226,12 +227,18 @@ public abstract class EolentDbContext : DbContext
     {
         try
         {
-            return AmbientRecordScope.Current?.UserId;
+            if (AmbientRecordScope.Current is { } scope)
+            {
+                return scope.UserId;
+            }
         }
         catch (EolentUnavailableException)
         {
             return null;
         }
+
+        // No record scope: an application without an owned entity never resolves one. The caller is then known from the ambient caller (the same person the scope would name).
+        return new AmbientCaller().Current is { } caller ? RecordScopeResolver.UserOf(caller) : null;
     }
 
     private List<(IRequiresNumber Entity, string Key)> NumberRequests()
