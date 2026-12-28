@@ -283,6 +283,20 @@ jobs:
       # The same for an application that `eolent new --auth own` generates: nothing is changed by hand.
       - run: build/check-own-tokens.sh template
 
+  # A soft delete in an application the command line generated, on a real PostgreSQL: delete, the deleted list with `deletedBy`, restore, purge. The conformance job above runs against the sample, whose entities have a record scope;
+  # an application with no owned entity has none, and a defect there (eolent-dotnet#413) passed every other check. The script starts its own PostgreSQL container.
+  generated-soft-delete:
+    name: soft delete in a generated application
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore -c Release
+      - run: build/check-generated-soft-delete.sh
+
   # The image of a generated application (docs/plans/deployment-kit.md, K2): the first migration, the image from the application's own Dockerfile, --migrate on a real PostgreSQL (twice, and refused on a database made from the model),
   # the host in the image ready, as an unprivileged user, with JSON logs that carry the trace id.
   deployment-image:
