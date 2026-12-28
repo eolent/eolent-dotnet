@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Domain;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Modules;
@@ -114,6 +115,28 @@ public sealed class SoftDeleteOperationsTests
         var row = await scope.ServiceProvider.GetRequiredService<FolderContext>().Deleted<Folder>().SingleAsync();
         Assert.Equal(person, row.DeletedBy);
         Assert.True(row.DeletedAt > DateTimeOffset.UtcNow.AddMinutes(-1));
+    }
+
+    [Fact]
+    public async Task A_delete_with_no_record_scope_stamps_the_caller_of_the_request_and_leaves_the_system_empty()
+    {
+        // An application with no owned entity never resolves a record scope: the caller comes from the ambient caller.
+        var seen = new Seen();
+        await using var services = Services(seen);
+        var person = Guid.NewGuid();
+        var byPerson = await CreateAsync(services);
+        using (AmbientCaller.Use(new Caller(PrincipalKind.User, person, Guid.NewGuid())))
+        {
+            await DeleteAsync(services, byPerson);
+        }
+
+        var bySystem = await CreateAsync(services);
+        await DeleteAsync(services, bySystem);
+
+        await using var scope = services.CreateAsyncScope();
+        var rows = await scope.ServiceProvider.GetRequiredService<FolderContext>().Deleted<Folder>().ToListAsync();
+        Assert.Equal(person, rows.Single(r => r.Id == byPerson).DeletedBy);
+        Assert.Null(rows.Single(r => r.Id == bySystem).DeletedBy);
     }
 
     [Fact]
