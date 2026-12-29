@@ -1,0 +1,373 @@
+using System;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Eolent.Cli;
+using Eolent.Cli.Db;
+using Eolent.Cli.Hosting;
+
+namespace Eolent.DbImport.Contract;
+
+/// <summary>One database of one server that the import is run against.</summary>
+internal sealed record ImportDatabase(string Provider, string ConnectionString, string Schema, Func<DbConnection> Create, string[] ExtraArguments)
+{
+    public async Task<DbConnection> OpenAsync()
+    {
+        var connection = Create();
+        connection.ConnectionString = ConnectionString;
+        await connection.OpenAsync();
+        return connection;
+    }
+
+    public async Task ExecuteAsync(string sql)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>Runs a script whose batches are separated by GO lines (a PostgreSQL script has none).</summary>
+    public async Task LoadAsync(string script)
+    {
+        foreach (var batch in System.Text.RegularExpressions.Regex.Split(script, @"^GO\s*$", System.Text.RegularExpressions.RegexOptions.Multiline).Where(b => b.Trim().Length > 0))
+        {
+            await ExecuteAsync(batch);
+        }
+    }
+
+    public async Task<List<string>> ColumnAsync(string sql)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await using var reader = await command.ExecuteReaderAsync();
+        var values = new List<string>();
+        while (await reader.ReadAsync())
+        {
+            values.Add(Convert.ToString(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture)!);
+        }
+
+        return values;
+    }
+
+    public async Task<DbSchema> ReadAsync()
+    {
+        await using var connection = await OpenAsync();
+        var kind = Provider == "postgresql" ? DbKind.PostgreSql : DbKind.SqlServer;
+        return await SchemaReader.Create(kind, connection, Schema).ReadAsync(default);
+    }
+}
+
+/// <summary>A folder in which the command runs as a person would run it.</summary>
+internal sealed class ImportFolder : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-db-" + Guid.NewGuid().ToString("N"));
+
+    public ImportFolder() => Directory.CreateDirectory(_root);
+
+    public string Output { get; private set; } = "";
+
+    public string PathOf(string file) => Path.Combine(_root, "import", file);
+
+    /// <summary>Removes everything the command wrote, the report with its answers included.</summary>
+    public void Forget() => Directory.Delete(Path.Combine(_root, "import"), true);
+
+    public string Read(string file) => File.ReadAllText(PathOf(file));
+
+    public ImportReport Report(string module = "Shop") => ImportReport.Parse(Read(module + ".import.json"), module);
+
+    public void Change(Action<ImportReport> change, string module = "Shop")
+    {
+        var report = Report(module);
+        change(report);
+        File.WriteAllText(PathOf(module + ".import.json"), report.ToJson());
+    }
+
+    public async Task<int> RunAsync(ImportDatabase database, params string[] arguments)
+    {
+        var writer = new StringWriter();
+        var hosting = new HostingEnvironment { Variable = name => name == "SHOP_DB" ? database.ConnectionString : null, ReadSecret = static _ => null, Prompt = TextWriter.Null };
+        var app = new CliApp(new ProcessRunner(), writer, hosting);
+        string[] line = ["db", "import", "--connection", "SHOP_DB", "--provider", database.Provider, "--schema", database.Schema, .. database.ExtraArguments, .. arguments];
+        var exit = await app.RunAsync(line, _root);
+        Output = writer.ToString();
+        return exit;
+    }
+
+    public async Task ImportAsync(ImportDatabase database, params string[] arguments)
+    {
+        var exit = await RunAsync(database, ["--module", "Shop", .. arguments]);
+        Assert.True(exit == 0, Output);
+    }
+
+    /// <summary>Everything the command wrote, to search for what must not be there.</summary>
+    public string Everything() => Output + string.Concat(Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).Select(File.ReadAllText));
+
+    public void Dispose() => Directory.Delete(_root, true);
+}
+
+/// <summary>The reader, the report and the command on the sample shop of the specification's conformance fixtures (a copy of its scripts).</summary>
+public abstract class DbImportContract
+{
+    internal abstract Task<ImportDatabase> EmptyDatabaseAsync();
+
+    private protected async Task<ImportDatabase> ShopAsync()
+    {
+        var database = await EmptyDatabaseAsync();
+        await database.LoadAsync(Script($"sample-shop.{database.Provider}.sql"));
+        return database;
+    }
+
+    internal static string Script(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "DbImport", name));
+
+    private static ReportColumn Column(ImportReport report, string table, string column) => report.Table(table)!.Columns.Single(c => c.Column == column);
+
+    [Fact]
+    public async Task The_sample_shop_gives_a_report_with_its_records_codes_and_open_answers()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+
+        await folder.ImportAsync(database);
+
+        var report = folder.Report();
+        Assert.Equal("a view", report.Table("product_list")!.Reason);
+        Assert.Equal("a composite primary key", report.Table("order_lines")!.Reason);
+        Assert.Equal(
+            ["categories:", "customers:", "orders:", "parties:party_companies", "parties:party_customers", "parties:party_persons", "parties:party_suppliers", "parties:", "products:"],
+            report.Entities.Select(e => e.Root + ":" + string.Join(',', e.RequiredParts)).ToArray());
+        var root = Assert.Single(report.Entities, e => e.RootOnly);
+        Assert.Equal(("Party", "Parties", "name"), (root.Name, root.Plural, root.DisplayField));
+        Assert.Contains(report.Entities, e => e is { Name: "PartyCustomer", Plural: "PartyCustomers" });
+        Assert.All(report.Entities, e => Assert.False(e.Writing.Enabled || e.Delete));
+
+        Assert.Equal(["C", "P"], Column(report, "parties", "kind").Codes!.Select(c => c.Value).ToArray());
+        Assert.Equal(["new", "paid", "shipped"], Column(report, "orders", "status").Codes!.Select(c => c.Value).ToArray());
+        // Names, addresses and unique values are never read, however short and repetitive the rows are.
+        Assert.Null(Column(report, "customers", "full_name").Codes);
+        Assert.Null(Column(report, "products", "sku").Codes);
+
+        Assert.Equal(("key", null, "add"), (Column(report, "categories", "category_id").Use, Column(report, "categories", "category_id").Property, report.Table("categories")!.Adoption!.Identifier));
+        Assert.Equal(("reference", "parentId", "categories"), (Column(report, "categories", "parent_id").Use, Column(report, "categories", "parent_id").Property, Column(report, "categories", "parent_id").References!.Table));
+        Assert.Equal("none", report.Table("party_customers")!.Adoption!.Identifier);
+        Assert.Equal(1, report.Table("parties")!.RowsWithoutPart);
+        Assert.Equal("configured (UTC by default)", Column(report, "orders", "ordered_at").Zone);
+        Assert.Null(Column(report, "customers", "created_at").Zone);
+        Assert.Equal(("createdAt", null), (Column(report, "customers", "created_at").Timestamp!.As, Column(report, "customers", "created_at").Timestamp!.Confirmed));
+        Assert.Equal("sourceCreatedAt", Column(report, "customers", "created_at").Property);
+        Assert.NotNull(Column(report, "party_customers", "price_level").Required);
+        Assert.Null(Column(report, "products", "added_on").Required);
+        Assert.All(report.Compatibility, q => Assert.Null(q.Answer));
+        Assert.True(report.Space.ExtraBytes > 0);
+        Assert.Contains(report.Grants, g => g.StartsWith("GRANT SELECT ON", StringComparison.Ordinal) && g.Contains("parties", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Grants, g => g.Contains("INSERT", StringComparison.Ordinal) || g.Contains("order_lines", StringComparison.Ordinal));
+        Assert.DoesNotContain("Jana", folder.Everything(), StringComparison.Ordinal);
+        Assert.DoesNotContain("example.com", folder.Everything(), StringComparison.Ordinal);
+        Assert.DoesNotContain(database.ConnectionString, folder.Everything(), StringComparison.Ordinal);
+        Assert.Contains("One program should write a table at a time", folder.Read("Shop.import.md"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_import_changes_nothing_in_the_database()
+    {
+        var database = await ShopAsync();
+        var before = await SnapshotAsync(database);
+        using var folder = new ImportFolder();
+
+        await folder.ImportAsync(database);
+
+        Assert.Equal(before, await SnapshotAsync(database));
+    }
+
+    [Fact]
+    public async Task A_repeat_keeps_the_answers_and_changes_nothing()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        var first = folder.Read("Shop.import.json");
+        await folder.ImportAsync(database);
+        Assert.Equal(first, folder.Read("Shop.import.json"));
+
+        folder.Change(report =>
+        {
+            report.Compatibility[0].Answer = "safe";
+            var parties = report.Entities.Where(e => e.Root == "parties").ToList();
+            var customer = parties.Single(e => e.RequiredParts is ["party_customers"]);
+            var supplier = parties.Single(e => e.RequiredParts is ["party_suppliers"]);
+            report.Entities.RemoveAll(e => e.RequiredParts is ["party_persons"] or ["party_companies"]);
+            foreach (var entity in new[] { customer, supplier })
+            {
+                entity.OptionalParts = [new() { Table = "party_companies", ChosenBy = "kind", Value = "C" }, new() { Table = "party_persons", ChosenBy = "kind", Value = "P" }];
+            }
+
+            customer.Name = "Buyer";
+            customer.Plural = "Buyers";
+            customer.Writing = new ReportWriting { Enabled = true, OtherApplicationKeepsOtherDataUpToDate = "no", OtherApplicationStoppedWriting = "yes" };
+            foreach (var code in Column(report, "parties", "kind").Codes!)
+            {
+                code.Name = code.Value == "P" ? "Person" : "Company";
+            }
+
+            Column(report, "parties", "name").Property = "displayName";
+            Column(report, "parties", "registered_on").Required!.Answer = "timeOfCreate";
+            Column(report, "parties", "name").Required!.Answer = "request";
+            Column(report, "parties", "kind").Required!.Answer = "request";
+            Column(report, "party_customers", "credit_limit").Required!.Answer = "request";
+            Column(report, "party_companies", "registration_no").Required!.Answer = "request";
+            (Column(report, "party_customers", "price_level").Required!.Answer, Column(report, "party_customers", "price_level").Required!.Value) = ("fixed", "1");
+            Column(report, "customers", "created_at").Timestamp!.Confirmed = true;
+            Column(report, "products", "sku").Use = "skip";
+        });
+        await folder.ImportAsync(database);
+        var answered = folder.Read("Shop.import.json");
+        var report = folder.Report();
+
+        Assert.Equal("safe", report.Compatibility[0].Answer);
+        var customer = report.Entities.Single(e => e.Name == "Buyer");
+        Assert.Equal(2, customer.OptionalParts.Count);
+        Assert.Null(customer.Note);
+        Assert.DoesNotContain(report.Entities, e => e.RequiredParts is ["party_persons"]);
+        Assert.Equal("Company", Column(report, "parties", "kind").Codes![0].Name);
+        Assert.Equal("displayName", Column(report, "parties", "name").Property);
+        Assert.Equal("skip", Column(report, "products", "sku").Use);
+        Assert.True(Column(report, "customers", "created_at").Timestamp!.Confirmed);
+        Assert.DoesNotContain(report.Problems, p => p.Contains("Buyer", StringComparison.Ordinal));
+        Assert.Contains(report.Grants, g => g.StartsWith("GRANT SELECT, INSERT, UPDATE ON", StringComparison.Ordinal) && g.Contains("party_customers", StringComparison.Ordinal));
+        Assert.Contains(report.Grants, g => g.StartsWith("GRANT SELECT ON", StringComparison.Ordinal) && g.Contains("party_suppliers", StringComparison.Ordinal));
+
+        await folder.ImportAsync(database);
+        Assert.Equal(answered, folder.Read("Shop.import.json"));
+    }
+
+    [Fact]
+    public async Task A_table_that_is_left_out_takes_its_entities_out_until_it_is_back()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        var first = folder.Read("Shop.import.json");
+
+        folder.Change(report => report.Table("products")!.Decision = "skip");
+        await folder.ImportAsync(database);
+        var without = folder.Read("Shop.import.json");
+        Assert.Contains(folder.Report().Problems, p => p.StartsWith("the entity Product is left out", StringComparison.Ordinal));
+        await folder.ImportAsync(database);
+        Assert.Equal(without, folder.Read("Shop.import.json"));
+
+        folder.Change(report => report.Table("products")!.Decision = "import");
+        await folder.ImportAsync(database);
+        Assert.Equal(first, folder.Read("Shop.import.json"));
+    }
+
+    [Fact]
+    public async Task A_dry_run_writes_nothing_and_says_what_it_would_write()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+
+        await folder.ImportAsync(database, "--dry-run");
+
+        Assert.False(Directory.Exists(Path.GetDirectoryName(folder.PathOf("Shop.import.json"))));
+        Assert.Contains("Shop.import.json", folder.Output, StringComparison.Ordinal);
+        Assert.Contains("planned", folder.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_description_gives_names_codes_and_parts()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        var description = Path.Combine(Path.GetTempPath(), "eolent-describe-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllTextAsync(description, """
+            { "tables": {
+              "parties": { "columns": { "kind": { "codes": { "P": "Person", "C": "Company" } } } },
+              "party_persons": { "partOf": { "chosenBy": "kind", "value": "P" } },
+              "party_companies": { "partOf": { "chosenBy": "kind", "value": "C" } },
+              "party_customers": { "entity": "Buyer" } } }
+            """);
+        try
+        {
+            await folder.ImportAsync(database);
+            folder.Change(report => report.Compatibility[0].Answer = "safe");
+
+            await folder.ImportAsync(database, "--describe", description);
+
+            var report = folder.Report();
+            var customer = report.Entities.Single(e => e.Name == "Buyer");
+            Assert.Equal("Buyers", customer.Plural);
+            Assert.Equal(["party_companies:C", "party_persons:P"], customer.OptionalParts.Select(p => p.Table + ":" + p.Value).ToArray());
+            Assert.Equal(3, report.Entities.Count(e => e.Root == "parties"));
+            Assert.Equal("Person", Column(report, "parties", "kind").Codes![1].Name);
+            Assert.Equal("safe", report.Compatibility[0].Answer);
+
+            var described = folder.Read("Shop.import.json");
+            await folder.ImportAsync(database);
+            Assert.Equal(described, folder.Read("Shop.import.json"));
+        }
+        finally
+        {
+            File.Delete(description);
+        }
+    }
+
+    [Fact]
+    public async Task A_table_of_an_earlier_module_is_a_reference_across_modules()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        Assert.Equal(0, await folder.RunAsync(database, "--module", "Catalog", "--tables", "categories,products"));
+
+        await folder.ImportAsync(database);
+
+        var report = folder.Report();
+        Assert.Equal("imported by the module Catalog", report.Table("products")!.Reason);
+        Assert.Equal("not chosen (--tables)", folder.Report("Catalog").Table("orders")!.Reason);
+    }
+
+    [Fact]
+    public async Task A_clash_with_a_column_of_that_name_stops_the_import()
+    {
+        var database = await ShopAsync();
+        await database.ExecuteAsync($"ALTER TABLE {database.Schema}.categories ADD eolent_id int");
+        using var folder = new ImportFolder();
+
+        Assert.Equal(1, await folder.RunAsync(database, "--module", "Shop"));
+
+        Assert.Contains("eolent_id", folder.Output, StringComparison.Ordinal);
+        Assert.False(File.Exists(folder.PathOf("Shop.import.json")));
+    }
+
+    [Fact]
+    public async Task A_wrong_connection_does_not_show_the_connection_string()
+    {
+        var database = await EmptyDatabaseAsync();
+        var builder = new DbConnectionStringBuilder { ConnectionString = database.ConnectionString };
+        builder["Password"] = "Wr0ng-Secret-Value";
+        using var folder = new ImportFolder();
+
+        Assert.Equal(1, await folder.RunAsync(database with { ConnectionString = builder.ConnectionString }, "--module", "Shop"));
+        Assert.DoesNotContain("Wr0ng-Secret-Value", folder.Everything(), StringComparison.Ordinal);
+
+        Assert.Equal(1, await folder.RunAsync(database with { ConnectionString = "Nonsense=Wr0ng-Secret-Value" }, "--module", "Shop"));
+        Assert.DoesNotContain("Wr0ng-Secret-Value", folder.Everything(), StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal(2, await folder.RunAsync(database, "--module", "Shop", "--connection", database.ConnectionString));
+        Assert.DoesNotContain(database.ConnectionString, folder.Output, StringComparison.Ordinal);
+    }
+
+    internal static async Task<List<string>> SnapshotAsync(ImportDatabase database)
+    {
+        var columns = await database.ColumnAsync(
+            "SELECT CONCAT(table_schema, '.', table_name, '.', column_name, ' ', data_type, ' ', is_nullable, ' ', column_default) FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog', 'information_schema', 'sys') ORDER BY 1");
+        var indexes = await database.ColumnAsync(database.Provider == "postgresql"
+            ? "SELECT indexdef FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1"
+            : "SELECT CONCAT(t.name, '.', i.name, ' ', i.is_unique) FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id WHERE i.name IS NOT NULL ORDER BY 1");
+        var constraints = await database.ColumnAsync(
+            "SELECT CONCAT(table_schema, '.', table_name, '.', constraint_name) FROM information_schema.table_constraints WHERE table_schema NOT IN ('pg_catalog', 'information_schema') AND constraint_name NOT LIKE '%_not_null' ORDER BY 1");
+        return [.. columns, .. indexes, .. constraints];
+    }
+}

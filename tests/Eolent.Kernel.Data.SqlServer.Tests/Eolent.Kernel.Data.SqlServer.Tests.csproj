@@ -15,6 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Eolent.Kernel.Data.SqlServer\Eolent.Kernel.Data.SqlServer.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Kernel.Testing.Data.SqlServer\Eolent.Kernel.Testing.Data.SqlServer.csproj" />
+    <ProjectReference Include="..\..\src\Eolent.Cli\Eolent.Cli.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Audit\Eolent.Audit\Eolent.Audit.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Tenants\Eolent.Tenants\Eolent.Tenants.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Identity\Eolent.Identity\Eolent.Identity.csproj" />
@@ -37,6 +38,8 @@
     <Compile Include="..\Shared\MailContract\*.cs" LinkBase="MailContract" />
     <Compile Include="..\Shared\WebhooksContract\*.cs" LinkBase="WebhooksContract" />
     <Compile Include="..\Shared\Clock\*.cs" LinkBase="Clock" />
+    <Compile Include="..\Shared\DbImport\*.cs" LinkBase="DbImport" />
+    <None Include="..\Shared\DbImport\*.sql" LinkBase="DbImport" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
