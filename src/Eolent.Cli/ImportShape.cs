@@ -90,7 +90,7 @@ internal sealed record ImportShape(string Entity, string Plural, IReadOnlyList<E
         }
 
         var infrastructure = read($"{ns}.Infrastructure/{entity}Store.cs") ?? string.Empty;
-        var definition = Definition(read($"../entities/{entity}.json"));
+        var definition = Definition(read($"entities/{entity}.json"));
         var secretColumns = Pattern(@"SecretColumn (?<name>\w+) =").Matches(read($"{ns}.Application/{entity}Secrets.cs") ?? string.Empty).Select(static m => m.Groups["name"].Value)
             .Concat(definition.Secrets).ToHashSet(StringComparer.Ordinal);
         var fields = parameters.Select(p => Field(p.Type, p.Name, secretColumns.Contains(p.Name), rules, infrastructure)).ToList();
