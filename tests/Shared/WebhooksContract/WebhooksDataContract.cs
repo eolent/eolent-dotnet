@@ -67,6 +67,11 @@ public abstract class WebhooksDataContract
 
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary><c>/hold/*</c> waits for this, when set, and answers <see cref="HoldStatus"/>.</summary>
+        public TaskCompletionSource? Gate { get; set; }
+
+        public int HoldStatus { get; set; } = StatusCodes.Status204NoContent;
+
         public static async Task<Receiver> StartAsync()
         {
             var builder = WebApplication.CreateSlimBuilder();
@@ -90,6 +95,18 @@ public abstract class WebhooksDataContract
                     await receiver.Release.Task;
                 }
 
+                if (kind == "hold")
+                {
+                    var status = receiver.HoldStatus;
+                    if (receiver.Gate is { } gate)
+                    {
+                        await gate.Task;
+                        status = receiver.HoldStatus;
+                    }
+
+                    return Results.StatusCode(status);
+                }
+
                 return kind == "fail" ? Results.StatusCode(500) : Results.NoContent();
             });
             await app.StartAsync();
@@ -103,6 +120,7 @@ public abstract class WebhooksDataContract
         public async ValueTask DisposeAsync()
         {
             Release.TrySetResult();
+            Gate?.TrySetResult();
             await _app.StopAsync();
             await _app.DisposeAsync();
         }
@@ -269,6 +287,135 @@ public abstract class WebhooksDataContract
 
         Assert.Equal(2, receiver.Requests.Count);
         Assert.Single(receiver.Requests.Select(static r => r.Headers["webhook-id"].ToString()).Distinct());
+    }
+
+    private static async Task<WebhookDeliveryView> ResendAsync(ServiceProvider host, Guid delivery)
+    {
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        await using var scope = host.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<WebhookAdministration>().ResendAsync(false, delivery, CancellationToken.None);
+    }
+
+    private static async Task ReceivedAsync(Receiver receiver, int count)
+    {
+        for (var i = 0; i < 200 && receiver.Requests.Count < count; i++)
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.Equal(count, receiver.Requests.Count);
+    }
+
+    // Whole seconds, which every database keeps exactly.
+    private static ManualClock WholeSecondClock() => new(DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+
+    [Theory]
+    [InlineData(204, false)] // the attempt succeeds
+    [InlineData(500, false)] // it fails and would be retried later
+    [InlineData(500, true)] // it fails as the last one of the retry period
+    public async Task A_resend_during_an_attempt_queues_the_delivery_again(int status, bool periodEnds)
+    {
+        await using var receiver = await Receiver.StartAsync();
+        var database = Guid.NewGuid().ToString();
+        var clock = WholeSecondClock();
+        await using var host = Instance(database, receiver.Port, clock, Path.Combine(Path.GetTempPath(), "eolent-webhooks-contract-" + database));
+        await SubscribeAsync(host, receiver.Url("hold", "r"));
+        await PublishAsync(host, "order-8");
+        var dispatcher = host.GetRequiredService<WebhookDispatcher>();
+        receiver.HoldStatus = status;
+        receiver.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var round = dispatcher.RunOnceAsync(CancellationToken.None);
+        await ReceivedAsync(receiver, 1);
+        var delivery = Assert.Single(await DeliveriesAsync(host));
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var resentAt = clock.GetUtcNow();
+        // Twice during the same attempt: one more delivery, not two.
+        Assert.Equal(WebhookDeliveryStatus.Delivering, (await ResendAsync(host, delivery.Id)).Status);
+        Assert.Equal(WebhookDeliveryStatus.Delivering, (await ResendAsync(host, delivery.Id)).Status);
+        // While it is in flight, no second attempt starts.
+        Assert.Equal(0, await dispatcher.RunOnceAsync(CancellationToken.None));
+        clock.Advance(periodEnds ? TimeSpan.FromDays(4) : TimeSpan.FromSeconds(1));
+        receiver.Gate.SetResult();
+        await round;
+        receiver.Gate = null;
+
+        var queued = Assert.Single(await DeliveriesAsync(host));
+        Assert.Equal(WebhookDeliveryStatus.Pending, queued.Status);
+        Assert.Equal(1, queued.Attempts);
+        Assert.Equal(resentAt, queued.NextAttemptAt);
+        // Moving the clock past the retry period also runs out the request's time limit, so that attempt ends without a status.
+        Assert.Equal(periodEnds ? null : status, queued.LastStatus);
+        Assert.Equal(status == 204, queued.LastError is null);
+
+        // A subscription that had only just started to fail is not paused, so the resent delivery goes out now.
+        receiver.HoldStatus = 204;
+        Assert.Equal(1, await dispatcher.RunOnceAsync(CancellationToken.None));
+        Assert.Equal(0, await dispatcher.RunOnceAsync(CancellationToken.None));
+        Assert.Equal(2, receiver.Requests.Count);
+        Assert.Single(receiver.Requests.Select(static r => r.Headers["webhook-id"].ToString()).Distinct());
+        Assert.Equal(WebhookDeliveryStatus.Succeeded, Assert.Single(await DeliveriesAsync(host)).Status);
+    }
+
+    [Fact]
+    public async Task A_resend_during_an_attempt_survives_the_takeover_of_a_stopped_instance()
+    {
+        await using var receiver = await Receiver.StartAsync();
+        var database = Guid.NewGuid().ToString();
+        var clock = WholeSecondClock();
+        await using var host = Instance(database, receiver.Port, clock, Path.Combine(Path.GetTempPath(), "eolent-webhooks-contract-" + database));
+        await SubscribeAsync(host, receiver.Url("hold", "s"));
+        await PublishAsync(host, "order-9");
+        var dispatcher = host.GetRequiredService<WebhookDispatcher>();
+        receiver.HoldStatus = 500;
+        Assert.Equal(1, await dispatcher.RunOnceAsync(CancellationToken.None));
+
+        // Shortly before the retry period ends an attempt is in flight, the delivery is resent, and the instance stops.
+        clock.Advance(TimeSpan.FromDays(3) - TimeSpan.FromHours(1));
+        receiver.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stopping = new CancellationTokenSource();
+        var round = dispatcher.RunOnceAsync(stopping.Token);
+        await ReceivedAsync(receiver, 2);
+        await ResendAsync(host, Assert.Single(await DeliveriesAsync(host)).Id);
+        await stopping.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => round);
+        receiver.Gate.SetResult();
+        receiver.Gate = null;
+
+        // The hold expires after the first retry period would have ended: the attempt that takes over fails, and the delivery has the new period that the resend gave it.
+        clock.Advance(TimeSpan.FromHours(2));
+        Assert.Equal(1, await dispatcher.RunOnceAsync(CancellationToken.None));
+        var after = Assert.Single(await DeliveriesAsync(host));
+        Assert.Equal(WebhookDeliveryStatus.Pending, after.Status);
+        Assert.Equal(2, after.Attempts);
+        Assert.Equal(3, receiver.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_resend_of_a_failed_delivery_makes_it_due_at_once()
+    {
+        await using var receiver = await Receiver.StartAsync();
+        var database = Guid.NewGuid().ToString();
+        var clock = WholeSecondClock();
+        await using var host = Instance(database, receiver.Port, clock, Path.Combine(Path.GetTempPath(), "eolent-webhooks-contract-" + database));
+        await SubscribeAsync(host, receiver.Url("hold", "t"));
+        await PublishAsync(host, "order-10");
+        var dispatcher = host.GetRequiredService<WebhookDispatcher>();
+        receiver.HoldStatus = 500;
+        receiver.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var round = dispatcher.RunOnceAsync(CancellationToken.None);
+        await ReceivedAsync(receiver, 1);
+        clock.Advance(TimeSpan.FromDays(4));
+        receiver.Gate.SetResult();
+        await round;
+        var failed = Assert.Single(await DeliveriesAsync(host));
+        Assert.Equal(WebhookDeliveryStatus.Failed, failed.Status);
+
+        var resent = await ResendAsync(host, failed.Id);
+
+        Assert.Equal(WebhookDeliveryStatus.Pending, resent.Status);
+        Assert.Equal(clock.GetUtcNow(), resent.NextAttemptAt);
+        Assert.Equal(1, resent.Attempts);
     }
 
     [Fact]
