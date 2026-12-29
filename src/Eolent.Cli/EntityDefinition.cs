@@ -321,7 +321,10 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     /// What names a row of an entity without a <see cref="Display"/> field, as its definition and the references to it say it: the wire name of its key, else <c>id</c> (a short id, the last eight
     /// hexadecimal digits of the id). Null for an entity with a text field.
     /// </summary>
-    public string? NameWithoutText => Display is not null ? null : KeyField?.Wire ?? "id";
+    public string? NameWithoutText => Display is not null ? null : NameKey?.Wire ?? "id";
+
+    /// <summary>The key when it can name a row of an entity without a text field: a number. A guid key (often a reference) says nothing to a person, so such a row is named by its short id.</summary>
+    public EntityField? NameKey => KeyField is { Type: FieldType.Int or FieldType.Long } key ? key : null;
 
     /// <summary>Reads the <c>--field</c> texts; the problem is the message for a command line that is wrong, or null.</summary>
     public static (IReadOnlyList<EntityField> Fields, string? Problem) ParseFields(IReadOnlyList<string> texts)

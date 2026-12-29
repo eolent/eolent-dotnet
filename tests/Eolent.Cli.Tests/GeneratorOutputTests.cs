@@ -184,6 +184,12 @@ public sealed class GeneratorOutputTests : IDisposable
         Assert.Contains("e.Number.ToString().ToLower().Contains(needle)", File.ReadAllText(Module("Octo.Supply.Infrastructure/MovementStore.cs")), StringComparison.Ordinal);
         Assert.Contains("\"display\": \"number\"", Definition("Movement"), StringComparison.Ordinal);
 
+        // A guid key says nothing to a person: the short id names the row, and the key keeps its unique index.
+        Assert.Equal(0, await RunAsync("entity", "add", "Stock", "--module", "Supply", "--field", "movementId:guid:required:ref=Movement", "--field", "level:int:required", "--key", "movementId"));
+        Assert.Contains("new(entity.Id, entity.Id.ToString(\"N\")[^8..])", File.ReadAllText(Module("Octo.Supply.Application/StockService.cs")), StringComparison.Ordinal);
+        Assert.Contains("e.TenantId, e.MovementId", File.ReadAllText(Module("Octo.Supply.Infrastructure/StockStore.cs")), StringComparison.Ordinal);
+        Assert.Contains("\"display\": \"id\"", Definition("Stock"), StringComparison.Ordinal);
+
         // A reference to such an entity says in the definition how its rows are named.
         var allocation = Definition("Allocation");
         Assert.Contains("\"display\": \"id\"", allocation, StringComparison.Ordinal);
