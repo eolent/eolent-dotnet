@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\DataContract\*.cs" LinkBase="Contract" />
+    <Compile Include="..\Shared\BatchContract\*.cs" LinkBase="BatchContract" />
     <Compile Include="..\Shared\AuditContract\*.cs" LinkBase="AuditContract" />
     <Compile Include="..\Shared\TenantsContract\*.cs" LinkBase="TenantsContract" />
     <Compile Include="..\Shared\IdentityContract\*.cs" LinkBase="IdentityContract" />

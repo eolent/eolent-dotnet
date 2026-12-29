@@ -31,6 +31,29 @@ public interface IUnitOfWork
         ArgumentNullException.ThrowIfNull(work);
         return work(cancellationToken);
     }
+
+    /// <summary>
+    /// Runs many items of work, each of them an ordinary use case with its own <see cref="CommitAsync"/>, in one outer unit of work that keeps all of them or none (spec/import.md). Inside it a commit saves but
+    /// commits nothing, and the outbox is not woken. When <paramref name="keep"/> answers <c>true</c> for what <paramref name="work"/> returned, everything is committed; otherwise everything is rolled back: no record,
+    /// outbox message, audit entry or number of a gap-free series is left or used up. A transient failure of the database runs <paramref name="work"/> again from the start, so it must be repeatable.
+    /// A store that cannot roll back refuses.
+    /// </summary>
+    /// <typeparam name="T">What the work answers.</typeparam>
+    /// <param name="work">The whole batch; it runs each item through the batch it is given, and may commit once more after them for what belongs to the batch as a whole.</param>
+    /// <param name="keep">Whether what the work saved is committed.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    Task<T> ExecuteBatchAsync<T>(Func<IUnitOfWorkBatch, CancellationToken, Task<T>> work, Func<T, bool> keep, CancellationToken cancellationToken)
+        => throw new NotSupportedException("This unit of work cannot run a batch: it has no transaction to keep or to roll back.");
+}
+
+/// <summary>The items of a batch (<see cref="IUnitOfWork.ExecuteBatchAsync{T}"/>).</summary>
+public interface IUnitOfWorkBatch
+{
+    /// <summary>
+    /// Runs one item alone: when it throws, what it saved, tracked and published is undone, the items before it stay, and the exception reaches the caller, which may go on with the next item.
+    /// Nothing an item tracked is carried into the next. An item that returns with changes it did not commit is refused.
+    /// </summary>
+    Task RunAsync(Func<CancellationToken, Task> item, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -115,6 +138,12 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     protected virtual Task SaveAsync(IReadOnlyList<OutboxMessage> messages, IReadOnlyList<DeferredEvent> deferred, CancellationToken cancellationToken)
         => deferred.Count == 0 ? SaveAsync(messages, cancellationToken) : throw new NotSupportedException("This unit of work cannot record an event built after numbering (IOutbox.PublishAfterNumbering).");
 
+    /// <summary>Whether a commit only saves into a transaction that is committed later; the dispatcher is then woken by <see cref="Wake"/>, after that commit.</summary>
+    protected virtual bool HoldsSignal => false;
+
+    /// <summary>Wakes the dispatcher of the outbox, when one runs in this process.</summary>
+    protected void Wake() => _signal?.Notify();
+
     /// <summary>Whether a commit of this unit of work failed and it has not been reset since.</summary>
     protected bool HasFailed => _failed;
 
@@ -131,6 +160,10 @@ public abstract class UnitOfWorkBase : IUnitOfWork
         ArgumentNullException.ThrowIfNull(work);
         return work(cancellationToken);
     }
+
+    /// <inheritdoc />
+    public virtual Task<T> ExecuteBatchAsync<T>(Func<IUnitOfWorkBatch, CancellationToken, Task<T>> work, Func<T, bool> keep, CancellationToken cancellationToken)
+        => throw new NotSupportedException("This unit of work cannot run a batch: it has no transaction to keep or to roll back.");
 
     /// <summary>The time messages are stamped with when written.</summary>
     protected DateTimeOffset Now => _time.GetUtcNow();
@@ -169,7 +202,7 @@ public abstract class UnitOfWorkBase : IUnitOfWork
             var deferred = _outbox.Deferred.ToList();
             await SaveAsync(messages, deferred, cancellationToken).ConfigureAwait(false);
             _outbox.Clear();
-            if (messages.Count > 0 || deferred.Count > 0)
+            if (!HoldsSignal && (messages.Count > 0 || deferred.Count > 0))
             {
                 _signal?.Notify();
             }

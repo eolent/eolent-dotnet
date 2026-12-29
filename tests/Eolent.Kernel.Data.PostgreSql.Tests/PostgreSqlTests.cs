@@ -408,6 +408,9 @@ public sealed class PostgreSqlMailTests(PostgreSqlFixture fixture) : Eolent.Mail
 public sealed class PostgreSqlFilesTests(PostgreSqlFixture fixture) : Eolent.Files.DataContract.FilesDataContract
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task A_batch_that_is_not_kept_leaves_no_file_and_no_content() => ABatchThatIsNotKeptLeavesNoFileAndNoContentAsync();
 }
 
 /// <summary>The record access filter on a real PostgreSQL: the filter, the departments list and the refusals translate and run in the database.</summary>
@@ -419,4 +422,56 @@ public sealed class PostgreSqlRecordAccessTests(PostgreSqlFixture fixture) : Rec
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
 
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
+}
+
+/// <summary>Many units of work in one (spec/import.md) on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlBatchTests(PostgreSqlFixture fixture) : BatchContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+
+    // Usual in a database that another framework made: the rule is checked only at the commit, which a check never reaches.
+    [Fact]
+    public async Task A_deferred_unique_constraint_fails_the_item_that_broke_it()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var host = Host(database);
+        using var tenant = Eolent.Kernel.Tenants.AmbientTenantContext.Use(Guid.NewGuid());
+        await using var scope = host.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<BillingContext>();
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Tickets\" ADD CONSTRAINT tickets_series_once UNIQUE (\"Series\") DEFERRABLE INITIALLY DEFERRED");
+        var failed = new System.Collections.Generic.List<int>();
+
+        await services.GetRequiredService<IUnitOfWork>().ExecuteBatchAsync(
+            async (batch, token) =>
+            {
+                string[] series = ["a", "a", "b"];
+                for (var i = 0; i < series.Length; i++)
+                {
+                    try
+                    {
+                        var name = series[i];
+                        await batch.RunAsync(
+                            async t =>
+                            {
+                                db.Tickets.Add(new Eolent.Billing.Domain.Ticket { Series = name });
+                                await services.GetRequiredService<IUnitOfWork>().CommitAsync(t);
+                            },
+                            token);
+                    }
+                    catch (UniqueViolationException)
+                    {
+                        failed.Add(i);
+                    }
+                }
+
+                return 0;
+            },
+            _ => false,
+            CancellationToken.None);
+
+        Assert.Equal([1], failed);
+    }
 }

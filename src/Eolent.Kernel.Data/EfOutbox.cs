@@ -11,6 +11,7 @@ using Eolent.Kernel.Idempotency;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Data;
@@ -28,6 +29,8 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
     private readonly AuditChangeRecorder? _audit;
     private readonly EfIdempotencyStore<TContext>? _idempotency;
     private readonly IServiceProvider? _services;
+    private bool _inBatch;
+    private bool _inItem;
 
     /// <summary>Creates the unit of work.</summary>
     /// <param name="context">The context whose changes are saved.</param>
@@ -170,6 +173,11 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
     public override async Task<T> ExecuteSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(work);
+        if (_inItem && _context.Database.CurrentTransaction is { } batch && batch.GetDbTransaction().IsolationLevel != System.Data.IsolationLevel.Serializable)
+        {
+            throw new SerializableBatchRequired();
+        }
+
         if (_context.Database.CurrentTransaction is not null || _context.Database.ProviderName?.Contains("InMemory", StringComparison.Ordinal) == true)
         {
             return await work(cancellationToken).ConfigureAwait(false);
@@ -213,6 +221,194 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
     }
 
     /// <inheritdoc />
+    protected override bool HoldsSignal => _inBatch;
+
+    /// <inheritdoc />
+    public override async Task<T> ExecuteBatchAsync<T>(Func<IUnitOfWorkBatch, CancellationToken, Task<T>> work, Func<T, bool> keep, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        ArgumentNullException.ThrowIfNull(keep);
+        if (_context.Database.ProviderName?.Contains("InMemory", StringComparison.Ordinal) == true)
+        {
+            throw new NotSupportedException("A batch needs a database with transactions; the in-memory provider of the tests has none, so it could not roll back.");
+        }
+
+        if (_inBatch || _context.Database.CurrentTransaction is not null)
+        {
+            throw new InvalidOperationException("A batch owns its transaction: it does not run inside another batch or another transaction.");
+        }
+
+        _context.ChangeTracker.DetectChanges();
+        if (_context.ChangeTracker.HasChanges())
+        {
+            throw new InvalidOperationException("The unit of work has changes that were not committed; a batch would save them with its first item. Commit or discard them first.");
+        }
+
+        _inBatch = true;
+        BatchScope.IsOpen = true;
+        try
+        {
+            try
+            {
+                return await ExecuteBatchCoreAsync(work, keep, System.Data.IsolationLevel.Unspecified, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SerializableBatchRequired)
+            {
+                // An item asked for a serialisable transaction (ExecuteSerializableAsync): everything was rolled back, and the whole batch runs again in one.
+                return await ExecuteBatchCoreAsync(work, keep, System.Data.IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _inBatch = false;
+            BatchScope.IsOpen = false;
+            _context.ChangeTracker.Clear();
+            ResetAfterRollback();
+        }
+    }
+
+    private async Task<T> ExecuteBatchCoreAsync<T>(Func<IUnitOfWorkBatch, CancellationToken, Task<T>> work, Func<T, bool> keep, System.Data.IsolationLevel isolation, CancellationToken cancellationToken)
+    {
+        var kept = false;
+        var result = await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            // Also before the first attempt, which changes nothing: a repeated attempt starts from nothing, what the failed one tracked, claimed and published is gone with its rollback.
+            _context.ChangeTracker.Clear();
+            ResetAfterRollback();
+            _idempotency?.RestoreTakenClaims();
+            var transaction = isolation == System.Data.IsolationLevel.Unspecified
+                ? await _context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
+                : await _context.Database.BeginTransactionAsync(isolation, cancellationToken).ConfigureAwait(false);
+            await using (transaction.ConfigureAwait(false))
+            {
+                if (!transaction.SupportsSavepoints)
+                {
+                    throw new NotSupportedException("A batch needs savepoints, which this connection does not support (SQL Server with MultipleActiveResultSets).");
+                }
+
+                _context.UndoOnRollback = [];
+                try
+                {
+                    var answer = await work(new Batch(this, transaction), cancellationToken).ConfigureAwait(false);
+                    kept = keep(answer);
+                    if (kept)
+                    {
+                        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                        _idempotency?.ForgetTakenClaims();
+                    }
+                    else
+                    {
+                        await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                        await _context.UndoAsync(0).ConfigureAwait(false);
+                        // The claim of an Idempotency-Key was rolled back with the rest, or never taken: the next commit saves it, so that the answer can be kept.
+                        _context.ChangeTracker.Clear();
+                        _idempotency?.RestoreTakenClaims();
+                    }
+
+                    return answer;
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException && !kept)
+                {
+                    // Not after a commit that may have happened: what it saved must then stay.
+                    await _context.UndoAsync(0).ConfigureAwait(false);
+                    throw;
+                }
+                finally
+                {
+                    _context.UndoOnRollback = null;
+                }
+            }
+        }).ConfigureAwait(false);
+
+        if (kept)
+        {
+            Wake();
+        }
+
+        return result;
+    }
+
+    private sealed class Batch(EfUnitOfWork<TContext> unit, IDbContextTransaction transaction) : IUnitOfWorkBatch
+    {
+        private const string Savepoint = "eolent_item";
+        private Exception? _broken;
+
+        public async Task RunAsync(Func<CancellationToken, Task> item, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            if (_broken is not null)
+            {
+                throw new InvalidOperationException("The transaction of the batch cannot go on: an item that failed could not be undone alone.", _broken);
+            }
+
+            var context = unit._context;
+            var undo = context.UndoOnRollback!.Count;
+            await transaction.CreateSavepointAsync(Savepoint, cancellationToken).ConfigureAwait(false);
+            unit._inItem = true;
+            try
+            {
+                await item(cancellationToken).ConfigureAwait(false);
+                context.ChangeTracker.DetectChanges();
+                if (context.ChangeTracker.HasChanges())
+                {
+                    throw new InvalidOperationException("An item of a batch returned with changes that it did not commit: they would be lost.");
+                }
+
+                await CheckDeferredConstraintsAsync(context, cancellationToken).ConfigureAwait(false);
+                await transaction.ReleaseSavepointAsync(Savepoint, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                try
+                {
+                    await transaction.RollbackToSavepointAsync(Savepoint, CancellationToken.None).ConfigureAwait(false);
+                }
+#pragma warning disable CA1031 // The failure of the item is what the caller must see; a rollback that fails too only marks the batch as unable to go on.
+                catch (Exception)
+#pragma warning restore CA1031
+                {
+                    _broken = exception;
+                }
+
+                await context.UndoAsync(undo).ConfigureAwait(false);
+                unit.ResetAfterRollback();
+                context.AfterNumbering.Clear();
+                context.PurgeAtOnce = false;
+                throw;
+            }
+            finally
+            {
+                unit._inItem = false;
+                context.ChangeTracker.Clear();
+            }
+        }
+
+        // A constraint that PostgreSQL checks only at the commit (DEFERRABLE INITIALLY DEFERRED, usual in an existing database) would fail the whole batch there, or nothing at all when it is rolled back:
+        // it is checked at the end of the item it belongs to, as the commit of the item alone would have checked it.
+        private static async Task CheckDeferredConstraintsAsync(EolentDbContext context, CancellationToken cancellationToken)
+        {
+            if (context.Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) != true)
+            {
+                return;
+            }
+
+            try
+            {
+                await context.Database.ExecuteSqlRawAsync("SET CONSTRAINTS ALL IMMEDIATE; SET CONSTRAINTS ALL DEFERRED", cancellationToken).ConfigureAwait(false);
+            }
+            catch (System.Data.Common.DbException exception) when (UniqueViolations.Read(new DbUpdateException(exception.Message, exception)) is { } violation)
+            {
+                throw violation;
+            }
+        }
+    }
+
+    // Thrown inside a batch whose transaction is not serialisable when an item asks for one; not an error of the item.
+    private sealed class SerializableBatchRequired : Exception
+    {
+    }
+
+    /// <inheritdoc />
     protected override async Task SaveAsync(IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken)
     {
         foreach (var message in messages)
@@ -229,7 +425,8 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         }
 
         // The claims of Idempotency-Key requests are saved with the work, in this transaction.
-        var claims = _idempotency is null ? [] : await _idempotency.TakeClaimsAsync(cancellationToken).ConfigureAwait(false);
+        // Inside an item of a batch they wait: the claim belongs to the request, not to one item, which may be undone.
+        var claims = _idempotency is null || _inItem ? [] : await _idempotency.TakeClaimsAsync(cancellationToken).ConfigureAwait(false);
         foreach (var claim in claims)
         {
             _context.Add(claim);
@@ -280,6 +477,18 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         }
 
         return false;
+    }
+}
+
+// Whether a batch runs on this flow of execution, for what would commit past it in a scope of its own.
+internal static class BatchScope
+{
+    private static readonly AsyncLocal<bool> Open = new();
+
+    public static bool IsOpen
+    {
+        get => Open.Value;
+        set => Open.Value = value;
     }
 }
 
