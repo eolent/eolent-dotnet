@@ -133,24 +133,24 @@ internal static class EntityGenerator
 
     private static string NamedBy(EntityDefinition entity)
         => entity.Display is { } text ? "its " + text.Name
-        : entity.KeyField is { } key ? "its key, the " + key.Name + " written culture-invariant"
+        : entity.NameKey is { } key ? "its key, the " + key.Name + " written culture-invariant"
         : "its short id, the last eight hexadecimal digits of its id; a screen puts the label of the entity before it";
 
     private static string SearchDoc(EntityDefinition entity)
         => entity.Display is { } text ? $"The rows whose {text.Name} contains the text (the case does not matter)"
-        : entity.KeyField is { } key ? $"The rows whose {key.Name}, written as text, contains the text"
+        : entity.NameKey is { } key ? $"The rows whose {key.Name}, written as text, contains the text"
         : "The newest rows for an empty text, else the rows whose short id contains a text of at least four characters";
 
     private static string SearchOrder(EntityDefinition entity)
-        => (entity.Display ?? entity.KeyField) is { } named ? "by " + named.Name : "newest first";
+        => (entity.Display ?? entity.NameKey) is { } named ? "by " + named.Name : "newest first";
 
     // The name of a row as a text, in C#: what the lookup answers.
     private static string NameText(EntityDefinition entity, string row)
         => entity.Display is { } text ? (text.Required ? $"{row}.{text.Name}" : $"{row}.{text.Name} ?? string.Empty")
-        : entity.KeyField is { } key ? $"{row}.{key.Name}.ToString({(key.Type == FieldType.Guid ? string.Empty : "CultureInfo.InvariantCulture")})"
+        : entity.NameKey is { } key ? $"{row}.{key.Name}.ToString(CultureInfo.InvariantCulture)"
         : $"{row}.Id.ToString(\"N\")[^8..]";
 
-    private static bool NameNeedsCulture(EntityDefinition entity) => entity.Display is null && entity.KeyField is { Type: FieldType.Int or FieldType.Long };
+    private static bool NameNeedsCulture(EntityDefinition entity) => entity.Display is null && entity.NameKey is not null;
 
     private static string Lines(IEnumerable<EntityField> fields, Func<EntityField, string> line, string indent, string separator = "\n")
         => string.Join(separator, fields.Select(f => indent + line(f)));
@@ -1000,7 +1000,7 @@ internal static class EntityGenerator
                 {
                     ArgumentNullException.ThrowIfNull(text);
             """;
-        if ((entity.Display ?? entity.KeyField) is not { } named)
+        if ((entity.Display ?? entity.NameKey) is not { } named)
         {
             return Head + """
 
@@ -1596,10 +1596,10 @@ internal static class EntityGenerator
     {
         var (name, read) = entity.Display is not null
             ? ("The_search_of_the_list_ignores_the_case_and_is_bounded", "        var text = created.@Display@!;\n")
-            : entity.KeyField is not null
+            : entity.NameKey is not null
             ? ("The_search_of_the_list_finds_by_the_key_and_is_bounded", "        var text = " + NameText(entity, "created") + ";\n        Assert.Equal(text, (await service.GetAsync(created.Id, CancellationToken.None))?.Name);\n")
             : ("The_search_of_the_list_finds_by_the_short_id_and_is_bounded", "        var text = " + NameText(entity, "created") + ";\n        Assert.Equal(text, (await service.GetAsync(created.Id, CancellationToken.None))?.Name);\n");
-        var shortId = entity.Display is null && entity.KeyField is null
+        var shortId = entity.Display is null && entity.NameKey is null
             ? "        Assert.Single(await service.FindAsync(text[..4], 10, CancellationToken.None));\n        Assert.Empty(await service.FindAsync(text[..3], 10, CancellationToken.None));\n        Assert.Single(await service.FindAsync(string.Empty, 10, CancellationToken.None));\n"
             : string.Empty;
         return "    [Fact]\n    public async Task " + name + "()\n    {\n        var (service, _, _) = Create();\n        var created = await service.CreateAsync(Valid(), CancellationToken.None);\n" + read
@@ -1744,7 +1744,7 @@ internal static class EntityGenerator
     {
         var search = entity.Display is { } display
             ? (display.Required ? "r.@Display@.Contains(text, StringComparison.OrdinalIgnoreCase)" : "r.@Display@ is not null && r.@Display@.Contains(text, StringComparison.OrdinalIgnoreCase)")
-            : entity.KeyField is not null ? NameText(entity, "r") + ".Contains(text, StringComparison.OrdinalIgnoreCase)"
+            : entity.NameKey is not null ? NameText(entity, "r") + ".Contains(text, StringComparison.OrdinalIgnoreCase)"
             : "text.Length == 0 || (text.Length >= 4 && " + NameText(entity, "r") + ".Contains(text, StringComparison.OrdinalIgnoreCase))";
         var key = entity.KeyField is null
             ? string.Empty
