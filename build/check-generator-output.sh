@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves that what the eolent command line writes into an application of your own builds with warnings as errors, passes `dotnet format --verify-no-changes` and its tests (hub plan
 # client-of-an-outside-service, decisions 1, 2, 3 and 7): an application with its own tokens and a prefix that sorts after Microsoft (Octo), a module whose first entity is a mirror with a key and server fields,
-# an entity owned by a person and one owned by a department, a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two row actions, a collection action, an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host) and a client.
+# an entity owned by a person and one owned by a department, a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two row actions, a collection action, entities without a text field (named by a number key and by a short id, one with a guid key), an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host) and a client.
 # Usage: build/check-generator-output.sh   (run from the repository root, after a restore and a Release build)
 set -euo pipefail
 
@@ -81,6 +81,12 @@ grep -q 'ISoftDeletable' src/Octo.Supply/Octo.Supply.Domain/Receipt.cs || { echo
 grep -q '"Supply.Receipts.Purge"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The manifest of Receipt has no Purge permission after entity soft-delete."; exit 1; }
 run entity add Dossier --module Supply --plural Dossiers --field title:string:required --owned department --delete --attachments
 grep -q 'IOwnedByDepartment' src/Octo.Supply/Octo.Supply.Domain/Dossier.cs || { echo "Dossier is not owned by a department."; exit 1; }
+run entity add Movement --module Supply --plural Movements --field number:int:required --field moved:decimal --key number --delete
+run entity add Ledger --module Supply --plural Ledgers --field serial:long:required --field total:decimal --key serial
+run entity add Allocation --module Supply --plural Allocations --field quantity:int:required --field movementId:guid:required:ref=Movement --delete --hard-delete
+run entity add Stock --module Supply --plural Stocks --field movementId:guid:required:ref=Movement --field level:int:required --key movementId
+grep -q '"display": "number"' src/Octo.Supply/entities/Movement.json || { echo "The number key of Movement does not name its rows."; exit 1; }
+for name in Allocation Stock; do grep -q '"display": "id"' "src/Octo.Supply/entities/$name.json" || { echo "The rows of $name are not named by a short id."; exit 1; }; done
 
 echo "3. Restore, build with warnings as errors, format, test."
 { dotnet restore Octo.slnx > "$work/restore.log" 2>&1 || { cat "$work/restore.log"; exit 1; }; }

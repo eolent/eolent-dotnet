@@ -267,7 +267,7 @@ public sealed class EntityAddTests : IDisposable
 
         // The display skips a field of fixed values while there is a free text field, as @eolent/web does.
         var (first, _) = EntityDefinition.ParseFields(["status:string:required:values=Open|Closed", "title:string"]);
-        Assert.Equal("Title", EntityDefinition.DisplayOf(first).Name);
+        Assert.Equal("Title", EntityDefinition.DisplayOf(first)!.Name);
     }
 
     [Theory]
@@ -301,7 +301,7 @@ public sealed class EntityAddTests : IDisposable
     {
         var (fields, problem) = EntityDefinition.ParseFields(["password:secret:required", "title:string"]);
         Assert.Null(problem);
-        Assert.Equal("Title", EntityDefinition.DisplayOf(fields).Name);
+        Assert.Equal("Title", EntityDefinition.DisplayOf(fields)!.Name);
         var (_, clash) = EntityDefinition.ParseFields(["title:string", "token:secret", "tokenIsSet:bool"]);
         Assert.Contains("TokenIsSet, which is also a field", clash, StringComparison.Ordinal);
     }
@@ -700,10 +700,10 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
-    public async Task Duplicate_fields_a_missing_text_field_and_an_unknown_module_are_command_line_errors()
+    public async Task Duplicate_fields_an_entity_no_client_writes_and_an_unknown_module_are_command_line_errors()
     {
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "a:string", "--field", "A:int"));
-        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "count:int"));
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "count:int:server"));
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "customer:string"));
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Nope"));
         Assert.Equal(2, await RunAsync("entity", "add", "customer", "--module", "Billing"));
