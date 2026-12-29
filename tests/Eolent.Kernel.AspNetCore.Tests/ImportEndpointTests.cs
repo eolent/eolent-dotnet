@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Idempotency;
@@ -16,6 +17,9 @@ using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -72,6 +76,17 @@ public sealed class ImportEndpointTests
         public Task RunAsync(Func<CancellationToken, Task> item, CancellationToken cancellationToken) => item(cancellationToken);
     }
 
+    private sealed class Trail : IAuditTrail
+    {
+        public void RecordAction(string moduleName, string entity, string? resourceId, string action)
+        {
+        }
+
+        public void RecordImport(string moduleName, string entity, int count)
+        {
+        }
+    }
+
     private sealed class Store : IIdempotencyStore
     {
         public int Finds { get; set; }
@@ -91,7 +106,7 @@ public sealed class ImportEndpointTests
         public Task ReleaseAsync(string subject, string key, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    private static async Task<IHost> StartAsync(Unit unit, Store? store = null, int? maxRows = null)
+    private static async Task<IHost> StartAsync(Unit unit, Store? store = null, int? maxRows = null, long? maxBytes = null)
     {
         var grants = new InMemoryGrantStore();
         grants.Set(Both, Tenant, false, "Shop.Orders.Create", "Shop.Orders.Import");
@@ -99,8 +114,7 @@ public sealed class ImportEndpointTests
         grants.Set(Importer, Tenant, false, "Shop.Orders.Import");
         var host = new HostBuilder()
             .ConfigureAppConfiguration(c => c.AddInMemoryCollection(new Dictionary<string, string?> { ["Eolent:Import:MaxRows"] = maxRows?.ToString(System.Globalization.CultureInfo.InvariantCulture) }))
-            .ConfigureWebHost(web => web
-            .UseTestServer()
+            .ConfigureWebHost(web => (maxBytes is null ? web.UseTestServer() : web.UseKestrel(k => k.Limits.MaxRequestBodySize = maxBytes).UseUrls("http://127.0.0.1:0"))
             .ConfigureServices(services =>
             {
                 services.AddLogging();
@@ -112,6 +126,7 @@ public sealed class ImportEndpointTests
                 services.AddSingleton<IGrantStore>(grants);
                 services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
                 services.AddSingleton<IUnitOfWork>(unit);
+                services.AddSingleton<IAuditTrail>(new Trail());
                 services.AddSingleton<IIdempotencyStore>(store ?? new Store());
             })
             .Configure(app =>
@@ -203,6 +218,26 @@ public sealed class ImportEndpointTests
         Assert.Equal((400, "Eolent.Validation"), (status, body.GetProperty("code").GetString()));
         var item = Assert.Single(body.GetProperty("errors").EnumerateArray().ToList());
         Assert.Equal((code, path), (item.GetProperty("code").GetString(), item.TryGetProperty("pointer", out var at) ? at.GetString() : null));
+        Assert.Empty(unit.Created);
+    }
+
+    [Fact]
+    public async Task A_body_over_the_limit_of_the_web_server_is_413()
+    {
+        // The test server has no limit of its own, so this one runs on Kestrel.
+        var unit = new Unit();
+        using var host = await StartAsync(unit, maxBytes: 200);
+        using var client = new HttpClient { BaseAddress = new Uri(host.Services.GetRequiredService<IServer>().Features.GetRequiredFeature<IServerAddressesFeature>().Addresses.Single()) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/orders/actions/import")
+        {
+            Content = new StringContent("{ \"dryRun\": false, \"rows\": [ { \"title\": \"" + new string('a', 300) + "\" } ] }", Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add("X-Test-Sub", Both.ToString());
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(413, (int)response.StatusCode);
+        Assert.Equal("Eolent.PayloadTooLarge", JsonElement.Parse(await response.Content.ReadAsStringAsync()).GetProperty("code").GetString());
         Assert.Empty(unit.Created);
     }
 

@@ -50,6 +50,7 @@ public static class ImportEndpoints
         route.Accepts<ImportRequest>("application/json");
         route.Produces<ImportResponse>(StatusCodes.Status200OK);
         route.ProducesProblem(StatusCodes.Status413PayloadTooLarge);
+        route.WithResponseDescription(StatusCodes.Status413PayloadTooLarge, "The body is larger than the web server accepts (more rows than the limit is a 400).");
         route.IdempotentWhen(static async http => !await IsCheckAsync(http).ConfigureAwait(false));
         return endpoints;
     }

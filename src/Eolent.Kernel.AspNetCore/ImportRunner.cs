@@ -113,7 +113,7 @@ public static class ImportRunner
             var created = errors.Count == 0 ? right : 0;
             if (!dryRun && errors.Count == 0)
             {
-                services.GetService<IAuditTrail>()?.RecordImport(import.Module, import.Entity, created);
+                services.GetRequiredService<IAuditTrail>().RecordImport(import.Module, import.Entity, created);
                 await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken).ConfigureAwait(false);
             }
 

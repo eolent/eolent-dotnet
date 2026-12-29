@@ -828,7 +828,7 @@
             }
           },
           "413": {
-            "description": "Check (dryRun) or create many records from rows, all of them or none. A row has the properties of the create request; a reference xId may be given as the text x. A wrong row is reported in errors, with 200.",
+            "description": "The body is larger than the web server accepts (more rows than the limit is a 400).",
             "content": {
               "application/problem+json": {
                 "schema": {
