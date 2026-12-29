@@ -270,7 +270,7 @@ public sealed class CliTests : IDisposable
     [Theory]
     [InlineData("number")]
     [InlineData("number:uuid")]
-    [InlineData("total:decimal")]
+    [InlineData("total:decimal:server")]
     [InlineData("invoice:string:required")]
     public async Task Module_add_refuses_a_wrong_field_before_anything_runs(string field)
     {
