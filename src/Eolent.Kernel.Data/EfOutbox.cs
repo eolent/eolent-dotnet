@@ -309,9 +309,9 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
 
                     return answer;
                 }
-                catch (Exception exception) when (!kept || SerializationFailures.Is(exception))
+                catch (Exception exception) when (!kept || RefusedCommits.Is(exception))
                 {
-                    // Also when the request was cancelled. Not after a commit that may have happened: what it saved must then stay. A lost serialization says for certain that it did not happen.
+                    // Also when the request was cancelled. Not after a commit that may have happened: what it saved must then stay. Some errors say for certain that it did not happen.
                     await _context.UndoAsync(0).ConfigureAwait(false);
                     throw;
                 }
@@ -333,7 +333,17 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
     private sealed class Batch(EfUnitOfWork<TContext> unit, IDbContextTransaction transaction) : IUnitOfWorkBatch
     {
         private const string Savepoint = "eolent_item";
+
+        // A name that another table uses for a constraint that cannot be deferred is left out, because SET CONSTRAINTS would refuse it, and so is a schema this user may not use.
+        private const string DeferredConstraints = """
+            SELECT DISTINCT quote_ident(n.nspname) || '.' || quote_ident(c.conname) AS "Value"
+            FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+            WHERE c.condeferred AND has_schema_privilege(n.oid, 'USAGE')
+              AND NOT EXISTS (SELECT 1 FROM pg_constraint o WHERE o.connamespace = c.connamespace AND o.conname = c.conname AND NOT o.condeferrable)
+            """;
+
         private Exception? _broken;
+        private string? _checkDeferred;
 
         public async Task RunAsync(Func<CancellationToken, Task> item, CancellationToken cancellationToken)
         {
@@ -387,16 +397,24 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
 
         // A constraint that PostgreSQL checks only at the commit (DEFERRABLE INITIALLY DEFERRED, usual in an existing database) would fail the whole batch there, or nothing at all when it is rolled back:
         // it is checked at the end of the item it belongs to, as the commit of the item alone would have checked it.
-        private static async Task CheckDeferredConstraintsAsync(EolentDbContext context, CancellationToken cancellationToken)
+        private async Task CheckDeferredConstraintsAsync(EolentDbContext context, CancellationToken cancellationToken)
         {
             if (context.Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) != true)
             {
                 return;
             }
 
+            if (_checkDeferred is null)
+            {
+                // Only the constraints that are deferred from the start are put back for the next item: the others stay checked by each statement.
+                var names = await context.Database.SqlQueryRaw<string>(DeferredConstraints).ToListAsync(cancellationToken).ConfigureAwait(false);
+                _checkDeferred = "SET CONSTRAINTS ALL IMMEDIATE" + (names.Count == 0 ? string.Empty : "; SET CONSTRAINTS " + string.Join(", ", names) + " DEFERRED");
+            }
+
             try
             {
-                await context.Database.ExecuteSqlRawAsync("SET CONSTRAINTS ALL IMMEDIATE; SET CONSTRAINTS ALL DEFERRED", cancellationToken).ConfigureAwait(false);
+                // A brace in a name is not a placeholder of a parameter.
+                await context.Database.ExecuteSqlRawAsync(_checkDeferred.Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal), cancellationToken).ConfigureAwait(false);
             }
             catch (System.Data.Common.DbException exception) when (UniqueViolations.Read(new DbUpdateException(exception.Message, exception)) is { } violation)
             {

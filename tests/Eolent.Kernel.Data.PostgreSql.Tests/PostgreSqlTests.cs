@@ -537,4 +537,73 @@ public sealed class PostgreSqlBatchTests(PostgreSqlFixture fixture) : BatchContr
 
         Assert.Equal([1], failed);
     }
+
+    // Two items, because the check at the end of the first one must not turn the rule into a deferred one for the second.
+    [Fact]
+    public async Task A_constraint_that_is_not_deferred_from_the_start_stays_checked_by_each_statement()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = Eolent.Kernel.Tenants.AmbientTenantContext.Use(Guid.NewGuid());
+        await using var scope = host.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<BillingContext>();
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Tickets\" ADD CONSTRAINT tickets_series_at_once UNIQUE (\"Series\") DEFERRABLE INITIALLY IMMEDIATE");
+        var saved = new System.Collections.Generic.List<int>();
+
+        await services.GetRequiredService<IUnitOfWork>().ExecuteBatchAsync(
+            async (batch, token) =>
+            {
+                Func<int, Task> add = item => batch.RunAsync(
+                    async t =>
+                    {
+                        db.Tickets.Add(new Ticket { Series = "a" });
+                        await services.GetRequiredService<IUnitOfWork>().CommitAsync(t);
+                        saved.Add(item);
+                    },
+                    token);
+                await add(1);
+                await Assert.ThrowsAsync<UniqueViolationException>(() => add(2));
+                return 0;
+            },
+            _ => false,
+            CancellationToken.None);
+
+        // The second one was refused by its own statement, before the end of the item.
+        Assert.Equal([1], saved);
+    }
+
+    // The commit itself meets the broken rule: nothing of an item checks what was written beside the items.
+    [Fact]
+    public async Task A_commit_refused_by_a_constraint_undoes_what_the_batch_did_outside_the_database()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = Eolent.Kernel.Tenants.AmbientTenantContext.Use(Guid.NewGuid());
+        await using var scope = host.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<BillingContext>();
+        await db.Database.ExecuteSqlRawAsync("CREATE TABLE once (code text CONSTRAINT once_code UNIQUE DEFERRABLE INITIALLY DEFERRED)");
+        var undone = 0;
+
+        await Assert.ThrowsAnyAsync<Exception>(() => services.GetRequiredService<IUnitOfWork>().ExecuteBatchAsync(
+            async (batch, token) =>
+            {
+                await batch.RunAsync(
+                    t =>
+                    {
+                        db.OnBatchRollback(() =>
+                        {
+                            undone++;
+                            return Task.CompletedTask;
+                        });
+                        return Task.FromResult(true);
+                    },
+                    token);
+                await db.Database.ExecuteSqlRawAsync("INSERT INTO once VALUES ('a'), ('a')", token);
+                return true;
+            },
+            static keep => keep,
+            CancellationToken.None));
+
+        Assert.Equal(1, undone);
+    }
 }
