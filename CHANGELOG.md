@@ -4,6 +4,8 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **An entity no longer needs a text field.** `entity add` and `module add` accept one with numbers, dates and references only (an order line, a link, a stock movement). A row is named by its first required text field as before, else its first optional one; without a text field by its `--key`; without a key by a short id, the last eight hexadecimal digits of its id. The search of the list and of the lookup then takes the key as text, or four characters or more of the short id (an empty search lists the newest); it scans the tenant's rows and adds no column and no index. A `server` field that would have named the row no longer stops the command: it just does not name it; an entity whose every field is `server` is refused. The entity's definition says `display` (the key's name, or `id`), only for such an entity. Screens (`--ui`) for such an entity need an `@eolent/web` that reads it. Code generated for entities with a text field is unchanged.
+
 ## 0.2.0-alpha.20 (a release with no change of its own)
 
 Released with eolent-react and eolent-kotlin at the same version. Nothing in the packages changed since `0.2.0-alpha.19`; only the version, the docs that name it and the pins of the conformance suite and of eolent-react moved.

@@ -81,6 +81,12 @@ internal static class WebDefinition
             json.WriteString("apiPath", ApiPath(entity.Plural));
             json.WriteString("idParam", IdParam(entity.Name));
             json.WriteString("operationPrefix", char.ToLowerInvariant(module[0]) + module[1..] + entity.Plural);
+            // Only an entity without a text field says what names its rows (its key, or id for a short id); with one, the screens choose it from the fields as before.
+            if (entity.NameWithoutText is { } named)
+            {
+                json.WriteString("display", named);
+            }
+
             json.WriteStartArray("fields");
             // A server field is left out: the definition (version 2) has no read-only field yet, and the screens would put it into the create and edit forms. The API still answers it.
             // Version 2: the owner's property (a department's, which the client names) is the owner block's, not one of the user's fields: the screens add a department picker from it.
@@ -185,7 +191,7 @@ internal static class WebDefinition
 
     /// <summary>
     /// The reference target <paramref name="target"/> as its own definition describes it (its plural, API path, id parameter
-    /// and the field that names a row: the first required text field, else the first text field, a field of fixed values only
+    /// and the field that names a row: the definition's <c>display</c> when it has one (an entity without a text field), else the first required text field, else the first text field, a field of fixed values only
     /// when there is no other), or null when the module has no definition of it (an entity made before definitions were
     /// written) or the file is not one.
     /// </summary>
@@ -206,7 +212,7 @@ internal static class WebDefinition
                 .Select(static f => (Name: f.GetProperty("name").GetString()!, Required: f.GetProperty("required").GetBoolean(), Free: !f.TryGetProperty("values", out _)))
                 .ToList();
             var texts = strings.Any(static f => f.Free) ? [.. strings.Where(static f => f.Free)] : strings;
-            var display = texts.FirstOrDefault(static f => f.Required).Name ?? texts.FirstOrDefault().Name;
+            var display = root.TryGetProperty("display", out var stated) ? stated.GetString() : texts.FirstOrDefault(static f => f.Required).Name ?? texts.FirstOrDefault().Name;
             return display is null
                 ? null
                 : new ReferenceTarget(target, root.GetProperty("plural").GetString()!, root.GetProperty("apiPath").GetString()!, root.GetProperty("idParam").GetString()!, display,
