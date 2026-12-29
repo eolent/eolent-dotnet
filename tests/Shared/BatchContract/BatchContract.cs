@@ -410,6 +410,66 @@ public abstract partial class BatchContract
         Assert.Equal(3, await NextTicketAsync(seed, "after", "tickets"));
     }
 
+    [Fact]
+    public async Task An_attempt_that_fails_after_a_repeated_commit_undoes_what_it_did_outside_the_database()
+    {
+        var database = Guid.NewGuid().ToString();
+        var fail = new FailFirstCommit();
+        using var seed = Host(database);
+        using var ambient = new Ambient();
+        await EnsureSeriesAsync(seed, "tickets");
+
+        using var host = Host(database, options => options.AddInterceptors(fail));
+        await using var scope = host.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<BillingContext>();
+        fail.Armed = true;
+        var (attempts, undone) = (0, new List<int>());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<IUnitOfWork>().ExecuteBatchAsync(
+            (_, _) =>
+            {
+                var attempt = ++attempts;
+                context.OnBatchRollback(() =>
+                {
+                    undone.Add(attempt);
+                    return Task.CompletedTask;
+                });
+                return attempt == 1 ? Task.FromResult(true) : throw new InvalidOperationException("the second attempt fails");
+            },
+            static keep => keep,
+            CancellationToken.None));
+
+        // The first attempt may have been committed, so what it saved stays; the second was not.
+        Assert.Equal((2, 1), (attempts, fail.Failures));
+        Assert.Equal([2], undone);
+    }
+
+    [Fact]
+    public async Task A_batch_that_is_cancelled_undoes_what_it_did_outside_the_database()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var ambient = new Ambient();
+        await using var scope = host.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<BillingContext>();
+        using var cancel = new CancellationTokenSource();
+        var undone = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => scope.ServiceProvider.GetRequiredService<IUnitOfWork>().ExecuteBatchAsync(
+            async (_, token) =>
+            {
+                context.OnBatchRollback(() =>
+                {
+                    undone++;
+                    return Task.CompletedTask;
+                });
+                await cancel.CancelAsync();
+                token.ThrowIfCancellationRequested();
+                return true;
+            },
+            static keep => keep,
+            cancel.Token));
+
+        Assert.Equal(1, undone);
+    }
+
     private sealed class FailFirstCommit : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor
     {
         public bool Armed { get; set; }

@@ -287,6 +287,8 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
                 }
 
                 _context.UndoOnRollback = [];
+                // Each attempt decides for itself: a repeated one may fail before its commit, although the one before it got that far.
+                kept = false;
                 try
                 {
                     var answer = await work(new Batch(this, transaction), cancellationToken).ConfigureAwait(false);
@@ -307,9 +309,9 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
 
                     return answer;
                 }
-                catch (Exception exception) when (exception is not OperationCanceledException && !kept)
+                catch when (!kept)
                 {
-                    // Not after a commit that may have happened: what it saved must then stay.
+                    // Also when the request was cancelled. Not after a commit that may have happened: what it saved must then stay.
                     await _context.UndoAsync(0).ConfigureAwait(false);
                     throw;
                 }
