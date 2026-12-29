@@ -123,8 +123,34 @@ internal static class EntityGenerator
             .Replace("@Plural@", entity.Plural, StringComparison.Ordinal)
             .Replace("@plural@", entity.Plural.ToLowerInvariant(), StringComparison.Ordinal)
             .Replace("@entity@", entity.Name.ToLowerInvariant(), StringComparison.Ordinal)
-            .Replace("@Display@", entity.Display.Name, StringComparison.Ordinal)
+            .Replace("@NamedBy@", NamedBy(entity), StringComparison.Ordinal)
+            .Replace("@SearchDoc@", SearchDoc(entity), StringComparison.Ordinal)
+            .Replace("@SearchOrder@", SearchOrder(entity), StringComparison.Ordinal)
+            .Replace("@Display@", entity.Display?.Name, StringComparison.Ordinal)
             .Replace("@Entity@", entity.Name, StringComparison.Ordinal);
+
+    // ----- What names a row: its text field; without one its key; without a key a short id (the last eight hexadecimal digits of the id: the first ones of a UUID v7 are the time, nearly equal for neighbours).
+
+    private static string NamedBy(EntityDefinition entity)
+        => entity.Display is { } text ? "its " + text.Name
+        : entity.KeyField is { } key ? "its key, the " + key.Name + " written culture-invariant"
+        : "its short id, the last eight hexadecimal digits of its id; a screen puts the label of the entity before it";
+
+    private static string SearchDoc(EntityDefinition entity)
+        => entity.Display is { } text ? $"The rows whose {text.Name} contains the text (the case does not matter)"
+        : entity.KeyField is { } key ? $"The rows whose {key.Name}, written as text, contains the text"
+        : "The newest rows for an empty text, else the rows whose short id contains a text of at least four characters";
+
+    private static string SearchOrder(EntityDefinition entity)
+        => (entity.Display ?? entity.KeyField) is { } named ? "by " + named.Name : "newest first";
+
+    // The name of a row as a text, in C#: what the lookup answers.
+    private static string NameText(EntityDefinition entity, string row)
+        => entity.Display is { } text ? (text.Required ? $"{row}.{text.Name}" : $"{row}.{text.Name} ?? string.Empty")
+        : entity.KeyField is { } key ? $"{row}.{key.Name}.ToString({(key.Type == FieldType.Guid ? string.Empty : "CultureInfo.InvariantCulture")})"
+        : $"{row}.Id.ToString(\"N\")[^8..]";
+
+    private static bool NameNeedsCulture(EntityDefinition entity) => entity.Display is null && entity.KeyField is { Type: FieldType.Int or FieldType.Long };
 
     private static string Lines(IEnumerable<EntityField> fields, Func<EntityField, string> line, string indent, string separator = "\n")
         => string.Join(separator, fields.Select(f => indent + line(f)));
@@ -247,7 +273,7 @@ internal static class EntityGenerator
                         await using var setup = Create(database);
                         foreach (var (name, id) in new[] { ("One", first), ("Two", second), ("Three", second) })
                         {
-                            setup.Set<@Entity@>().Add(new @Entity@ { Id = Guid.CreateVersion7(), @Display@ = name, {{f.Name}} = id, CreatedAt = now, UpdatedAt = now });
+                            setup.Set<@Entity@>().Add(new @Entity@ { {{RowNamed(entity, "name")}}, {{f.Name}} = id, CreatedAt = now, UpdatedAt = now });
                         }
 
                         await setup.SaveChangesAsync();
@@ -257,7 +283,7 @@ internal static class EntityGenerator
                     await using var context = Create(database);
                     var store = new Ef@Entity@Store(context);
                     var filter = new @Entity@Filter({{f.Name}}: [second]);
-                    Assert.Equal(["Three", "Two"], (await store.ListAsync(10, null, filter, CancellationToken.None)).Items.Select(static e => e.@Display@).Order(StringComparer.Ordinal));
+                    Assert.Equal({{Expected(entity, "Three", "Two")}}, (await store.ListAsync(10, null, filter, CancellationToken.None)).Items.Select(static e => e.{{Shown(entity)}}).Order({{Comparer(entity)}}));
                     Assert.Equal(2, await store.CountAsync(filter, CancellationToken.None));
                     Assert.Equal(3, await store.CountAsync(new @Entity@Filter(), CancellationToken.None));
                 }
@@ -552,7 +578,7 @@ internal static class EntityGenerator
             /// <summary>The rows with these ids.</summary>
             Task<IReadOnlyList<@Entity@>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
-            /// <summary>The rows whose @Display@ contains the text (the case does not matter), at most <paramref name="limit"/>.</summary>
+            /// <summary>@SearchDoc@, at most <paramref name="limit"/>.</summary>
             Task<IReadOnlyList<@Entity@>> SearchAsync(string text, int limit, CancellationToken cancellationToken);
 
             /// <summary>A page of the current tenant's rows that pass the filter, newest first, after <paramref name="after"/> when given.</summary>
@@ -609,12 +635,12 @@ internal static class EntityGenerator
             }
         }
 
-        var info = entity.Display.Required ? "entity.@Display@" : "entity.@Display@ ?? string.Empty";
+        var info = NameText(entity, "entity");
         var commit = entity.Lookup ? "CommitCodeAsync" : "_unit.CommitAsync";
         return $$"""
             using System;
             using System.Collections.Generic;
-            using System.Linq;
+            {{(NameNeedsCulture(entity) ? "using System.Globalization;\n" : string.Empty)}}using System.Linq;
             using System.Threading;
             using System.Threading.Tasks;
             using Eolent.Kernel.Errors;
@@ -724,7 +750,7 @@ internal static class EntityGenerator
                 /// <summary>How many rows of the current tenant pass the filter.</summary>
                 public Task<int> CountAsync(@Entity@Filter filter, CancellationToken cancellationToken) => _store.CountAsync(filter, cancellationToken);
 
-                /// <summary>The rows whose @Display@ contains the text (the case does not matter), at most <paramref name="limit"/> (1 to <see cref="I@Entity@Lookup.MaxItems"/>): the search of the list (<c>q</c>).</summary>
+                /// <summary>@SearchDoc@, at most <paramref name="limit"/> (1 to <see cref="I@Entity@Lookup.MaxItems"/>): the search of the list (<c>q</c>).</summary>
                 public async Task<IReadOnlyList<@Entity@>> FindAsync(string text, int limit, CancellationToken cancellationToken)
                 {
                     ArgumentNullException.ThrowIfNull(text);
@@ -785,7 +811,7 @@ internal static class EntityGenerator
 
         /// <summary>What another module learns about a @Entity@: the facts it may keep a copy of in an issued document (ADR 0009, rule 4).</summary>
         /// <param name="Id">The identifier.</param>
-        /// <param name="Name">What names the row (its @Display@).</param>
+        /// <param name="Name">What names the row (@NamedBy@).</param>
         public sealed record @Entity@Info(Guid Id, string Name);
 
         /// <summary>
@@ -803,7 +829,7 @@ internal static class EntityGenerator
             /// <summary>The rows with these ids (at most <see cref="MaxItems"/> ids); an id the current tenant does not own is left out.</summary>
             Task<IReadOnlyList<@Entity@Info>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
-            /// <summary>The rows whose @Display@ contains the text (the case does not matter), at most <paramref name="limit"/> (1 to <see cref="MaxItems"/>).</summary>
+            /// <summary>@SearchDoc@, at most <paramref name="limit"/> (1 to <see cref="MaxItems"/>).</summary>
             Task<IReadOnlyList<@Entity@Info>> SearchAsync(string text, int limit, CancellationToken cancellationToken);
         }
 
@@ -833,7 +859,7 @@ internal static class EntityGenerator
             props.Append(";\n");
         }
 
-        var search = entity.Display.Required ? "e.@Display@.ToLower().Contains(needle)" : "e.@Display@ != null && e.@Display@.ToLower().Contains(needle)";
+        var search = SearchMethod(entity);
         return $$"""
             using System;
             using System.Collections.Generic;
@@ -860,7 +886,7 @@ internal static class EntityGenerator
                         entity.HasKey(static e => e.Id);
                         entity.Property(static e => e.Id).ValueGeneratedNever();
             {{props.ToString().TrimEnd('\n')}}
-            {{(entity.KeyField == entity.Display && entity.KeyWithin is null ? string.Empty : "            entity.HasIndex(static e => new { e.TenantId, e.@Display@ });")}}
+            {{(entity.Display is null || (entity.KeyField == entity.Display && entity.KeyWithin is null) ? string.Empty : "            entity.HasIndex(static e => new { e.TenantId, e.@Display@ });")}}
                         entity.HasIndex(static e => new { e.TenantId, e.CreatedAt });
             {{(entity.SoftDelete ? "            entity.HasIndex(static e => new { e.TenantId, e.IsDeleted });" : string.Empty)}}
             {{ReferenceIndexes(entity)}}
@@ -896,22 +922,7 @@ internal static class EntityGenerator
                     return await _context.Set<@Entity@>().AsNoTracking().Where(e => wanted.Contains(e.Id)).ToListAsync(cancellationToken).ConfigureAwait(false);
                 }
 
-                /// <inheritdoc />
-                public async Task<IReadOnlyList<@Entity@>> SearchAsync(string text, int limit, CancellationToken cancellationToken)
-                {
-                    ArgumentNullException.ThrowIfNull(text);
-                    // Lower case on both sides: typing "tick" finds "Ticket 1" (a plain Contains is case-sensitive on PostgreSQL).
-                    var needle = text.ToLowerInvariant();
-                    // The analyzers ask for a culture and for a StringComparison overload of Contains. EF Core translates neither, and the Npgsql provider does not translate ToLowerInvariant either; ToLower() becomes lower() on both sides. Test on PostgreSQL before removing this pragma.
-            #pragma warning disable CA1304, CA1311, CA1862
-                    return await _context.Set<@Entity@>().AsNoTracking()
-                        .Where(e => {{search}})
-                        .OrderBy(static e => e.@Display@).ThenBy(static e => e.Id)
-                        .Take(limit)
-                        .ToListAsync(cancellationToken).ConfigureAwait(false);
-            #pragma warning restore CA1304, CA1311, CA1862
-                }
-
+            {{search}}
                 /// <inheritdoc />
                 public async Task<@Entity@Page> ListAsync(int limit, @Entity@Position? after, @Entity@Filter filter, CancellationToken cancellationToken)
                 {
@@ -977,6 +988,62 @@ internal static class EntityGenerator
             }
 
             """;
+    }
+
+    // The search of the store, as a member of the class (its lines are indented like the members around it).
+    private static string SearchMethod(EntityDefinition entity)
+    {
+        const string Head = """
+                /// <inheritdoc />
+                public async Task<IReadOnlyList<@Entity@>> SearchAsync(string text, int limit, CancellationToken cancellationToken)
+                {
+                    ArgumentNullException.ThrowIfNull(text);
+            """;
+        if ((entity.Display ?? entity.KeyField) is not { } named)
+        {
+            return Head + """
+
+                        // The short id is the end of the id written as text (36 characters, so it starts at 28). No column and no index hold it: the tenant's rows are scanned.
+                        var needle = text.ToLowerInvariant();
+                        if (needle.Length is > 0 and < 4)
+                        {
+                            return [];
+                        }
+
+                        var items = _context.Set<@Entity@>().AsNoTracking();
+                        // EF Core translates neither a culture nor a range: ToString() and ToLower() become the text of the id in lower case on both databases.
+                #pragma warning disable CA1304, CA1305, CA1311, CA1862, IDE0057
+                        if (needle.Length > 0)
+                        {
+                            items = items.Where(e => e.Id.ToString().ToLower().Substring(28).Contains(needle));
+                        }
+                #pragma warning restore CA1304, CA1305, CA1311, CA1862, IDE0057
+                        return await items.OrderByDescending(static e => e.CreatedAt).ThenByDescending(static e => e.Id)
+                            .Take(limit)
+                            .ToListAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                """;
+        }
+
+        var text = entity.Display is not null;
+        var condition = !text ? $"e.{named.Name}.ToString().ToLower().Contains(needle)"
+            : named.Required ? "e.@Display@.ToLower().Contains(needle)" : "e.@Display@ != null && e.@Display@.ToLower().Contains(needle)";
+        var comment = text
+            ? "        // Lower case on both sides: typing \"tick\" finds \"Ticket 1\" (a plain Contains is case-sensitive on PostgreSQL).\n"
+            : "        // The key is searched as the database writes it as text (no culture); no index serves this: the tenant's rows are scanned.\n";
+        var why = text
+            ? "        // The analyzers ask for a culture and for a StringComparison overload of Contains. EF Core translates neither, and the Npgsql provider does not translate ToLowerInvariant either; ToLower() becomes lower() on both sides. Test on PostgreSQL before removing this pragma.\n"
+            : "        // The analyzers ask for a culture. EF Core does not translate one: ToString() and ToLower() become the key as text in lower case on both databases.\n";
+        var codes = text ? "CA1304, CA1311, CA1862" : "CA1304, CA1305, CA1311, CA1862";
+        return Head + "\n" + comment + "        var needle = text.ToLowerInvariant();\n" + why + $"#pragma warning disable {codes}\n" + $$"""
+                    return await _context.Set<@Entity@>().AsNoTracking()
+                        .Where(e => {{condition}})
+                        .OrderBy(static e => e.{{named.Name}}).ThenBy(static e => e.Id)
+                        .Take(limit)
+                        .ToListAsync(cancellationToken).ConfigureAwait(false);
+
+            """ + $"#pragma warning restore {codes}\n    }}\n";
     }
 
     private static string EndpointsFile(EntityDefinition entity)
@@ -1187,7 +1254,7 @@ internal static class EntityGenerator
                             throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
                         }
 
-                        // A search has no total and its own order (by @Display@): asking for either is refused, not ignored.
+                        // A search has no total and its own order (@SearchOrder@): asking for either is refused, not ignored.
                         if (request.IncludeTotal)
                         {
                             throw new EolentValidationException([ValidationItem.InvalidParameter("includeTotal")]);
@@ -1296,7 +1363,7 @@ internal static class EntityGenerator
             extra.Append("\n    }\n");
         }
 
-        var invalid = display.Required
+        var invalid = display is { Required: true }
             ? "    [Theory]\n    [InlineData(\"\")]\n    [InlineData(\"   \")]\n    public async Task A_@Display@_that_is_empty_is_refused_and_nothing_is_stored(string text)\n    {\n        var (service, store, unit) = Create();\n        await Assert.ThrowsAsync<EolentValidationException>(() => service.CreateAsync(Valid() with { @Display@ = text }, CancellationToken.None));\n        Assert.Empty(store.Rows);\n        Assert.Equal(0, unit.Commits);\n    }\n"
             : string.Empty;
         if (entity.Fields.FirstOrDefault(static f => f.Reference is not null) is { } reference)
@@ -1359,11 +1426,35 @@ internal static class EntityGenerator
             }
         }
 
+        // The field the change tests change: the text that names a row, else any a client writes (not a secret, not the department that owns the row, not a bool, which Assert.Equal does not take).
+        var changed = display ?? entity.ClientFields.FirstOrDefault(f => f.Type is not (FieldType.Secret or FieldType.Bool) && !(entity.Owned == "department" && f.Name == "DepartmentId"));
+        var changes = changed is null ? string.Empty : $$"""
+
+                [Fact]
+                public async Task A_change_without_a_property_leaves_the_@entity@_alone()
+                {
+                    var (service, _, unit) = Create();
+                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
+                    await service.UpdateAsync(created, new Update@Entity@(), CancellationToken.None);
+                    Assert.Equal({{changed.Sample}}, created.{{changed.Name}});
+                    Assert.Equal(2, unit.Commits);
+                }
+
+                [Fact]
+                public async Task A_change_with_a_value_changes_the_@entity@()
+                {
+                    var (service, _, _) = Create();
+                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
+                    await service.UpdateAsync(created, new Update@Entity@ { {{changed.Name}} = {{changed.OtherSample}} }, CancellationToken.None);
+                    Assert.Equal({{changed.OtherSample}}, created.{{changed.Name}});
+                }
+            """;
+
         // The collections are used by the test of an optional field (a set of cleared names) and by the lookups of the referred entities.
         var collections = optional is not null || Targets(entity).Any() ? "using System.Collections.Generic;\n" : string.Empty;
         return $$"""
             using System;
-            {{collections}}using System.Linq;
+            {{collections}}{{(NameNeedsCulture(entity) ? "using System.Globalization;\n" : string.Empty)}}using System.Linq;
             using System.Threading;
             using System.Threading.Tasks;
             using Eolent.Kernel.Errors;
@@ -1417,24 +1508,7 @@ internal static class EntityGenerator
             {{invalid.TrimEnd('\n')}}
             {{SecretServiceTests(entity).TrimEnd('\n')}}
 
-                [Fact]
-                public async Task A_change_without_a_property_leaves_the_@entity@_alone()
-                {
-                    var (service, _, unit) = Create();
-                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
-                    await service.UpdateAsync(created, new Update@Entity@(), CancellationToken.None);
-                    Assert.Equal({{display.Sample}}, created.@Display@);
-                    Assert.Equal(2, unit.Commits);
-                }
-
-                [Fact]
-                public async Task A_change_with_a_value_changes_the_@entity@()
-                {
-                    var (service, _, _) = Create();
-                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
-                    await service.UpdateAsync(created, new Update@Entity@ { @Display@ = {{display.OtherSample}} }, CancellationToken.None);
-                    Assert.Equal({{display.OtherSample}}, created.@Display@);
-                }
+            {{changes.ToString().TrimStart('\n').TrimEnd('\n')}}
             {{extra.ToString().TrimEnd('\n')}}
 
                 [Fact]
@@ -1455,18 +1529,7 @@ internal static class EntityGenerator
                     Assert.Equal(2, (await service.GetManyAsync([first.Id, second.Id, Guid.NewGuid()], CancellationToken.None)).Count);
                 }
 
-                [Fact]
-                public async Task The_search_of_the_list_ignores_the_case_and_is_bounded()
-                {
-                    var (service, _, _) = Create();
-                    var created = await service.CreateAsync(Valid(), CancellationToken.None);
-                    var text = created.@Display@!;
-                    Assert.Single(await service.FindAsync(text.ToUpperInvariant(), 10, CancellationToken.None));
-                    Assert.Single(await service.FindAsync(text.ToLowerInvariant(), 10, CancellationToken.None));
-                    Assert.Empty(await service.FindAsync(text + "-no-such-text", 10, CancellationToken.None));
-                    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.FindAsync("a", I@Entity@Lookup.MaxItems + 1, CancellationToken.None));
-                    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.FindAsync("a", 0, CancellationToken.None));
-                }
+            {{ServiceSearchTest(entity)}}
 
                 [Fact]
                 public async Task The_total_counts_every_row_of_the_tenant()
@@ -1525,6 +1588,23 @@ internal static class EntityGenerator
             }
 
             """;
+    }
+
+    private static string ServiceSearchTest(EntityDefinition entity)
+    {
+        var (name, read) = entity.Display is not null
+            ? ("The_search_of_the_list_ignores_the_case_and_is_bounded", "        var text = created.@Display@!;\n")
+            : entity.KeyField is not null
+            ? ("The_search_of_the_list_finds_by_the_key_and_is_bounded", "        var text = " + NameText(entity, "created") + ";\n        Assert.Equal(text, (await service.GetAsync(created.Id, CancellationToken.None))?.Name);\n")
+            : ("The_search_of_the_list_finds_by_the_short_id_and_is_bounded", "        var text = " + NameText(entity, "created") + ";\n        Assert.Equal(text, (await service.GetAsync(created.Id, CancellationToken.None))?.Name);\n");
+        var shortId = entity.Display is null && entity.KeyField is null
+            ? "        Assert.Single(await service.FindAsync(text[..4], 10, CancellationToken.None));\n        Assert.Empty(await service.FindAsync(text[..3], 10, CancellationToken.None));\n        Assert.Single(await service.FindAsync(string.Empty, 10, CancellationToken.None));\n"
+            : string.Empty;
+        return "    [Fact]\n    public async Task " + name + "()\n    {\n        var (service, _, _) = Create();\n        var created = await service.CreateAsync(Valid(), CancellationToken.None);\n" + read
+            + "        Assert.Single(await service.FindAsync(text.ToUpperInvariant(), 10, CancellationToken.None));\n        Assert.Single(await service.FindAsync(text.ToLowerInvariant(), 10, CancellationToken.None));\n" + shortId
+            + "        Assert.Empty(await service.FindAsync(text + \"-no-such-text\", 10, CancellationToken.None));\n"
+            + "        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.FindAsync(\"a\", I@Entity@Lookup.MaxItems + 1, CancellationToken.None));\n"
+            + "        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.FindAsync(\"a\", 0, CancellationToken.None));\n    }";
     }
 
     // ----- The natural key (--key, --key-within): a unique index, FindByKeyAsync and RemoveAsync.
@@ -1602,7 +1682,7 @@ internal static class EntityGenerator
         string Row(string display, string keyValue, string parentValue)
         {
             var parts = new List<string> { "Id = Guid.CreateVersion7()" };
-            if (key.Name != entity.Display.Name)
+            if (entity.Display is not null && key.Name != entity.Display.Name)
             {
                 parts.Add($"@Display@ = {display}");
             }
@@ -1660,8 +1740,10 @@ internal static class EntityGenerator
     // The store in memory that the tests of the use cases share (one per entity, written with it): a query added to the store interface is added here once, or in a partial class of its own beside it.
     private static string MemoryStoreFile(EntityDefinition entity)
     {
-        var display = entity.Display;
-        var search = display.Required ? "r.@Display@.Contains(text, StringComparison.OrdinalIgnoreCase)" : "r.@Display@ is not null && r.@Display@.Contains(text, StringComparison.OrdinalIgnoreCase)";
+        var search = entity.Display is { } display
+            ? (display.Required ? "r.@Display@.Contains(text, StringComparison.OrdinalIgnoreCase)" : "r.@Display@ is not null && r.@Display@.Contains(text, StringComparison.OrdinalIgnoreCase)")
+            : entity.KeyField is not null ? NameText(entity, "r") + ".Contains(text, StringComparison.OrdinalIgnoreCase)"
+            : "text.Length == 0 || (text.Length >= 4 && " + NameText(entity, "r") + ".Contains(text, StringComparison.OrdinalIgnoreCase))";
         var key = entity.KeyField is null
             ? string.Empty
             : $$"""
@@ -1681,7 +1763,7 @@ internal static class EntityGenerator
         return $$"""
             using System;
             using System.Collections.Generic;
-            using System.Linq;
+            {{(NameNeedsCulture(entity) ? "using System.Globalization;\n" : string.Empty)}}using System.Linq;
             using System.Threading;
             using System.Threading.Tasks;
             using @Ns@.Application;
@@ -1783,6 +1865,119 @@ internal static class EntityGenerator
 
             """));
 
+    // How the store tests tell their rows apart: by the text field, else by an id made of the name.
+    private static string Shown(EntityDefinition entity) => entity.Display?.Name ?? "Id";
+
+    private static string Named(EntityDefinition entity, string name) => entity.Display is null ? $"IdOf(\"{name}\")" : $"\"{name}\"";
+
+    private static string RowNamed(EntityDefinition entity, string variable) => entity.Display is null ? $"Id = IdOf({variable})" : $"Id = Guid.CreateVersion7(), @Display@ = {variable}";
+
+    // The two rows a filter keeps, in the order the found ones are compared in: ids of names are not in the order of the names, so both sides are sorted.
+    private static string Expected(EntityDefinition entity, string first, string second)
+        => entity.Display is null ? $"new[] {{ IdOf(\"{first}\"), IdOf(\"{second}\") }}.Order()" : $"[\"{first}\", \"{second}\"]";
+
+    private static string Comparer(EntityDefinition entity) => entity.Display is null ? string.Empty : "StringComparer.Ordinal";
+
+    private static string IdOfHelper(EntityDefinition entity)
+        => entity.Display is not null
+            ? string.Empty
+            : """
+
+                    // A fixed id for a name, so that a test tells its rows apart: the name is the end of the id, so every name has its own short id.
+                    private static Guid IdOf(string name)
+                    {
+                        var bytes = new byte[16];
+                        System.Text.Encoding.ASCII.GetBytes(name).CopyTo(bytes, 16 - name.Length);
+                        return new Guid(bytes, bigEndian: true);
+                    }
+
+                """;
+
+    private static string StoreSearchTest(EntityDefinition entity)
+    {
+        if (entity.Display is not null)
+        {
+            return """
+                    [Fact]
+                    public async Task A_search_ignores_the_case_orders_by_the_name_and_stops_at_the_limit()
+                    {
+                        var database = Guid.NewGuid().ToString();
+                        var now = DateTimeOffset.UtcNow;
+                        await AddAsync(database, TenantA, "ticket 2", now);
+                        await AddAsync(database, TenantA, "Ticket 1", now.AddMinutes(1));
+                        await AddAsync(database, TenantA, "Other", now.AddMinutes(2));
+                        await AddAsync(database, TenantB, "Ticket 3", now);
+
+                        using var scope = AmbientTenantContext.Use(TenantA);
+                        await using var context = Create(database);
+                        var store = new Ef@Entity@Store(context);
+                        // The names are chosen so that the order is the same whether the comparison is ordinal or by a culture: "Ticket 1" comes before "ticket 2" in both.
+                        Assert.Equal(["Ticket 1", "ticket 2"], (await store.SearchAsync("TICK", 10, CancellationToken.None)).Select(static e => e.@Display@));
+                        Assert.Equal(["Ticket 1"], (await store.SearchAsync("tick", 1, CancellationToken.None)).Select(static e => e.@Display@));
+                        Assert.Empty(await store.SearchAsync("nothing like it", 10, CancellationToken.None));
+                    }
+                """;
+        }
+
+        if (entity.KeyField is not { } key)
+        {
+            return """
+                    [Fact]
+                    public async Task A_search_finds_the_short_id_from_four_characters_and_an_empty_one_lists_the_newest()
+                    {
+                        var database = Guid.NewGuid().ToString();
+                        var now = DateTimeOffset.UtcNow;
+                        await AddAsync(database, TenantA, "First", now);
+                        await AddAsync(database, TenantA, "Second", now.AddMinutes(1));
+                        await AddAsync(database, TenantB, "Third", now);
+
+                        using var scope = AmbientTenantContext.Use(TenantA);
+                        await using var context = Create(database);
+                        var store = new Ef@Entity@Store(context);
+                        var wanted = IdOf("First").ToString("N")[^8..];
+                        Assert.Equal([IdOf("First")], (await store.SearchAsync(wanted.ToUpperInvariant(), 10, CancellationToken.None)).Select(static e => e.Id));
+                        Assert.Equal([IdOf("First")], (await store.SearchAsync(wanted[..4], 10, CancellationToken.None)).Select(static e => e.Id));
+                        Assert.Empty(await store.SearchAsync(wanted[..3], 10, CancellationToken.None));
+                        Assert.Empty(await store.SearchAsync(IdOf("Third").ToString("N")[^8..], 10, CancellationToken.None));
+                        Assert.Equal([IdOf("Second"), IdOf("First")], (await store.SearchAsync(string.Empty, 10, CancellationToken.None)).Select(static e => e.Id));
+                        Assert.Equal([IdOf("Second")], (await store.SearchAsync(string.Empty, 1, CancellationToken.None)).Select(static e => e.Id));
+                    }
+                """;
+        }
+
+        // Three keys, two of which contain the needle, added out of their order.
+        var guid = key.Type == FieldType.Guid;
+        string Value(string number, string hex) => guid ? $"Guid.Parse(\"00000000-0000-4000-8000-0000000000{hex}\")" : number + (key.Type == FieldType.Long ? "L" : string.Empty);
+        var (low, high, other) = (Value("12", "a1"), Value("21", "a2"), Value("3", "b3"));
+        var needle = guid ? "0000000000A" : "1";
+        return $$"""
+                [Fact]
+                public async Task A_search_finds_the_key_as_text_and_orders_by_the_key()
+                {
+                    var database = Guid.NewGuid().ToString();
+                    var now = DateTimeOffset.UtcNow;
+                    using (AmbientTenantContext.Use(TenantA))
+                    {
+                        await using var setup = Create(database);
+                        foreach (var value in new[] { {{high}}, {{other}}, {{low}} })
+                        {
+                            setup.Set<@Entity@>().Add(new @Entity@ { Id = Guid.CreateVersion7(), {{key.Name}} = value, CreatedAt = now, UpdatedAt = now });
+                        }
+
+                        await setup.SaveChangesAsync();
+                    }
+
+                    using var scope = AmbientTenantContext.Use(TenantA);
+                    await using var context = Create(database);
+                    var store = new Ef@Entity@Store(context);
+                    Assert.Equal([{{low}}, {{high}}], (await store.SearchAsync("{{needle}}", 10, CancellationToken.None)).Select(static e => e.{{key.Name}}));
+                    Assert.Equal([{{low}}], (await store.SearchAsync("{{needle}}", 1, CancellationToken.None)).Select(static e => e.{{key.Name}}));
+                    Assert.Equal(3, (await store.SearchAsync(string.Empty, 10, CancellationToken.None)).Count);
+                    Assert.Empty(await store.SearchAsync("nothing like it", 10, CancellationToken.None));
+                }
+            """;
+    }
+
     private static string StoreTestsFile(EntityDefinition entity) => $$"""
         using System;
         using System.Collections.Generic;
@@ -1815,9 +2010,10 @@ internal static class EntityGenerator
                 using var scope = AmbientTenantContext.Use(tenant);
                 await using var context = Create(database);
                 var store = new Ef@Entity@Store(context);
-                store.Add(new @Entity@ { Id = Guid.CreateVersion7(), @Display@ = text, CreatedAt = at, UpdatedAt = at });
+                store.Add(new @Entity@ { {{RowNamed(entity, "text")}}, CreatedAt = at, UpdatedAt = at });
                 await context.SaveChangesAsync();
             }
+        {{IdOfHelper(entity)}}
 
             [Fact]
             public async Task A_tenant_sees_only_its_own_rows_and_the_data_layer_stamps_the_tenant_and_the_version()
@@ -1830,7 +2026,7 @@ internal static class EntityGenerator
                 using var scope = AmbientTenantContext.Use(TenantA);
                 await using var context = Create(database);
                 var found = Assert.Single(await new Ef@Entity@Store(context).SearchAsync(string.Empty, 10, CancellationToken.None));
-                Assert.Equal("Alpha", found.@Display@);
+                Assert.Equal({{Named(entity, "Alpha")}}, found.{{Shown(entity)}});
                 Assert.Equal(TenantA, found.TenantId);
                 Assert.False(string.IsNullOrEmpty(found.Version));
                 Assert.Null(await new Ef@Entity@Store(context).GetAsync(Guid.NewGuid(), CancellationToken.None));
@@ -1850,34 +2046,17 @@ internal static class EntityGenerator
                 await using var context = Create(database);
                 var store = new Ef@Entity@Store(context);
                 var first = await store.ListAsync(2, null, new @Entity@Filter(), CancellationToken.None);
-                Assert.Equal(["Item 4", "Item 3"], first.Items.Select(static e => e.@Display@));
+                Assert.Equal([{{Named(entity, "Item 4")}}, {{Named(entity, "Item 3")}}], first.Items.Select(static e => e.{{Shown(entity)}}));
                 Assert.True(first.HasMore);
                 var last = first.Items[^1];
                 var second = await store.ListAsync(2, new @Entity@Position(last.CreatedAt, last.Id), new @Entity@Filter(), CancellationToken.None);
-                Assert.Equal(["Item 2", "Item 1"], second.Items.Select(static e => e.@Display@));
+                Assert.Equal([{{Named(entity, "Item 2")}}, {{Named(entity, "Item 1")}}], second.Items.Select(static e => e.{{Shown(entity)}}));
                 var third = await store.ListAsync(2, new @Entity@Position(second.Items[^1].CreatedAt, second.Items[^1].Id), new @Entity@Filter(), CancellationToken.None);
-                Assert.Equal(["Item 0"], third.Items.Select(static e => e.@Display@));
+                Assert.Equal([{{Named(entity, "Item 0")}}], third.Items.Select(static e => e.{{Shown(entity)}}));
                 Assert.False(third.HasMore);
             }
 
-            [Fact]
-            public async Task A_search_ignores_the_case_orders_by_the_name_and_stops_at_the_limit()
-            {
-                var database = Guid.NewGuid().ToString();
-                var now = DateTimeOffset.UtcNow;
-                await AddAsync(database, TenantA, "ticket 2", now);
-                await AddAsync(database, TenantA, "Ticket 1", now.AddMinutes(1));
-                await AddAsync(database, TenantA, "Other", now.AddMinutes(2));
-                await AddAsync(database, TenantB, "Ticket 3", now);
-
-                using var scope = AmbientTenantContext.Use(TenantA);
-                await using var context = Create(database);
-                var store = new Ef@Entity@Store(context);
-                // The names are chosen so that the order is the same whether the comparison is ordinal or by a culture: "Ticket 1" comes before "ticket 2" in both.
-                Assert.Equal(["Ticket 1", "ticket 2"], (await store.SearchAsync("TICK", 10, CancellationToken.None)).Select(static e => e.@Display@));
-                Assert.Equal(["Ticket 1"], (await store.SearchAsync("tick", 1, CancellationToken.None)).Select(static e => e.@Display@));
-                Assert.Empty(await store.SearchAsync("nothing like it", 10, CancellationToken.None));
-            }
+        {{StoreSearchTest(entity)}}
 
             [Fact]
             public async Task A_filter_of_id_keeps_the_rows_of_the_tenant_with_one_of_the_ids()
@@ -1901,8 +2080,8 @@ internal static class EntityGenerator
                 await using var context = Create(database);
                 var store = new Ef@Entity@Store(context);
                 var rows = (await store.ListAsync(10, null, new @Entity@Filter(), CancellationToken.None)).Items;
-                var filter = new @Entity@Filter(Id: [.. rows.Where(static e => e.@Display@ != "Two").Select(static e => e.Id), other]);
-                Assert.Equal(["One", "Three"], (await store.ListAsync(10, null, filter, CancellationToken.None)).Items.Select(static e => e.@Display@).Order(StringComparer.Ordinal));
+                var filter = new @Entity@Filter(Id: [.. rows.Where(static e => e.{{Shown(entity)}} != {{Named(entity, "Two")}}).Select(static e => e.Id), other]);
+                Assert.Equal({{Expected(entity, "One", "Three")}}, (await store.ListAsync(10, null, filter, CancellationToken.None)).Items.Select(static e => e.{{Shown(entity)}}).Order({{Comparer(entity)}}));
                 Assert.Equal(2, await store.CountAsync(filter, CancellationToken.None));
         @LookupBegin@
                 Assert.Equal(2, (await store.ListInOrderAsync(10, null, filter, CancellationToken.None)).Items.Count);

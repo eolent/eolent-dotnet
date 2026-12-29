@@ -325,7 +325,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The first entity, singular.")] string entity,
         [Description("The plural of the entity.")] string? plural = null,
         [Description("The first part of the project names (default: that of the host).")] string? prefix = null,
-        [Description("The fields of the first entity, as for add_entity. The first string field names a row in lookups (a secret never does); omit for one required text field called name.")] FieldInput[]? fields = null,
+        [Description("The fields of the first entity, as for add_entity. A row is named in lookups by the first required string field a client writes, else by the first optional one, else by the key, else by a short id (a secret never names it); omit for one required text field called name.")] FieldInput[]? fields = null,
         [Description("Also write the screens of the first entity into the web project with @eolent/web (needs web/ and Node.js 22.18 or later).")] bool ui = false,
         [Description("Leave out the native create (POST) of the first entity: no endpoint, no Create permission, and with ui no create form. The service keeps CreateAsync for the application's own code (a sync that mirrors rows from elsewhere).")] bool noCreate = false,
         [Description("Leave out the native update (PATCH) of the first entity: no endpoint, no Update permission, and with ui a read-only detail. The service keeps UpdateAsync.")] bool noUpdate = false,
@@ -372,7 +372,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
     private Task<CallToolResult> AddEntity(
         [Description("The entity name, singular, starting with a capital letter.")] string entity,
         [Description("The module to add it to.")] string module,
-        [Description("The fields. The first string field names a row in lookups (a secret never does); omit for one required text field called name.")] FieldInput[]? fields = null,
+        [Description("The fields. A row is named in lookups by the first required string field a client writes, else by the first optional one, else by the key, else by a short id (a secret never names it); omit for one required text field called name.")] FieldInput[]? fields = null,
         [Description("The plural of the entity.")] string? plural = null,
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
         [Description("Also write the screens of the entity (list, create form, detail, texts, tests) into the web project and register them, with @eolent/web from the entity's definition; needs web/ and Node.js 22.18 or later. Run eolent web sync afterwards.")] bool ui = false,

@@ -174,10 +174,9 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             return (null, null, $"{serverReference.Name} is ref={serverReference.Reference} and server: a reference is checked where a client writes it, and a server field is never written by a client; leave out ref= (a plain guid the module fills) or server");
         }
 
-        var display = DisplayOf(fields);
-        if (display.Server)
+        if (fields.All(static f => f.Server))
         {
-            return (null, null, $"{display.Name} names a row (the first required text field) and cannot be server: give a text field that a client writes first, or make {display.Name} a field a client writes");
+            return (null, null, "every field is server, so no create or change could set anything: give at least one field a client writes");
         }
 
         if (keyWithin is not null && key is null)
@@ -303,19 +302,26 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     private static partial Regex Identifier();
 
     /// <summary>
-    /// The field that names a row in lookups, searches and tests: the first required text field, or the first text field; a field of fixed values (a status) only when there is no other, as
-    /// <c>@eolent/web</c> chooses it.
+    /// The text field that names a row in lookups, searches and tests, or null when the entity has none: of the text fields a client writes, the first required one, else the first; a field of fixed
+    /// values (a status) only when there is no other, as <c>@eolent/web</c> chooses it. A server field and a secret never name a row.
     /// </summary>
-    public EntityField Display => DisplayOf(Fields);
+    public EntityField? Display => DisplayOf(Fields);
 
     /// <summary>The display field of a list of fields (see <see cref="Display"/>).</summary>
-    public static EntityField DisplayOf(IReadOnlyList<EntityField> fields)
+    public static EntityField? DisplayOf(IReadOnlyList<EntityField> fields)
     {
         ArgumentNullException.ThrowIfNull(fields);
-        var free = fields.Where(static f => f.Type == FieldType.String && f.Values is null).ToList();
-        var text = free.Count > 0 ? free : [.. fields.Where(static f => f.Type == FieldType.String)];
-        return text.FirstOrDefault(static f => f.Required) ?? text[0];
+        var strings = fields.Where(static f => f.Type == FieldType.String && f.Client).ToList();
+        var free = strings.Where(static f => f.Values is null).ToList();
+        var text = free.Count > 0 ? free : strings;
+        return text.FirstOrDefault(static f => f.Required) ?? text.FirstOrDefault();
     }
+
+    /// <summary>
+    /// What names a row of an entity without a <see cref="Display"/> field, as its definition and the references to it say it: the wire name of its key, else <c>id</c> (a short id, the last eight
+    /// hexadecimal digits of the id). Null for an entity with a text field.
+    /// </summary>
+    public string? NameWithoutText => Display is not null ? null : KeyField?.Wire ?? "id";
 
     /// <summary>Reads the <c>--field</c> texts; the problem is the message for a command line that is wrong, or null.</summary>
     public static (IReadOnlyList<EntityField> Fields, string? Problem) ParseFields(IReadOnlyList<string> texts)
@@ -349,7 +355,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             return ([], $"the secret \"{shown.Name}\" shows as {shown.Name}IsSet, which is also a field; choose another name");
         }
 
-        return fields.Any(static f => f.Type == FieldType.String) ? (fields, null) : ([], "give at least one text field (string): the first one names a row in lookups and searches");
+        return (fields, null);
     }
 
     internal static (EntityField? Field, string? Problem) ParseField(string text)
