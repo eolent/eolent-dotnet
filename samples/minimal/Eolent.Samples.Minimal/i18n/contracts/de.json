@@ -1,0 +1,8 @@
+{
+  "Contracts.Contracts.Title": "Verträge",
+  "Contracts.Partners.Title": "Partner",
+  "Contracts.Contracts.NumberTaken.Title": "Die Vertragsnummer wird bereits verwendet",
+  "Contracts.Contracts.NumberTaken.Detail": "Ein Vertrag mit der Nummer {number} existiert in diesem Mandanten bereits.",
+  "Contracts.Contracts.CodeTaken.Title": "Der Vertragscode wird bereits verwendet",
+  "Contracts.Contracts.CodeTaken.Detail": "Ein Vertrag mit dem Code {code} existiert in diesem Mandanten bereits."
+}
