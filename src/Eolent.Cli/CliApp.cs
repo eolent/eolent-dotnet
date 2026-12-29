@@ -565,6 +565,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return "give --prefix (no host project to take it from)";
         }
 
+        if (EntityNames.Problem(entity, prefix, module) is { } nameProblem)
+        {
+            return nameProblem;
+        }
+
         var projectFolder = Path.Combine(root, "src", prefix + "." + module);
         ImportShape? shape = null;
         if (args.Flag("import"))

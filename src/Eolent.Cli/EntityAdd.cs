@@ -154,6 +154,11 @@ public sealed partial class CliApp
             return moduleProblem;
         }
 
+        if (EntityNames.Problem(name, prefix, module) is { } unbuildable)
+        {
+            return unbuildable;
+        }
+
         var ns = prefix + "." + module;
         var api = Path.Combine(moduleFolder, ns + ".Api");
         var moduleClass = Path.Combine(api, module + "Module.cs");
