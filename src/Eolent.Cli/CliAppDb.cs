@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -130,15 +131,31 @@ public sealed partial class CliApp
         return await SchemaReader.Create(kind, connection, schema).ReadAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
-    /// <summary>Removes every value of the connection string from a message.</summary>
+    /// <summary>Removes every value of the connection string from a message, and a password of any length.</summary>
     internal static string Scrub(string message, string? connectionString)
     {
-        var values = (connectionString ?? "").Split(';')
+        var values = new List<string>();
+        try
+        {
+            // Read as the drivers read it: a quoted value may hold ';', '=' and quotes.
+            var parts = new DbConnectionStringBuilder { ConnectionString = connectionString };
+            foreach (string key in parts.Keys)
+            {
+                var value = Convert.ToString(parts[key], CultureInfo.InvariantCulture) ?? "";
+                var secret = key.Contains("password", StringComparison.OrdinalIgnoreCase) || key.Contains("pwd", StringComparison.OrdinalIgnoreCase);
+                values.AddRange(value.Split(',').Append(value).Where(v => v.Length >= (secret ? 1 : 3)));
+            }
+        }
+        catch (ArgumentException)
+        {
+            // Not a connection string: its pieces are removed below.
+        }
+
+        values.AddRange((connectionString ?? "").Split(';')
             .Select(part => part[(part.IndexOf('=', StringComparison.Ordinal) + 1)..].Trim().Trim('"', '\''))
             .SelectMany(value => value.Split(',').Append(value))
-            .Where(value => value.Length >= 3)
-            .OrderByDescending(value => value.Length);
-        return values.Aggregate(message, (text, value) => text.Replace(value, "***", StringComparison.OrdinalIgnoreCase));
+            .Where(value => value.Length >= 3));
+        return values.Distinct().OrderByDescending(value => value.Length).Aggregate(message, (text, value) => text.Replace(value, "***", StringComparison.OrdinalIgnoreCase));
     }
 
     private static ImportDescription ReadDescription(string path)

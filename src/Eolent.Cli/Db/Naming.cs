@@ -51,7 +51,13 @@ internal static partial class Naming
             return word[..^3] + "y";
         }
 
-        if (word.EndsWith("sses", StringComparison.Ordinal) || word.EndsWith("xes", StringComparison.Ordinal) || word.EndsWith("ches", StringComparison.Ordinal) || word.EndsWith("shes", StringComparison.Ordinal) || word.EndsWith("uses", StringComparison.Ordinal))
+        if (word.EndsWith("sses", StringComparison.Ordinal) || word.EndsWith("xes", StringComparison.Ordinal) || word.EndsWith("ches", StringComparison.Ordinal) || word.EndsWith("shes", StringComparison.Ordinal))
+        {
+            return word[..^2];
+        }
+
+        // "statuses" and "buses" are of a word in -us; "warehouses" and "causes" of one in -use.
+        if (word.EndsWith("uses", StringComparison.Ordinal) && !word.EndsWith("ouses", StringComparison.Ordinal) && !word.EndsWith("auses", StringComparison.Ordinal))
         {
             return word[..^2];
         }
