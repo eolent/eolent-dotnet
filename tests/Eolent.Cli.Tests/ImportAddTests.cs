@@ -154,6 +154,17 @@ public sealed class ImportAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_linked_record_with_a_guid_key_is_named_by_it_although_its_rows_are_shown_by_a_short_id()
+    {
+        var root = await ShopAsync();
+        Assert.Equal(0, await RunAsync(root, "entity", "add", "Device", "--module", "Shop", "--field", "serial:guid:required", "--key", "serial"));
+        Assert.Equal(0, await RunAsync(root, "entity", "add", "Reading", "--module", "Shop", "--field", "value:int:required", "--field", "deviceId:guid:required:ref=Device", "--import"));
+        var queries = Read(root, "Octo.Shop.Infrastructure/ReadingImportQueries.cs");
+        Assert.Contains("keys.Contains(x.Serial)", queries, StringComparison.Ordinal);
+        Assert.Contains("Guid.TryParse(text, out var value)", queries, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_dry_run_writes_nothing()
     {
         var root = await ShopAsync();
