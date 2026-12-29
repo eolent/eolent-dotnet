@@ -194,6 +194,7 @@ public sealed class GeneratorOutputTests : IDisposable
         Assert.Contains("new(entity.Id, entity.Id.ToString(\"N\")[^8..])", File.ReadAllText(Module("Octo.Supply.Application/StockService.cs")), StringComparison.Ordinal);
         Assert.Contains("e.TenantId, e.MovementId", File.ReadAllText(Module("Octo.Supply.Infrastructure/StockStore.cs")), StringComparison.Ordinal);
         Assert.Contains("\"display\": \"id\"", Definition("Stock"), StringComparison.Ordinal);
+        Assert.Contains("A_search_finds_the_short_id_from_four_characters", File.ReadAllText(Tests("StockStoreTests.cs")), StringComparison.Ordinal);
 
         // A reference to such an entity says in the definition how its rows are named.
         var allocation = Definition("Allocation");

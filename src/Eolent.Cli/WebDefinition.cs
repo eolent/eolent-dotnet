@@ -228,7 +228,7 @@ internal static class WebDefinition
                 .Select(static f => (Name: f.GetProperty("name").GetString()!, Required: f.GetProperty("required").GetBoolean(), Free: !f.TryGetProperty("values", out _)))
                 .ToList();
             var texts = strings.Any(static f => f.Free) ? [.. strings.Where(static f => f.Free)] : strings;
-            var display = root.TryGetProperty("display", out var stated) ? stated.GetString() : texts.FirstOrDefault(static f => f.Required).Name ?? texts.FirstOrDefault().Name;
+            var display = root.TryGetProperty("display", out var stated) && stated.GetString() is { } said ? said : texts.FirstOrDefault(static f => f.Required).Name ?? texts.FirstOrDefault().Name;
             return display is null
                 ? null
                 : new ReferenceTarget(target, root.GetProperty("plural").GetString()!, root.GetProperty("apiPath").GetString()!, root.GetProperty("idParam").GetString()!, display,
