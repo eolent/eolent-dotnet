@@ -82,6 +82,7 @@ public static class AuditEndpoints
             ["resource"] = new JsonObject { ["type"] = "object" },
             ["changes"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "object" } },
             ["changesTruncated"] = new JsonObject { ["type"] = "boolean" },
+            ["count"] = new JsonObject { ["type"] = "integer" },
             ["suppressed"] = new JsonObject { ["type"] = "integer" },
             ["traceId"] = new JsonObject { ["type"] = "string" },
         },

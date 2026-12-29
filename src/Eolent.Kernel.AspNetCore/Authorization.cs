@@ -303,7 +303,12 @@ public sealed partial class AuthorizationMiddleware
                     throw new InvalidOperationException($"The operation requires the permission \"{permission}\" of a tenant principal but no tenant is resolved: mark it tenantScoped, or require a host permission.");
                 }
 
-                await services.GetRequiredService<IPermissionChecker>().RequireAsync(caller, permission, context.RequestAborted).ConfigureAwait(false);
+                var checker = services.GetRequiredService<IPermissionChecker>();
+                await checker.RequireAsync(caller, permission, context.RequestAborted).ConfigureAwait(false);
+                foreach (var also in metadata!.GetOrderedMetadata<AlsoRequiresPermissionAttribute>())
+                {
+                    await checker.RequireAsync(caller, also.Permission, context.RequestAborted).ConfigureAwait(false);
+                }
             }
 
             if (feature is not null)
@@ -342,6 +347,13 @@ public sealed partial class AuthorizationMiddleware
             }
         }
     }
+}
+
+// A second permission that an operation needs next to the one it is described with (an import: the import and the create permission). Checked only together with RequirePermission.
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true)]
+internal sealed class AlsoRequiresPermissionAttribute(string permission) : Attribute
+{
+    public string Permission { get; } = permission;
 }
 
 /// <summary>

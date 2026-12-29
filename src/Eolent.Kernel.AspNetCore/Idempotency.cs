@@ -59,6 +59,17 @@ public static class EolentIdempotency
         return builder;
     }
 
+    // For an operation that only for some requests has a side effect (the check of an import writes nothing): for the others the header is not looked at.
+    internal static TBuilder IdempotentWhen<TBuilder>(this TBuilder builder, Func<HttpContext, Task<bool>> applies)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        builder.WithMetadata(new EolentIdempotentAttribute());
+        builder.AddEndpointFilter(async (invocation, next) => await applies(invocation.HttpContext).ConfigureAwait(false)
+            ? await InvokeAsync(invocation, next, null).ConfigureAwait(false)
+            : await next(invocation).ConfigureAwait(false));
+        return builder;
+    }
+
     private static ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next) => InvokeAsync(invocation, next, null);
 
     private static async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next, Func<HttpContext, Task<string>>? fingerprint)

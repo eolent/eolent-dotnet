@@ -65,6 +65,10 @@ namespace Eolent.Samples.Minimal
 
         public DbSet<Eolent.Notes.Domain.Stamp> Stamps => Set<Eolent.Notes.Domain.Stamp>();
 
+        public DbSet<Eolent.Contracts.Domain.Contract> Contracts => Set<Eolent.Contracts.Domain.Contract>();
+
+        public DbSet<Eolent.Contracts.Domain.Partner> Partners => Set<Eolent.Contracts.Domain.Partner>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -116,6 +120,27 @@ namespace Eolent.Samples.Minimal
                 stamp.Property(static s => s.Id).ValueGeneratedNever();
                 stamp.Property(static s => s.Title).HasMaxLength(200).IsRequired();
                 stamp.HasIndex(static s => new { s.TenantId, s.CreatedAt });
+            });
+            modelBuilder.Entity<Eolent.Contracts.Domain.Contract>(contract =>
+            {
+                contract.ToTable("contracts");
+                contract.HasKey(static c => c.Id);
+                contract.Property(static c => c.Id).ValueGeneratedNever();
+                contract.Property(static c => c.Number).HasMaxLength(60).IsRequired();
+                contract.Property(static c => c.Title).HasMaxLength(200).IsRequired();
+                contract.Property(static c => c.Code).HasMaxLength(60);
+                contract.HasIndex(static c => new { c.TenantId, c.Number }).IsUnique();
+                // A second unique rule that only the database enforces; NULLs are distinct on PostgreSQL, where the sample runs.
+                contract.HasIndex(static c => new { c.TenantId, c.Code }).IsUnique();
+                contract.HasIndex(static c => new { c.TenantId, c.Serial });
+            });
+            modelBuilder.Entity<Eolent.Contracts.Domain.Partner>(partner =>
+            {
+                partner.ToTable("partners");
+                partner.HasKey(static p => p.Id);
+                partner.Property(static p => p.Id).ValueGeneratedNever();
+                partner.Property(static p => p.Name).HasMaxLength(200).IsRequired();
+                partner.HasIndex(static p => new { p.TenantId, p.Name });
             });
             if (!_bench)
             {

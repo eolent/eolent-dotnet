@@ -183,6 +183,30 @@ public abstract class EolentDbContext : DbContext
         }
     }
 
+    // What a batch of the unit of work must undo outside the database when it rolls back; null outside a batch.
+    internal List<Func<Task>>? UndoOnRollback { get; set; }
+
+    /// <summary>
+    /// Registers how to undo an effect that the transaction cannot roll back, such as content written to a store, for a batch of the unit of work (<see cref="Eolent.Kernel.Persistence.IUnitOfWork.ExecuteBatchAsync{T}"/>):
+    /// it runs when the item or the whole batch is rolled back. Outside a batch nothing is registered. <paramref name="undo"/> must not throw for what it cannot undo.
+    /// </summary>
+    public void OnBatchRollback(Func<Task> undo)
+    {
+        ArgumentNullException.ThrowIfNull(undo);
+        UndoOnRollback?.Add(undo);
+    }
+
+    // Undoes what was registered after the first `from` entries, newest first.
+    internal async Task UndoAsync(int from)
+    {
+        while (UndoOnRollback is { } list && list.Count > from)
+        {
+            var undo = list[^1];
+            list.RemoveAt(list.Count - 1);
+            await undo().ConfigureAwait(false);
+        }
+    }
+
     // True while the unit of work saves with a retention period of 0: a delete of a soft-deletable row then stays a delete (a purge at once).
     internal bool PurgeAtOnce { get; set; }
 

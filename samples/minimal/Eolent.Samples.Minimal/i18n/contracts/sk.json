@@ -1,0 +1,8 @@
+{
+  "Contracts.Contracts.Title": "Zmluvy",
+  "Contracts.Partners.Title": "Partneri",
+  "Contracts.Contracts.NumberTaken.Title": "Číslo zmluvy sa už používa",
+  "Contracts.Contracts.NumberTaken.Detail": "Zmluva s číslom {number} už v tomto tenantovi existuje.",
+  "Contracts.Contracts.CodeTaken.Title": "Kód zmluvy sa už používa",
+  "Contracts.Contracts.CodeTaken.Detail": "Zmluva s kódom {code} už v tomto tenantovi existuje."
+}

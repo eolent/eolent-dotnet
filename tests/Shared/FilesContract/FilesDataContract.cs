@@ -158,6 +158,8 @@ public abstract class FilesDataContract
             return await reader.ReadToEndAsync();
         });
 
+        public IUnitOfWork Unit => _current!.GetRequiredService<IUnitOfWork>();
+
         /// <summary>The service of the unit of work that runs now.</summary>
         public IRecordFiles Files => _current!.GetRequiredService<IRecordFiles>();
 
@@ -212,6 +214,34 @@ public abstract class FilesDataContract
     }
 
     private static async Task<ValidationItem> RefusedAsync(Func<Task> work) => Assert.Single((await Assert.ThrowsAsync<EolentValidationException>(work)).Items);
+
+    /// <summary>For a database with transactions: a batch that is not kept (the check of an import) leaves no file and no content.</summary>
+    protected async Task ABatchThatIsNotKeptLeavesNoFileAndNoContentAsync()
+    {
+        await using var app = new App(this);
+        await app.RunAsync(TenantA, async files =>
+        {
+            var unit = app.Unit;
+            return await unit.ExecuteBatchAsync(
+                async (batch, token) =>
+                {
+                    await batch.RunAsync(
+                        async t =>
+                        {
+                            await app.Files.AddAsync(Contract, new FileUpload("contract.pdf", new MemoryStream("%PDF-1.7 x"u8.ToArray()), "Jana"), t);
+                            await unit.CommitAsync(t);
+                        },
+                        token);
+                    Assert.Single(app.Stored());
+                    return 0;
+                },
+                _ => false,
+                CancellationToken.None);
+        }, commit: false);
+
+        Assert.Empty(app.Stored());
+        Assert.Empty(await app.EventsAsync("files.file.added"));
+    }
 
     [Fact]
     public async Task A_file_is_added_with_its_audit_entry_and_event_and_comes_back()
