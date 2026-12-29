@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import"], 3);
         if (problem is not null)
         {
             return problem;
@@ -183,7 +183,7 @@ public sealed partial class CliApp
                     if (string.Equals(reference.Reference, name, StringComparison.Ordinal))
                     {
                         // A row of an import may name an earlier one, so an imported entity may refer to itself; its service checks the row with its own store.
-                        if (args.Flag("import") && !reference.Required)
+                        if (args.Flag("import") && !args.Flag("no-import") && !reference.Required)
                         {
                             continue;
                         }
@@ -233,15 +233,10 @@ public sealed partial class CliApp
             return null;
         }
 
-        var import = args.Flag("import");
-        ImportShape? shape = null;
-        if (import)
+        var (shape, importProblem) = ImportOfNew(session, args, moduleFolder, prefix, module, entity, targets);
+        if (importProblem is not null)
         {
-            (shape, var importProblem) = ImportShapeOf(moduleFolder, prefix, module, entity, targets);
-            if (shape is null)
-            {
-                return importProblem;
-            }
+            return importProblem;
         }
 
         var files = EntityGenerator.Files(prefix, module, entity).Select(f => (Path: Path.GetFullPath(Path.Combine(moduleFolder, f.Path)), f.Text))

@@ -438,6 +438,53 @@ public sealed partial class CliApp
         }
     }
 
+    /// <summary>What the command line says about an import of a new entity: <c>--import</c>, <c>--no-import</c>, or nothing (null).</summary>
+    private static bool? ImportAsked(Args args, out string? problem)
+    {
+        problem = args.Flag("import") && args.Flag("no-import") ? "give --import or --no-import, not both" : null;
+        return args.Flag("import") ? true : args.Flag("no-import") ? false : null;
+    }
+
+    /// <summary>
+    /// The import a new entity gets. <c>--import</c> asks for it and refuses with the reason it cannot be met. With nothing said, a new entity (one without a definition yet) with screens
+    /// (<c>--ui</c>) has one: where it cannot be met it is left out and the report says why, and the command goes on.
+    /// </summary>
+    private static (ImportShape? Shape, string? Problem) ImportOfNew(Session session, Args args, string moduleFolder, string prefix, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets)
+    {
+        var asked = ImportAsked(args, out var both);
+        if (both is not null || asked == false || (asked is null && (!args.Flag("ui") || File.Exists(WebDefinition.PathOf(moduleFolder, entity.Name)))))
+        {
+            return (null, both);
+        }
+
+        var (shape, problem) = ImportShapeOf(moduleFolder, prefix, module, entity, targets);
+        if (asked == true)
+        {
+            return (shape, problem);
+        }
+
+        // A test host changed by hand that the import's tests cannot use would stop the command halfway.
+        var host = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(moduleFolder)))!, "tests", prefix + "." + module + ".Tests", module + "ApiHost.cs");
+        if (problem is null && File.Exists(host))
+        {
+            try
+            {
+                AddHostDatabase(File.ReadAllText(host), module);
+            }
+            catch (InvalidOperationException e)
+            {
+                (shape, problem) = (null, e.Message);
+            }
+        }
+
+        if (shape is null)
+        {
+            session.Skip("create", "the import of " + entity.Name, "left out: " + problem);
+        }
+
+        return (shape, null);
+    }
+
     private static void AddImportTests(Session session, string root, string ns, string module, ImportShape shape)
     {
         var folder = Path.Combine(root, "tests", ns + ".Tests");

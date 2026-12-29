@@ -39,10 +39,10 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             EOLENT_WEB_PACKAGE names a packed @eolent/web to run instead.
         eolent web sync [--host <Host.csproj>]
             Has the host write its OpenAPI description (the host runs with --openapi and exits), then @eolent/web copies it to web/openapi/v1.json and generates the typed client from it. Needs npm install in web/.
-        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--no-create] [--no-update] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui] [--import]
+        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--no-create] [--no-update] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui] [--import|--no-import]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project. --no-create / --no-update make its first entity without the native create or update, as for `entity add` (a mirror that a sync writes).
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--attachments] [--owned person|department] [--import]
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--attachments] [--owned person|department] [--import|--no-import]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
             (default: name:string:required). A row is named in lookups by the first required string field, else the first optional one, else the --key when it is a number, else a short id (the last 8 hex digits of its id). Does not create a migration.
             values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is a lookup: --lookup makes an entity with the fields name, code and sortOrder, a list that sorts by sortOrder and starting rows (--row Low --row 'Urgent=Very urgent', sortOrder 10, 20, ...) that the module adds to every tenant, and a ref= to it is a select of all its rows.
@@ -55,7 +55,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             --no-create / --no-update leave out the native create (POST) or update (PATCH) of an entity whose rows are made or changed by something else (an account made by registration, a comment that is never edited): the endpoint, its permission and manifest row,
             and with --ui the create form and the menu entry, or the edit form of the detail (a read-only view). The service still has CreateAsync and UpdateAsync, for the application's own code.
             --attachments gives every record files (list, add, download and remove under /api/v1/<plural>/{id}/files), as `eolent attachments add` does for an entity that exists.
-            --import gives the entity an import, as `eolent import add` does for an entity that exists; with it a field ref=<this entity> is allowed (not required, and without --ui), and a row may name an earlier one.
+            A new entity with a create and --ui has an import, as `eolent import add` gives one to an entity that exists; where it cannot have one, it is left out and the report says why. --no-import leaves it out; --import asks for it
+            also without --ui (and refuses where it cannot be). With --import a field ref=<this entity> is allowed (not required, and without --ui), and a row may name an earlier one.
         eolent import add --entity <Entity> [--module <Module>] [--prefix <Prefix>]
             The import of an entity that exists (spec/import.md): POST /api/v1/<plural>/actions/import checks ("dryRun": true) or creates many rows, all of them or none; it takes <Module>.<Plural>.Import and .Create.
             A row has the properties of the create request. A reference of the module may be given as a text (partnerId as "partner"): the linked record's key, else its name, or the code or name of a lookup; a record
@@ -439,7 +440,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
 
     private static async Task<string?> ModuleAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row", "no-create", "no-update", "key", "key-within", "server", "import"], 3);
+        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row", "no-create", "no-update", "key", "key-within", "server", "import", "no-import"], 3);
         if (problem is not null)
         {
             return problem;
@@ -571,17 +572,18 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         }
 
         var projectFolder = Path.Combine(root, "src", prefix + "." + module);
+        var created = !Directory.Exists(projectFolder);
         ImportShape? shape = null;
-        if (args.Flag("import"))
+        // A module that exists is given no entity here unless fields are given: there is then nothing new to import.
+        if (created || givenFields.Count > 0 || args.Flag("import"))
         {
-            (shape, var importProblem) = ImportShapeOf(projectFolder, prefix, module, first, new Dictionary<string, ReferenceTarget>());
-            if (shape is null)
+            (shape, var importProblem) = ImportOfNew(session, args, projectFolder, prefix, module, first, new Dictionary<string, ReferenceTarget>());
+            if (importProblem is not null)
             {
                 return importProblem;
             }
         }
 
-        var created = !Directory.Exists(projectFolder);
         // The manifest name is the lower-case module name and every permission must start with its PascalCase form (ManifestNaming.PascalModule): for a name with a capital inside
         // (ContractRegister) that form is "Contractregister", which no generated file spells, and the manifest check fails late and confusingly. One word is what works; a name that is
         // two words belongs to the entity (--entity ContractRegister is fine). A module that already exists is left as it is: the refusal is for a new one.

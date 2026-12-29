@@ -22,7 +22,7 @@ tests/AppPrefix.Architecture.Tests/   the architecture rules applied to this sol
 | `eolent new <Name> [--tenancy single\|multi] [--auth oidc\|own] [--here] [--web]` | `new_application` (`tenancy`, `auth`; `here`: make the application in the folder the server was started in, which may hold hidden files such as `.git` and the files of a repository (`README`, `LICENSE` and the like, not changed; an existing `README.md` is kept) and nothing else, instead of a subfolder named `<Name>`) |
 | `eolent module add <Name> --entity <Entity> [--field ...] [--ui]` | `add_module` (`fields` for the first entity's fields) |
 | `eolent entity add <Entity> --module <Module> [--field ...] [--ui]` | `add_entity` |
-| `eolent import add --entity <Entity> --module <Module>` (import of many rows; `--import` for a new entity; its tests need Docker) | `add_import` (`import` of `add_entity` and `add_module`) |
+| `eolent import add --entity <Entity> --module <Module>` (import of many rows; a new entity with `--ui` has it unless `--no-import`, `--import` without screens) | `add_import` (`import` of `add_entity` and `add_module`: leave it out for the default) |
 | `eolent attachments add <Module> <Entity>` (files on its records; `--attachments` for a new entity) | `add_attachments` (`attachments` of `add_entity`) |
 | `eolent migrations add <Name>` | `add_migration` |
 | `eolent migrations apply` | `apply_migrations`, **only** when the server is started with `eolent mcp --allow-database` (off by default: without it the tool is not in the list; ask the person to run the command) |

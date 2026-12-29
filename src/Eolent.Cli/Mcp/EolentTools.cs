@@ -332,7 +332,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("Leave out the native update (PATCH) of the first entity: no endpoint, no Update permission, and with ui a read-only detail. The service keeps UpdateAsync.")] bool noUpdate = false,
         [Description("Make the entity a lookup, a list a tenant manages (a priority, a category): its fields are name, code and sortOrder, and a call with lookup that also gives fields is refused with a validation error naming fields (the default of fields does not apply to a lookup); its list sorts by sortOrder, a reference to it is a select of all its rows, and every tenant gets the starting rows.")] bool lookup = false,
         [Description("With lookup: the starting rows, in their order (sortOrder 10, 20, ...): each a PascalCase code and a name (the code's words when omitted); the --row Code=Name form. Without lookup true, a call with rows is refused with a validation error that names rows, and nothing is written.")] RowInput[]? rows = null,
-        [Description("Give the first entity an import, as import of add_entity does.")] bool import = false,
+        [Description("As import of add_entity, for the first entity.")] bool? import = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
@@ -353,7 +353,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         words.AddRange(Flag("ui", ui));
         words.AddRange(Flag("no-create", noCreate));
         words.AddRange(Flag("no-update", noUpdate));
-        words.AddRange(Flag("import", import));
+        words.AddRange(import switch { true => ["--import"], false => ["--no-import"], null => Array.Empty<string>() });
         words.AddRange(LookupWords(lookup, rows));
         return RunCliAsync(words, dryRun, cancellationToken);
     }
@@ -389,7 +389,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The natural key: the field the other side names a row by (a required string, int, long or guid field that is not server). The table gets a unique index on (tenant, key) instead of a plain one, and the store FindByKeyAsync and RemoveAsync. With noCreate and noUpdate the entity is a mirror that a sync writes through the store. Not for a lookup.")] string? key = null,
         [Description("With key: the field of the parent (a required guid field, usually with a reference) within which the key is unique; the unique index is on (tenant, parent, key) and FindByKeyAsync takes the parent's id first.")] string? keyWithin = null,
         [Description("Give every record files (list, add, download and remove under its path), as add_attachments does for an entity that exists. Not with noUpdate: adding and removing a file take the Update permission.")] bool attachments = false,
-        [Description("Give the entity an import (spec/import.md), as add_import does for an entity that exists: POST /api/v1/<plural>/actions/import checks or creates many rows. Not with noCreate or a required secret.")] bool import = false,
+        [Description("The import of add_import. Omit: on for a new entity with ui and a create, left out with a note where it cannot be. true: also without ui, or refuse. false: none.")] bool? import = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
@@ -438,7 +438,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         }
 
         words.AddRange(Flag("attachments", attachments));
-        words.AddRange(Flag("import", import));
+        words.AddRange(import switch { true => ["--import"], false => ["--no-import"], null => Array.Empty<string>() });
         words.AddRange(LookupWords(lookup, rows));
         return RunCliAsync(words, dryRun, cancellationToken);
     }
@@ -456,7 +456,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         return RunCliAsync(words, dryRun, cancellationToken);
     }
 
-    [Description("Gives an existing entity its import (spec/import.md): POST /api/v1/<plural>/actions/import takes rows with the properties of the create request, checks them (dryRun) or creates all of them or none, and needs <Module>.<Plural>.Import and the Create permission. A row may name a linked record of the module by its key or name, and a row whose key a record has is skipped. Writes the operation and its tests (they need Docker), the permission and the manifest; needs the create operation. In code that was changed by hand, what is not found is named to be added by hand. A repeat changes nothing. A new entity gets the same with import of add_entity.")]
+    [Description("Gives an existing entity its import (spec/import.md): POST /api/v1/<plural>/actions/import takes rows with the properties of the create request, checks them (dryRun) or creates all of them or none, and needs <Module>.<Plural>.Import and the Create permission. A row may name a linked record of the module by its key or name, and a row whose key a record has is skipped. Writes the operation and its tests (they need Docker), the permission and the manifest; needs the create operation. In code that was changed by hand, what is not found is named to be added by hand. A repeat changes nothing. add_entity gives a new entity the same (its import argument).")]
     private Task<CallToolResult> AddImport(
         [Description("The module of the entity.")] string module,
         [Description("The entity to import; it must exist (add_entity) with its create.")] string entity,
