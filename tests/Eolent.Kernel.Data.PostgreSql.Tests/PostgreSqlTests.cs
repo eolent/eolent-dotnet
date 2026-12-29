@@ -431,6 +431,69 @@ public sealed class PostgreSqlBatchTests(PostgreSqlFixture fixture) : BatchContr
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 
+    // PostgreSQL refuses the commit itself; SQL Server blocks the other writer instead.
+    [Fact]
+    public async Task A_commit_that_the_database_refuses_for_certain_undoes_what_the_attempt_did_outside_the_database()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = Eolent.Kernel.Tenants.AmbientTenantContext.Use(Guid.NewGuid());
+        await using var scope = host.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<BillingContext>();
+        var unit = services.GetRequiredService<IUnitOfWork>();
+        var (attempts, overtaken) = (0, false);
+        db.Tickets.Add(new Ticket { Series = "first" });
+        await unit.CommitAsync(CancellationToken.None);
+        var undone = new System.Collections.Generic.List<int>();
+
+        await unit.ExecuteBatchAsync(
+            async (batch, token) =>
+            {
+                var attempt = ++attempts;
+                await batch.RunAsync(t => CountAndAddAsync(services, "batch", t), token);
+                db.OnBatchRollback(() =>
+                {
+                    undone.Add(attempt);
+                    return Task.CompletedTask;
+                });
+                if (!overtaken)
+                {
+                    overtaken = true;
+
+                    // Each counts the rows the other adds to, and the other commits first: the commit of the batch is refused.
+                    await using var connection = new Npgsql.NpgsqlConnection(db.Database.GetConnectionString());
+                    await connection.OpenAsync(token);
+                    await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, token);
+                    await using var command = new Npgsql.NpgsqlCommand("SELECT COUNT(*) FROM \"Accounts\"; UPDATE \"Tickets\" SET \"Series\" = 'other'", connection, transaction);
+                    await command.ExecuteNonQueryAsync(token);
+                    await transaction.CommitAsync(token);
+                }
+
+                return true;
+            },
+            static keep => keep,
+            CancellationToken.None);
+
+        // The first attempt only asked for a serializable transaction; the second was refused at its commit; the third is kept.
+        Assert.Equal(3, attempts);
+        Assert.Equal([2], undone);
+    }
+
+    private static Task<bool> CountAndAddAsync(IServiceProvider services, string code, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<BillingContext>();
+        var unit = services.GetRequiredService<IUnitOfWork>();
+        return unit.ExecuteSerializableAsync(
+            async token =>
+            {
+                await db.Tickets.CountAsync(token);
+                db.Accounts.Add(new Account { Code = code });
+                await unit.CommitAsync(token);
+                return true;
+            },
+            cancellationToken);
+    }
+
     // Usual in a database that another framework made: the rule is checked only at the commit, which a check never reaches.
     [Fact]
     public async Task A_deferred_unique_constraint_fails_the_item_that_broke_it()

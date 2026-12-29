@@ -309,9 +309,9 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
 
                     return answer;
                 }
-                catch when (!kept)
+                catch (Exception exception) when (!kept || SerializationFailures.Is(exception))
                 {
-                    // Also when the request was cancelled. Not after a commit that may have happened: what it saved must then stay.
+                    // Also when the request was cancelled. Not after a commit that may have happened: what it saved must then stay. A lost serialization says for certain that it did not happen.
                     await _context.UndoAsync(0).ConfigureAwait(false);
                     throw;
                 }
