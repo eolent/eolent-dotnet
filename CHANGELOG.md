@@ -4,6 +4,18 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+## 0.2.0-alpha.20 (a release with no change of its own)
+
+Released with eolent-react and eolent-kotlin at the same version. Nothing in the packages changed since `0.2.0-alpha.19`; only the version, the docs that name it and the pins of the conformance suite and of eolent-react moved.
+
+**Upgrade from `0.2.0-alpha.19`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.20`. Restore, and commit the `packages.lock.json` files it changes.
+- No migration is needed and nothing else changes.
+- A web project: `npx --yes --package @eolent/web@0.2.0-alpha.20 eolent-web upgrade --web web --eolent-version 0.2.0-alpha.20`.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.20`.
+
+- **Conformance pins:** the hub pin (`build/hub-ref.txt`) and the eolent-react pin (`build/react-ref.txt`) moved to the current heads.
+
 ## 0.2.0-alpha.19 (soft delete: DeletedBy is the caller itself, also without a record scope)
 
 Released with eolent-react and eolent-kotlin at the same version.
