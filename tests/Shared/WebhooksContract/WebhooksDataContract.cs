@@ -391,6 +391,68 @@ public abstract class WebhooksDataContract
         Assert.Equal(3, receiver.Requests.Count);
     }
 
+    [Theory]
+    [InlineData(204, false)]
+    [InlineData(500, false)]
+    [InlineData(204, true)] // resent during the attempt that took over
+    public async Task The_late_end_of_a_taken_over_attempt_changes_nothing(int lateStatus, bool resend)
+    {
+        await using var receiver = await Receiver.StartAsync();
+        var database = Guid.NewGuid().ToString();
+        var keys = Path.Combine(Path.GetTempPath(), "eolent-webhooks-contract-" + database);
+        // Two instances with clocks of their own: the first stalls (its time does not pass), the second is past the first one's hold. Ticks finer than a microsecond, which PostgreSql does not keep.
+        var start = WholeSecondClock().GetUtcNow().AddTicks(7);
+        var later = new ManualClock(start.AddSeconds(61));
+        await using var stalled = Instance(database, receiver.Port, new ManualClock(start), keys);
+        await using var other = Instance(database, receiver.Port, later, keys);
+        await SubscribeAsync(other, receiver.Url("hold", "u"));
+        await PublishAsync(stalled, "order-11");
+
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        receiver.Gate = first;
+        var late = stalled.GetRequiredService<WebhookDispatcher>().RunOnceAsync(CancellationToken.None);
+        await ReceivedAsync(receiver, 1);
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        receiver.Gate = second;
+        var takeover = other.GetRequiredService<WebhookDispatcher>().RunOnceAsync(CancellationToken.None);
+        await ReceivedAsync(receiver, 2);
+        var delivery = Assert.Single(await DeliveriesAsync(other));
+        if (resend)
+        {
+            await ResendAsync(other, delivery.Id);
+        }
+
+        receiver.HoldStatus = lateStatus;
+        first.SetResult();
+        Assert.Equal(1, await late);
+
+        var untouched = Assert.Single(await DeliveriesAsync(other));
+        int records;
+        await using (var scope = other.CreateAsyncScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
+            records = await context.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS \"Value\" FROM eolent_webhook_health").SingleAsync();
+        }
+
+        // Everything is read before the second attempt is let go, and asserted after it: a failed assertion must not leave a request in flight.
+        receiver.HoldStatus = 500;
+        second.SetResult();
+        Assert.Equal(1, await takeover);
+        receiver.Gate = null;
+
+        Assert.Equal(WebhookDeliveryStatus.Delivering, untouched.Status);
+        Assert.Equal(0, untouched.Attempts);
+        Assert.Null(untouched.LastStatus);
+        Assert.Equal(0, records);
+
+        var ended = Assert.Single(await DeliveriesAsync(other));
+        Assert.Equal(WebhookDeliveryStatus.Pending, ended.Status);
+        Assert.Equal(1, ended.Attempts);
+        Assert.Equal(500, ended.LastStatus);
+        // Resent: due at the time of the resend. Else after the first wait.
+        Assert.Equal(resend ? 0 : 60, Math.Round((ended.NextAttemptAt!.Value - later.GetUtcNow()).TotalSeconds));
+    }
+
     [Fact]
     public async Task A_resend_of_a_failed_delivery_makes_it_due_at_once()
     {

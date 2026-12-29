@@ -164,9 +164,13 @@ public sealed partial class WebhookDispatcher(IServiceScopeFactory scopes, Webho
             var claimed = new List<WebhookDeliveryRow>();
             foreach (var delivery in due)
             {
+                // The hold names this claim: the attempt's end is conditional on it, and a takeover, which starts after it has expired, writes a later one. Whole microseconds, which every
+                // database keeps exactly (PostgreSql keeps no more).
                 var hold = now + (options.RequestTimeout * 2);
+                hold = hold.AddTicks(-(hold.Ticks % TimeSpan.TicksPerMicrosecond));
                 var taken = await context.Set<WebhookDeliveryRow>()
-                    .Where(d => d.Id == delivery.Id && d.Status == delivery.Status && d.Attempts == delivery.Attempts)
+                    // Also on the hold that was read: of two instances taking over the same expired attempt, one gets it.
+                    .Where(d => d.Id == delivery.Id && d.Status == delivery.Status && d.Attempts == delivery.Attempts && d.HeldUntil == delivery.HeldUntil)
                     .ExecuteUpdateAsync(
                         s => s.SetProperty(d => d.Status, WebhookDeliveryStatus.Delivering)
                             .SetProperty(d => d.HeldUntil, hold)
@@ -175,6 +179,7 @@ public sealed partial class WebhookDispatcher(IServiceScopeFactory scopes, Webho
                         cancellationToken).ConfigureAwait(false);
                 if (taken == 1)
                 {
+                    delivery.HeldUntil = hold;
                     claimed.Add(delivery);
                 }
             }
@@ -228,8 +233,12 @@ public sealed partial class WebhookDispatcher(IServiceScopeFactory scopes, Webho
             var ended = time.GetUtcNow();
             if (outcome.Status is >= 200 and < 300)
             {
-                await FinishAsync(context, delivery, WebhookDeliveryStatus.Succeeded, ended, outcome.Status, null, ended, cancellationToken).ConfigureAwait(false);
-                await RecordHealthAsync(context, delivery, succeeded: true, ended, cancellationToken).ConfigureAwait(false);
+                // An attempt that was taken over meanwhile (this instance stalled) is not recorded, and counts for nothing.
+                if (await FinishAsync(context, delivery, WebhookDeliveryStatus.Succeeded, ended, outcome.Status, null, ended, cancellationToken).ConfigureAwait(false))
+                {
+                    await RecordHealthAsync(context, delivery, succeeded: true, ended, cancellationToken).ConfigureAwait(false);
+                }
+
                 return;
             }
 
@@ -240,7 +249,11 @@ public sealed partial class WebhookDispatcher(IServiceScopeFactory scopes, Webho
             // longer), so a receiver that stays down is always paused before its deliveries stop.
             var final = ended - first >= options.DeliveryRetryPeriod;
             var error = outcome.Error ?? $"The receiver answered {outcome.Status}.";
-            await FinishAsync(context, delivery, final ? WebhookDeliveryStatus.Failed : WebhookDeliveryStatus.Pending, ended, outcome.Status, error, ended + wait, cancellationToken).ConfigureAwait(false);
+            if (!await FinishAsync(context, delivery, final ? WebhookDeliveryStatus.Failed : WebhookDeliveryStatus.Pending, ended, outcome.Status, error, ended + wait, cancellationToken).ConfigureAwait(false))
+            {
+                return;
+            }
+
             var failingSince = await RecordHealthAsync(context, delivery, succeeded: false, ended, cancellationToken).ConfigureAwait(false);
             if (failingSince is { } since && ended - since >= options.PausePeriod)
             {
@@ -267,11 +280,12 @@ public sealed partial class WebhookDispatcher(IServiceScopeFactory scopes, Webho
         }
     }
 
-    private static async Task FinishAsync(EolentDbContext context, WebhookDeliveryRow delivery, WebhookDeliveryStatus newStatus, DateTimeOffset at, int? status, string? error, DateTimeOffset next, CancellationToken cancellationToken)
+    // Ends the attempt that this claim started. False when it is no longer the delivery's (it was taken over): nothing changed, and the caller records nothing.
+    private static async Task<bool> FinishAsync(EolentDbContext context, WebhookDeliveryRow delivery, WebhookDeliveryStatus newStatus, DateTimeOffset at, int? status, string? error, DateTimeOffset next, CancellationToken cancellationToken)
     {
         var cut = error is { Length: > 1000 } ? error[..1000] : error;
-        await context.Set<WebhookDeliveryRow>()
-            .Where(d => d.Id == delivery.Id && d.Status == WebhookDeliveryStatus.Delivering && d.Attempts == delivery.Attempts)
+        return await context.Set<WebhookDeliveryRow>()
+            .Where(d => d.Id == delivery.Id && d.Status == WebhookDeliveryStatus.Delivering && d.Attempts == delivery.Attempts && d.HeldUntil == delivery.HeldUntil)
             .ExecuteUpdateAsync(
                 // No time of a first attempt: a resend arrived during this attempt, which wins over whatever the attempt would leave. Its status and error are recorded all the same.
                 s => s.SetProperty(d => d.Status, d => d.FirstAttemptAt == null ? WebhookDeliveryStatus.Pending : newStatus)
@@ -281,7 +295,7 @@ public sealed partial class WebhookDispatcher(IServiceScopeFactory scopes, Webho
                     .SetProperty(d => d.LastError, cut)
                     .SetProperty(d => d.NextAttemptAt, d => d.FirstAttemptAt == null ? d.NextAttemptAt : next)
                     .SetProperty(d => d.HeldUntil, (DateTimeOffset?)null),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken).ConfigureAwait(false) == 1;
     }
 
     // The subscription's failure record: a success clears it; a failure sets its start once. Returns since when all attempts have failed.
