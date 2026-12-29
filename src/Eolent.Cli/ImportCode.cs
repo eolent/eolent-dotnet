@@ -207,6 +207,7 @@ internal static class ImportCode
         return Text($$"""
             using System;
             using System.Threading.Tasks;
+            using Eolent.Kernel.Audit;
             using Eolent.Kernel.Data.{{provider}};
             using DotNet.Testcontainers.Configurations;
             using Eolent.Kernel.Testing.Data.{{provider}};
@@ -240,6 +241,20 @@ internal static class ImportCode
             {
                 /// <summary>The name of the group.</summary>
                 public const string Name = "{{module}} import";
+            }
+
+            /// <summary>Takes the audit entry of an import, in a test host that loads no audit module (which then records it instead).</summary>
+            public sealed class {{module}}ImportAuditTrail : IAuditTrail
+            {
+                /// <inheritdoc />
+                public void RecordAction(string moduleName, string entity, string? resourceId, string action)
+                {
+                }
+
+                /// <inheritdoc />
+                public void RecordImport(string moduleName, string entity, int count)
+                {
+                }
             }
 
             /// <summary>A test that needs Docker: skipped, with the reason, on a computer where Docker is not reachable. In CI (the variable <c>CI</c> is set) it is never skipped, so it fails there.</summary>
