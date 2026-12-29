@@ -30,7 +30,7 @@ namespace Eolent.Kernel.Data.Contract;
 /// Many ordinary units of work of one use case in one outer unit of work (spec/import.md): each item commits as it would alone, and the batch keeps all of it or none. A batch that is not
 /// kept leaves no record, no outbox message, no audit entry, no queued message or job and uses up no number.
 /// </summary>
-public abstract class BatchContract
+public abstract partial class BatchContract
 {
     private static readonly Guid TenantA = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
     private static readonly Guid Jana = Guid.Parse("cccccccc-0000-4000-8000-0000000000c1");
