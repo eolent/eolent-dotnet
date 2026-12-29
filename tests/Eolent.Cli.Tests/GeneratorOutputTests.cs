@@ -159,10 +159,60 @@ public sealed class GeneratorOutputTests : IDisposable
 
     private const string EolentGuideEnd = "<!-- eolent:end -->";
 
+    [Fact]
+    public async Task An_entity_with_no_text_field_is_named_by_its_key_and_else_by_a_short_id()
+    {
+        Assert.Equal(0, await RunAsync("module", "add", "Supply", "--entity", "OrderLine", "--plural", "OrderLines", "--field", "quantity:int:required", "--field", "price:decimal:required", "--field", "due:date"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Movement", "--module", "Supply", "--field", "number:int:required", "--field", "moved:decimal", "--key", "number", "--delete"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Allocation", "--module", "Supply", "--field", "orderLineId:guid:required:ref=OrderLine", "--field", "movementId:guid:required:ref=Movement", "--delete", "--hard-delete"));
+        await AssertFormattedAsync("entity add without a text field");
+
+        // A short id: the last eight hexadecimal digits of the id, the label is put before it by the screens in the person's language.
+        var line = File.ReadAllText(Module("Octo.Supply.Application/OrderLineService.cs"));
+        Assert.Contains("new(entity.Id, entity.Id.ToString(\"N\")[^8..])", line, StringComparison.Ordinal);
+        var lineStore = File.ReadAllText(Module("Octo.Supply.Infrastructure/OrderLineStore.cs"));
+        Assert.Contains("e.Id.ToString().ToLower().Substring(28).Contains(needle)", lineStore, StringComparison.Ordinal);
+        Assert.Contains("needle.Length is > 0 and < 4", lineStore, StringComparison.Ordinal);
+        Assert.Contains("OrderByDescending(static e => e.CreatedAt)", lineStore, StringComparison.Ordinal);
+        // No column for the name and no index on it.
+        Assert.DoesNotContain("e.TenantId, e.Id", lineStore, StringComparison.Ordinal);
+        Assert.Contains("\"display\": \"id\"", Definition("OrderLine"), StringComparison.Ordinal);
+
+        // A key that is not text names the row, written culture-invariant.
+        var movement = File.ReadAllText(Module("Octo.Supply.Application/MovementService.cs"));
+        Assert.Contains("new(entity.Id, entity.Number.ToString(CultureInfo.InvariantCulture))", movement, StringComparison.Ordinal);
+        Assert.Contains("e.Number.ToString().ToLower().Contains(needle)", File.ReadAllText(Module("Octo.Supply.Infrastructure/MovementStore.cs")), StringComparison.Ordinal);
+        Assert.Contains("\"display\": \"number\"", Definition("Movement"), StringComparison.Ordinal);
+
+        // A guid key says nothing to a person: the short id names the row, and the key keeps its unique index.
+        Assert.Equal(0, await RunAsync("entity", "add", "Stock", "--module", "Supply", "--field", "movementId:guid:required:ref=Movement", "--field", "level:int:required", "--key", "movementId"));
+        Assert.Contains("new(entity.Id, entity.Id.ToString(\"N\")[^8..])", File.ReadAllText(Module("Octo.Supply.Application/StockService.cs")), StringComparison.Ordinal);
+        Assert.Contains("e.TenantId, e.MovementId", File.ReadAllText(Module("Octo.Supply.Infrastructure/StockStore.cs")), StringComparison.Ordinal);
+        Assert.Contains("\"display\": \"id\"", Definition("Stock"), StringComparison.Ordinal);
+        Assert.Contains("A_search_finds_the_short_id_from_four_characters", File.ReadAllText(Tests("StockStoreTests.cs")), StringComparison.Ordinal);
+
+        // A reference to such an entity says in the definition how its rows are named.
+        var allocation = Definition("Allocation");
+        Assert.Contains("\"display\": \"id\"", allocation, StringComparison.Ordinal);
+        Assert.Contains("\"display\": \"number\"", allocation, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_server_text_field_does_not_name_a_row_and_an_entity_no_client_writes_is_refused()
+    {
+        Assert.Equal(0, await RunAsync("module", "add", "Supply", "--entity", "Supplier", "--plural", "Suppliers"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Booking", "--module", "Supply", "--field", "reference:string:server", "--field", "seats:int:required"));
+        Assert.Contains("entity.Id.ToString(\"N\")[^8..]", File.ReadAllText(Module("Octo.Supply.Application/BookingService.cs")), StringComparison.Ordinal);
+        Assert.Equal(2, await RunAsync("entity", "add", "Ledger", "--module", "Supply", "--field", "total:decimal:server"));
+        Assert.Contains("at least one field a client writes", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    private string Definition(string entity) => File.ReadAllText(Module("entities/" + entity + ".json"));
+
     [Theory]
     [InlineData("--key nope", "names no field")]
     [InlineData("--key-within supplierId", "give --key too")]
-    [InlineData("--key name --server name", "names a row")]
+    [InlineData("--key name --server name", "not server")]
     [InlineData("--key note", "must be a required")]
     public async Task A_key_that_cannot_work_is_refused_with_the_reason(string options, string reason)
     {
