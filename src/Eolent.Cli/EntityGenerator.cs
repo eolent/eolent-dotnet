@@ -1919,7 +1919,7 @@ internal static class EntityGenerator
                 """;
         }
 
-        if (entity.KeyField is not { } key)
+        if (entity.NameKey is not { } key)
         {
             return """
                     [Fact]
@@ -1946,10 +1946,9 @@ internal static class EntityGenerator
         }
 
         // Three keys, two of which contain the needle, added out of their order.
-        var guid = key.Type == FieldType.Guid;
-        string Value(string number, string hex) => guid ? $"Guid.Parse(\"00000000-0000-4000-8000-0000000000{hex}\")" : number + (key.Type == FieldType.Long ? "L" : string.Empty);
-        var (low, high, other) = (Value("12", "a1"), Value("21", "a2"), Value("3", "b3"));
-        var needle = guid ? "0000000000A" : "1";
+        string Value(string number) => number + (key.Type == FieldType.Long ? "L" : string.Empty);
+        var (low, high, other) = (Value("12"), Value("21"), Value("3"));
+        const string needle = "1";
         return $$"""
                 [Fact]
                 public async Task A_search_finds_the_key_as_text_and_orders_by_the_key()
