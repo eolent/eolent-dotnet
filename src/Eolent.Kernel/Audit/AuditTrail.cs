@@ -29,6 +29,13 @@ public interface IAuditTrail
     /// <exception cref="Tenants.TenantRequiredException">The entity is tenant-scoped and no tenant is established.</exception>
     void RecordUpdate(string moduleName, string entity, string? resourceId, IReadOnlyList<AuditChange> changes)
         => throw new NotSupportedException("This audit trail does not record updates.");
+
+    /// <summary>
+    /// Adds the one entry of an import of <paramref name="count"/> records of the entity (<c>kind</c> <c>action</c>, <c>action</c> <c>import</c>, no resource id; spec/import.md section 6); nothing when the entity's
+    /// manifest turns auditing off. The entry is saved when the unit of work commits.
+    /// </summary>
+    void RecordImport(string moduleName, string entity, int count)
+        => throw new NotSupportedException("This audit trail does not record imports.");
 }
 
 /// <inheritdoc />
@@ -67,6 +74,15 @@ public sealed class AuditTrail : IAuditTrail
     }
 
     /// <inheritdoc />
+    public void RecordImport(string moduleName, string entity, int count)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(moduleName);
+        ArgumentException.ThrowIfNullOrEmpty(entity);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        Add(moduleName, entity, null, AuditKind.Action, [], "import", count);
+    }
+
+    /// <inheritdoc />
     public void RecordUpdate(string moduleName, string entity, string? resourceId, IReadOnlyList<AuditChange> changes)
     {
         ArgumentException.ThrowIfNullOrEmpty(moduleName);
@@ -75,7 +91,7 @@ public sealed class AuditTrail : IAuditTrail
         Add(moduleName, entity, resourceId, AuditKind.Update, changes, null);
     }
 
-    private void Add(string moduleName, string entity, string? resourceId, AuditKind kind, IReadOnlyList<AuditChange> changes, string? action)
+    private void Add(string moduleName, string entity, string? resourceId, AuditKind kind, IReadOnlyList<AuditChange> changes, string? action, int? count = null)
     {
         var manifest = _catalog.Find(moduleName) ?? throw new ArgumentException($"The module \"{moduleName}\" is not installed.", nameof(moduleName));
         var declared = manifest.Entities.FirstOrDefault(e => e.Name == entity) ?? throw new ArgumentException($"The module \"{moduleName}\" declares no entity \"{entity}\".", nameof(entity));
@@ -90,6 +106,7 @@ public sealed class AuditTrail : IAuditTrail
         }
 
         var tenantId = declared.Tenancy == Manifests.Tenancy.TenantScoped ? _tenant.RequireTenantId() : (Guid?)null;
-        _outbox.Add(_factory.CreateChange(kind, Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity, resourceId, tenantId, changes, action));
+        var resourceType = Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity;
+        _outbox.Add(count is { } records ? _factory.CreateImport(resourceType, tenantId, records) : _factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action));
     }
 }

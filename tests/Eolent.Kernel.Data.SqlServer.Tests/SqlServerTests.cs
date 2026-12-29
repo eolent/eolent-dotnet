@@ -228,6 +228,9 @@ public sealed class SqlServerMailTests(SqlServerFixture fixture) : Eolent.Mail.D
 public sealed class SqlServerFilesTests(SqlServerFixture fixture) : Eolent.Files.DataContract.FilesDataContract
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+
+    [Fact]
+    public Task A_batch_that_is_not_kept_leaves_no_file_and_no_content() => ABatchThatIsNotKeptLeavesNoFileAndNoContentAsync();
 }
 
 /// <summary>The record access filter on a real SQL Server.</summary>
@@ -239,4 +242,12 @@ public sealed class SqlServerRecordAccessTests(SqlServerFixture fixture) : Recor
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
 
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
+}
+
+/// <summary>Many units of work in one (spec/import.md) on a real SqlServer.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerBatchTests(SqlServerFixture fixture) : BatchContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }

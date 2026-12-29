@@ -160,6 +160,8 @@ public sealed record ManifestEntity
 
     public bool SoftDelete { get; init; }
 
+    public bool Import { get; init; }
+
     public bool Auditing { get; init; } = true;
 
     public bool AuditReads { get; init; }

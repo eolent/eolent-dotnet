@@ -1,0 +1,8 @@
+{
+  "Contracts.Contracts.Title": "Contratti",
+  "Contracts.Partners.Title": "Partner",
+  "Contracts.Contracts.NumberTaken.Title": "Il numero del contratto è già in uso",
+  "Contracts.Contracts.NumberTaken.Detail": "Esiste già un contratto con il numero {number} in questo tenant.",
+  "Contracts.Contracts.CodeTaken.Title": "Il codice del contratto è già in uso",
+  "Contracts.Contracts.CodeTaken.Detail": "Esiste già un contratto con il codice {code} in questo tenant."
+}

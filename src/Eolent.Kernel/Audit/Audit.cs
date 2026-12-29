@@ -243,6 +243,13 @@ public sealed class AuditEntryFactory
     /// </summary>
     /// <exception cref="InvalidOperationException">The audit module is not installed, or the actor or tenant of the context is not valid for an event.</exception>
     public EventEnvelope CreateChange(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string? action = null)
+        => Create(kind, resourceType, resourceId, tenantId, changes, action, count: null);
+
+    /// <summary>The audit event of an import: <c>kind</c> <c>action</c>, <c>action</c> <c>import</c>, the entity with no id, and <paramref name="count"/> records created (spec/import.md section 6).</summary>
+    public EventEnvelope CreateImport(string resourceType, Guid? tenantId, int count)
+        => Create(AuditKind.Action, resourceType, resourceId: null, tenantId, [], "import", count);
+
+    private EventEnvelope Create(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string? action, int? count)
     {
         ArgumentException.ThrowIfNullOrEmpty(resourceType);
         ArgumentNullException.ThrowIfNull(changes);
@@ -275,6 +282,11 @@ public sealed class AuditEntryFactory
         if (action is not null)
         {
             entry["action"] = action;
+        }
+
+        if (count is not null)
+        {
+            entry["count"] = count;
         }
 
         if (context.ActorType == ActorType.Agent)

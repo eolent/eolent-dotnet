@@ -66,6 +66,12 @@ public static class ConflictRetry
     {
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentNullException.ThrowIfNull(work);
+        if (BatchScope.IsOpen)
+        {
+            // Its scopes have connections of their own: what they commit would stay when the batch is rolled back.
+            throw new InvalidOperationException("ConflictRetry cannot run inside a batch of the unit of work: it commits in scopes of its own.");
+        }
+
         options ??= new ConflictRetryOptions();
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxAttempts, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.InitialDelay, TimeSpan.Zero);

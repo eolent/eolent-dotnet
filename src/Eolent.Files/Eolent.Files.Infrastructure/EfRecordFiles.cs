@@ -146,6 +146,8 @@ public sealed partial class EfRecordFiles(
 
             var key = StorageKeys.New(tenantId);
             await StoreAsync(key, name, content, cancellationToken).ConfigureAwait(false);
+            // A batch that is rolled back (the check of an import) takes the content with it.
+            context.OnBatchRollback(() => DiscardAsync(key));
 
             // A host operator in a tenant is a person too; an agent is not, and the audit entry names it.
             var person = callers?.Current is { Kind: not PrincipalKind.Agent } caller ? caller.Id : (Guid?)null;
