@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Audit.Api;
 using Eolent.Billing.Domain;
+using Eolent.Identity.Infrastructure;
 using Eolent.Jobs.Infrastructure;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Events;
@@ -17,6 +18,7 @@ using Eolent.Kernel.Modules;
 using Eolent.Kernel.Numbering;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
+using Eolent.Kernel.RecordAccess;
 using Eolent.Kernel.Tenants;
 using Eolent.Mail.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -65,6 +67,8 @@ public abstract partial class BatchContract
         });
         services.AddSingleton<IModuleModel, JobsModel>();
         services.AddSingleton<IModuleModel, MailModel>();
+        services.AddSingleton<IModuleModel, IdentityModel>();
+        services.AddScoped<IDepartmentNames, EfDepartmentStore>();
         services.AddEolentTenancy();
         services.AddEolentData<BillingContext>((_, options) =>
         {
