@@ -618,6 +618,6 @@ public sealed partial class CliApp
         }
 
         session.Next.Add($"when creating a {shape.Entity} does something that the unit of work cannot undo (a call to another service), take the import out again: a check of an import rolls back the database only");
-        session.Next.Add($"dotnet test tests/{prefix}.{module}.Tests   (the import tests need Docker; this command did not run them)");
+        session.Next.Add($"dotnet test tests/{prefix}.{module}.Tests   (the import tests need Docker: without it they are skipped, in CI they fail; this command did not run them)");
     }
 }

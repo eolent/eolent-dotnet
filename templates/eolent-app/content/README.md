@@ -8,6 +8,8 @@ dotnet test
 dotnet run --project src/AppPrefix.Host     # needs PostgreSQL: set APP_CONNECTION, or use the default in Program.cs
 ```
 
+The import tests need Docker: without it `dotnet test` skips them and says why; in CI (the variable `CI` is set) they fail instead.
+
 <!--#if (AuthOwn)-->
 To sign in the host issues its own tokens (`Tokens:SigningKey`; the accounts and the login are yours): "How people sign in: the host's own tokens" in [AGENTS.md](AGENTS.md) says what is in place, how to mint a development token and what to write.
 <!--#elseif (Single)-->

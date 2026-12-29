@@ -199,6 +199,7 @@ internal static class ImportCode
             using System;
             using System.Threading.Tasks;
             using Eolent.Kernel.Data.{{provider}};
+            using DotNet.Testcontainers.Configurations;
             using Eolent.Kernel.Testing.Data.{{provider}};
 
             namespace {{ns}}.Tests;
@@ -216,7 +217,7 @@ internal static class ImportCode
                 }
 
                 /// <inheritdoc />
-                public Task InitializeAsync() => _server.StartAsync();
+                public Task InitializeAsync() => DockerFactAttribute.Missing is null ? _server.StartAsync() : Task.CompletedTask;
 
                 /// <inheritdoc />
                 public ValueTask DisposeAsync() => _server.DisposeAsync();
@@ -230,6 +231,20 @@ internal static class ImportCode
             {
                 /// <summary>The name of the group.</summary>
                 public const string Name = "{{module}} import";
+            }
+
+            /// <summary>A test that needs Docker: skipped, with the reason, on a computer where Docker is not reachable. In CI (the variable <c>CI</c> is set) it is never skipped, so it fails there.</summary>
+            [AttributeUsage(AttributeTargets.Method)]
+            public sealed class DockerFactAttribute : FactAttribute
+            {
+                /// <summary>Skips the test when <see cref="Missing"/> gives a reason.</summary>
+                public DockerFactAttribute() => Skip = Missing;
+
+                /// <summary>Why the tests that need Docker do not run here, or null when they run.</summary>
+                public static string? Missing { get; } =
+                    string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI")) && TestcontainersSettings.OS.DockerEndpointAuthConfig is null
+                        ? "Docker is not reachable, so this test did not run: start Docker to run it (in CI it fails instead)."
+                        : null;
             }
 
             """);
@@ -269,7 +284,7 @@ internal static class ImportCode
             {{(links.Count > 0 ? $"using {ns}.Domain;\n" : string.Empty)}}
             namespace {{ns}}.Tests;
 
-            /// <summary>The import of {{entity}} on a real database: an import is one batch, which the in-memory provider cannot run. These tests need Docker.</summary>
+            /// <summary>The import of {{entity}} on a real database: an import is one batch, which the in-memory provider cannot run. These tests need Docker: see <see cref="DockerFactAttribute"/>.</summary>
             [Trait("Category", "Database")]
             [Collection({{module}}ImportGroup.Name)]
             public sealed class {{entity}}ImportTests({{module}}ImportServer server)
@@ -286,7 +301,7 @@ internal static class ImportCode
                     return await {{host}}.ReadAsync(response);
                 }
 
-                [Fact]
+                [DockerFact]
                 public async Task A_row_is_checked_then_imported()
                 {
                     await using var host = server.Host();
@@ -306,7 +321,7 @@ internal static class ImportCode
                     Assert.Equal(0, refused.GetProperty("created").GetInt32());
                 }
 
-                [Fact]
+                [DockerFact]
                 public async Task A_person_without_the_permission_is_refused()
                 {
                     await using var host = server.Host();

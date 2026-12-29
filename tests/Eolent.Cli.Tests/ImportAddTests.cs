@@ -100,7 +100,12 @@ public sealed class ImportAddTests : IDisposable
         var tests = File.ReadAllText(Tests(root, "OrderImportTests.cs"));
         Assert.Contains("[Trait(\"Category\", \"Database\")]", tests, StringComparison.Ordinal);
         Assert.Contains("[Collection(ShopImportGroup.Name)]", tests, StringComparison.Ordinal);
-        Assert.Contains("class ShopImportServer", File.ReadAllText(Tests(root, "ShopImportServer.cs")), StringComparison.Ordinal);
+        var server = File.ReadAllText(Tests(root, "ShopImportServer.cs"));
+        Assert.Contains("class ShopImportServer", server, StringComparison.Ordinal);
+        // Without Docker the tests are skipped with the reason, except in CI.
+        Assert.Contains("Environment.GetEnvironmentVariable(\"CI\")", server, StringComparison.Ordinal);
+        Assert.Contains("[DockerFact]", tests, StringComparison.Ordinal);
+        Assert.DoesNotContain("[Fact]", tests, StringComparison.Ordinal);
         Assert.Contains("row[\"partner\"] = \" alpha \";", tests, StringComparison.Ordinal);
         Assert.DoesNotContain("\"accessToken\"", tests, StringComparison.Ordinal);
         Assert.Contains("ShopApiHost(Action<DbContextOptionsBuilder>? database = null)", File.ReadAllText(Tests(root, "ShopApiHost.cs")), StringComparison.Ordinal);

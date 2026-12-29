@@ -162,6 +162,8 @@ You need a PostgreSQL database and an identity provider; the quickest is the **r
 
 ## Checks
 
+The import tests of a module (`<Entity>ImportTests`) run on a real database in a container. On a computer where Docker is not reachable they are **skipped**, and the run says why; a green run there has not tested an import. In CI (the variable `CI` is set) they are never skipped: without Docker they fail.
+
 ```bash
 dotnet format --verify-no-changes   # the layout, usings and naming of .editorconfig (the build fails on layout and naming); `dotnet format` fixes what it reports
 dotnet build
