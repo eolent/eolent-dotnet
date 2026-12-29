@@ -109,6 +109,8 @@ public sealed class ImportAddTests : IDisposable
         Assert.Contains("row[\"partner\"] = \" alpha \";", tests, StringComparison.Ordinal);
         Assert.DoesNotContain("\"accessToken\"", tests, StringComparison.Ordinal);
         Assert.Contains("ShopApiHost(Action<DbContextOptionsBuilder>? database = null)", File.ReadAllText(Tests(root, "ShopApiHost.cs")), StringComparison.Ordinal);
+        // An import writes an audit entry, so the test host needs the audit trail.
+        Assert.Contains("TryAddSingleton<Eolent.Kernel.Audit.IAuditTrail, ShopImportAuditTrail>();", File.ReadAllText(Tests(root, "ShopApiHost.cs")), StringComparison.Ordinal);
         Assert.Contains("Eolent.Kernel.Testing.Data.PostgreSql", File.ReadAllText(Tests(root, "Octo.Shop.Tests.csproj")), StringComparison.Ordinal);
     }
 

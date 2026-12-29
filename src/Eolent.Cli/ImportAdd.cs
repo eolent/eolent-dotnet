@@ -469,7 +469,7 @@ public sealed partial class CliApp
         {
             try
             {
-                AddHostDatabase(File.ReadAllText(host), module);
+                AddHostAudit(AddHostDatabase(File.ReadAllText(host), module), module);
             }
             catch (InvalidOperationException e)
             {
@@ -511,7 +511,7 @@ public sealed partial class CliApp
         // The host comes first: without its database the tests would not compile, so none is written when it cannot be changed.
         if (File.Exists(host))
         {
-            if (!session.Edit(host, "a real database for the import tests", code => AddHostDatabase(code, module)))
+            if (!session.Edit(host, "a real database and the audit trail for the import tests", code => AddHostAudit(AddHostDatabase(code, module), module)))
             {
                 return;
             }
@@ -569,6 +569,23 @@ public sealed partial class CliApp
 
         var start = csproj.LastIndexOf('\n', at) + 1;
         return csproj.Insert(start, csproj[start..at] + $"<PackageReference Include=\"{package}\" />\n");
+    }
+
+    /// <summary>
+    /// An import writes an audit entry: a test host without an audit trail gets one that only takes it, else every import fails. It is added last and only when none is registered, so that an audit trail that
+    /// is wired into the host, now or later, records the entry.
+    /// </summary>
+    private static string AddHostAudit(string code, string module)
+    {
+        if (code.Contains("AddEolentAudit(", StringComparison.Ordinal) || code.Contains(module + "ImportAuditTrail", StringComparison.Ordinal))
+        {
+            return code;
+        }
+
+        var windows = code.Contains("\r\n", StringComparison.Ordinal);
+        var plain = InsertBefore(code.Replace("\r\n", "\n", StringComparison.Ordinal), "        _app = builder.Build();\n", $"        builder.Services.TryAddSingleton<Eolent.Kernel.Audit.IAuditTrail, {module}ImportAuditTrail>();\n");
+        plain = HostWiring.AddUsing(plain, "Microsoft.Extensions.DependencyInjection.Extensions");
+        return windows ? plain.Replace("\n", "\r\n", StringComparison.Ordinal) : plain;
     }
 
     /// <summary>Lets the module's test host run over a database it is given (and creates the schema there); a host that can is left alone.</summary>
