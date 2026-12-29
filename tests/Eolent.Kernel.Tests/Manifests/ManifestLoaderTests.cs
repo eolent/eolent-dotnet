@@ -325,4 +325,38 @@ public sealed class ManifestLoaderTests
 
         Assert.Equal(ManifestOptions.SupportedManifestVersion, version);
     }
+
+    private static string Importing(string permissions, string operations = "")
+        => $$"""
+            { "manifestVersion": "0.2", "name": "shop", "version": "0.1.0",
+              "permissions": [ { "name": "Shop.Orders", "displayName": "Orders" } {{permissions}} ],
+              "entities": [ { "name": "Order", "import": true } ] {{operations}} }
+            """;
+
+    private const string CreateOperation = """
+        , "operations": [ { "operationId": "shopOrdersCreate", "method": "POST", "path": "/api/v1/orders", "permission": "Shop.Orders.Create", "tenancy": "tenantScoped", "entity": "Order" } ]
+        """;
+
+    [Fact]
+    public void An_entity_that_is_imported_needs_the_tenant_permission_of_the_import()
+    {
+        var loaded = ManifestLoader.Load(Importing(""", { "name": "Shop.Orders.Import", "parent": "Shop.Orders" }"""), "x");
+        Assert.True(Assert.Single(loaded.Entities).Import);
+
+        foreach (var permissions in new[] { string.Empty, """, { "name": "Shop.Orders.Import", "parent": "Shop.Orders", "scope": "host" }""" })
+        {
+            var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(Importing(permissions), "x"));
+            Assert.Contains(exception.Problems, static p => p.Contains("Import", System.StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void The_permission_of_the_import_is_that_of_the_entity_that_the_create_operation_names()
+    {
+        const string Other = """, { "name": "Shop.Orders.Create", "parent": "Shop.Orders" }, { "name": "Shop.Lines", "displayName": "Lines" }, { "name": "Shop.Lines.Import", "parent": "Shop.Lines" }""";
+
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(Importing(Other, CreateOperation), "x"));
+
+        Assert.Contains(exception.Problems, static p => p.Contains("Shop.Orders.Import", System.StringComparison.Ordinal));
+    }
 }

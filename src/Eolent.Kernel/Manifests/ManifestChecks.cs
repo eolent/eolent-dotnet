@@ -81,6 +81,11 @@ internal static class ManifestChecks
             }
         }
 
+        foreach (var entity in manifest.Entities.Where(static e => e.Import))
+        {
+            CheckImport(problems, manifest, entity, permissions, prefix);
+        }
+
         CheckDuplicates(problems, "permission", manifest.Permissions.Select(static p => p.Name));
         CheckDuplicates(problems, "feature", manifest.Features.Select(static f => f.Name));
         CheckDuplicates(problems, "setting", manifest.Settings.Select(static s => s.Name));
@@ -273,6 +278,20 @@ internal static class ManifestChecks
     internal static string PascalModule(string name) => ManifestNaming.PascalModule(name);
 
     // spec/jobs.md section 2: the run permission is the module's own and has the scope of the job's tenancy; the schedule and the durations can be read.
+    // spec/import.md section 1: the permission Module.Plural.Import of the entity, scope tenant. The manifest does not name the plural; the create operation of the entity does, when the operations are listed.
+    private static void CheckImport(List<string> problems, ModuleManifest manifest, ManifestEntity entity, Dictionary<string, PermissionDeclaration> permissions, string prefix)
+    {
+        var create = manifest.Operations.FirstOrDefault(o => o.Entity == entity.Name && o.OperationId.EndsWith("Create", StringComparison.Ordinal) && o.Permission is { } p && p.EndsWith(".Create", StringComparison.Ordinal))?.Permission;
+        var expected = create is null ? null : create[..^".Create".Length] + ".Import";
+        var declared = expected is null
+            ? permissions.Values.Any(p => p.Name.StartsWith(prefix, StringComparison.Ordinal) && p.Name.EndsWith(".Import", StringComparison.Ordinal) && p.Scope == PermissionScope.Tenant)
+            : permissions.TryGetValue(expected, out var permission) && permission.Scope == PermissionScope.Tenant;
+        if (!declared)
+        {
+            problems.Add($"entity \"{entity.Name}\" declares import but the module declares no tenant permission \"{expected ?? prefix + "<Plural>.Import"}\"");
+        }
+    }
+
     private static void CheckJob(List<string> problems, ManifestJob job, Dictionary<string, PermissionDeclaration> permissions)
     {
         if (job.RunPermission is not null)
