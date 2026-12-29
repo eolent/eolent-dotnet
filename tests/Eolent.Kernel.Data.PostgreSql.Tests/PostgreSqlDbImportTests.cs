@@ -38,5 +38,13 @@ public sealed class PostgreSqlDbImportTests(PostgreSqlFixture fixture) : DbImpor
         Assert.Equal("updatedAt", party.Columns.Single(c => c.Column == "date_modified").Timestamp!.As);
         Assert.Contains(report.Risks, r => r.Contains("dumpdata", StringComparison.Ordinal));
         Assert.DoesNotContain("directory_client\".\"api_token", string.Concat(report.Grants), StringComparison.Ordinal);
+
+        // What is known of Django is answered; the owner's answer wins over it in a repeat, and what is not known stays open.
+        Assert.Equal(["insertsWithoutColumnList:safe", "ormDropsUnknownColumns:safe", "copiesByPosition:", "triggers:"], report.Compatibility.Select(q => $"{q.Id}:{q.Answer}").ToArray());
+        folder.Change(r => r.Compatibility[0].Answer = "breaks");
+        await folder.ImportAsync(database);
+        report = folder.Report();
+        Assert.Equal(("breaks", null), (report.Compatibility[0].Answer, report.Compatibility[0].Why));
+        Assert.NotNull(report.Compatibility[1].Why);
     }
 }

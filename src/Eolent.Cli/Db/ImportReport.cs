@@ -90,6 +90,9 @@ internal sealed class ReportQuestion
 
     /// <summary><c>safe</c>, <c>breaks</c> or null.</summary>
     public string? Answer { get; set; }
+
+    /// <summary>Why the tool gave the answer itself (known of the framework of the other application); null for an answer of the owner.</summary>
+    public string? Why { get; set; }
 }
 
 internal sealed class ReportEntity

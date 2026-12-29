@@ -38,6 +38,13 @@ internal static class ImportPlanner
         ("triggers", "Are there triggers on these tables that filling the new column would fire with an effect that matters?"),
     ];
 
+    // What is known of every Django application, so that the owner is not asked. Whether something copies the tables by position, and what their triggers do, no framework tells.
+    private static readonly Dictionary<string, string> DjangoAnswers = new(StringComparer.Ordinal)
+    {
+        ["insertsWithoutColumnList"] = "Django's ORM names every column it reads and writes. Only SQL written by hand in the application (raw(), cursor.execute()) can differ: look for it.",
+        ["ormDropsUnknownColumns"] = "Django's migrations compare the models with the earlier migrations, never with the database, so they do not see a column that was added beside them.",
+    };
+
     // The reasons the reader itself gives for leaving a table or column out: they go when they no longer hold.
     private static readonly string[] AutomaticReasons = ["no primary key", "a composite primary key", "its primary key", "imported by the module", "the type ", "foreign key to ", "a partitioned table", "a foreign table", "a temporal table", "a memory-optimized table", "an external table"];
 
@@ -66,7 +73,9 @@ internal static class ImportPlanner
             ServerVersion = schema.ServerVersion,
             Schema = schema.Schema,
             Django = django,
-            Compatibility = [.. Questions.Select(q => new ReportQuestion { Id = q.Id, Question = q.Question })],
+            Compatibility = [.. Questions.Select(q => django && DjangoAnswers.TryGetValue(q.Id, out var why)
+                ? new ReportQuestion { Id = q.Id, Question = q.Question, Answer = "safe", Why = why }
+                : new ReportQuestion { Id = q.Id, Question = q.Question })],
         };
 
         foreach (var view in schema.Views)
@@ -468,7 +477,11 @@ internal static class ImportPlanner
 
         foreach (var question in now.Compatibility)
         {
-            question.Answer = previous.Compatibility.Find(q => q.Id == question.Id)?.Answer ?? question.Answer;
+            // The owner's answer wins, also over a ready one, whose reason then goes.
+            if (previous.Compatibility.Find(q => q.Id == question.Id)?.Answer is { } answer && answer != question.Answer)
+            {
+                (question.Answer, question.Why) = (answer, null);
+            }
         }
 
         foreach (var table in now.Tables)
@@ -769,7 +782,7 @@ internal static class ImportPlanner
         string Quote(string name) => postgres ? "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : "[" + name.Replace("]", "]]", StringComparison.Ordinal) + "]";
         var grants = new List<string>
         {
-            postgres ? "CREATE SCHEMA eolent AUTHORIZATION eolent_app;" : "CREATE SCHEMA eolent AUTHORIZATION eolent_app;",
+            "CREATE SCHEMA eolent AUTHORIZATION eolent_app;",
         };
         if (postgres)
         {
@@ -819,7 +832,7 @@ internal static class ImportPlanner
 
         if (report.Django)
         {
-            risks.Add("Django: dumpdata and loaddata do not carry eolent_id, so rows loaded again get new identifiers; only a copy of the database keeps them. Defaults in the models are not in the database: each required column needs an answer.");
+            risks.Add("Django: dumpdata and loaddata do not carry eolent_id, so rows loaded again get new identifiers; only a copy of the database keeps them. Defaults in the models are not in the database: each required column needs an answer. A form that was opened in the Django application before a change here, and is saved after it, writes its old values over the change without a warning.");
         }
 
         return risks;
