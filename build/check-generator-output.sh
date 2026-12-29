@@ -81,6 +81,10 @@ grep -q 'ISoftDeletable' src/Octo.Supply/Octo.Supply.Domain/Receipt.cs || { echo
 grep -q '"Supply.Receipts.Purge"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The manifest of Receipt has no Purge permission after entity soft-delete."; exit 1; }
 run entity add Dossier --module Supply --plural Dossiers --field title:string:required --owned department --delete --attachments
 grep -q 'IOwnedByDepartment' src/Octo.Supply/Octo.Supply.Domain/Dossier.cs || { echo "Dossier is not owned by a department."; exit 1; }
+# The import (spec/import.md), added to entities that exist and written with a new one that names its parent; its tests run on a real database.
+run import add --entity Order --module Supply
+run import add --entity Dossier --module Supply
+run entity add Shipment --module Supply --plural Shipments --field number:int:required --field orderId:guid:required:ref=Order --field parentId:guid:ref=Shipment --key number --import
 
 echo "3. Restore, build with warnings as errors, format, test."
 { dotnet restore Octo.slnx > "$work/restore.log" 2>&1 || { cat "$work/restore.log"; exit 1; }; }

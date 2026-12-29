@@ -188,13 +188,57 @@ internal static class ImportCode
         return Text(head) + Text(members.ToString()) + "\n        });\n    }" + queries + "\n}\n";
     }
 
-    /// <summary><c>{Entity}ImportTests.cs</c>: the import over a real database, which its batch needs.</summary>
-    public static string Tests(string ns, string module, ImportShape shape, bool sqlServer)
+    /// <summary><c>{Module}ImportServer.cs</c>: the database server that the import tests of the module share.</summary>
+    public static string Server(string ns, string module, bool sqlServer)
     {
-        var entity = shape.Entity;
         var server = sqlServer ? "SqlServerTestServer" : "PostgreSqlTestServer";
         var use = sqlServer ? "UseEolentSqlServer" : "UseEolentPostgreSql";
         var provider = sqlServer ? "SqlServer" : "PostgreSql";
+        var host = module + "ApiHost";
+        return Text($$"""
+            using System;
+            using System.Threading.Tasks;
+            using Eolent.Kernel.Data.{{provider}};
+            using Eolent.Kernel.Testing.Data.{{provider}};
+
+            namespace {{ns}}.Tests;
+
+            /// <summary>One database server (a container: the tests need Docker) for all import tests of the module.</summary>
+            public sealed class {{module}}ImportServer : IAsyncLifetime, IAsyncDisposable
+            {
+                private readonly {{server}} _server = new();
+
+                /// <summary>The module in a host over a database of its own.</summary>
+                public {{host}} Host()
+                {
+                    var connection = _server.EmptyDatabase("import" + Guid.NewGuid().ToString("N"));
+                    return new {{host}}(options => options.{{use}}(connection));
+                }
+
+                /// <inheritdoc />
+                public Task InitializeAsync() => _server.StartAsync();
+
+                /// <inheritdoc />
+                public ValueTask DisposeAsync() => _server.DisposeAsync();
+
+                Task IAsyncLifetime.DisposeAsync() => DisposeAsync().AsTask();
+            }
+
+            /// <summary>The import tests that share <see cref="{{module}}ImportServer"/>.</summary>
+            [CollectionDefinition(Name)]
+            public sealed class {{module}}ImportGroup : ICollectionFixture<{{module}}ImportServer>
+            {
+                /// <summary>The name of the group.</summary>
+                public const string Name = "{{module}} import";
+            }
+
+            """);
+    }
+
+    /// <summary><c>{Entity}ImportTests.cs</c>: the import over a real database, which its batch needs.</summary>
+    public static string Tests(string ns, string module, ImportShape shape)
+    {
+        var entity = shape.Entity;
         var host = module + "ApiHost";
         var path = "/api/v1/" + shape.Plural.ToLowerInvariant() + "/actions/import";
         var links = shape.Links.Where(static l => !l.Self).ToList();
@@ -222,35 +266,13 @@ internal static class ImportCode
             using System.Net.Http;
             using System.Text.Json;
             using System.Threading.Tasks;
-            using Eolent.Kernel.Data.{{provider}};
-            using Eolent.Kernel.Testing.Data.{{provider}};
             {{(links.Count > 0 ? $"using {ns}.Domain;\n" : string.Empty)}}
             namespace {{ns}}.Tests;
 
-            /// <summary>One database server for the import tests of {{entity}}.</summary>
-            public sealed class {{entity}}ImportServer : IAsyncLifetime, IAsyncDisposable
-            {
-                private readonly {{server}} _server = new();
-
-                /// <summary>The module in a host over a database of its own.</summary>
-                public {{host}} Host()
-                {
-                    var connection = _server.EmptyDatabase("import" + Guid.NewGuid().ToString("N"));
-                    return new {{host}}(options => options.{{use}}(connection));
-                }
-
-                /// <inheritdoc />
-                public Task InitializeAsync() => _server.StartAsync();
-
-                /// <inheritdoc />
-                public ValueTask DisposeAsync() => _server.DisposeAsync();
-
-                Task IAsyncLifetime.DisposeAsync() => DisposeAsync().AsTask();
-            }
-
             /// <summary>The import of {{entity}} on a real database: an import is one batch, which the in-memory provider cannot run. These tests need Docker.</summary>
             [Trait("Category", "Database")]
-            public sealed class {{entity}}ImportTests({{entity}}ImportServer server) : IClassFixture<{{entity}}ImportServer>
+            [Collection({{module}}ImportGroup.Name)]
+            public sealed class {{entity}}ImportTests({{module}}ImportServer server)
             {
                 private static Dictionary<string, object?> Row() => new()
                 {

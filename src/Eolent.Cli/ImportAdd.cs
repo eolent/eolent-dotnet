@@ -474,7 +474,17 @@ public sealed partial class CliApp
             return;
         }
 
-        session.WriteFile(tests, ImportCode.Tests(ns, module, shape, sqlServer));
+        var server = Path.Combine(folder, module + "ImportServer.cs");
+        if (File.Exists(server))
+        {
+            session.Skip("create", server, "exists and is kept");
+        }
+        else
+        {
+            session.WriteFile(server, ImportCode.Server(ns, module, sqlServer));
+        }
+
+        session.WriteFile(tests, ImportCode.Tests(ns, module, shape));
         foreach (var package in packages)
         {
             EditImport(session, project, "reference " + package, xml => inRepository ? AddProjectReference(xml, package) : AddTestPackage(xml, package));
