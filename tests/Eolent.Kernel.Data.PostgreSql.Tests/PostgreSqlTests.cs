@@ -572,6 +572,39 @@ public sealed class PostgreSqlBatchTests(PostgreSqlFixture fixture) : BatchContr
         Assert.Equal([1], saved);
     }
 
+    // The names go into the statement as they are: with a schema, quoted, and with braces that are not placeholders of parameters.
+    [Fact]
+    public async Task A_deferred_constraint_of_another_schema_with_braces_in_its_name_is_checked_after_each_item()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = Eolent.Kernel.Tenants.AmbientTenantContext.Use(Guid.NewGuid());
+        await using var scope = host.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<BillingContext>();
+        await db.Database.ExecuteSqlRawAsync("CREATE SCHEMA \"Old Shop\"; CREATE TABLE \"Old Shop\".codes (code text CONSTRAINT \"Once {{0}} {{x\" UNIQUE DEFERRABLE INITIALLY DEFERRED)");
+
+        await services.GetRequiredService<IUnitOfWork>().ExecuteBatchAsync(
+            async (batch, token) =>
+            {
+                Func<string, Task> add = code => batch.RunAsync(t => db.Database.ExecuteSqlAsync($"INSERT INTO \"Old Shop\".codes VALUES ({code})", t), token);
+                await add("a");
+                await Assert.ThrowsAnyAsync<Exception>(() => add("a"));
+                // Still deferred for the next item: twice the same within it, but not at its end.
+                await batch.RunAsync(
+                    async t =>
+                    {
+                        await db.Database.ExecuteSqlRawAsync("INSERT INTO \"Old Shop\".codes VALUES ('b'), ('b')", t);
+                        await db.Database.ExecuteSqlRawAsync("DELETE FROM \"Old Shop\".codes WHERE ctid = (SELECT max(ctid) FROM \"Old Shop\".codes WHERE code = 'b')", t);
+                    },
+                    token);
+                return 0;
+            },
+            _ => true,
+            CancellationToken.None);
+
+        Assert.Equal(["a", "b"], await db.Database.SqlQueryRaw<string>("SELECT code AS \"Value\" FROM \"Old Shop\".codes ORDER BY code").ToListAsync());
+    }
+
     // The commit itself meets the broken rule: nothing of an item checks what was written beside the items.
     [Fact]
     public async Task A_commit_refused_by_a_constraint_undoes_what_the_batch_did_outside_the_database()
