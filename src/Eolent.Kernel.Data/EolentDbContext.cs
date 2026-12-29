@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Errors;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Numbering;
@@ -112,12 +113,14 @@ public abstract class EolentDbContext : DbContext
     /// <inheritdoc />
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        SilenceLoad();
         ApplySoftDeletes();
         EnforceAppendOnly();
         EnforceTenancy();
         RecordAccessChecks.Enforce(this, _catalog);
         EnforceMoneyScale();
         StampVersions();
+        CheckLoadedRecords();
         if (NumberRequests().Count > 0)
         {
             // The counters are taken inside an asynchronous transaction with the save; a synchronous save would have to block on it.
@@ -146,12 +149,14 @@ public abstract class EolentDbContext : DbContext
     /// <inheritdoc />
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        SilenceLoad();
         ApplySoftDeletes();
         EnforceAppendOnly();
         EnforceTenancy();
         RecordAccessChecks.Enforce(this, _catalog);
         EnforceMoneyScale();
         StampVersions();
+        CheckLoadedRecords();
         return SaveWithMappedRetryAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
@@ -370,6 +375,67 @@ public abstract class EolentDbContext : DbContext
         {
             CheckMoney(name, nested, entry.ComplexProperty(nested));
         }
+    }
+
+    // Inside a load nothing is saved that would leave the process (spec/load.md section 6), whoever added it.
+    private void SilenceLoad()
+    {
+        if (!LoadScope.IsActive)
+        {
+            return;
+        }
+
+        foreach (var entry in ChangeTracker.Entries<IOutboundRow>().Where(static e => e.State == EntityState.Added).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+    }
+
+    // What a load has to check before a row is written: a database rounds a decimal with too many places without a word, a number from a series would be a new one in place of the old one,
+    // and the load map needs the version that the record got.
+    private void CheckLoadedRecords()
+    {
+        if (LoadScope.Current is not { } load)
+        {
+            return;
+        }
+
+        if (NumberRequests().Count > 0)
+        {
+            throw new InvalidOperationException("The create assigns a number from a series. A loaded record keeps its old number, so such an entity is not loaded by its normal create (spec/load.md section 5.3).");
+        }
+
+        foreach (var entry in ChangeTracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified))
+        {
+            foreach (var property in entry.Properties)
+            {
+                if (property.CurrentValue is decimal value && ScaleOf(property.Metadata) is { } scale && decimal.Round(value, scale) != value)
+                {
+                    var name = property.Metadata.Name;
+                    throw new EolentValidationException([new ValidationItem("Eolent.Validation.Invalid", "/" + char.ToLowerInvariant(name[0]) + name[1..])]);
+                }
+            }
+
+            if (entry.Entity is Eolent.Kernel.Domain.IVersioned versioned && load.RecordId is { } id
+                && entry.Metadata.FindPrimaryKey() is { Properties: [var key] } && entry.Property(key.Name).CurrentValue is Guid own && own == id)
+            {
+                load.RecordVersion = versioned.Version;
+            }
+        }
+    }
+
+    // The decimal places the column keeps, from the type it was mapped to; null when the column keeps them all.
+    private static int? ScaleOf(Microsoft.EntityFrameworkCore.Metadata.IProperty property)
+    {
+        var type = property.FindRelationalTypeMapping()?.StoreType;
+        var open = type?.IndexOf('(', StringComparison.Ordinal) ?? -1;
+        if (open < 0)
+        {
+            return property.GetScale();
+        }
+
+        var parts = type![(open + 1)..type!.IndexOf(')', open)].Split(',');
+        return parts.Length == 2 ? int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture) : 0;
     }
 
     // Every added or changed row of a versioned entity gets a new version, which is the value the next change must name in If-Match. The old value stays as the original value of the

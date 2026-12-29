@@ -1,5 +1,6 @@
 using System;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.Loading;
 using Eolent.Webhooks.Domain;
 using Microsoft.EntityFrameworkCore;
 
@@ -7,7 +8,7 @@ namespace Eolent.Webhooks.Infrastructure;
 
 // A delivery of one event to one subscription. Tenant and host deliveries share the table under a tenant key (the nil UUID for the host), because the dispatcher reads them across tenants; so the row is
 // not ITenantScoped and is internal: only this assembly reads it, and the API's reads filter by the tenant key (spec/events.md section 9). The event is kept exactly as published.
-internal sealed class WebhookDeliveryRow
+internal sealed class WebhookDeliveryRow : IOutboundRow
 {
     public Guid Id { get; set; }
 

@@ -40,6 +40,11 @@ public sealed class WebhookFanOut(EolentDbContext context, IIdGenerator ids, Tim
     public async Task HandleAsync(EventEnvelope envelope, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(envelope);
+        if (IsOfLoad(envelope))
+        {
+            return;
+        }
+
         List<(Guid Id, string Types)> subscriptions;
         if (envelope.TenantId is not null)
         {
@@ -89,6 +94,14 @@ public sealed class WebhookFanOut(EolentDbContext context, IIdGenerator ids, Tim
             context.ChangeTracker.Clear();
         }
     }
+
+    // The audit events of a load are not delivered to webhooks (spec/load.md section 6): their actor names the load.
+    private static bool IsOfLoad(EventEnvelope envelope)
+        => envelope.Type.StartsWith("audit.", StringComparison.Ordinal)
+            && envelope.Data.ValueKind == System.Text.Json.JsonValueKind.Object
+            && envelope.Data.TryGetProperty("actor", out var actor)
+            && actor.TryGetProperty("x-component", out var component)
+            && component.ValueEquals("load");
 }
 
 /// <summary>Sends one signed webhook request (Standard Webhooks over the CloudEvents structured mode).</summary>
