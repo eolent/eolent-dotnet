@@ -193,7 +193,7 @@ public sealed partial class CliApp
             EditImport(session, files.PathOf($"{ns}.Application/{entity}Service.cs"), "a key that is taken is the module's own error", code => AddKeyCatch(code, module, entity, shape.Plural, key));
         }
 
-        MarkImport(session, files.Folder, entity);
+        MarkImport(session, files.Folder, entity, shape.Key?.Field.Wire);
         AddImportTests(session, root, ns, module, shape);
         return session.Steps.Skip(before).Any(static s => s.Status is "done" or "planned");
     }
@@ -397,8 +397,8 @@ public sealed partial class CliApp
         }
     }
 
-    /// <summary>The entity's definition for the web project says <c>import: true</c>, so that a screen can offer the action.</summary>
-    private static void MarkImport(Session session, string moduleFolder, string entity)
+    /// <summary>The entity's definition for the web project says <c>import: true</c>, so that a screen can offer the action, and <c>importKey</c> when a row is skipped by a key.</summary>
+    private static void MarkImport(Session session, string moduleFolder, string entity, string? key)
     {
         var path = WebDefinition.PathOf(moduleFolder, entity);
         if (!File.Exists(path))
@@ -410,12 +410,17 @@ public sealed partial class CliApp
         {
             var definition = ParseObject(json, "the definition is not valid JSON: add \"import\": true by hand");
             // Version 1 has no optional actions: an application that reads it cannot show one.
-            if (definition["import"]?.GetValueKind() == JsonValueKind.True || !(definition["definitionVersion"] is JsonValue number && number.TryGetValue<int>(out var version) && version >= 2))
+            if ((definition["import"]?.GetValueKind() == JsonValueKind.True && (key is null || definition["importKey"] is not null)) || !(definition["definitionVersion"] is JsonValue number && number.TryGetValue<int>(out var version) && version >= 2))
             {
                 return json;
             }
 
             definition["import"] = true;
+            if (key is not null)
+            {
+                definition["importKey"] = key;
+            }
+
             return definition.ToJsonString(new JsonSerializerOptions { WriteIndented = true, IndentSize = 2 }) + "\n";
         });
     }

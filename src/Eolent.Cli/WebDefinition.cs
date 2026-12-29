@@ -192,6 +192,11 @@ internal static class WebDefinition
             if (import && version >= 2)
             {
                 json.WriteBoolean("import", true);
+                // The key by which a row that is there is skipped; without one, sending the rows again creates them again, which a screen warns of.
+                if ((entity.Lookup ? "code" : entity.KeyField?.Wire) is { } importKey)
+                {
+                    json.WriteString("importKey", importKey);
+                }
             }
 
             json.WriteEndObject();

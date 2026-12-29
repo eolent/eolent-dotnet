@@ -95,6 +95,7 @@ public sealed class ImportAddTests : IDisposable
 
         using var definition = JsonDocument.Parse(Read(root, "entities/Order.json"));
         Assert.True(definition.RootElement.GetProperty("import").GetBoolean());
+        Assert.Equal("number", definition.RootElement.GetProperty("importKey").GetString());
 
         var tests = File.ReadAllText(Tests(root, "OrderImportTests.cs"));
         Assert.Contains("[Trait(\"Category\", \"Database\")]", tests, StringComparison.Ordinal);
@@ -127,6 +128,29 @@ public sealed class ImportAddTests : IDisposable
         using var report = JsonDocument.Parse(_output.ToString());
         Assert.Equal("import add", report.RootElement.GetProperty("command").GetString());
         Assert.All(report.RootElement.GetProperty("steps").EnumerateArray(), static s => Assert.Equal("skipped", s.GetProperty("status").GetString()));
+    }
+
+    [Fact]
+    public async Task The_definition_names_the_key_of_an_import_and_has_none_for_an_entity_without_one()
+    {
+        var root = await ShopAsync();
+        Assert.Equal(0, await RunAsync(root, "entity", "add", "Note", "--module", "Shop", "--field", "name:string:required", "--import"));
+        Assert.Equal(0, await RunAsync(root, "entity", "add", "Line", "--module", "Shop", "--field", "partnerId:guid:required:ref=Partner", "--field", "lineNumber:int:required", "--key", "lineNumber", "--key-within", "partnerId"));
+        Assert.Equal(0, await RunAsync(root, "import", "add", "--entity", "Line", "--module", "Shop"));
+        Assert.Equal(0, await RunAsync(root, "entity", "add", "Status", "--module", "Shop", "--plural", "Statuses", "--lookup", "--import"));
+
+        using var note = JsonDocument.Parse(Read(root, "entities/Note.json"));
+        Assert.True(note.RootElement.GetProperty("import").GetBoolean());
+        Assert.False(note.RootElement.TryGetProperty("importKey", out _));
+        using var line = JsonDocument.Parse(Read(root, "entities/Line.json"));
+        Assert.Equal("lineNumber", line.RootElement.GetProperty("importKey").GetString());
+        using var status = JsonDocument.Parse(Read(root, "entities/Status.json"));
+        Assert.Equal("code", status.RootElement.GetProperty("importKey").GetString());
+
+        // A repeat of entity add writes the definition again and keeps both.
+        var before = Read(root, "entities/Line.json");
+        Assert.Equal(0, await RunAsync(root, "entity", "add", "Line", "--module", "Shop", "--field", "partnerId:guid:required:ref=Partner", "--field", "lineNumber:int:required", "--key", "lineNumber", "--key-within", "partnerId"));
+        Assert.Equal(before, Read(root, "entities/Line.json"));
     }
 
     [Fact]
