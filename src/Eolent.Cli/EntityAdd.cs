@@ -447,7 +447,16 @@ public sealed partial class CliApp
         if (File.Exists(moduleClass) && File.Exists(manifest))
         {
             session.Edit(moduleClass, "the secret columns of " + entity.Name, code => ModuleWiring.AddSecretColumns(code, entity.Name, properties));
-            session.Edit(manifest, "the secrets of " + entity.Name + " are sensitive", json => ModuleWiring.AddSensitiveProperties(json, entity.Name, wires));
+            var description = "the secrets of " + entity.Name + " are sensitive";
+            if (session.DryRun && !File.ReadAllText(manifest).Contains($"\"name\": \"{entity.Name}\"", StringComparison.Ordinal))
+            {
+                // The entity that this run would add is not in the manifest yet.
+                session.Record(new ReportStep("edit", manifest, "planned", description));
+            }
+            else
+            {
+                session.Edit(manifest, description, json => ModuleWiring.AddSensitiveProperties(json, entity.Name, wires));
+            }
         }
         else
         {

@@ -164,6 +164,19 @@ public sealed class ImportAddTests : IDisposable
         Assert.Contains("Guid.TryParse(text, out var value)", queries, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_dry_run_of_a_new_entity_with_a_secret_plans_the_manifest_step(bool import)
+    {
+        var root = await ShopAsync();
+        var before = Read(root, "Octo.Shop.Api/module.json");
+        string[] words = ["entity", "add", "Account", "--module", "Shop", "--field", "name:string:required", "--field", "accessToken:secret", "--dry-run", .. import ? new[] { "--import" } : []];
+        Assert.Equal(0, await RunAsync(root, words));
+        Assert.Contains("the secrets of Account are sensitive", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(before, Read(root, "Octo.Shop.Api/module.json"));
+    }
+
     [Fact]
     public async Task A_dry_run_writes_nothing()
     {
