@@ -431,6 +431,69 @@ public sealed class PostgreSqlBatchTests(PostgreSqlFixture fixture) : BatchContr
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 
+    // PostgreSQL refuses the commit itself; SQL Server blocks the other writer instead.
+    [Fact]
+    public async Task A_commit_that_the_database_refuses_for_certain_undoes_what_the_attempt_did_outside_the_database()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = Eolent.Kernel.Tenants.AmbientTenantContext.Use(Guid.NewGuid());
+        await using var scope = host.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<BillingContext>();
+        var unit = services.GetRequiredService<IUnitOfWork>();
+        var (attempts, overtaken) = (0, false);
+        db.Tickets.Add(new Ticket { Series = "first" });
+        await unit.CommitAsync(CancellationToken.None);
+        var undone = new System.Collections.Generic.List<int>();
+
+        await unit.ExecuteBatchAsync(
+            async (batch, token) =>
+            {
+                var attempt = ++attempts;
+                await batch.RunAsync(t => CountAndAddAsync(services, "batch", t), token);
+                db.OnBatchRollback(() =>
+                {
+                    undone.Add(attempt);
+                    return Task.CompletedTask;
+                });
+                if (!overtaken)
+                {
+                    overtaken = true;
+
+                    // Each counts the rows the other adds to, and the other commits first: the commit of the batch is refused.
+                    await using var connection = new Npgsql.NpgsqlConnection(db.Database.GetConnectionString());
+                    await connection.OpenAsync(token);
+                    await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, token);
+                    await using var command = new Npgsql.NpgsqlCommand("SELECT COUNT(*) FROM \"Accounts\"; UPDATE \"Tickets\" SET \"Series\" = 'other'", connection, transaction);
+                    await command.ExecuteNonQueryAsync(token);
+                    await transaction.CommitAsync(token);
+                }
+
+                return true;
+            },
+            static keep => keep,
+            CancellationToken.None);
+
+        // The first attempt only asked for a serializable transaction; the second was refused at its commit; the third is kept.
+        Assert.Equal(3, attempts);
+        Assert.Equal([2], undone);
+    }
+
+    private static Task<bool> CountAndAddAsync(IServiceProvider services, string code, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<BillingContext>();
+        var unit = services.GetRequiredService<IUnitOfWork>();
+        return unit.ExecuteSerializableAsync(
+            async token =>
+            {
+                await db.Tickets.CountAsync(token);
+                db.Accounts.Add(new Account { Code = code });
+                await unit.CommitAsync(token);
+                return true;
+            },
+            cancellationToken);
+    }
+
     // Usual in a database that another framework made: the rule is checked only at the commit, which a check never reaches.
     [Fact]
     public async Task A_deferred_unique_constraint_fails_the_item_that_broke_it()
@@ -473,5 +536,107 @@ public sealed class PostgreSqlBatchTests(PostgreSqlFixture fixture) : BatchContr
             CancellationToken.None);
 
         Assert.Equal([1], failed);
+    }
+
+    // Two items, because the check at the end of the first one must not turn the rule into a deferred one for the second.
+    [Fact]
+    public async Task A_constraint_that_is_not_deferred_from_the_start_stays_checked_by_each_statement()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = Eolent.Kernel.Tenants.AmbientTenantContext.Use(Guid.NewGuid());
+        await using var scope = host.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<BillingContext>();
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Tickets\" ADD CONSTRAINT tickets_series_at_once UNIQUE (\"Series\") DEFERRABLE INITIALLY IMMEDIATE");
+        var saved = new System.Collections.Generic.List<int>();
+
+        await services.GetRequiredService<IUnitOfWork>().ExecuteBatchAsync(
+            async (batch, token) =>
+            {
+                Func<int, Task> add = item => batch.RunAsync(
+                    async t =>
+                    {
+                        db.Tickets.Add(new Ticket { Series = "a" });
+                        await services.GetRequiredService<IUnitOfWork>().CommitAsync(t);
+                        saved.Add(item);
+                    },
+                    token);
+                await add(1);
+                await Assert.ThrowsAsync<UniqueViolationException>(() => add(2));
+                return 0;
+            },
+            _ => false,
+            CancellationToken.None);
+
+        // The second one was refused by its own statement, before the end of the item.
+        Assert.Equal([1], saved);
+    }
+
+    // The names go into the statement as they are: with a schema, quoted, and with braces that are not placeholders of parameters.
+    [Fact]
+    public async Task A_deferred_constraint_of_another_schema_with_braces_in_its_name_is_checked_after_each_item()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = Eolent.Kernel.Tenants.AmbientTenantContext.Use(Guid.NewGuid());
+        await using var scope = host.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<BillingContext>();
+        await db.Database.ExecuteSqlRawAsync("CREATE SCHEMA \"Old Shop\"; CREATE TABLE \"Old Shop\".codes (code text CONSTRAINT \"Once {{0}} {{x\" UNIQUE DEFERRABLE INITIALLY DEFERRED)");
+
+        await services.GetRequiredService<IUnitOfWork>().ExecuteBatchAsync(
+            async (batch, token) =>
+            {
+                Func<string, Task> add = code => batch.RunAsync(t => db.Database.ExecuteSqlAsync($"INSERT INTO \"Old Shop\".codes VALUES ({code})", t), token);
+                await add("a");
+                await Assert.ThrowsAnyAsync<Exception>(() => add("a"));
+                // Still deferred for the next item: twice the same within it, but not at its end.
+                await batch.RunAsync(
+                    async t =>
+                    {
+                        await db.Database.ExecuteSqlRawAsync("INSERT INTO \"Old Shop\".codes VALUES ('b'), ('b')", t);
+                        await db.Database.ExecuteSqlRawAsync("DELETE FROM \"Old Shop\".codes WHERE ctid = (SELECT max(ctid) FROM \"Old Shop\".codes WHERE code = 'b')", t);
+                    },
+                    token);
+                return 0;
+            },
+            _ => true,
+            CancellationToken.None);
+
+        Assert.Equal(["a", "b"], await db.Database.SqlQueryRaw<string>("SELECT code AS \"Value\" FROM \"Old Shop\".codes ORDER BY code").ToListAsync());
+    }
+
+    // The commit itself meets the broken rule: nothing of an item checks what was written beside the items.
+    [Fact]
+    public async Task A_commit_refused_by_a_constraint_undoes_what_the_batch_did_outside_the_database()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = Eolent.Kernel.Tenants.AmbientTenantContext.Use(Guid.NewGuid());
+        await using var scope = host.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<BillingContext>();
+        await db.Database.ExecuteSqlRawAsync("CREATE TABLE once (code text CONSTRAINT once_code UNIQUE DEFERRABLE INITIALLY DEFERRED)");
+        var undone = 0;
+
+        await Assert.ThrowsAnyAsync<Exception>(() => services.GetRequiredService<IUnitOfWork>().ExecuteBatchAsync(
+            async (batch, token) =>
+            {
+                await batch.RunAsync(
+                    t =>
+                    {
+                        db.OnBatchRollback(() =>
+                        {
+                            undone++;
+                            return Task.CompletedTask;
+                        });
+                        return Task.FromResult(true);
+                    },
+                    token);
+                await db.Database.ExecuteSqlRawAsync("INSERT INTO once VALUES ('a'), ('a')", token);
+                return true;
+            },
+            static keep => keep,
+            CancellationToken.None));
+
+        Assert.Equal(1, undone);
     }
 }
