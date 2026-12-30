@@ -8,10 +8,10 @@ set -euo pipefail
 
 root="$(pwd)"
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall Eolent.Templates >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
-trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
-uninstall
+trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }' EXIT
 feed="$work/feed"
 mkdir -p "$feed"
 # A cache of its own: the packages of this run have the same version as an earlier run, and the global cache would hand out the old ones.

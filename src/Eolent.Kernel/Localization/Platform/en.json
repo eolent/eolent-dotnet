@@ -12,6 +12,7 @@
   "Eolent.MethodNotAllowed.Title": "Method not allowed",
   "Eolent.NotAcceptable.Title": "Not acceptable",
   "Eolent.PreconditionFailed.Title": "The precondition failed",
+  "Eolent.RefusedByDatabase.Title": "The existing database refused the record; nothing was written",
   "Eolent.PayloadTooLarge.Title": "The request body is too large",
   "Eolent.UnsupportedMediaType.Title": "Unsupported media type",
   "Eolent.IdempotencyKeyReuse.Title": "The idempotency key was used with a different request",

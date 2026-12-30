@@ -22,6 +22,7 @@ internal static class ImportGenerator
 
     public static IReadOnlyList<GenFile> Files(string prefix, GenModule module, string version, Func<string, string, ReferenceTarget?> external, IReadOnlyList<string> installed, IReadOnlyList<GenModule>? others)
     {
+        Narrower(module, others);
         var p = prefix + "." + module.Name;
         var files = new List<GenFile>();
         files.AddRange(module.Tables.Select(t => Row(p, t)));
@@ -36,28 +37,61 @@ internal static class ImportGenerator
             files.Add(Records(p, module, entity));
             files.Add(Contracts(p, module, entity));
             files.Add(Store(prefix, p, module, entity));
+            if (entity.Writable)
+            {
+                files.AddRange(ImportWriteGenerator.Files(prefix, p, module, entity));
+            }
+
             files.Add(Endpoints(p, module, entity));
             files.Add(Definition(p, module, entity, external));
+        }
+
+        if (module.Writes)
+        {
+            files.Add(ImportWriteGenerator.Input(p));
         }
 
         files.Add(ModuleClass(p, module));
         files.Add(ModuleEndpoints(p, module));
         files.Add(Manifest(p, module, version));
+        if (module.Writes)
+        {
+            files.Add(Texts(p, module));
+        }
         files.Add(Notes(p, module));
         files.Add(OperationsTest(prefix, p, module, installed));
         if (others is not null)
         {
             files.Add(ImportStoreTests.File(prefix, p, module, others, installed));
+            if (module.Writes)
+            {
+                files.Add(ImportWriteTests.File(prefix, p, module, others, installed));
+            }
         }
 
         return files;
     }
 
-    private static string Lower(string text) => char.ToLowerInvariant(text[0]) + text[1..];
+    // The store asks another module by the key of its table: the column that holds it may be narrower than that key, not wider.
+    private static void Narrower(GenModule module, IReadOnlyList<GenModule>? others)
+    {
+        string[] widths = ["byte", "short", "int", "long"];
+        foreach (var reference in module.Entities.SelectMany(static e => e.References).Where(static r => r.Module is not null))
+        {
+            var target = others?.FirstOrDefault(m => m.Name == reference.Module)?.Entities.FirstOrDefault(e => e.Name == reference.Entity);
+            var column = reference.Property.Column;
+            if (target is not null && Array.IndexOf(widths, target.Root.KeyClr) is >= 0 and var key && Array.IndexOf(widths, column.Clr) > key)
+            {
+                throw new ImportException($"{reference.Property.Part.Table.Source.Table}.{column.Source.Column} ({column.Source.DatabaseType}) is wider than the key of {reference.Entity} of the module {reference.Module}: set the column's use to skip");
+            }
+        }
+    }
 
-    private static string Quote(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+    internal static string Lower(string text) => char.ToLowerInvariant(text[0]) + text[1..];
 
-    private static GenFile Code(string p, string layer, string folder, string name, IEnumerable<string> usings, string body)
+    internal static string Quote(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+
+    internal static GenFile Code(string p, string layer, string folder, string name, IEnumerable<string> usings, string body)
     {
         var text = new StringBuilder();
         foreach (var u in usings.Distinct())
@@ -107,7 +141,9 @@ internal static class ImportGenerator
         body.Append(string.Join('\n', module.Tables.Select(t =>
         {
             var lines = new StringBuilder($"        modelBuilder.Entity<{t.Class}>(static table =>\n        {{\n");
-            lines.Append($"            table.ToTable({Quote(t.Source.Table)}, {Quote(module.Report.Schema)}, static t => t.ExcludeFromMigrations());\n");
+            // SQL Server refuses the usual insert and update of EF Core on a table with a trigger; told of one, it writes in the way that works with and without.
+            var triggers = sqlServer && t.Source.Triggers is not null && module.Entities.Any(e => e.Writable && e.Parts.Any(x => x.Table == t));
+            lines.Append($"            table.ToTable({Quote(t.Source.Table)}, {Quote(module.Report.Schema)}, static t => {(triggers ? "{ t.ExcludeFromMigrations(); t.HasTrigger(\"of_the_other_application\"); }" : "t.ExcludeFromMigrations()")});\n");
             lines.Append($"            table.HasBoundTenant({Quote(module.Key)});\n");
             lines.Append("            table.HasKey(static r => r.Key);\n");
             lines.Append($"            table.Property(static r => r.Key).HasColumnName({Quote(t.KeyColumn)}){(t.Source.Key!.Generated ? ".ValueGeneratedOnAdd()" : ".ValueGeneratedNever()")};\n");
@@ -118,7 +154,7 @@ internal static class ImportGenerator
 
             foreach (var c in t.Columns)
             {
-                lines.Append($"            table.Property(static r => r.{c.Member}).HasColumnName({Quote(c.Source.Column)}){(c.Source.Column == t.VersionColumn ? ".IsConcurrencyToken()" : "")};\n");
+                lines.Append($"            table.Property(static r => r.{c.Member}).HasColumnName({Quote(c.Source.Column)}){(c.Source.Column == t.VersionColumn ? ".IsConcurrencyToken()" : "")}{(c.Defaulted ? ".HasDefaultValueSql(\"NULL\")" : "")}{(c.Clr == "DateTime" ? $".HasColumnType({Quote(c.Source.DatabaseType)})" : "")};\n");
             }
 
             if (t.VersionColumn == "xmin")
@@ -143,7 +179,7 @@ internal static class ImportGenerator
             {
                 private readonly TimeZoneInfo _zone = TimeZoneInfo.FindSystemTimeZoneById(configuration[{{Quote(module.Name + ":TimeZone")}}] is { Length: > 0 } zone ? zone : "UTC");
 
-                /// <summary>The instant of a time of the database.</summary>
+                {{(module.Writes ? "/// <summary>The time of the database of an instant.</summary>\n    public DateTime Local(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, _zone).DateTime;\n\n    " : "")}}/// <summary>The instant of a time of the database.</summary>
                 public DateTimeOffset At(DateTime local)
                 {
                     var time = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
@@ -169,11 +205,11 @@ internal static class ImportGenerator
 
         if (entity.Versioned)
         {
-            members.Add("    /// <summary>The version of the record, from the versions of its rows; also the <c>ETag</c>.</summary>\n    public string Version { get; set; } = string.Empty;\n");
+            members.Add("    /// <summary>The version of the record, from the versions of its rows; also the <c>ETag</c>.</summary>\n    [JsonRequired]\n    public string Version { get; set; } = string.Empty;\n");
         }
 
-        var coded = entity.Properties.Where(x => x.Column.Source.Codes is { } codes && codes.Exists(c => c.Name is not null)).ToList();
-        var body = new StringBuilder($"/// <summary>{(entity.Source.RootOnly ? "Every row of the table, whatever its parts" : "A record of " + entity.Root.Source.Table)}, as the API shows it. Read-only.</summary>\npublic sealed class {entity.Name}{(entity.Versioned ? " : IVersioned" : "")}\n{{\n")
+        var coded = entity.Properties.Where(x => x.Column.Source.Codes is { } codes && (entity.Writable || codes.Exists(c => c.Name is not null))).ToList();
+        var body = new StringBuilder($"/// <summary>{(entity.Source.RootOnly ? "Every row of the table, whatever its parts" : "A record of " + entity.Root.Source.Table)}, as the API shows it.{(entity.Writable ? "" : " Read-only.")}</summary>\npublic sealed class {entity.Name}{(entity.Versioned ? " : IVersioned" : "")}\n{{\n")
             .Append(string.Join('\n', members)).Append("}\n\n")
             .Append($"/// <summary>A page of the list.</summary>\n/// <param name=\"Items\">The records.</param>\n/// <param name=\"HasMore\">Whether more follow.</param>\npublic sealed record {entity.Name}Page(IReadOnlyList<{entity.Name}> Items, bool HasMore);\n\n")
             .Append($"/// <summary>Reads the records; the infrastructure layer implements it.</summary>\npublic interface I{entity.Name}Store\n{{\n")
@@ -189,7 +225,19 @@ internal static class ImportGenerator
                 body.Append($"        {Quote(code.Value)} => {Quote(code.Name!)},\n");
             }
 
-            body.Append("        _ => code,\n    };\n}\n");
+            body.Append("        _ => code,\n    };\n");
+            if (entity.Writable)
+            {
+                body.Append("\n    /// <summary>The code that a request's name stands for, or null for any other text.</summary>\n    public static string? Code(string name) => name switch\n    {\n");
+                foreach (var code in property.Column.Source.Codes!.DistinctBy(static c => c.Name ?? c.Value))
+                {
+                    body.Append($"        {Quote(code.Name ?? code.Value)} => {Quote(code.Value)},\n");
+                }
+
+                body.Append("        _ => null,\n    };\n");
+            }
+
+            body.Append("}\n");
         }
 
         var usings = new List<string> { "System", "System.Collections.Generic", "System.Threading", "System.Threading.Tasks" };
@@ -198,7 +246,7 @@ internal static class ImportGenerator
             usings.Add("Eolent.Kernel.Domain");
         }
 
-        if (entity.Properties.Any(x => x.Omit && x.Nullable))
+        if (entity.Versioned || entity.Properties.Any(x => x.Omit && x.Nullable))
         {
             usings.Add("System.Text.Json.Serialization");
         }
@@ -221,6 +269,9 @@ internal static class ImportGenerator
             {
                 /// <summary>The records with these identifiers.</summary>
                 Task<IReadOnlyList<{{entity.Name}}Info>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
+                /// <summary>The keys of the table of the records with these identifiers; an identifier that names none of them is left out.</summary>
+                Task<IReadOnlyDictionary<Guid, {{entity.Root.KeyClr}}>> KeysOfIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
                 /// <summary>The identifiers of the records with these keys of the table.</summary>
                 Task<IReadOnlyDictionary<{{entity.Root.KeyClr}}, Guid>> IdsOfKeysAsync(IReadOnlyCollection<{{entity.Root.KeyClr}}> keys, CancellationToken cancellationToken);
@@ -311,7 +362,7 @@ internal static class ImportGenerator
                 var column = r.Property.Column;
                 var key = column.Clr;
                 var alias = r.Property.Part.Optional ? $"x.{ImportModel.Pascal(r.Property.Part.Alias)}?.{column.Member}" : $"x.{(r.Property.Part.Alias == "root" ? "Root" : ImportModel.Pascal(r.Property.Part.Alias))}.{column.Member}";
-                var values = column.Nullable || r.Property.Part.Optional
+                var values = column.Nullable || column.Defaulted || r.Property.Part.Optional
                     ? $"rows.Select(x => {alias}).OfType<{key}>()"
                     : $"rows.Select(x => {alias})";
                 resolve.Append($"        var {r.Alias} = await {variable}.IdsOfKeysAsync([.. {values}.Distinct()], cancellationToken).ConfigureAwait(false);\n");
@@ -325,6 +376,26 @@ internal static class ImportGenerator
         var after = keyType == "string"
             ? "            var key = await context.Set<" + root.Class + ">().Where(r => r." + root.IdentifierMember + " == start).Select(r => r.Key).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);\n            if (key is null)\n"
             : "            var found = await context.Set<" + root.Class + ">().Where(r => r." + root.IdentifierMember + " == start).Select(r => (" + keyType + "?)r.Key).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);\n            if (found is not { } key)\n";
+
+        // Without a text, a record is named by the end of its id (as a record of `entity add` is), and searched by it: a picker asks with q.
+        var condition = search is null ? $$"""
+
+                    if (!string.IsNullOrEmpty(search))
+                    {
+                        // No text names a record: q is its short id, the last eight hexadecimal digits of the id, or a part of it of at least four characters. No index holds it: the rows are scanned.
+                        var needle = search.Trim().ToLowerInvariant();
+                        if (needle.Length < 4)
+                        {
+                            return rows.Where(static x => false);
+                        }
+
+                        // EF Core translates neither a culture nor a range: ToString() and ToLower() become the text of the id in lower case on both databases.
+            #pragma warning disable CA1304, CA1305, CA1311, CA1862, IDE0057
+                        rows = rows.Where(x => {{id}}.ToString().ToLower().Substring(28).Contains(needle));
+            #pragma warning restore CA1304, CA1305, CA1311, CA1862, IDE0057
+                    }
+
+            """ : $"\n        if (!string.IsNullOrEmpty(search))\n        {{\n            rows = rows.Where(x => {search}{(entity.Display!.Nullable ? "!" : "")}.Contains(search));\n        }}\n";
 
         var body = $$"""
             /// <summary>
@@ -344,7 +415,7 @@ internal static class ImportGenerator
                         var wanted = ids.ToList();
                         rows = rows.Where(x => wanted.Contains({{id}}));
                     }
-            {{(search is null ? "" : $"\n        if (!string.IsNullOrEmpty(search))\n        {{\n            rows = rows.Where(x => {search}{(entity.Display!.Nullable ? "!" : "")}.Contains(search));\n        }}\n")}}
+            {{condition}}
                     return rows;
                 }
 
@@ -384,6 +455,13 @@ internal static class ImportGenerator
                 }
 
                 /// <inheritdoc />
+                public async Task<IReadOnlyDictionary<Guid, {{keyType}}>> KeysOfIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+                {
+                    var wanted = ids.ToList();
+                    return await Query().Where(x => wanted.Contains({{id}})).ToDictionaryAsync(static x => x.Root.{{root.IdentifierMember}}, static x => x.Root.Key, cancellationToken).ConfigureAwait(false);
+                }
+
+                /// <inheritdoc />
                 public async Task<IReadOnlyDictionary<{{keyType}}, Guid>> IdsOfKeysAsync(IReadOnlyCollection<{{keyType}}> keys, CancellationToken cancellationToken)
                 {
                     var wanted = keys.ToList();
@@ -409,6 +487,11 @@ internal static class ImportGenerator
         var column = property.Column;
         var missing = part.Optional;
         var access = row + (missing ? "?." : ".") + column.Member;
+        if (column.Defaulted && !column.Nullable && !missing)
+        {
+            // The column is required in the database, so a row that is read holds a value.
+            access += column.Clr is "string" or "byte[]" ? "!" : "!.Value";
+        }
         if (column.Source.Use == "reference")
         {
             var reference = entity.References.First(r => r.Property == property);
@@ -449,7 +532,7 @@ internal static class ImportGenerator
             /// <summary>The envelope of the list (spec/api-conventions.md section 5).</summary>
             public sealed record {{name}}ListResponse(IReadOnlyList<{{name}}> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
 
-            /// <summary>The operations of the entity: it is read-only, so there are no others. {{Notice}}</summary>
+            /// <summary>The operations of the entity: {{(entity.Writable ? "it is listed, read, created and changed, not deleted" : "it is read-only, so there are no others")}}. {{Notice}}</summary>
             public static class {{name}}Endpoints
             {
                 private const string Module = {{module.Name}}Endpoints.Module;
@@ -461,7 +544,8 @@ internal static class ImportGenerator
                     Sortable = ["id"],
                     Filterable = [new ListFilterSpec("id", ListFilterType.Uuid)],
                     // The order of the key of the table: stable and indexed; the key itself is never shown.
-                    DefaultSort = new ListSort("id", Descending: false),{{(entity.Display is null ? "" : "\n        Searchable = true,")}}
+                    DefaultSort = new ListSort("id", Descending: false),
+                    Searchable = true,
                 };
 
                 /// <summary>Maps the operations of the entity.</summary>
@@ -478,7 +562,7 @@ internal static class ImportGenerator
                         .RequirePermission("{{permission}}")
                         .EolentOperation(Module, "{{operation}}Get", Tenancy.TenantScoped, "{{name}}", "One {{name}}. {{Notice}}")
                         .EolentImported(){{etag}}
-                        .Produces<{{name}}>(StatusCodes.Status200OK);
+                        .Produces<{{name}}>(StatusCodes.Status200OK);{{(entity.Writable ? ImportWriteGenerator.Maps(module, entity, path, id) : "")}}
                     return endpoints;
                 }
 
@@ -493,7 +577,7 @@ internal static class ImportGenerator
                     return Results.Ok(record);
                 }
 
-                private static async Task<IResult> ListAsync(HttpContext context, I{{name}}Store store, ListCursorCodec codec)
+                {{(entity.Writable ? ImportWriteGenerator.Handlers(entity, path, id) : "")}}private static async Task<IResult> ListAsync(HttpContext context, I{{name}}Store store, ListCursorCodec codec)
                 {
                     var request = ListQueryParser.Parse(context.Request, Spec);
                     if (request.Sort.Count > 1 || request.Sort[0] is not { Property: "id", Descending: false })
@@ -518,17 +602,23 @@ internal static class ImportGenerator
                 private static EolentValidationException InvalidCursor() => new([ValidationItem.InvalidParameter("cursor")]);
             }
             """;
-        return Code(p, "Api", "", name + "Endpoints", ["System", "System.Collections.Generic", "System.Linq", "System.Text.Json.Serialization", "System.Threading.Tasks", "Eolent.Kernel.AspNetCore", "Eolent.Kernel.Errors", "Eolent.Kernel.Manifests", p + ".Application", "Microsoft.AspNetCore.Builder", "Microsoft.AspNetCore.Http", "Microsoft.AspNetCore.Routing"], body);
+        var usings = new List<string> { "System", "System.Collections.Generic", "System.Linq", "System.Text.Json.Serialization", "System.Threading.Tasks", "Eolent.Kernel.AspNetCore", "Eolent.Kernel.Errors", "Eolent.Kernel.Manifests", p + ".Application", "Microsoft.AspNetCore.Builder", "Microsoft.AspNetCore.Http", "Microsoft.AspNetCore.Routing" };
+        if (entity.Writable)
+        {
+            usings.Add("System.Text.Json");
+        }
+
+        return Code(p, "Api", "", name + "Endpoints", usings, body);
     }
 
-    private static string ManifestNamingCamel(string module) => char.ToLowerInvariant(module[0]) + module[1..];
+    internal static string ManifestNamingCamel(string module) => char.ToLowerInvariant(module[0]) + module[1..];
 
     private static GenFile ModuleClass(string p, GenModule module)
     {
-        var lines = module.Entities.Select(e => $"        services.TryAddScoped<I{e.Name}Store, Ef{e.Name}Store>();\n        services.TryAddScoped<I{e.Name}Lookup, Ef{e.Name}Store>();\n");
+        var lines = module.Entities.Select(e => $"        services.TryAddScoped<I{e.Name}Store, Ef{e.Name}Store>();\n        services.TryAddScoped<I{e.Name}Lookup, Ef{e.Name}Store>();\n" + (e.Writable ? $"        services.TryAddScoped<I{e.Name}Writer, Ef{e.Name}Writer>();\n" : ""));
         var body = $$"""
             /// <summary>
-            /// The {{module.Name}} module: read-only screens over tables that another application owns. Its records belong to one tenant, the bound tenant (the setting <c>Eolent:BoundTenants:{{module.Key}}</c>,
+            /// The {{module.Name}} module: {{(module.Writes ? "screens" : "read-only screens")}} over tables that another application owns. Its records belong to one tenant, the bound tenant (the setting <c>Eolent:BoundTenants:{{module.Key}}</c>,
             /// or the built-in tenant of a single deployment).
             /// </summary>
             public sealed class {{module.Name}}Module : EolentModule
@@ -565,6 +655,12 @@ internal static class ImportGenerator
 
     private static GenFile Definition(string p, GenModule module, GenEntity entity, Func<string, string, ReferenceTarget?> external)
     {
+        // Where the records are written, the screens require what the create requires, also where the value that is read may be
+        // missing: an unenforced reference on a NOT NULL column.
+        var requiredToCreate = entity.Writable
+            ? ImportWriteGenerator.Fields(entity).Where(static f => f.Required && !f.Part.Optional).Select(static f => f.Name).ToHashSet(StringComparer.Ordinal)
+            : null;
+        var written = entity.Writable ? ImportWriteGenerator.Fields(entity).Select(static f => f.Name).ToHashSet(StringComparer.Ordinal) : null;
         var fields = entity.Properties.Select(x =>
         {
             var source = x.Column.Source;
@@ -581,8 +677,10 @@ internal static class ImportGenerator
             };
             var values = source.Codes?.Where(c => c.Name is not null).Select(c => c.Name!).ToList();
             var reference = entity.References.FirstOrDefault(r => r.Property == x);
-            return new EntityField(x.Name, type, !x.Nullable, type == FieldType.String ? source.Length ?? 0 : 0, source.Precision ?? 0, source.Scale ?? 0,
-                reference?.Entity, values is { Count: > 0 } ? values : null);
+            var required = requiredToCreate?.Contains(x.Name) ?? (!x.Nullable && source.Use != "readOnly" && !x.Column.Defaulted);
+            return new EntityField(x.Name, type, required, // A code is shown by its name, which may be longer than the column that holds the code.
+                type == FieldType.String ? Math.Max(source.Length ?? 0, values is { Count: > 0 } ? values.Max(static v => v.Length) : 0) : 0, source.Precision ?? 0, source.Scale ?? 0,
+                reference?.Entity, values is { Count: > 0 } ? values : null, ReadOnly: written is not null && !written.Contains(x.Name));
         }).ToList();
         var targets = new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal);
         foreach (var reference in entity.References)
@@ -591,7 +689,7 @@ internal static class ImportGenerator
             {
                 if (external(other, reference.Entity!) is { } described)
                 {
-                    targets[reference.Property.Name] = described;
+                    targets[reference.Property.Name] = described with { Module = other };
                 }
 
                 continue;
@@ -601,8 +699,20 @@ internal static class ImportGenerator
             targets[reference.Property.Name] = new ReferenceTarget(target.Name, target.Plural, ApiRoute.SegmentOf(target.Plural), ApiRoute.IdParamOf(target.Name), target.Display?.Wire ?? "id", false);
         }
 
-        var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Create: false, Update: false);
-        return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets));
+        var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Create: entity.Writable, Update: entity.Writable);
+        return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets, imported: true, createdAt: entity.Created is not null));
+    }
+
+    // The texts of the refusals that the module's own code gives.
+    private static GenFile Texts(string p, GenModule module)
+    {
+        var texts = new JsonObject();
+        foreach (var entity in module.Entities.Where(static e => e.Writable))
+        {
+            texts[$"{module.Name}.{entity.Name}.Duplicate.Title"] = "Another record has one of these values, and it must be unique; nothing was written";
+        }
+
+        return new GenFile($"{p}.Api/i18n/en.json", texts.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = "\n" }) + "\n");
     }
 
     private static GenFile Manifest(string p, GenModule module, string version)
@@ -615,21 +725,32 @@ internal static class ImportGenerator
             var permission = $"{module.Name}.{entity.Plural}";
             permissions.Add(new JsonObject { ["name"] = permission, ["displayName"] = entity.Plural });
             permissions.Add(new JsonObject { ["name"] = permission + ".Read", ["displayName"] = "Read " + entity.Plural, ["parent"] = permission });
+            if (entity.Writable)
+            {
+                permissions.Add(new JsonObject { ["name"] = permission + ".Create", ["displayName"] = "Create " + entity.Plural, ["parent"] = permission });
+                permissions.Add(new JsonObject { ["name"] = permission + ".Update", ["displayName"] = "Change " + entity.Plural, ["parent"] = permission });
+            }
+
             entities.Add(new JsonObject { ["name"] = entity.Name, ["tenancy"] = "boundTenant", ["auditing"] = true });
             var path = "/api/v1/" + ApiRoute.SegmentOf(entity.Plural);
             var operation = ManifestNamingCamel(module.Name) + entity.Plural;
-            JsonObject Operation(string suffix, string url, string description) => new()
+            JsonObject Operation(string suffix, string url, string description, string method = "GET", string right = "Read") => new()
             {
                 ["operationId"] = operation + suffix,
-                ["method"] = "GET",
+                ["method"] = method,
                 ["path"] = url,
                 ["description"] = description,
-                ["permission"] = permission + ".Read",
+                ["permission"] = permission + "." + right,
                 ["tenancy"] = "tenantScoped",
                 ["entity"] = entity.Name,
             };
             operations.Add(Operation("List", path, $"The {entity.Plural}. {Notice}"));
             operations.Add(Operation("Get", path + "/{" + ApiRoute.IdParamOf(entity.Name) + "}", $"One {entity.Name}. {Notice}"));
+            if (entity.Writable)
+            {
+                operations.Add(Operation("Create", path, $"Create a {entity.Name}.", "POST", "Create"));
+                operations.Add(Operation("Update", path + "/{" + ApiRoute.IdParamOf(entity.Name) + "}", $"Change a {entity.Name} (JSON Merge Patch).", "PATCH", "Update"));
+            }
         }
 
         var manifest = new JsonObject
@@ -638,7 +759,7 @@ internal static class ImportGenerator
             ["name"] = module.Key,
             ["version"] = version,
             ["displayName"] = module.Name,
-            ["description"] = $"Read-only screens over tables of the schema {module.Report.Schema} that another application owns. {Notice}",
+            ["description"] = $"{(module.Writes ? "Screens" : "Read-only screens")} over tables of the schema {module.Report.Schema} that another application owns. {Notice}",
         };
         if (module.OtherModules.Any())
         {
@@ -648,6 +769,17 @@ internal static class ImportGenerator
         manifest["permissions"] = permissions;
         manifest["entities"] = entities;
         manifest["operations"] = operations;
+        if (module.Writes)
+        {
+            manifest["errors"] = new JsonArray([.. module.Entities.Where(static e => e.Writable).Select(e => (JsonNode)new JsonObject
+            {
+                ["code"] = $"{module.Name}.{e.Name}.Duplicate",
+                ["status"] = 409,
+                ["description"] = $"A unique index of the database refuses the {e.Name}: another record has one of its values.",
+            })]);
+            manifest["localization"] = new JsonObject { ["defaultCulture"] = "en", ["resources"] = new JsonArray("i18n/en.json") };
+        }
+
         return new GenFile($"{p}.Api/module.json", manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = "\n" }) + "\n");
     }
 
@@ -657,7 +789,7 @@ internal static class ImportGenerator
 
             Screens over the schema `{module.Report.Schema}` of a database that another application owns and keeps writing. Generated by `eolent db import` from `import/{module.Name}.import.json`; the code is yours.
 
-            - Every entity is read-only. **{Notice}** Say so on the screens you build over it.
+            - {(module.Writes ? $"Created and changed through the API, as the report switched writing on: {string.Join(", ", module.Entities.Where(static e => e.Writable).Select(static e => e.Name))}. Nothing is deleted. The other application checks no version, so it must have stopped writing these tables, or it can overwrite a change without a word." : "Every entity is read-only.")} **{Notice}** Say so on the screens you build over it.
             - The tables are not in the migrations. The scripts in `import/` added what Eolent needs (`eolent_id`, on SQL Server `eolent_version`); run them before the application, and `rollback` to remove them.
             - The records belong to one tenant: set `Eolent:BoundTenants:{module.Key}` to its id (a single-tenant deployment needs no setting).
             - The key of a table never leaves the server: the API names a row by `eolent_id` (or by its UUID key).
@@ -680,7 +812,7 @@ internal static class ImportGenerator
 
             namespace {{p}}.Tests;
 
-            /// <summary>The manifest <c>operations</c> of the module are those its endpoints declare, all of them reads.</summary>
+            /// <summary>The manifest <c>operations</c> of the module are those its endpoints declare{{(module.Writes ? "" : ", all of them reads")}}.</summary>
             public sealed class ManifestOperationsTests
             {
                 [Fact]
@@ -695,8 +827,7 @@ internal static class ImportGenerator
 
                     var problems = ManifestOperations.Check(operations, app.Services.GetRequiredService<IModuleCatalog>());
                     Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
-                    Assert.All(operations, static o => Assert.Equal("GET", o.Method));
-                }
+            {{(module.Writes ? "" : "        Assert.All(operations, static o => Assert.Equal(\"GET\", o.Method));\n")}}    }
             }
 
             """), Test: true);
