@@ -764,6 +764,36 @@ public abstract class DbImportContract
     }
 
     [Fact]
+    public async Task A_foreign_key_to_another_unique_column_is_no_reference_also_across_modules()
+    {
+        var database = await ShopAsync();
+        await using (var connection = await database.OpenAsync())
+        {
+            foreach (var sql in new[]
+            {
+                $"CREATE TABLE {database.Schema}.countries (id int PRIMARY KEY, code varchar(2) NOT NULL UNIQUE)",
+                $"CREATE TABLE {database.Schema}.places (id int PRIMARY KEY, country_id int NOT NULL REFERENCES {database.Schema}.countries (id), country_code varchar(2) NOT NULL REFERENCES {database.Schema}.countries (code))",
+            })
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                await command.ExecuteNonQueryAsync();
+            }
+        }
+
+        using var folder = new ImportFolder();
+        Assert.Equal(0, await folder.RunAsync(database, "--module", "Geo", "--tables", "countries"));
+
+        await folder.ImportAsync(database, "--tables", "places");
+
+        var byKey = Column(folder.Report(), "places", "country_id");
+        Assert.Equal(("reference", "Geo"), (byKey.Use, byKey.References!.Module));
+        var byCode = Column(folder.Report(), "places", "country_code");
+        Assert.Equal(("skip", null), (byCode.Use, byCode.References));
+        Assert.StartsWith("foreign key to countries: it refers to a column that is not the primary key", byCode.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_table_of_an_earlier_module_is_a_reference_across_modules()
     {
         var database = await ShopAsync();
