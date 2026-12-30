@@ -34,6 +34,9 @@ internal sealed class DbSchema
 
     /// <summary>What the reader could not read (no right, a timeout).</summary>
     public List<string> Notes { get; } = [];
+
+    /// <summary>What the reader did not look at, because a table has too many rows to be read through.</summary>
+    public List<string> Unchecked { get; } = [];
 }
 
 internal sealed record DbView(string Name);
@@ -49,6 +52,9 @@ internal sealed class DbTable
     public long Bytes { get; set; }
 
     public string? Comment { get; set; }
+
+    /// <summary>PostgreSQL only: row-level security applies to the user that reads, so it may see only some of the rows.</summary>
+    public bool RowSecurity { get; set; }
 
     /// <summary>Why the reader cannot import such a table at all (partitioned, temporal, foreign); null when it can.</summary>
     public string? Unsupported { get; set; }

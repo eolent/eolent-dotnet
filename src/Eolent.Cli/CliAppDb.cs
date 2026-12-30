@@ -147,6 +147,8 @@ public sealed partial class CliApp
     internal static string Scrub(string message, string? connectionString)
     {
         var values = new List<string>();
+        var secrets = new HashSet<string>(StringComparer.Ordinal);
+        var parsed = true;
         try
         {
             // Read as the drivers read it: a quoted value may hold ';', '=' and quotes.
@@ -154,24 +156,55 @@ public sealed partial class CliApp
             foreach (string key in parts.Keys)
             {
                 var value = Convert.ToString(parts[key], CultureInfo.InvariantCulture) ?? "";
-                values.AddRange(value.Split(',').Append(value).Where(v => v.Length >= (IsSecret(key) ? 1 : 3)));
+                var secret = PasswordKey().IsMatch(key);
+                values.AddRange(value.Split(',').Append(value));
+                if (secret)
+                {
+                    // Whole: a comma separates hosts, and means nothing in a password.
+                    secrets.Add(value);
+                }
             }
         }
         catch (ArgumentException)
         {
             // Not a connection string: its pieces are removed below.
+            parsed = false;
         }
 
-        foreach (var part in (connectionString ?? "").Split(';'))
+        values.AddRange((connectionString ?? "").Split(';')
+            .Select(part => part[(part.IndexOf('=', StringComparison.Ordinal) + 1)..].Trim().Trim('"', '\''))
+            .SelectMany(value => value.Split(',').Append(value)));
+        // A password that the reading above does not see as one: in a string that does not parse, before another key without a ';', or in the address of a URL.
+        var passwords = BarePassword().Matches(connectionString ?? "").Concat(UrlPassword().Matches(connectionString ?? ""));
+        if (!parsed)
         {
-            var equals = part.IndexOf('=', StringComparison.Ordinal);
-            var value = part[(equals + 1)..].Trim().Trim('"', '\'');
-            values.AddRange(value.Split(',').Append(value).Where(v => v.Length >= (equals >= 0 && IsSecret(part[..equals]) ? 1 : 3)));
+            passwords = passwords.Concat(QuotedPassword().Matches(connectionString ?? ""));
         }
 
-        static bool IsSecret(string key) => key.Contains("password", StringComparison.OrdinalIgnoreCase) || key.Contains("pwd", StringComparison.OrdinalIgnoreCase);
-        return values.Distinct().OrderByDescending(value => value.Length).Aggregate(message, (text, value) => text.Replace(value, "***", StringComparison.OrdinalIgnoreCase));
+        foreach (var password in passwords.Select(match => match.Groups[1].Value).Where(password => password.Length > 0))
+        {
+            values.Add(password);
+            secrets.Add(password);
+        }
+
+        return values.Where(value => value.Length > 0).Distinct().OrderByDescending(value => value.Length).Aggregate(message, (text, value) =>
+            // A short value that is no password is removed where it stands as a whole word, so that it does not take letters out of the other words.
+            value.Length >= 3 || secrets.Contains(value)
+                ? text.Replace(value, "***", StringComparison.OrdinalIgnoreCase)
+                : Regex.Replace(text, @"(?<![\p{L}\p{N}_])" + Regex.Escape(value) + @"(?![\p{L}\p{N}_])", "***", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)));
     }
+
+    [GeneratedRegex("password|pwd|psw", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PasswordKey();
+
+    [GeneratedRegex(@"(?:password|pwd|psw)\s*=\s*([^;&""'\s]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BarePassword();
+
+    [GeneratedRegex(@"(?:password|pwd|psw)\s*=\s*[""']([^""';]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex QuotedPassword();
+
+    [GeneratedRegex(@"//[^/:;\s@]*:([^/;\s]+)@")]
+    private static partial Regex UrlPassword();
 
     private static ImportDescription ReadDescription(string path)
     {
@@ -210,12 +243,13 @@ public sealed partial class CliApp
 
             foreach (var table in report.Tables.Where(t => t.Decision == "import"))
             {
-                var entity = report.Entities.Find(e => !e.RootOnly && (e.RequiredParts.Count == 0 ? e.Root : e.RequiredParts[^1]) == table.Table)
-                    ?? report.Entities.Find(e => e.Root == table.Table);
-                if (entity is not null)
-                {
-                    tables.TryAdd(report.Schema == schema.Schema ? table.Table : report.Schema + "." + table.Table, new EarlierTable(report.Module, entity.Name));
-                }
+                // The entity whose rows are exactly this table's: the one that ends there, or, for a root, the one over it
+                // alone or without a required part. A table without one is imported all the same, and cannot be referred to.
+                var entities = report.Usable().ToList();
+                var entity = entities.Find(e => e.RequiredParts.Count > 0 && e.RequiredParts[^1] == table.Table)
+                    ?? entities.Find(e => e.Root == table.Table && e.RootOnly)
+                    ?? entities.Find(e => e.Root == table.Table && e.RequiredParts.Count == 0);
+                tables.TryAdd(report.Schema == schema.Schema ? table.Table : report.Schema + "." + table.Table, new EarlierTable(report.Module, entity?.Name));
             }
         }
 

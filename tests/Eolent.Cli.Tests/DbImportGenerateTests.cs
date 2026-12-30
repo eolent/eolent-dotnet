@@ -228,7 +228,7 @@ public sealed class DbImportGenerateTests : IDisposable
         var report = Report();
         report.Entities.RemoveAt(0);
         report.Tables.RemoveAt(0);
-        report.Tables[0].Columns[4].References = new ReportReference { Table = "categories", Module = "Catalog", Entity = "Category" };
+        report.Tables[0].Columns[4].References = new ReportReference { Table = "categories", Module = "Catalog", Entity = "Category", Enforced = true };
         await SaveAsync(report);
 
         Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
@@ -253,7 +253,11 @@ public sealed class DbImportGenerateTests : IDisposable
 
         var folder = Path.Combine(_root, "src", "Acme.Shop");
         Assert.Contains("\"name\": \"catalog\"", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Api", "module.json")), StringComparison.Ordinal);
-        Assert.Contains("ICategoryLookup", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Infrastructure", "ProductStore.cs")), StringComparison.Ordinal);
+        var store = await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Infrastructure", "ProductStore.cs"));
+        Assert.Contains("ICategoryLookup", store, StringComparison.Ordinal);
+        // The other module may not answer a record, although the database holds the key.
+        Assert.Contains("r1.TryGetValue(kr1, out var ir1)", store, StringComparison.Ordinal);
+        Assert.DoesNotContain("r1[", store, StringComparison.Ordinal);
         Assert.Contains("Acme.Catalog.Contracts.csproj", await File.ReadAllTextAsync(Path.Combine(infrastructure, "Acme.Shop.Infrastructure.csproj")), StringComparison.Ordinal);
         Assert.Contains("Eolent.Kernel.Testing.Data.PostgreSql", await File.ReadAllTextAsync(Path.Combine(tests, "Acme.Shop.Tests.csproj")), StringComparison.Ordinal);
         // The other module has no report here, so its tables are not known and there are no store tests.

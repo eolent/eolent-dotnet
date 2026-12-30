@@ -12,7 +12,7 @@ namespace Eolent.Cli.Db;
 /// Reads a SQL Server schema from the catalogue views. SQL Server has no read-only transaction: the reader sends SELECT statements only, outside a transaction, so it holds no lock between them. A login that may only read
 /// makes that a guarantee of the database. Only ADO.NET's base classes are used here; the driver comes from the caller (<see cref="SqlServerDriver"/>).
 /// </summary>
-internal sealed class SqlServerSchemaReader(DbConnection connection, string schema) : SchemaReader(connection, schema)
+internal sealed class SqlServerSchemaReader(DbConnection connection, string schema, long exactCountBelow) : SchemaReader(connection, schema, exactCountBelow)
 {
     private const string InSchema = "JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE s.name = @schema AND t.is_ms_shipped = 0";
 
