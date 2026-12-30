@@ -252,6 +252,16 @@ public sealed class SqlServerBatchTests(SqlServerFixture fixture) : BatchContrac
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The example of a call to another system between two commits (docs/integrations.md), on a real SqlServer.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerOutsideCallTests(SqlServerFixture fixture) : Eolent.Bookings.DataContract.OutsideCallContract
+{
+    protected override string EmptyDatabase() => fixture.EmptyConnectionString(System.Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentSqlServer(connectionString);
+}
+
 /// <summary>The load of old data (spec/load.md) on a real SqlServer.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

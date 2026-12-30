@@ -208,6 +208,31 @@ public abstract partial class LoadContract
         Assert.Empty(await ReadAsync(host, TenantA, static db => db.Set<LoadMapRow>().ToListAsync()));
     }
 
+    [Fact]
+    public async Task One_old_row_that_holds_its_number_in_two_fields_is_not_a_duplicate()
+    {
+        await using var host = await HostAsync(configure: static services =>
+        {
+            services.AddEolentLoadSeries("Sales.Customer", "code", static _ => "sales.line");
+            services.AddEolentLoadSeries("Sales.Customer", "note", static _ => "sales.line");
+        });
+        const string mapping = """
+            { "mappingVersion": "1", "source": "oldshop", "timeZone": "UTC",
+              "series": [{ "shape": "INV-{n}", "fields": [{ "entity": "Sales.Customer", "field": "code" }, { "entity": "Sales.Customer", "field": "note" }] }],
+              "entities": [
+                { "target": "Sales.Customer", "from": "clients", "key": ["id"],
+                  "fields": { "code": { "column": "code" }, "name": { "column": "first" }, "note": { "column": "last" } } }
+              ] }
+            """;
+        Dictionary<string, object?> Client(int id, string code, string note) => new() { ["id"] = id, ["code"] = code, ["first"] = "Ann", ["last"] = note };
+        Write("clients", [Client(1, "INV-4", "INV-4"), Client(2, "INV-5", "INV-6")]);
+
+        Assert.Equal(2, (await RunAsync(host, mapping: mapping)).Entries[0].Created);
+
+        Write("clients", [Client(3, "INV-7", "INV-7"), Client(4, "INV-8", "INV-7")]);
+        await Assert.ThrowsAsync<LoadRefusedException>(() => RunAsync(host, mapping: mapping));
+    }
+
     private const string WithUsers = """
         { "mappingVersion": "1", "source": "oldshop", "timeZone": "UTC",
           "users": { "from": "people", "key": "id", "signInName": "login", "email": "email", "active": "active" },
