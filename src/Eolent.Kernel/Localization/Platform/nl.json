@@ -21,6 +21,8 @@
   "Eolent.Internal.Title": "Er is iets misgegaan",
   "Eolent.Unavailable.Title": "De dienst is tijdelijk niet beschikbaar",
   "Eolent.ExternallyManaged.Title": "Rollen en toekenningen worden buiten deze applicatie beheerd",
+  "Eolent.Duplicate.Title": "Deze waarde is al in gebruik",
+  "Eolent.Duplicate.Detail": "Een andere record heeft dezelfde waarde voor {properties}.",
   "Eolent.Validation.Required.Detail": "Een waarde is vereist.",
   "Eolent.Validation.Invalid.Detail": "De waarde is niet geldig.",
   "Eolent.Validation.OutOfRange.Detail": "De waarde valt buiten het toegestane bereik.",

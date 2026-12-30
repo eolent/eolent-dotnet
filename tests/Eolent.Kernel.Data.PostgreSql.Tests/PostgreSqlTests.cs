@@ -270,6 +270,22 @@ public sealed class PostgreSqlUniqueViolationTests(PostgreSqlFixture fixture) : 
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The contract of a unique rule that leaves the tenant out, on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlAcrossTenantsViolationTests(PostgreSqlFixture fixture) : AcrossTenantsViolationContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
+/// <summary>The contract of a unique rule of a table an entity owns beside its own, on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlOwnedTableViolationTests(PostgreSqlFixture fixture) : OwnedTableViolationContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
 /// <summary>The AfterNumbering contract on a real PostgreSql.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]

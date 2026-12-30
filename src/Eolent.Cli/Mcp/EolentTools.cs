@@ -21,7 +21,7 @@ public sealed class FieldInput
     public required string Name { get; init; }
 
     /// <summary>The type.</summary>
-    [Description("One of string, json, int, long, decimal, bool, date, datetime, guid, secret. A json is a JSON field (spec/api-conventions.md section 4): an object of any shape, a text area of JSON on the screens, left out of the items of a list, never sorted or filtered, never the name of a row and no key; it takes no values. A secret is a value of the record that is written and never read (hub spec/settings.md section 2a): its name ends in Password, Secret, Token, ApiKey or PrivateKey, ignoring case (or is one of these), it takes no other field option but required, it is not for a lookup entity, and with ui the call is refused; the tool checks these and refuses the call before anything is written.")]
+    [Description("One of string, text, json, int, long, decimal, bool, date, datetime, guid, secret. A json is a JSON field (spec/api-conventions.md section 4): an object of any shape, a text area of JSON on the screens, left out of the items of a list, never sorted or filtered, never the name of a row and no key; it takes no values. A text is a long text: a textarea on the screens, no column of a list, left out of the items of a list by the API, never the name of a row and no key; it takes no values. A secret is a value of the record that is written and never read (hub spec/settings.md section 2a): its name ends in Password, Secret, Token, ApiKey or PrivateKey, ignoring case (or is one of these), it takes no other field option but required, it is not for a lookup entity, and with ui the call is refused; the tool checks these and refuses the call before anything is written.")]
     public required string Type { get; init; }
 
     /// <summary>Whether a value is required.</summary>
@@ -29,7 +29,7 @@ public sealed class FieldInput
     public bool? Required { get; init; }
 
     /// <summary>The length of a string.</summary>
-    [Description("The longest text, for a string field (default 100) or a json field (default 20000, at most 40000).")]
+    [Description("The longest text, for a string field (default 100), a text field or a json field (default 20000, at most 40000).")]
     public int? Length { get; init; }
 
     /// <summary>The digits of a decimal.</summary>
@@ -55,6 +55,10 @@ public sealed class FieldInput
     /// <summary>Whether only the module writes the field (<c>server</c>).</summary>
     [Description("True for a field that only the module writes (a status it sets, a reference the other side gave, the last error): it is in the answer and in no create or update request, validator, generated sample body or web form; with values and default a new row starts at the default. Not for a secret, a reference (ref) or the field that names a row; the --field form server.")]
     public bool? Server { get; init; }
+
+    /// <summary>The title of the group of the field on the screens (<c>group=Billing address</c>).</summary>
+    [Description("The title of a section of the form and of the record page that holds the field, such as Billing address: letters, digits and single spaces, starting with a letter. Fields with the same title are one section, after the fields without one; the server does not change. Not for a server field; the --field form group=Title.")]
+    public string? Group { get; init; }
 
     /// <summary>The <c>--field</c> text of the command line for this field.</summary>
     internal string ToCommandLineText()
@@ -95,6 +99,11 @@ public sealed class FieldInput
             text += ":server";
         }
 
+        if (Group is { } group)
+        {
+            text += ":group=" + group;
+        }
+
         return text;
     }
 }
@@ -115,7 +124,7 @@ public sealed class ActionFieldInput
     public bool? Required { get; init; }
 
     /// <summary>The length of a string.</summary>
-    [Description("The longest text, for a string field (default 100) or a json field (default 20000, at most 40000).")]
+    [Description("The longest text, for a string field (default 100).")]
     public int? Length { get; init; }
 
     /// <summary>The digits of a decimal.</summary>
@@ -600,6 +609,11 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
             if (field.Name.Contains(':', StringComparison.Ordinal) || field.Type.Contains(':', StringComparison.Ordinal) || (field.Reference?.Contains(':', StringComparison.Ordinal) ?? false))
             {
                 return $"the field \"{field.Name}\" has a ':' in its name, type or reference; each is one word (options such as required, length or reference are properties of the field)";
+            }
+
+            if (field.Group?.Contains(':', StringComparison.Ordinal) == true)
+            {
+                return $"the group of the field \"{field.Name}\" is a title of letters, digits and spaces, without ':'";
             }
 
             // Each value and the default are one code: a ':' would add an option, a '|' another value, and an empty list says nothing.

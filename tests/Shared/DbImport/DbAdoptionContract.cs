@@ -76,6 +76,9 @@ public abstract class DbAdoptionContract(ITestOutputHelper output)
         // The other application's own insert, with its column list, gets an identifier.
         await database.ExecuteAsync("INSERT INTO shop.categories (name) VALUES ('Herbal')");
         Assert.Equal(["1"], await database.ColumnAsync("SELECT COUNT(eolent_id) FROM shop.categories WHERE name = 'Herbal'"));
+        // Keys nobody can guess, the filled ones and the default's (hub ADR 0018). The version is the digit after the second hyphen: 4, or from PostgreSQL 18 also 7.
+        var (text, versions) = Postgres(database) ? ("CAST(eolent_id AS text)", "47") : ("CAST(eolent_id AS char(36))", "4");
+        Assert.All(await database.ColumnAsync($"SELECT {text} FROM shop.categories"), id => Assert.Contains(id[14], versions));
         await database.ExecuteAsync("DELETE FROM shop.categories WHERE name = 'Herbal'");
     }
 

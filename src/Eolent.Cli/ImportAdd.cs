@@ -639,7 +639,7 @@ public sealed partial class CliApp
 
     private static void ImportNext(Session session, string prefix, string module, ImportShape shape, ModuleFiles files)
     {
-        var path = "/api/v1/" + shape.Plural.ToLowerInvariant();
+        var path = "/api/v1/" + shape.Route.Segment;
         session.Next.Add($"POST {path}/actions/import with {{\"dryRun\":true,\"rows\":[...]}} checks rows and \"dryRun\":false creates them; it takes {module}.{shape.Plural}.Import and {module}.{shape.Plural}.Create");
         foreach (var link in shape.Links.Where(static l => l.Name is not null))
         {

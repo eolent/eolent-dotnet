@@ -190,6 +190,22 @@ public sealed class SqlServerUniqueViolationTests(SqlServerFixture fixture) : Un
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The contract of a unique rule that leaves the tenant out, on a real SQL Server.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerAcrossTenantsViolationTests(SqlServerFixture fixture) : AcrossTenantsViolationContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
+/// <summary>The contract of a unique rule of a table an entity owns beside its own, on a real SQL Server.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerOwnedTableViolationTests(SqlServerFixture fixture) : OwnedTableViolationContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
 /// <summary>The AfterNumbering contract on a real SQL Server.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
