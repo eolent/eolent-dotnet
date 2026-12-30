@@ -90,6 +90,13 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_module_over_the_old_tables_and_a_load_are_not_asked_for_together()
+    {
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--for-load"));
+        Assert.Contains("--for-load", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_answered_report_becomes_a_read_only_module_over_the_tables()
     {
         await SaveAsync(Report());
