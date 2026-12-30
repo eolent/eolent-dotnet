@@ -119,3 +119,33 @@ public sealed record BulkResponse(
     IReadOnlyList<BulkItem> Items,
     IReadOnlyList<BulkRowError> Errors,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ErrorsTruncated = false);
+
+/// <summary>The values of <c>set</c> (a JSON Merge Patch) as the properties of an update request. The kernel has refused what is not listed or not of its type before it calls <see cref="BulkChange.Run"/>.</summary>
+public static class BulkSet
+{
+    /// <summary>The text of <paramref name="name"/>, or null when <paramref name="set"/> leaves it alone or clears it; a cleared property is added to <paramref name="cleared"/>.</summary>
+    public static string? Text(JsonElement set, string name, ISet<string> cleared)
+        => Sent(set, name, cleared, out var value) ? value.GetString() : null;
+
+    /// <summary>Like <see cref="Text"/>, for a number, a date, an id or a flag.</summary>
+    public static T? Value<T>(JsonElement set, string name, ISet<string> cleared)
+        where T : struct
+        => Sent(set, name, cleared, out var value) ? value.Deserialize<T>(JsonSerializerOptions.Web) : null;
+
+    private static bool Sent(JsonElement set, string name, ISet<string> cleared, out JsonElement value)
+    {
+        ArgumentNullException.ThrowIfNull(cleared);
+        if (!set.TryGetProperty(name, out value))
+        {
+            return false;
+        }
+
+        if (value.ValueKind == JsonValueKind.Null)
+        {
+            cleared.Add(name);
+            return false;
+        }
+
+        return true;
+    }
+}

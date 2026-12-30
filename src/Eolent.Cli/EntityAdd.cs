@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import", "lines-of", "total"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "bulk", "import", "no-import", "lines-of", "total"], 3);
         if (problem is not null)
         {
             return problem;
@@ -262,6 +262,12 @@ public sealed partial class CliApp
             return null;
         }
 
+        var (bulk, bulkProblem) = args.Flag("bulk") ? BulkShapeOf(moduleFolder, prefix, module, entity) : (null, null);
+        if (bulkProblem is not null)
+        {
+            return bulkProblem;
+        }
+
         var (shape, importProblem) = ImportOfNew(session, args, moduleFolder, prefix, module, entity, targets);
         if (importProblem is not null)
         {
@@ -313,6 +319,16 @@ public sealed partial class CliApp
             }
         }
 
+        if (bulk is not null)
+        {
+            var planned = files.ToDictionary(static f => f.Path, static f => f.Text, StringComparer.Ordinal);
+            AddBulk(session, root, new ModuleFiles(moduleFolder, session.DryRun ? planned : new Dictionary<string, string>(StringComparer.Ordinal)), prefix, module, bulk);
+            if (session.Failed)
+            {
+                return null;
+            }
+        }
+
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
 
         if (!session.Failed)
@@ -335,6 +351,11 @@ public sealed partial class CliApp
         if (shape is not null && !session.Failed)
         {
             ImportNext(session, prefix, module, shape, new ModuleFiles(moduleFolder, new Dictionary<string, string>(StringComparer.Ordinal)));
+        }
+
+        if (bulk is not null && !session.Failed)
+        {
+            BulkNext(session, module, bulk);
         }
 
         if (web is not null && !session.Failed)

@@ -150,6 +150,11 @@ public sealed partial class CliApp
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
 
         // The hints say what the entity is now, not what this run changed: a repeat (after a failed test run, say) names the migration again, and a failed test run does not hide it.
+        if (File.Exists(Path.Combine(moduleFolder, ns + ".Api", entity + "Bulk.cs")))
+        {
+            session.Next.Add($"{entity}Bulk.cs was written for the delete for good: delete it and run eolent bulk add {module} {entity} again, so that delete-many answers the new versions and restore-many is there");
+        }
+
         session.Next.Add($"eolent migrations add SoftDelete{entity}   (three columns: IsDeleted, DeletedAt, DeletedBy; existing rows are not deleted)");
         session.Next.Add($"a person with {module}.{plural}.Restore or .Purge lists the deleted rows (GET /api/v1/{route.Segment}?filter[deleted]=true) and restores or purges one (POST .../actions/restore, .../actions/purge); the administrator holds both");
         session.Next.Add($"the unique index of {entity} keeps a deleted row's key: a new record with it is refused until the deleted one is purged (the retention period is the setting Jobs.SoftDelete.RetentionDays)");

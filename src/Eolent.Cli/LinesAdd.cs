@@ -29,6 +29,7 @@ public sealed partial class CliApp
         ("key-within", "a key with a unique index would refuse two lines that swap it; check a value that is unique among the lines in the record's service"),
         ("attachments", "a line has no id that lasts beyond its record's saves and no operations of its own, so it has no files"),
         ("owned", "a line is owned as its record is"),
+        ("bulk", "lines are changed and removed through their record"),
         ("import", "an import creates records, not their lines"),
         ("no-import", "an import creates records, not their lines"),
     ];
