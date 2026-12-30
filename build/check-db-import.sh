@@ -5,8 +5,9 @@
 #   - the generated modules build with warnings as errors, their manifests match their code and their tests pass,
 #   - the running application passes the hub's conformance categories bound tenant, imported entities and records over several tables.
 # Needs: Docker, python3, curl, Node.js 20 or later, and HUB, the folder of the hub at the commit of the workflow.
-# Usage: HUB=<folder> build/check-db-import.sh postgresql|sqlserver   (from the repository root, after a restore and a Release build)
+# Usage: HUB=<folder> build/check-db-import.sh postgresql|sqlserver   (from the repository root; it builds Release first)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 provider="${1:-}"
 [[ "$provider" == postgresql || "$provider" == sqlserver ]] || { echo "Usage: build/check-db-import.sh postgresql|sqlserver" >&2; exit 2; }
