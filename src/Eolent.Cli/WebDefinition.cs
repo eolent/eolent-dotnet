@@ -241,6 +241,49 @@ internal static class WebDefinition
     }
 
     /// <summary>
+    /// The definition of a record with the <c>lines</c> block added (a definition that has one is left alone): what the screens need to edit the lines inside the record's form. The fields are
+    /// written as the record's own, without the server's; <c>computed</c> and <c>totals</c> are the values that only the server writes, of a line and of the record.
+    /// </summary>
+    public static string AddLines(string json, LinesShape shape, string moduleFolder)
+    {
+        ArgumentNullException.ThrowIfNull(shape);
+        if (System.Text.Json.Nodes.JsonNode.Parse(json) is not System.Text.Json.Nodes.JsonObject definition)
+        {
+            throw new InvalidOperationException("the definition is not a JSON object.");
+        }
+
+        if (definition["lines"] is not null)
+        {
+            return json;
+        }
+
+        var version = definition["definitionVersion"]?.GetValue<int>() ?? Version;
+        var line = shape.Line;
+        var targets = line.Fields.Where(static f => f.Reference is not null)
+            .Select(f => (f.Name, Target: Target(moduleFolder, f.Reference!)))
+            .Where(static t => t.Target is not null)
+            .ToDictionary(static t => t.Name, static t => t.Target!, StringComparer.Ordinal);
+        var own = System.Text.Json.Nodes.JsonNode.Parse(Text(shape.Module, line, targets, version))!.AsObject();
+        var block = new System.Text.Json.Nodes.JsonObject
+        {
+            ["entity"] = line.Name,
+            ["plural"] = line.Plural,
+            ["apiPath"] = line.Route.Segment,
+            ["parentProperty"] = shape.ParentIdWire,
+            ["operationPrefix"] = shape.ModuleKey + line.Plural,
+            ["fields"] = own["fields"]!.DeepClone(),
+            ["references"] = own["references"]!.DeepClone(),
+            ["computed"] = Computed(shape.Total is null ? null : "amount"),
+            ["totals"] = Computed(shape.Total?.Wire),
+        };
+        definition["lines"] = block;
+        return definition.ToJsonString(new JsonSerializerOptions { WriteIndented = true, IndentSize = 2 }) + "\n";
+    }
+
+    private static System.Text.Json.Nodes.JsonArray Computed(string? name)
+        => name is null ? [] : [new System.Text.Json.Nodes.JsonObject { ["name"] = name, ["type"] = "decimal" }];
+
+    /// <summary>
     /// The reference target <paramref name="target"/> as its own definition describes it (its plural, API path, id parameter
     /// and the field that names a row: the definition's <c>display</c> when it has one (an entity without a text field), else the first required text field, else the first text field, a field of fixed values only
     /// when there is no other), or null when the module has no definition of it (an entity made before definitions were

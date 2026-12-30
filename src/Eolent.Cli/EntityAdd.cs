@@ -10,10 +10,20 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import", "history"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import", "lines-of", "total", "history"], 3);
         if (problem is not null)
         {
             return problem;
+        }
+
+        if (args.Flag("lines-of") || args.Get("lines-of") is not null)
+        {
+            return await LinesAddAsync(session, args).ConfigureAwait(false);
+        }
+
+        if (args.Flag("total") || args.Get("total") is not null)
+        {
+            return "--total names what is computed from the lines of a record: give --lines-of too";
         }
 
         var name = args.Positional[2];
