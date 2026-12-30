@@ -43,7 +43,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project. --no-create / --no-update make its first entity without the native create or update, as for `entity add` (a mirror that a sync writes).
         eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--attachments] [--owned person|department] [--import|--no-import]
-            Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
+            Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, text (long text, up to 40000 characters, default 20000), int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
             (default: name:string:required). A row is named in lookups by the first required string field, else the first optional one, else the --key when it is a number, else a short id (the last 8 hex digits of its id). Does not create a migration.
             values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is a lookup: --lookup makes an entity with the fields name, code and sortOrder, a list that sorts by sortOrder and starting rows (--row Low --row 'Urgent=Very urgent', sortOrder 10, 20, ...) that the module adds to every tenant, and a ref= to it is a select of all its rows.
             Every entity gets its definition for the web project, src/<Prefix>.<Module>/entities/<Entity>.json. --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>)
@@ -562,6 +562,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         if (web is not null && fields.FirstOrDefault(static f => f.Values is not null) is { } coded && WebDefinition.VersionFor(WebTool.ApplicationVersion(root)) < 2)
         {
             return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
+        }
+
+        if (web is not null && fields.FirstOrDefault(static f => f.Long) is { } longText && WebTool.LongTextProblem(longText.Name, WebTool.ApplicationVersion(root)) is { } longProblem)
+        {
+            return longProblem;
         }
 
         var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));

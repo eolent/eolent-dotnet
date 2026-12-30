@@ -212,13 +212,13 @@ public sealed class EntityAddTests : IDisposable
     [InlineData("len=100000")]
     [InlineData("4001")]
     [InlineData("0")]
-    public async Task A_length_outside_the_range_says_the_range_and_that_there_is_no_unbounded_text_type_yet(string option)
+    public async Task A_length_outside_the_range_says_the_range_and_the_type_for_longer_text(string option)
     {
         var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "body:string:" + option);
         Assert.Equal(2, code);
         var text = _output.ToString();
         Assert.Contains("from 1 to 4000", text, StringComparison.Ordinal);
-        Assert.Contains("no unbounded text type yet", text, StringComparison.Ordinal);
+        Assert.Contains("Body:text", text, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -283,6 +283,40 @@ public sealed class EntityAddTests : IDisposable
     {
         var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
         Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Long_text_is_a_string_with_limits_of_its_own_that_names_no_row()
+    {
+        var (fields, problem) = EntityDefinition.ParseFields(["body:text:required", "summary:text:500", "title:string"]);
+
+        Assert.Null(problem);
+        Assert.Equal((FieldType.String, true, 20_000), (fields[0].Type, fields[0].Long, fields[0].Length));
+        Assert.Equal(500, fields[1].Length);
+        Assert.Equal("Title", EntityDefinition.DisplayOf(fields)!.Name);
+        Assert.Null(EntityDefinition.DisplayOf([fields[0]]));
+    }
+
+    [Theory]
+    [InlineData("body:text:40001", "from 1 to 40000")]
+    [InlineData("body:text:values=Open|Closed", "values=A|B|C is for a string field")]
+    [InlineData("body:text:ref=Customer", "ref=Entity is for a guid field")]
+    public void Long_text_that_cannot_work_is_refused_with_the_reason(string text, string reason)
+    {
+        var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
+        Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Long_text_has_a_column_of_its_length_a_validator_that_enforces_it_and_is_no_key()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "notes:text"));
+
+        var all = string.Concat(Directory.EnumerateFiles(Path.Combine(_root, "src", "Acme.Billing"), "*.cs", SearchOption.AllDirectories).Select(File.ReadAllText));
+        Assert.Contains("public const int NotesLength = 20000;", all, StringComparison.Ordinal);
+        Assert.Contains("RuleFor(static e => e.Notes).MaximumLength(NotesLength);", all, StringComparison.Ordinal);
+        Assert.Contains(".HasMaxLength(CreateCustomerValidator.NotesLength)", all, StringComparison.Ordinal);
+        Assert.Equal(2, await RunAsync("entity", "add", "Contact", "--module", "Billing", "--field", "body:text:required", "--key", "body"));
     }
 
     [Theory]

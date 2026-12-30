@@ -107,6 +107,11 @@ internal static class WebDefinition
                     json.WriteNumber("length", field.Length);
                 }
 
+                if (field.Long)
+                {
+                    json.WriteBoolean("long", true);
+                }
+
                 if (field.Reference is not null)
                 {
                     json.WriteString("reference", field.Reference);
@@ -224,7 +229,7 @@ internal static class WebDefinition
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             var root = document.RootElement;
             var strings = root.GetProperty("fields").EnumerateArray()
-                .Where(static f => f.GetProperty("type").GetString() == "string")
+                .Where(static f => f.GetProperty("type").GetString() == "string" && !(f.TryGetProperty("long", out var isLong) && isLong.ValueKind == JsonValueKind.True))
                 .Select(static f => (Name: f.GetProperty("name").GetString()!, Required: f.GetProperty("required").GetBoolean(), Free: !f.TryGetProperty("values", out _)))
                 .ToList();
             var texts = strings.Any(static f => f.Free) ? [.. strings.Where(static f => f.Free)] : strings;

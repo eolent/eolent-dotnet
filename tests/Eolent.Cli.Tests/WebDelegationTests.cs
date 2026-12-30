@@ -236,6 +236,33 @@ public sealed class WebDelegationTests : IDisposable
         Assert.False(File.Exists(Definition("Customer")));
     }
 
+    [Fact]
+    public async Task Long_text_is_marked_in_the_definition_and_names_no_row()
+    {
+        MakeWebProject();
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "notes:text:required", "--ui", "--json"));
+
+        using var definition = JsonDocument.Parse(File.ReadAllText(Definition("Customer")));
+        var notes = definition.RootElement.GetProperty("fields")[0];
+        Assert.Equal(("string", 20000, true), (notes.GetProperty("type").GetString(), notes.GetProperty("length").GetInt32(), notes.GetProperty("long").GetBoolean()));
+        Assert.Equal("id", definition.RootElement.GetProperty("display").GetString());
+    }
+
+    [Theory]
+    [InlineData("entity", "add", "Customer", "--module", "Billing")]
+    [InlineData("module", "add", "Sales", "--entity", "Customer")]
+    public async Task Ui_of_long_text_is_refused_for_a_kit_that_would_list_it(params string[] command)
+    {
+        MakeWebProject();
+        SetEolentVersion("0.2.0-alpha.20");
+
+        Assert.Equal(2, await RunAsync([.. command, "--field", "notes:text", "--ui", "--prefix", "Acme"]));
+
+        Assert.Contains("long text", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+    }
+
     private void SetEolentVersion(string version)
         => File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), $"<Project><PropertyGroup><EolentVersion>{version}</EolentVersion></PropertyGroup></Project>");
 

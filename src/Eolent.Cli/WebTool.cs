@@ -75,6 +75,15 @@ internal static partial class WebTool
     /// <summary>The first @eolent/web with <c>soft-delete</c>, which brings written screens to the soft delete.</summary>
     internal const string FirstSoftDeleteScreensRelease = "0.2.0-alpha.21";
 
+    /// <summary>The first @eolent/web that keeps a long text out of the list and shows it in a textarea.</summary>
+    internal const string FirstLongTextWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Why the screens of the long text <paramref name="field"/> cannot be written with @eolent/web of <paramref name="version"/> (no <c>EOLENT_WEB_PACKAGE</c>); null when they can.</summary>
+    internal static string? LongTextProblem(string field, string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstLongTextWebVersion)
+            ? $"{field} is a long text, and the screens of this application's @eolent/web ({version}) would give the list a column of it: they need {FirstLongTextWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
+            : null;
+
     /// <summary>
     /// Why the screens of a soft-deleted entity cannot be written with @eolent/web of <paramref name="version"/>: one older than <see cref="FirstSoftDeleteWebVersion"/>, with no <c>EOLENT_WEB_PACKAGE</c>; null when it can.
     /// </summary>
