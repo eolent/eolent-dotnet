@@ -1,10 +1,18 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Eolent.Kernel.Errors;
+using Eolent.Kernel.Persistence;
+using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.AspNetCore;
@@ -66,6 +74,11 @@ public sealed partial class ProblemDetailsMiddleware
                 }
 
                 return ProblemSpec.From(known);
+            case UniqueViolationException taken when !(taken.AcrossTenants && context.RequestServices.GetService<ITenancyMode>()?.Mode != TenancyMode.SingleTenant):
+                // A unique rule that no code of the module answered (spec/error-format.md section 4a). The log has the index, and not the exception: the database's message holds the values that were sent.
+                var path = LoggedPath(context);
+                LogDuplicate(taken.ConstraintName, context.Request.Method, path);
+                return Duplicate(taken, context);
             case BadHttpRequestException bad when bad.StatusCode == StatusCodes.Status400BadRequest:
                 // A body that is not valid JSON is Malformed, and a value of it that cannot be read as its type is invalid at its own place; any other binding failure (a query
                 // parameter, a header, a route value) is an invalid value.
@@ -83,6 +96,24 @@ public sealed partial class ProblemDetailsMiddleware
                 LogUnexpected(exception, context.Request.Method, LoggedPath(context));
                 return new ProblemSpec("Eolent.Internal", 500);
         }
+    }
+
+    // The names are said only when the rule's properties are all known and all properties of what the operation answers, as the API writes them: a column that the API does not show (an owner the client never
+    // sees, a hash) is not named, and then none is.
+    private static ProblemSpec Duplicate(UniqueViolationException taken, HttpContext context)
+    {
+        var shown = context.GetEndpoint()?.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>()
+            .Where(static produced => produced.StatusCode is >= 200 and < 300 && produced.Type is not null)
+            .SelectMany(static produced => produced.Type!.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            .GroupBy(static property => property.Name, StringComparer.Ordinal)
+            .ToDictionary(
+                static group => group.Key,
+                static group => group.First().GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? JsonNamingPolicy.CamelCase.ConvertName(group.Key),
+                StringComparer.Ordinal);
+        var names = shown is null ? [] : taken.Properties.Where(shown.ContainsKey).Select(name => shown[name]).ToArray();
+        return names.Length > 0 && names.Length == taken.Properties.Count
+            ? new ProblemSpec("Eolent.Duplicate", StatusCodes.Status409Conflict, new Dictionary<string, object?> { ["properties"] = names })
+            : new ProblemSpec("Eolent.Duplicate", StatusCodes.Status409Conflict);
     }
 
     // System.Text.Json reports a value that does not convert with an inner exception of the conversion (or none) and the path to it ("$.roleIds[1]"); a syntax error carries a
@@ -106,4 +137,7 @@ public sealed partial class ProblemDetailsMiddleware
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Unhandled failure in {Method} {Path}")]
     private partial void LogUnexpected(Exception exception, string method, string path);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The unique rule {ConstraintName} refused the save of {Method} {Path}, and no code of the module answers for it")]
+    private partial void LogDuplicate(string? constraintName, string method, string path);
 }
