@@ -1051,6 +1051,21 @@ internal static class EntityGenerator
     {
         var responseParams = string.Join(", ", entity.Fields.Select(static f => f.IsSecret ? $"bool {f.Name}IsSet" : $"{f.PropertyType} {f.Name}"));
         var show = string.Join(", ", entity.Fields.Select(static f => f.IsSecret ? $"!string.IsNullOrEmpty(entity.{f.Name})" : $"entity.{f.Name}"));
+        // A list never carries long text (spec/api-conventions.md section 4): an entity that has some answers its lists with an item of its own, without them.
+        var longText = entity.Fields.Any(static f => f.Long);
+        var item = longText ? "@Entity@ListItem" : "@Entity@Response";
+        var toItem = longText ? "Item" : "Show";
+        var listed = entity.Fields.Where(static f => !f.Long).ToList();
+        var itemParams = string.Concat(listed.Select(static f => f.IsSecret ? $"bool {f.Name}IsSet, " : $"{f.PropertyType} {f.Name}, "));
+        var itemShow = string.Concat(listed.Select(static f => f.IsSecret ? $"!string.IsNullOrEmpty(entity.{f.Name}), " : $"entity.{f.Name}, "));
+        var deletedParams = entity.SoftDelete ? ", DateTimeOffset? DeletedAt, Guid? DeletedBy" : string.Empty;
+        var deletedShow = entity.SoftDelete ? ", entity.DeletedAt, entity.DeletedBy" : string.Empty;
+        var itemRecord = longText
+            ? $"/// <summary>An item of a list of @Entity@: without the long text, which a list never carries and the read of one @Entity@ does (spec/api-conventions.md section 4).</summary>\npublic sealed record @Entity@ListItem(Guid Id, {itemParams}string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt{deletedParams});\n\n"
+            : string.Empty;
+        var itemMethod = longText
+            ? $"\n\n    private static @Entity@ListItem Item(@Entity@ entity) => new(entity.Id, {itemShow}entity.Version, entity.CreatedAt, entity.UpdatedAt{deletedShow});"
+            : string.Empty;
         var reads = string.Join(",\n", entity.ClientFields.Select(static f => f.IsText
             ? $"            {f.Name} = ReadText(patch, \"{f.Wire}\", cleared)"
             : $"            {f.Name} = ReadValue<{f.Clr}>(patch, \"{f.Wire}\", cleared)"));
@@ -1077,8 +1092,8 @@ internal static class EntityGenerator
             /// <summary>A @Entity@ as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4); <c>version</c> is the concurrency token.</summary>
             public sealed record @Entity@Response(Guid Id, {{responseParams}}, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt{{(entity.SoftDelete ? ", DateTimeOffset? DeletedAt, Guid? DeletedBy" : string.Empty)}});
 
-            /// <summary>The envelope of a list (spec/api-conventions.md section 5).</summary>
-            public sealed record @Entity@ListResponse(IReadOnlyList<@Entity@Response> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
+            {{itemRecord}}/// <summary>The envelope of a list (spec/api-conventions.md section 5).</summary>
+            public sealed record @Entity@ListResponse(IReadOnlyList<{{item}}> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
 
             /// <summary>The operations of the @Entity@. Each is declared once, with <c>EolentOperation</c>: the OpenAPI description and the manifest <c>operations</c> are generated from these declarations.</summary>
             public static class @Entity@Endpoints
@@ -1132,7 +1147,7 @@ internal static class EntityGenerator
                     return endpoints;
                 }
 
-                private static @Entity@Response Show(@Entity@ entity) => new(entity.Id, {{show}}, entity.Version, entity.CreatedAt, entity.UpdatedAt{{(entity.SoftDelete ? ", entity.DeletedAt, entity.DeletedBy" : string.Empty)}});
+                private static @Entity@Response Show(@Entity@ entity) => new(entity.Id, {{show}}, entity.Version, entity.CreatedAt, entity.UpdatedAt{{(entity.SoftDelete ? ", entity.DeletedAt, entity.DeletedBy" : string.Empty)}});{{itemMethod}}
 
             @CreateBegin@
                 private static async Task<IResult> CreateAsync(HttpContext context, @Entity@Service service)
@@ -1267,7 +1282,7 @@ internal static class EntityGenerator
                         }
 
                         var found = await service.FindAsync(text, request.Limit, context.RequestAborted).ConfigureAwait(false);
-                        return Results.Json(new @Entity@ListResponse([.. found.Select(Show)], null, null));
+                        return Results.Json(new @Entity@ListResponse([.. found.Select({{toItem}})], null, null));
                     }
 
                     @Entity@Position? after = null;
@@ -1292,7 +1307,7 @@ internal static class EntityGenerator
                         next = codec.Encode(CursorPurpose, request, [last.CreatedAt.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), last.Id.ToString()]);
                     }
 
-                    return Results.Json(new @Entity@ListResponse([.. page.Items.Select(Show)], next, total));
+                    return Results.Json(new @Entity@ListResponse([.. page.Items.Select({{toItem}})], next, total));
                 }
 
             {{IdsHelper}}
@@ -1322,7 +1337,7 @@ internal static class EntityGenerator
                         next = codec.Encode(CursorPurpose, request, [last.SortOrder.ToString(System.Globalization.CultureInfo.InvariantCulture), last.Id.ToString()]);
                     }
 
-                    return Results.Json(new @Entity@ListResponse([.. page.Items.Select(Show)], next, total));
+                    return Results.Json(new @Entity@ListResponse([.. page.Items.Select({{toItem}})], next, total));
                 }
 
             @LookupEnd@

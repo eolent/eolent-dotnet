@@ -78,7 +78,8 @@ public sealed class EntityAddTests : IDisposable
     [Fact]
     public async Task Soft_delete_converts_a_hard_entity_to_what_a_new_soft_entity_gets_and_a_repeat_changes_nothing()
     {
-        string[] fields = ["--field", "name:string:required", "--field", "rank:int"];
+        // A long text too: the converted lists keep their item without it, with the deleted values.
+        string[] fields = ["--field", "name:string:required", "--field", "rank:int", "--field", "notes:text"];
         Assert.Equal(0, await RunAsync(["entity", "add", "Customer", "--module", "Billing", "--delete", "--hard-delete", .. fields]));
 
         Assert.Equal(0, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
@@ -86,7 +87,7 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("eolent migrations add SoftDeleteCustomer", _output.ToString(), StringComparison.Ordinal);
 
         // Every file is what the generator writes for a new entity with a soft delete.
-        var (parsed, problem) = EntityDefinition.ParseFields(["name:string:required", "rank:int"]);
+        var (parsed, problem) = EntityDefinition.ParseFields(["name:string:required", "rank:int", "notes:text"]);
         Assert.Null(problem);
         var expected = EntityGenerator.Files("Acme", "Billing", new EntityDefinition("Customer", "Customers", parsed, Delete: true, SoftDelete: true));
         var module = Path.Combine(_root, "src", "Acme.Billing");
@@ -106,6 +107,19 @@ public sealed class EntityAddTests : IDisposable
 
         // The migration is named again by a repeat: a first run whose tests failed would have hidden it.
         Assert.Equal(2, _output.ToString().Split("eolent migrations add SoftDeleteCustomer").Length - 1);
+    }
+
+    [Fact]
+    public void A_list_of_an_entity_with_long_text_answers_items_without_it_and_the_read_answers_it()
+    {
+        var (parsed, problem) = EntityDefinition.ParseFields(["name:string:required", "notes:text"]);
+        Assert.Null(problem);
+        var endpoints = EntityGenerator.Files("Acme", "Billing", new EntityDefinition("Customer", "Customers", parsed)).Single(static f => f.Path.EndsWith("CustomerEndpoints.cs", StringComparison.Ordinal)).Text;
+
+        Assert.Contains("public sealed record CustomerListItem(Guid Id, string Name, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);", endpoints, StringComparison.Ordinal);
+        Assert.Contains("public sealed record CustomerListResponse(IReadOnlyList<CustomerListItem> Items", endpoints, StringComparison.Ordinal);
+        Assert.Contains("[.. page.Items.Select(Item)]", endpoints, StringComparison.Ordinal);
+        Assert.Contains("string? Notes", endpoints.Split("record CustomerResponse(")[1].Split(';')[0], StringComparison.Ordinal);
     }
 
     [Fact]

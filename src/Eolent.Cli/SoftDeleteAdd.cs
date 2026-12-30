@@ -310,7 +310,26 @@ public sealed partial class CliApp
         }
 
         code = code.Insert(record.Groups[1].Index + record.Groups[1].Length, ", DateTimeOffset? DeletedAt, Guid? DeletedBy");
-        code = ReplaceOnce(code, "entity.UpdatedAt);\n", "entity.UpdatedAt, entity.DeletedAt, entity.DeletedBy);\n", $"the Show of {entity}: add entity.DeletedAt, entity.DeletedBy to its end");
+
+        // An entity with long text has an item of its own for its lists, and a second method that makes it: both get the two values too.
+        const string Shown = "entity.UpdatedAt);\n";
+        const string ShownDeleted = "entity.UpdatedAt, entity.DeletedAt, entity.DeletedBy);\n";
+        var listItem = Regex.Match(code, @"(public sealed record " + entity + @"ListItem\([^\r\n]*UpdatedAt)\);", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        if (listItem.Success)
+        {
+            code = code.Insert(listItem.Groups[1].Index + listItem.Groups[1].Length, ", DateTimeOffset? DeletedAt, Guid? DeletedBy");
+            if (code.Split(Shown).Length != 3)
+            {
+                throw new InvalidOperationException($"the Show and the Item of {entity}: add entity.DeletedAt, entity.DeletedBy to the end of both by hand");
+            }
+
+            code = code.Replace(Shown, ShownDeleted, StringComparison.Ordinal);
+        }
+        else
+        {
+            code = ReplaceOnce(code, Shown, ShownDeleted, $"the Show of {entity}: add entity.DeletedAt, entity.DeletedBy to its end");
+        }
+
 
         // The list: the deleted filter, the deleted rows.
         var filterable = Regex.Match(code, @"Filterable = \[[^\r\n]*\],", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
