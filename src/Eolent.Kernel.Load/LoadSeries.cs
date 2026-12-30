@@ -158,6 +158,25 @@ internal static class LoadSeriesNumbers
         }
     }
 
+    private const string CannotRaise = "The store of the number series of this application cannot raise a series (ISequenceAdmin.RaiseAsync).";
+
+    // Why a run would be refused when it raises, found without writing: the store leaves RaiseAsync as the interface has it, which only throws. Null when there is no such reason.
+    public static async Task<string?> WhyNotRaisedAsync(IServiceProvider services, IReadOnlyDictionary<string, long> highest)
+    {
+        if (highest.Count == 0)
+        {
+            return null;
+        }
+
+        var scope = services.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            var map = scope.ServiceProvider.GetRequiredService<ISequenceAdmin>().GetType().GetInterfaceMap(typeof(ISequenceAdmin));
+            var raise = Array.FindIndex(map.InterfaceMethods, static m => m.Name == nameof(ISequenceAdmin.RaiseAsync));
+            return map.TargetMethods[raise].DeclaringType == typeof(ISequenceAdmin) ? CannotRaise : null;
+        }
+    }
+
     public static async Task RaiseAsync(IServiceProvider services, IReadOnlyDictionary<string, long> highest, CancellationToken cancellationToken)
     {
         foreach (var (key, number) in highest)
@@ -171,7 +190,7 @@ internal static class LoadSeriesNumbers
                 }
                 catch (NotSupportedException)
                 {
-                    throw new LoadRefusedException("The store of the number series of this application cannot raise a series (ISequenceAdmin.RaiseAsync).");
+                    throw new LoadRefusedException(CannotRaise);
                 }
             }
         }
