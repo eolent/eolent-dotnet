@@ -31,7 +31,7 @@ eolent web sync
 cd web && npm install && npm run typecheck && npm test
 ```
 
-Start the host and the web project as in [Getting started](getting-started.md). With `--auth own` the web project also needs `app.MapEolentAccess("sales");` in the host, so that it can ask what the signed-in person may do.
+Start the host and the web project as in [Getting started](getting-started.md). With `--auth own` the web project also needs a login and `app.MapEolentAccess("sales")`, so that it can ask what the signed-in person may do; both are yours to write, and the application's `docs/agents/web-project.md` says how.
 
 ## 3. Type an order without the mouse
 
