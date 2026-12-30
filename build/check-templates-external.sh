@@ -122,6 +122,14 @@ test -f src/Acme.Billing/Acme.Billing.Domain/packages.lock.json || { echo "no lo
 echo "5. The host checks the manifest operations against the endpoints."
 dotnet run --project src/Acme.Host -c Release --no-build -- --manifests=check 2>&1 | tail -3
 
+echo "5b. A first entity with an import: module add leaves a manifest that the host's check and the module's test accept."
+"$eolent" module add Stock --entity Item --import > stock.log 2>&1 || { cat stock.log; echo "module add --import failed."; exit 1; }
+rm stock.log
+grep -q '"stockItemsImport"' src/Acme.Stock/Acme.Stock.Api/module.json || { echo "The manifest does not list the import's operation."; exit 1; }
+dotnet test tests/Acme.Stock.Tests -c Release --filter 'Category!=Database' >/dev/null || { echo "The tests of the module with an import failed."; exit 1; }
+dotnet build src/Acme.Host -c Release >/dev/null || { echo "The host with the module with an import did not build."; exit 1; }
+dotnet run --project src/Acme.Host -c Release --no-build -- --manifests=check >/dev/null || { echo "The manifests do not match the endpoints after module add --import."; exit 1; }
+
 echo "6. The development-time MCP server of the packaged tool answers over stdio, and the template registers it."
 test -f .mcp.json && grep -q '"mcp"' .mcp.json || { echo "The application has no .mcp.json for eolent mcp."; exit 1; }
 python3 - "$version" <<'PY' || exit 1
