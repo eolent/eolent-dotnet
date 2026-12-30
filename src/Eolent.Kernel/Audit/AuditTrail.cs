@@ -183,6 +183,6 @@ public sealed class AuditTrail : IAuditTrail
         var manifest = _catalog.Find(moduleName) ?? throw new ArgumentException($"The module \"{moduleName}\" is not installed.", nameof(moduleName));
         var declared = manifest.Entities.FirstOrDefault(e => e.Name == entity) ?? throw new ArgumentException($"The module \"{moduleName}\" declares no entity \"{entity}\".", nameof(entity));
         return !declared.Auditing ? (null, null)
-            : (Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity, declared.Tenancy != Manifests.Tenancy.None ? _tenant.RequireTenantId() : (Guid?)null);
+            : (Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity, declared.Tenancy != Manifests.Tenancy.None ? _tenant.RequireTenantId() : null);
     }
 }
