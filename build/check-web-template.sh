@@ -21,10 +21,10 @@ auth="${CHECK_AUTH:-oidc}"
 export EOLENT_WEB_PACKAGE="${EOLENT_WEB_PACKAGE:-$(ls "$tarballs"/eolent-web-*.tgz 2>/dev/null | head -n 1)}"
 [ -n "$EOLENT_WEB_PACKAGE" ] || { echo "No eolent-web-*.tgz in $tarballs: pack eolent-react with pnpm check:packages (it writes @eolent/web too)."; exit 1; }
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
-trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
-uninstall
+trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }' EXIT
 feed="$work/feed"; mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"
 
@@ -152,6 +152,8 @@ expected=40; [[ "$auth" == own ]] && expected=45
 grep -rq "<RecordSection<" src/modules --include='*.tsx' && expected=$((expected + 6))
 # a kit whose generated screens handle a soft delete (Undo, the Deleted view, Restore and Purge, the notice of a deleted record) writes twelve more, for the entities that `entity add --delete` now writes with a delete that keeps the row
 grep -rq "useSoftDeleteAccess" src/modules --include='*.tsx' && expected=$((expected + 12))
+# a kit whose generated list has a search box (a definition that says "search") writes one more for each entity: what is typed goes to the list as q
+expected=$((expected + $( (grep -rl "searches the list for what is typed" src/modules --include='*.test.tsx' || true) | wc -l )))
 # a kit that writes _Import from Excel_ writes three more for each entity with a create: Priority, Ticket, Comment and Entry
 imports=$(find src/modules -name '*.import.tsx' | wc -l)
 [[ $imports -eq 0 || $imports -eq 4 ]] || { echo "Screens to import are written for $imports entities instead of the four with a create."; exit 1; }

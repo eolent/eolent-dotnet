@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import", "number"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "sortable", "filterable", "attachments", "owned", "import", "no-import", "number"], 3);
         if (problem is not null)
         {
             return problem;
@@ -95,6 +95,12 @@ public sealed partial class CliApp
         }
 
         (fields, fieldProblem) = EntityDefinition.MarkServer(fields, args.GetAll("server"));
+        if (fieldProblem is not null)
+        {
+            return fieldProblem;
+        }
+
+        (fields, fieldProblem) = EntityDefinition.MarkQueried(fields, args.GetAll("sortable"), args.GetAll("filterable"));
         if (fieldProblem is not null)
         {
             return fieldProblem;
@@ -205,6 +211,21 @@ public sealed partial class CliApp
             ReferredNumbers = fields.Where(static f => f.Reference is not null).Select(f => (f.Reference, Number: EntityDefinition.NumberPropertyOf(moduleFolder, ns, f.Reference!)))
                 .Where(static t => t.Number is not null).DistinctBy(static t => t.Reference).ToDictionary(static t => t.Reference!, static t => t.Number!, StringComparer.Ordinal),
         };
+        // A new one takes a path that no other module serves, the installed add-ons included.
+        if (!File.Exists(Path.Combine(api, name + "Endpoints.cs")))
+        {
+            var (pathProblem, restored) = await PathProblemAsync(session, args, root, moduleFolder, entity.Route.Segment).ConfigureAwait(false);
+            if (!restored)
+            {
+                return null;
+            }
+
+            if (pathProblem is not null)
+            {
+                return pathProblem;
+            }
+        }
+
         // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
         IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
         if (fields.Any(static f => f.Reference is not null))
@@ -366,7 +387,7 @@ public sealed partial class CliApp
 
         if (web is not null && !session.Failed)
         {
-            await AddWebScreensAsync(session, root, web, moduleFolder, entity).ConfigureAwait(false);
+            await AddWebScreensAsync(session, root, web, moduleFolder, entity.Name).ConfigureAwait(false);
         }
 
         return null;
@@ -536,7 +557,10 @@ public sealed partial class CliApp
         // The module's folder is src/<Prefix>.<Module> under the application's root.
         var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(moduleFolder))) ?? moduleFolder;
         // A repeat without --attachments keeps what an earlier run said: the files are still there.
-        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path));
+        // A list that is there from before has no search beside its filters and pages, so its definition does not say it has.
+        var endpoints = Path.Combine(moduleFolder, Path.GetFileName(moduleFolder) + ".Api", entity.Name + "Endpoints.cs");
+        var search = !File.Exists(endpoints) || File.ReadAllText(endpoints).Contains(entity.Name + "Order.Properties", StringComparison.Ordinal);
+        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path), search);
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");
@@ -548,15 +572,18 @@ public sealed partial class CliApp
     }
 
     /// <summary>Writes the screens of an entity into the web project from its definition, with <c>@eolent/web screens</c> (which registers them and never overwrites a file that differs).</summary>
-    internal static async Task AddWebScreensAsync(Session session, string root, string web, string moduleFolder, EntityDefinition entity)
+    internal static async Task AddWebScreensAsync(Session session, string root, string web, string moduleFolder, string entity)
     {
         ArgumentNullException.ThrowIfNull(session);
-        ArgumentNullException.ThrowIfNull(entity);
-        var definition = WebDefinition.PathOf(moduleFolder, entity.Name);
+        var definition = WebDefinition.PathOf(moduleFolder, entity);
         if (await WebTool.RunAsync(session, root, WebTool.ApplicationVersion(root), "screens", "--definition", definition, "--web", web).ConfigureAwait(false))
         {
-            session.Next.Add("eolent web sync   (the screens are typed against the host's API description)");
-            session.Next.Add("cd web && npm run typecheck && npm test");
+            const string sync = "eolent web sync   (the screens are typed against the host's API description)";
+            if (!session.Next.Contains(sync))
+            {
+                session.Next.Add(sync);
+                session.Next.Add("cd web && npm run typecheck && npm test");
+            }
         }
     }
 

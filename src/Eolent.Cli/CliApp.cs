@@ -42,7 +42,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--no-create] [--no-update] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui] [--import|--no-import]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project. --no-create / --no-update make its first entity without the native create or update, as for `entity add` (a mirror that a sync writes).
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--number <Field>] [--attachments] [--owned person|department] [--import|--no-import]
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--number <Field>] [--sortable <field>]... [--filterable <field>]... [--attachments] [--owned person|department] [--import|--no-import]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, text (long text, up to 40000 characters, default 20000), int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
             (default: name:string:required). group=Title puts a field into a section of that title on the form and the record page (group=Billing address, quoted in a shell; fields of one title are one group, the rest come first). A row is named in lookups by the first required string field, else the first optional one, else the --key when it is a number, else a short id (the last 8 hex digits of its id). Does not create a migration.
             --number <Field> (entity add) numbers every new record from a gap-free series of the tenant: a read-only text such as 000001 that names the record; no request holds it.
@@ -82,9 +82,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             Reads an existing database, without changing it, and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md and the adoption and rollback
             scripts, which a person reviews and runs. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
             echo; it is never an argument. --dry-run writes nothing and lists the files. SQL Server uses the driver of the built application (one that references Eolent.Kernel.Data.SqlServer).
-        eolent db import --module <Name> --generate [--prefix <Prefix>] [--external] [--host <Host.csproj>]
-            Generates, from the answered report alone, the module over the tables: read-only entities with their lists, lookups and screen definitions. Nothing is generated while the report has open
-            questions, and a module that exists is never rewritten.
+        eolent db import --module <Name> --generate [--prefix <Prefix>] [--external] [--host <Host.csproj>] [--ui] [--web <folder>]
+            Generates, from the answered report alone, the module over the tables: entities with their lists, lookups and screen definitions, read-only unless the report switches writing on. Nothing is
+            generated while the report has open questions, and a module that exists is never rewritten. --ui also writes the screens of the entities into the web project (web/, or --web <folder>).
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
@@ -450,7 +450,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
 
     private static async Task<string?> ModuleAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row", "no-create", "no-update", "key", "key-within", "server", "import", "no-import"], 3);
+        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row", "no-create", "no-update", "key", "key-within", "server", "sortable", "filterable", "import", "no-import"], 3);
         if (problem is not null)
         {
             return problem;
@@ -500,6 +500,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return fieldProblem;
         }
 
+        (fields, fieldProblem) = EntityDefinition.MarkQueried(fields, args.GetAll("sortable"), args.GetAll("filterable"));
+        if (fieldProblem is not null)
+        {
+            return fieldProblem;
+        }
+
         var (key, keyWithin, keyProblem) = EntityDefinition.CheckKey(fields, args.Get("key"), args.Get("key-within"), lookup);
         if (keyProblem is not null)
         {
@@ -511,7 +517,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return serverProblem;
         }
 
-        if (args.GetAll("server").Count > 0 || key is not null)
+        if (args.GetAll("server").Count > 0 || args.GetAll("sortable").Count > 0 || args.GetAll("filterable").Count > 0 || key is not null)
         {
             // These shape the generated entity, as --field does: they count as given.
             givenFields = [.. givenFields, "server-or-key"];
@@ -594,6 +600,20 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         var projectFolder = Path.Combine(root, "src", prefix + "." + module);
         first = first with { Existing = ApiRoute.Of(Path.Combine(projectFolder, prefix + "." + module + ".Api"), entity, plural) };
         var created = !Directory.Exists(projectFolder);
+        if (created)
+        {
+            var (pathProblem, restored) = await PathProblemAsync(session, args, root, projectFolder, first.Route.Segment).ConfigureAwait(false);
+            if (!restored)
+            {
+                return null;
+            }
+
+            if (pathProblem is not null)
+            {
+                return pathProblem;
+            }
+        }
+
         ImportShape? shape = null;
         // A module that exists is given no entity here unless fields are given: there is then nothing new to import.
         if (created || givenFields.Count > 0 || args.Flag("import"))
@@ -750,7 +770,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
                     WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
                 }
 
-                await AddWebScreensAsync(session, root, web, projectFolder, first).ConfigureAwait(false);
+                await AddWebScreensAsync(session, root, web, projectFolder, first.Name).ConfigureAwait(false);
             }
         }
 
@@ -898,6 +918,27 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         }
 
         return await session.RunAsync(Path.GetDirectoryName(host)!, "dotnet", "restore", host).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Why the path of a new entity is taken (see <see cref="ServedPaths"/>), or null. The host is restored first where it never was, since the installed packages are read from what a restore wrote;
+    /// a dry run restores nothing and judges what is there. Restored is false when that restore failed.
+    /// </summary>
+    private static async Task<(string? Problem, bool Restored)> PathProblemAsync(Session session, Args args, string root, string moduleFolder, string segment)
+    {
+        var host = args.Get("host") is { } given ? Path.GetFullPath(given, session.WorkingDirectory) : HostWiring.FindHostProject(root, out _);
+        if (host is not null && !File.Exists(host))
+        {
+            host = null;
+        }
+
+        // Only a host that takes packages of Eolent has anything to read from a restore.
+        if (host is not null && !session.DryRun && File.ReadAllText(host).Contains("Include=\"Eolent.", StringComparison.Ordinal) && !await RestoreIfNeededAsync(session, host).ConfigureAwait(false))
+        {
+            return (null, false);
+        }
+
+        return (ServedPaths.Problem(root, host, moduleFolder, segment), true);
     }
 
     private static string? FindHost(Session session, Args args)

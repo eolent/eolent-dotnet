@@ -137,6 +137,7 @@ public sealed class CliTests : IDisposable
     public async Task Module_add_creates_the_module_and_wires_the_host()
     {
         var host = MakeApplication();
+        MarkRestored(host);
         var exit = await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--plural", "Invoices");
         Assert.Equal(0, exit);
         var command = Assert.Single(_runner.Commands);
@@ -188,7 +189,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task Module_add_with_fields_gives_the_first_entity_its_fields_and_a_second_run_changes_nothing()
     {
-        MakeApplication();
+        MarkRestored(MakeApplication());
         string[] words = ["module", "add", "Billing", "--entity", "Invoice", "--plural", "Invoices", "--field", "number:string:required:20", "--field", "total:decimal:required:precision=12,2", "--field", "paid:bool"];
         Assert.Equal(0, await RunAsync(words));
         Assert.Equal("dotnet new eolent-module -n Billing --entity Invoice --plural Invoices --prefix Acme --external true", Assert.Single(_runner.Commands));
@@ -309,7 +310,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task A_module_name_with_a_capital_inside_is_refused_at_once_and_says_what_to_do()
     {
-        MakeApplication();
+        MarkRestored(MakeApplication());
         var before = _runner.Commands.Count;
         Assert.Equal(2, await RunAsync("module", "add", "ContractRegister", "--entity", "Contract", "--json"));
         using var report = JsonDocument.Parse(_output.ToString());
@@ -442,7 +443,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task A_failing_command_is_reported_with_its_output_and_a_hint()
     {
-        MakeApplication();
+        MarkRestored(MakeApplication());
         _runner.Fail = (1, "No templates found");
         var exit = await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--json");
         Assert.Equal(1, exit);
@@ -855,6 +856,13 @@ public sealed class CliTests : IDisposable
         _runner.Commands.Clear();
         Assert.Equal(0, await RunAsync("migrations", "add", "Initial", "--provider", "sqlserver"));
         Assert.Empty(_runner.Commands);
+    }
+
+    // A host whose restore is current, so that no command restores it first.
+    private static void MarkRestored(string host)
+    {
+        Directory.CreateDirectory(Path.Combine(host, "obj"));
+        File.WriteAllText(Path.Combine(host, "obj", "project.assets.json"), "{}");
     }
 
     [Fact]

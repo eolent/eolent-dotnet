@@ -293,6 +293,48 @@ internal static class ApiTestGenerator
 
             """
             : string.Empty;
+        // Three rows with the same name: a search has more matches than the page, so it must say where the next page starts (never cut without a nextCursor), in the default order and in a sort.
+        var searchTest = entity.Create && !entity.Lookup && entity.Key is null && entity.Display is { } named
+            ? $$"""
+
+                [Fact]
+                public async Task A_search_with_more_matches_than_the_limit_is_paged()
+                {
+                    await using var host = new @Module@ApiHost();
+                    var expected = new List<Guid>();
+                    for (var i = 0; i < 3; i++)
+                    {
+                        expected.Add(await CreateAsync(host, @Module@ApiHost.AdminA, @Module@ApiHost.TenantA));
+                    }
+
+                    using var client = host.Client(@Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
+                    var search = "/api/v1/@segment@?limit=2&includeTotal=true{{(EntityDefinition.CanSort(named) ? $"&sort={named.Wire}" : string.Empty)}}&q=" + Uri.EscapeDataString({{named.Sample}});
+                    using var first = await client.GetAsync(new Uri(search, UriKind.Relative));
+                    Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+                    var page = await @Module@ApiHost.ReadAsync(first);
+                    Assert.Equal(3, page.GetProperty("totalCount").GetInt32());
+                    Assert.Equal(2, page.GetProperty("items").GetArrayLength());
+                    using var second = await client.GetAsync(new Uri(search + "&cursor=" + Uri.EscapeDataString(page.GetProperty("nextCursor").GetString()!), UriKind.Relative));
+                    Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+                    var rest = await @Module@ApiHost.ReadAsync(second);
+                    var found = new List<Guid>();
+                    foreach (var item in page.GetProperty("items").EnumerateArray())
+                    {
+                        found.Add(item.GetProperty("id").GetGuid());
+                    }
+
+                    foreach (var item in rest.GetProperty("items").EnumerateArray())
+                    {
+                        found.Add(item.GetProperty("id").GetGuid());
+                    }
+
+                    found.Sort();
+                    expected.Sort();
+                    Assert.Equal(expected, found);
+                }
+
+            """
+            : string.Empty;
         var usings = (secretTest.Length > 0 ? "using System.Linq;\n" : string.Empty) + (entity.Update || entity.SoftDelete ? "using System.Net.Http;\n" : string.Empty) + "using System.Threading.Tasks;\n" + (targets.Count > 0 || !entity.Create || entity.Lookup || entity.Secrets.Count > 0 ? "using @Ns@.Domain;\n" : string.Empty);
         return $$"""
             using System;
@@ -361,6 +403,7 @@ internal static class ApiTestGenerator
             {{NumberTest(entity).TrimEnd('\n')}}
             {{foreignTest.TrimEnd('\n')}}
             {{secretTest.TrimEnd('\n')}}
+            {{searchTest.TrimEnd('\n')}}
             @LookupBegin@
 
                 [Fact]
