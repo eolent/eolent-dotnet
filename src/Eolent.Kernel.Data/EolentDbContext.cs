@@ -407,20 +407,31 @@ public abstract class EolentDbContext : DbContext
 
         foreach (var entry in ChangeTracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified))
         {
-            foreach (var property in entry.Properties)
-            {
-                if (property.CurrentValue is decimal value && ScaleOf(property.Metadata) is { } scale && decimal.Round(value, scale) != value)
-                {
-                    var name = property.Metadata.Name;
-                    throw new EolentValidationException([new ValidationItem("Eolent.Validation.Invalid", "/" + char.ToLowerInvariant(name[0]) + name[1..])]);
-                }
-            }
+            CheckDecimals("", entry.Properties, entry.ComplexProperties);
 
             if (entry.Entity is Eolent.Kernel.Domain.IVersioned versioned && load.RecordId is { } id
                 && entry.Metadata.FindPrimaryKey() is { Properties: [var key] } && entry.Property(key.Name).CurrentValue is Guid own && own == id)
             {
                 load.RecordVersion = versioned.Version;
             }
+        }
+    }
+
+    // A decimal with more places than its column keeps would be rounded by the database without a word. Money has a check of its own (CheckMoney).
+    private static void CheckDecimals(string path, IEnumerable<Microsoft.EntityFrameworkCore.ChangeTracking.PropertyEntry> properties, IEnumerable<Microsoft.EntityFrameworkCore.ChangeTracking.ComplexPropertyEntry> nested)
+    {
+        static string At(string path, string name) => path + "/" + char.ToLowerInvariant(name[0]) + name[1..];
+        foreach (var property in properties)
+        {
+            if (property.CurrentValue is decimal value && ScaleOf(property.Metadata) is { } scale && decimal.Round(value, scale) != value)
+            {
+                throw new EolentValidationException([new ValidationItem("Eolent.Validation.Invalid", At(path, property.Metadata.Name))]);
+            }
+        }
+
+        foreach (var part in nested.Where(static p => p.Metadata.ClrType != typeof(Eolent.Kernel.Monetary.Money)))
+        {
+            CheckDecimals(At(path, part.Metadata.Name), part.Properties, part.ComplexProperties);
         }
     }
 
