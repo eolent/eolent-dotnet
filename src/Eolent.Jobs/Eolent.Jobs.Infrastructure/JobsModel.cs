@@ -2,13 +2,14 @@ using System;
 using Eolent.Jobs.Domain;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Jobs;
+using Eolent.Kernel.Loading;
 using Microsoft.EntityFrameworkCore;
 
 namespace Eolent.Jobs.Infrastructure;
 
 // The rows of the scheduler. They hold the runs, locks and schedule states of every tenant and of the host (tenant key = the nil UUID), because the unique key of a run must be the same for both and
 // the scheduler reads across tenants; so they are not ITenantScoped, and they are internal: only the store and JobRunQueries of this assembly read them, and the API's reads filter by the tenant key.
-internal sealed class JobRunRow
+internal sealed class JobRunRow : IOutboundRow
 {
     public Guid Id { get; set; }
 
@@ -48,7 +49,7 @@ internal sealed class JobRunRow
 }
 
 // The overlap lock: a row exists while a run of the job under the tenant key is queued, running or waiting for a retry (spec/jobs.md section 4, "No overlap").
-internal sealed class JobActiveRow
+internal sealed class JobActiveRow : IOutboundRow
 {
     public string Job { get; set; } = string.Empty;
 

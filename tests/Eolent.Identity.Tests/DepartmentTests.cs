@@ -1,9 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Eolent.Kernel.AspNetCore;
+using Eolent.Kernel.RecordAccess;
+using Eolent.Kernel.Tenants;
+using Eolent.Kernel.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Identity.Tests;
 
@@ -46,6 +52,34 @@ public sealed class DepartmentTests : IDisposable
 
     private static async Task<string> InviteAsync(HttpClient admin, string email)
         => (await BodyAsync(await admin.SendAsync(Request(HttpMethod.Post, "/api/v1/users", new { email }, key: Guid.NewGuid().ToString())), HttpStatusCode.Created)).GetProperty("id").GetString()!;
+
+    [Fact]
+    public async Task An_import_row_names_an_active_department_that_the_caller_may_name()
+    {
+        var admin = _host.Client(IdentityHost.Admin);
+        var sales = Guid.Parse(await CreateAsync(admin, "Sales"));
+        var support = Guid.Parse(await CreateAsync(admin, "Support"));
+        var closed = await CreateAsync(admin, "Closed");
+        var current = await BodyAsync(await admin.GetAsync(new Uri("/api/v1/departments/" + closed, UriKind.Relative)), HttpStatusCode.OK);
+        await BodyAsync(await admin.SendAsync(Request(HttpMethod.Patch, "/api/v1/departments/" + closed, new { isActive = false }, ifMatch: $"\"{current.GetProperty("version").GetString()}\"", contentType: "application/merge-patch+json")), HttpStatusCode.OK);
+
+        var reference = ImportReferences.Department("shop.Order");
+        string[] names = ["sales", "support", "closed", "nobody"];
+
+        async Task<Guid[]> FoundAsync(RecordScope? scope)
+        {
+            using var tenant = AmbientTenantContext.Use(ConformanceFixture.TenantA);
+            using var caller = AmbientRecordScope.Use(scope);
+            await using var services = _host.Services.CreateAsyncScope();
+            return [.. (await reference.Find(services.ServiceProvider, names, default)).Select(static m => (Guid)m.Id).Order()];
+        }
+
+        var none = new HashSet<string>();
+        Assert.Equal([sales], await FoundAsync(new RecordScope(Guid.NewGuid(), [sales, Guid.Parse(closed)], none, none)));
+        Assert.Equal(new[] { sales, support }.Order(), await FoundAsync(new RecordScope(Guid.NewGuid(), [sales], none, new HashSet<string> { "shop.Order" })));
+        Assert.Empty(await FoundAsync(new RecordScope(Guid.NewGuid(), [], none, new HashSet<string> { "shop.Claim" })));
+        Assert.Empty(await FoundAsync(null));
+    }
 
     [Fact]
     public async Task A_department_is_created_listed_renamed_and_deactivated_never_deleted()
