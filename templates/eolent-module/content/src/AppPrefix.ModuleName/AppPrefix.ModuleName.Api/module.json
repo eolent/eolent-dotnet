@@ -36,7 +36,7 @@
     {
       "operationId": "modulekeyEntityPluralList",
       "method": "GET",
-      "path": "/api/v1/entityplural",
+      "path": "/api/v1/entitypath",
       "description": "The EntityPlural of the current tenant.",
       "permission": "ModuleName.EntityPlural.Read",
       "tenancy": "tenantScoped",
@@ -45,7 +45,7 @@
     {
       "operationId": "modulekeyEntityPluralCreate",
       "method": "POST",
-      "path": "/api/v1/entityplural",
+      "path": "/api/v1/entitypath",
       "description": "Create a EntityName.",
       "permission": "ModuleName.EntityPlural.Create",
       "tenancy": "tenantScoped",
@@ -54,7 +54,7 @@
     {
       "operationId": "modulekeyEntityPluralGet",
       "method": "GET",
-      "path": "/api/v1/entityplural/{entitynameId}",
+      "path": "/api/v1/entitypath/{idheadidtailId}",
       "description": "One EntityName of the current tenant.",
       "permission": "ModuleName.EntityPlural.Read",
       "tenancy": "tenantScoped",
@@ -63,7 +63,7 @@
     {
       "operationId": "modulekeyEntityPluralUpdate",
       "method": "PATCH",
-      "path": "/api/v1/entityplural/{entitynameId}",
+      "path": "/api/v1/entitypath/{idheadidtailId}",
       "description": "Change a EntityName (JSON Merge Patch).",
       "permission": "ModuleName.EntityPlural.Update",
       "tenancy": "tenantScoped",

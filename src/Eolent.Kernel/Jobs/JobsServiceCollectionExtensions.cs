@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Identifiers;
+using Eolent.Kernel.Tenants;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -65,15 +66,10 @@ public static class JobsServiceCollectionExtensions
             sp.GetRequiredService<Modules.IModuleCatalog>(),
             sp.GetServices<JobRegistration>(),
             sp.GetServices<CalendarRegistration>()));
-        services.TryAddSingleton<IBoundTenantProvider, SingleTenantBoundTenantProvider>();
+        services.AddEolentBoundTenants();
         services.TryAddSingleton<JobScheduler>();
         services.AddHostedService<JobSchedulerService>();
         return services;
-    }
-
-    private sealed class SingleTenantBoundTenantProvider(IServiceProvider services) : IBoundTenantProvider
-    {
-        public Guid? BoundTenantOf(string moduleName) => JobScheduler.SingleTenantOf(services);
     }
 }
 

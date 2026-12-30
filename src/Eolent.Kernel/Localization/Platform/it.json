@@ -21,6 +21,8 @@
   "Eolent.Internal.Title": "Si è verificato un problema",
   "Eolent.Unavailable.Title": "Il servizio è temporaneamente non disponibile",
   "Eolent.ExternallyManaged.Title": "I ruoli e le autorizzazioni concesse sono gestiti al di fuori di questa applicazione",
+  "Eolent.Duplicate.Title": "Questo valore è già in uso",
+  "Eolent.Duplicate.Detail": "Un altro record ha lo stesso valore di {properties}.",
   "Eolent.Validation.Required.Detail": "Il valore è obbligatorio.",
   "Eolent.Validation.Invalid.Detail": "Il valore non è valido.",
   "Eolent.Validation.OutOfRange.Detail": "Il valore è fuori intervallo.",

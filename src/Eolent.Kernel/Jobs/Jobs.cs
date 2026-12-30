@@ -111,7 +111,7 @@ public interface IActiveTenantList
     Task<IReadOnlyList<Guid>> ListActiveAsync(CancellationToken cancellationToken);
 }
 
-/// <summary>The bound tenant of a module, for its <c>boundTenant</c> jobs (ADR 0017). The default gives the built-in tenant of a single deployment; a multi deployment with bound modules registers its own until the per-module setting of ADR 0017 is built.</summary>
+/// <summary>The bound tenant of a module, for its <c>boundTenant</c> entities and jobs (ADR 0017). The default reads the setting <c>Eolent:BoundTenants:&lt;module&gt;</c> and gives the built-in tenant of a single deployment when a module has none.</summary>
 public interface IBoundTenantProvider
 {
     /// <summary>The bound tenant of <paramref name="moduleName"/>, or null when none is configured.</summary>

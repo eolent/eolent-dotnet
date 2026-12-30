@@ -42,6 +42,7 @@
     <Compile Include="..\Shared\WebhooksContract\*.cs" LinkBase="WebhooksContract" />
     <Compile Include="..\Shared\OutsideCallContract\*.cs" LinkBase="OutsideCallContract" />
     <Compile Include="..\Shared\Clock\*.cs" LinkBase="Clock" />
+    <Compile Include="..\Shared\ImportedContract\*.cs" LinkBase="ImportedContract" />
     <Compile Include="..\Shared\DbImport\*.cs" LinkBase="DbImport" />
     <None Include="..\Shared\DbImport\*.sql" LinkBase="DbImport" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

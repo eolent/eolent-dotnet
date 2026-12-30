@@ -24,9 +24,10 @@ public sealed partial class CliApp
     /// <param name="Module">The module.</param>
     /// <param name="Entity">The entity.</param>
     /// <param name="Plural">Its plural.</param>
+    /// <param name="Route">Where its list and record are.</param>
     /// <param name="Delete">Whether it has a delete operation.</param>
     /// <param name="Soft">Whether that delete keeps the row (restore and purge): the files then stay, hidden with the record, until a purge.</param>
-    private sealed record FilesOwner(string Prefix, string Module, string Entity, string Plural, bool Delete, bool Soft = false)
+    private sealed record FilesOwner(string Prefix, string Module, string Entity, string Plural, ApiRoute Route, bool Delete, bool Soft = false)
     {
         /// <summary>What a row of the files tests sets besides its id, so that rows of an entity with a key differ: <c>Code = ..., </c> or nothing.</summary>
         public string RowKey { get; init; } = string.Empty;
@@ -39,7 +40,7 @@ public sealed partial class CliApp
 
         public string Key => Entity.ToLowerInvariant();
 
-        public string Path => "/api/v1/" + Plural.ToLowerInvariant() + "/{" + Key + "Id}";
+        public string Path => "/api/v1/" + Route.Segment + "/{" + Route.IdParam + "}";
     }
 
     /// <summary>
@@ -106,7 +107,8 @@ public sealed partial class CliApp
             return $"{entity}: {AttachmentsNeedUpdate}";
         }
 
-        var owner = new FilesOwner(prefix, module, entity, plural, text.Contains($"MapDelete(\"/api/v1/{plural.ToLowerInvariant()}/{{", StringComparison.Ordinal), text.Contains("MapSoftDeleteActions(", StringComparison.Ordinal));
+        var route = ApiRoute.Read(text, entity, plural);
+        var owner = new FilesOwner(prefix, module, entity, plural, route, text.Contains($"MapDelete(\"/api/v1/{route.Segment}/{{", StringComparison.Ordinal), text.Contains("MapSoftDeleteActions(", StringComparison.Ordinal));
         WriteApiTestSupport(session, root, moduleFolder, prefix, module, new EntityDefinition(entity, plural, []));
         owner = owner with { RowKey = RowKey(moduleFolder, ns, entity) };
         var wired = AddAttachments(session, root, moduleFolder, owner);
