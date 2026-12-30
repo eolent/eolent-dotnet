@@ -134,6 +134,10 @@ internal static class ImportMarkdown
         if (column.References is { } reference)
         {
             yield return "refers to " + reference.Table + (reference.Module is null ? "" : $" of the module {reference.Module}");
+            if (reference.Enforced != true)
+            {
+                yield return "no enforced foreign key: optional in the API, and a row that names a missing record shows no value";
+            }
         }
 
         if (column.ConfirmName)

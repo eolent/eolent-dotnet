@@ -175,6 +175,12 @@ internal static class ImportModel
             });
         }
 
+        var doubled = columns.GroupBy(static c => c.Member, StringComparer.Ordinal).FirstOrDefault(static g => g.Count() > 1);
+        if (doubled is not null)
+        {
+            throw new ImportException($"{table.Table}: the columns {string.Join(" and ", doubled.Select(static c => c.Source.Column))} would both be named {doubled.Key}: give one another property name");
+        }
+
         var (versionMember, versionClr, versionColumn) = adoption.Version switch
         {
             "xmin" => ("xmin", "uint", "xmin"),
@@ -225,9 +231,10 @@ internal static class ImportModel
                 }
 
                 var type = source.Use == "reference" ? "Guid" : source.Codes is not null ? "string" : ApiClr(source.Type!);
-                var nullable = column.Nullable || part.Optional;
+                // Without a foreign key that the database enforces, a row may name a record that is gone.
+                var nullable = column.Nullable || part.Optional || source is { Use: "reference", References.Enforced: not true };
                 var name = Pascal(source.Property!);
-                if (name == entity.Name || (name != "Id" && Reserved.Contains(name)))
+                if (name == entity.Name || Reserved.Contains(name))
                 {
                     name += "Value";
                 }
@@ -275,6 +282,12 @@ internal static class ImportModel
 
                 properties.Add(property);
             }
+        }
+
+        var twice = properties.Select(static p => p.Name).GroupBy(static n => n, StringComparer.Ordinal).FirstOrDefault(static g => g.Count() > 1);
+        if (twice is not null)
+        {
+            throw new ImportException($"{entity.Name} would have two properties named {twice.Key}: give one of the columns another property name");
         }
 
         var display = properties.FirstOrDefault(p => p.Column.Source.Property == entity.DisplayField && p.Type == "string" && !p.Part.Optional && p.Column.Source.Codes is null);

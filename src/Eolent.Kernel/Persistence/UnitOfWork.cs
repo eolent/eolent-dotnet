@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Domain;
 using Eolent.Kernel.Events;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Outbox;
 
 namespace Eolent.Kernel.Persistence;
@@ -210,17 +210,23 @@ public abstract class UnitOfWorkBase : IUnitOfWork
             await _domainEvents.DispatchAsync(TrackedAggregates, cancellationToken).ConfigureAwait(false);
             await BeforeSaveAsync(cancellationToken).ConfigureAwait(false);
             var messages = new List<OutboxMessage>();
-            foreach (var envelope in _outbox.Pending)
+            List<DeferredEvent> deferred = [];
+            // A load publishes nothing (spec/load.md section 6): the events of the module are dropped, and no audit entry per record is made. The load records its own entry outside the scope.
+            if (!LoadScope.IsActive)
             {
-                messages.Add(OutboxMessage.For(envelope, Now));
+                foreach (var envelope in _outbox.Pending)
+                {
+                    messages.Add(OutboxMessage.For(envelope, Now));
+                }
+
+                foreach (var envelope in ChangeEvents())
+                {
+                    messages.Add(OutboxMessage.For(envelope, Now));
+                }
+
+                deferred = [.. _outbox.Deferred];
             }
 
-            foreach (var envelope in ChangeEvents())
-            {
-                messages.Add(OutboxMessage.For(envelope, Now));
-            }
-
-            var deferred = _outbox.Deferred.ToList();
             await SaveAsync(messages, deferred, cancellationToken).ConfigureAwait(false);
             _outbox.Clear();
             if (!HoldsSignal && (messages.Count > 0 || deferred.Count > 0))

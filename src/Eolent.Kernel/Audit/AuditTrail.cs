@@ -46,6 +46,13 @@ public interface IAuditTrail
     /// </summary>
     void RecordImport(string moduleName, string entity, int count)
         => throw new NotSupportedException("This audit trail does not record imports.");
+
+    /// <summary>
+    /// Adds the one entry of a load of <paramref name="count"/> records of the entity (<c>kind</c> <c>action</c>, <c>action</c> <c>load</c>, no resource id; spec/load.md section 7.1); nothing when the entity's
+    /// manifest turns auditing off. The entry is saved when the unit of work commits.
+    /// </summary>
+    void RecordLoad(string moduleName, string entity, int count)
+        => throw new NotSupportedException("This audit trail does not record loads.");
 }
 
 /// <inheritdoc />
@@ -103,6 +110,20 @@ public sealed class AuditTrail : IAuditTrail
     }
 
     /// <inheritdoc />
+    public void RecordLoad(string moduleName, string entity, int count)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(moduleName);
+        ArgumentException.ThrowIfNullOrEmpty(entity);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (Loading.LoadScope.IsActive)
+        {
+            throw new InvalidOperationException("The entry of a load is recorded after its scope is closed: inside it a unit of work publishes nothing, and the entry would be lost.");
+        }
+
+        Add(moduleName, entity, null, AuditKind.Action, [], "load", count);
+    }
+
+    /// <inheritdoc />
     public void RecordUpdate(string moduleName, string entity, string? resourceId, IReadOnlyList<AuditChange> changes)
     {
         ArgumentException.ThrowIfNullOrEmpty(moduleName);
@@ -127,6 +148,8 @@ public sealed class AuditTrail : IAuditTrail
 
         var tenantId = declared.Tenancy != Manifests.Tenancy.None ? _tenant.RequireTenantId() : (Guid?)null;
         var resourceType = Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity;
-        _outbox.Add(count is { } records ? _factory.CreateImport(resourceType, tenantId, records) : _factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action));
+        _outbox.Add(count is not { } records ? _factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action)
+            : action == "load" ? _factory.CreateLoad(resourceType, tenantId, records)
+            : _factory.CreateImport(resourceType, tenantId, records));
     }
 }

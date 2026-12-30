@@ -128,9 +128,13 @@ internal static class ImportCode
         }
 
         var named = shape.Links.Where(static l => l.Name is not null).ToList();
-        if (named.Count > 0)
+        if (named.Count > 0 || shape.Department is not null)
         {
-            usings.Add("System.Linq");
+            if (named.Count > 0)
+            {
+                usings.Add("System.Linq");
+            }
+
             members.Append("\n\n            // A row may name a linked record by a text instead of its id.\n            References =\n            [");
             foreach (var link in named)
             {
@@ -144,6 +148,11 @@ internal static class ImportCode
                                             [.. (await Queries(services).{{MethodOf(link)}}(names, cancellationToken).ConfigureAwait(false)).Select(static m => new ImportMatch(m.Name, m.Id))],
                                     },
                     """);
+            }
+
+            if (shape.Department is { } owned)
+            {
+                members.Append(CultureInfo.InvariantCulture, $"\n                ImportReferences.Department(\"{owned}\"),");
             }
 
             members.Append("\n            ],");
@@ -273,7 +282,7 @@ internal static class ImportCode
         var path = "/api/v1/" + shape.Plural.ToLowerInvariant() + "/actions/import";
         var links = shape.Links.Where(static l => !l.Self).ToList();
         var linked = links.Select(static l => l.Property).Concat(shape.Links.Where(static l => l.Self).Select(static l => l.Property)).ToHashSet(StringComparer.Ordinal);
-        var values = string.Join("\n", shape.Fields.Where(f => !f.IsSecret && !linked.Contains(f.Name)).Select(static f => $"        [\"{f.Wire}\"] = {f.Sample},"));
+        var values = string.Join("\n", shape.Fields.Where(f => !f.IsSecret && !linked.Contains(f.Name) && (shape.Department is null || f.Name != "DepartmentId")).Select(static f => $"        [\"{f.Wire}\"] = {f.Sample},"));
 
         var setup = new StringBuilder();
         foreach (var link in links)
@@ -285,6 +294,16 @@ internal static class ImportCode
             setup.Append(CultureInfo.InvariantCulture, $"        var {local} = Guid.CreateVersion7();\n        await host.InTenantAsync({host}.TenantA, context => context.Set<{link.Target}>().Add(new {link.Target} {{ Id = {local}, {set}CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow }}));\n");
             setup.Append(CultureInfo.InvariantCulture, $"{(byText ? $"        row[\"{link.Text}\"] = \" alpha \";" : $"        row[\"{char.ToLowerInvariant(link.Property[0]) + link.Property[1..]}\"] = {local};")}\n");
         }
+
+        // The sample department of the test host, named as a row names it; another name is not there.
+        if (shape.Department is not null)
+        {
+            setup.Append("        row[\"department\"] = \" alpha \";\n");
+        }
+
+        var unknownDepartment = shape.Department is null
+            ? string.Empty
+            : "\n\n        row.Remove(\"noSuchProperty\");\n        row[\"department\"] = \"nobody\";\n        var unknown = await ImportAsync(client, true, row);\n        Assert.Contains(unknown.GetProperty(\"errors\").EnumerateArray(), static e => e.GetProperty(\"field\").GetString() == \"department\" && e.GetProperty(\"code\").GetString() == \"Eolent.Validation.UnknownValue\");";
 
         var again = shape.Key is null
             ? string.Empty
@@ -333,7 +352,7 @@ internal static class ImportCode
                     row["noSuchProperty"] = "x";
                     var refused = await ImportAsync(client, false, row);
                     Assert.Contains(refused.GetProperty("errors").EnumerateArray(), static e => e.GetProperty("code").GetString() == "Eolent.Validation.UnknownValue");
-                    Assert.Equal(0, refused.GetProperty("created").GetInt32());
+                    Assert.Equal(0, refused.GetProperty("created").GetInt32());{{unknownDepartment}}
                 }
 
                 [DockerFact]

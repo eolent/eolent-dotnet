@@ -119,6 +119,98 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Contains("Product_is_not_seen_in_another_tenant", stores, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    public async Task A_reference_that_no_foreign_key_enforces_is_optional_everywhere(bool? enforced)
+    {
+        var report = Report();
+        var category = report.Tables[1].Columns[4];
+        category.Nullable = false;
+        category.References!.Enforced = enforced;
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        var record = await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Application", "Product.cs"));
+        Assert.Contains(enforced is true ? "required Guid CategoryId" : "Guid? CategoryId", record, StringComparison.Ordinal);
+        using var definition = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "entities", "Product.json")));
+        Assert.Equal(enforced is true, definition.RootElement.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "categoryId").GetProperty("required").GetBoolean());
+        var tests = await File.ReadAllTextAsync(Path.Combine(_root, "tests", "Acme.Shop.Tests", "StoreTests.cs"));
+        Assert.Equal(enforced is null, tests.Contains("Product_is_shown_when_CategoryId_names_a_record_that_is_gone", StringComparison.Ordinal));
+        Assert.Equal(enforced is null, ImportMarkdown.Render(report).Contains("no enforced foreign key", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_column_named_id_that_is_not_the_key_does_not_make_a_second_Id()
+    {
+        var report = Report();
+        report.Tables[1].Columns[1].Property = "id";
+        report.Entities[1].DisplayField = "id";
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var record = await File.ReadAllTextAsync(Path.Combine(_root, "src", "Acme.Shop", "Acme.Shop.Application", "Product.cs"));
+        Assert.Contains("string IdValue", record, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("open")]
+    [InlineData("damaged")]
+    [InlineData("not json")]
+    public async Task Another_report_that_cannot_be_used_is_named_and_nothing_is_written(string how)
+    {
+        var report = Report();
+        report.Entities.RemoveAt(0);
+        report.Tables.RemoveAt(0);
+        report.Tables[0].Columns[4].References = new ReportReference { Table = "categories", Module = "Catalog", Entity = "Category", Enforced = true };
+        await SaveAsync(report);
+        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Catalog"));
+        var other = Report();
+        other.Module = "Catalog";
+        if (how == "open")
+        {
+            other.Compatibility[0].Answer = null;
+        }
+        else
+        {
+            other.Tables[0].Adoption = null;
+        }
+
+        var file = Path.Combine(_root, "import", "Catalog.import.json");
+        await File.WriteAllTextAsync(file, how == "not json" ? "{ half" : other.ToJson());
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains("Catalog.import.json", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+        Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Shop")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_file_that_was_there_before_is_never_removed(bool dryRun)
+    {
+        await SaveAsync(Report());
+        var tests = Path.Combine(_root, "tests", "Acme.Shop.Tests");
+        Directory.CreateDirectory(tests);
+        var mine = Path.Combine(tests, "StoreTests.cs");
+        var placeholder = Path.Combine(tests, "CategoryServiceTests.cs");
+        await File.WriteAllTextAsync(mine, "// by hand");
+        await File.WriteAllTextAsync(placeholder, "// by hand too");
+
+        Assert.NotEqual(0, await RunAsync(["db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", .. dryRun ? ["--dry-run"] : Array.Empty<string>()]));
+        Assert.Empty(_runner.Commands);
+        Assert.Equal("// by hand", await File.ReadAllTextAsync(mine));
+
+        File.Delete(mine);
+        Assert.Equal(0, await RunAsync(["db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", .. dryRun ? ["--dry-run"] : Array.Empty<string>()]));
+        Assert.Equal("// by hand too", await File.ReadAllTextAsync(placeholder));
+    }
+
     private static void SwitchOn(ReportEntity entity)
         => entity.Writing = new ReportWriting { Enabled = true, OtherApplicationKeepsOtherDataUpToDate = "no", OtherApplicationStoppedWriting = "yes" };
 
