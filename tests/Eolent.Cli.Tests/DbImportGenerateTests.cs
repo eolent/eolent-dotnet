@@ -406,7 +406,9 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
         Assert.Contains("generate it first", _output.ToString(), StringComparison.Ordinal);
 
-        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Catalog"));
+        var categories = Path.Combine(_root, "src", "Acme.Catalog", "entities");
+        Directory.CreateDirectory(categories);
+        await File.WriteAllTextAsync(Path.Combine(categories, "Category.json"), """{ "plural": "Categories", "apiPath": "categories", "idParam": "categoryId", "fields": [{ "name": "name", "type": "string", "required": true }] }""");
         Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", "--dry-run"));
         Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Shop")));
 
@@ -425,6 +427,13 @@ public sealed class DbImportGenerateTests : IDisposable
 
         var folder = Path.Combine(_root, "src", "Acme.Shop");
         Assert.Contains("\"name\": \"catalog\"", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Api", "module.json")), StringComparison.Ordinal);
+        // The screens ask for the Read permission of the module that has the referred entity.
+        using (var definition = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "entities", "Product.json"))))
+        {
+            var referred = definition.RootElement.GetProperty("references").EnumerateObject().Single(static r => r.Value.GetProperty("entity").GetString() == "Category");
+            Assert.Equal("Catalog", referred.Value.GetProperty("module").GetString());
+        }
+
         Assert.Contains("ICategoryLookup", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Infrastructure", "ProductStore.cs")), StringComparison.Ordinal);
         Assert.Contains("Acme.Catalog.Contracts.csproj", await File.ReadAllTextAsync(Path.Combine(infrastructure, "Acme.Shop.Infrastructure.csproj")), StringComparison.Ordinal);
         Assert.Contains("Eolent.Kernel.Testing.Data.PostgreSql", await File.ReadAllTextAsync(Path.Combine(tests, "Acme.Shop.Tests.csproj")), StringComparison.Ordinal);

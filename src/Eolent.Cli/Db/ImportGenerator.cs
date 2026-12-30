@@ -664,7 +664,7 @@ internal static class ImportGenerator
             {
                 if (external(other, reference.Entity!) is { } described)
                 {
-                    targets[reference.Property.Name] = described;
+                    targets[reference.Property.Name] = described with { Module = other };
                 }
 
                 continue;

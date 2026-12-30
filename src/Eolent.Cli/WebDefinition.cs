@@ -170,6 +170,11 @@ internal static class WebDefinition
                 if (version >= 2)
                 {
                     json.WriteString("plural", target.Plural);
+                    if (target.Module is not null)
+                    {
+                        json.WriteString("module", target.Module);
+                    }
+
                     if (target.Lookup)
                     {
                         json.WriteBoolean("lookup", true);
