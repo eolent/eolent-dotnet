@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Domain;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Jobs;
@@ -120,6 +121,8 @@ public abstract class EolentDbContext : DbContext
         configurationBuilder.Conventions.Add(static _ => new SoftDeleteModelConvention());
         configurationBuilder.Conventions.Add(static _ => new VersionModelConvention());
         configurationBuilder.Conventions.Add(_ => new BoundTenantModelConvention(this, _catalog));
+        configurationBuilder.Properties<JsonField>().HaveConversion<JsonFieldToString, JsonFieldComparer>();
+        configurationBuilder.Conventions.Add(_ => new JsonFieldModelConvention(Database.ProviderName));
     }
 
     // Work that needs the numbers of the save (an event whose data carries a document number): run once the counters are taken and before the rows are written, in the same transaction.

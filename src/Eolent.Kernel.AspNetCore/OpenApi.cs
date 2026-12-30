@@ -60,6 +60,16 @@ public static class OpenApiDocument
                 };
             }
 
+            // A JSON field is an object of any shape (spec/api-conventions.md section 4).
+            if (type == typeof(Eolent.Kernel.Domain.JsonField))
+            {
+                return new JsonObject
+                {
+                    ["type"] = context.PropertyInfo is { IsGetNullable: true } ? new JsonArray("object", "null") : JsonValue.Create("object"),
+                    ["additionalProperties"] = true,
+                };
+            }
+
             OmitOptionalFromRequired(context, schema);
             return type == typeof(Eolent.Kernel.Monetary.Currency) ? new JsonObject { ["type"] = "string", ["pattern"] = "^[A-Z]{3}$", ["description"] = "An ISO 4217 currency code." } : schema;
         },

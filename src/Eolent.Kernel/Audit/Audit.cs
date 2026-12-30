@@ -178,6 +178,40 @@ public interface IAuditedByModule
 /// </summary>
 public static class AuditRedaction
 {
+    /// <summary>
+    /// Takes out of <paramref name="node"/>, at any depth, the members whose names would make a property secret: how the audit log and events carry the value of a JSON field (spec/audit.md section 5).
+    /// Returns the node.
+    /// </summary>
+    public static JsonNode? WithoutSecrets(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject members:
+                foreach (var name in members.Select(static m => m.Key).ToList())
+                {
+                    if (IsSecret(name, []))
+                    {
+                        members.Remove(name);
+                    }
+                    else
+                    {
+                        WithoutSecrets(members[name]);
+                    }
+                }
+
+                break;
+            case JsonArray items:
+                foreach (var item in items)
+                {
+                    WithoutSecrets(item);
+                }
+
+                break;
+        }
+
+        return node;
+    }
+
     private static readonly string[] SpecSuffixes = ["password", "secret", "token", "apikey", "privatekey"];
     private static readonly string[] OwnSuffixes = ["hash"];
 

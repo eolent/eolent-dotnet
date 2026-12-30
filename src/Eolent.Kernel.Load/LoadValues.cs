@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Eolent.Kernel.Domain;
 
 namespace Eolent.Kernel.Load;
 
@@ -47,7 +48,7 @@ internal static class LoadValues
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
         return type.IsEnum || type == typeof(string) || type == typeof(bool) || type == typeof(Guid) || type == typeof(DateOnly) || type == typeof(DateTimeOffset) || type == typeof(DateTime)
-            || type == typeof(byte[]) || IsWhole(type) || type == typeof(decimal) || type == typeof(double) || type == typeof(float);
+            || type == typeof(byte[]) || type == typeof(JsonField) || IsWhole(type) || type == typeof(decimal) || type == typeof(double) || type == typeof(float);
     }
 
     private static bool IsWhole(Type type) => Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.UInt64 && !type.IsEnum;
@@ -265,6 +266,20 @@ internal static class LoadValues
         if (type == typeof(string) || type.IsEnum)
         {
             return Of(Text(value, field));
+        }
+
+        // JSON text, or a column of a JSON type, which a source reads as text (spec/load.md section 3). The length is the target's to check.
+        if (type == typeof(JsonField))
+        {
+            try
+            {
+                var parsed = JsonField.Parse(value as string ?? throw wrong);
+                return (JsonNode.Parse(parsed.Text)!, parsed.Text);
+            }
+            catch (FormatException)
+            {
+                throw wrong;
+            }
         }
 
         if (type == typeof(bool))

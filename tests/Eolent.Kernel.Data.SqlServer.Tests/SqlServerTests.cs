@@ -104,6 +104,14 @@ public sealed class SqlServerVersioningTests(SqlServerFixture fixture) : Version
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The JSON field contract on a real SQL Server.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerJsonFieldTests(SqlServerFixture fixture) : JsonFieldContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
 /// <summary>The soft delete contract on a real SQL Server.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

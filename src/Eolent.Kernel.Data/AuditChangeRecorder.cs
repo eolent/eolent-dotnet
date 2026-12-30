@@ -178,7 +178,13 @@ public sealed class AuditChangeRecorder
         return result;
     }
 
-    private static JsonNode? ToNode(object? value) => value is null ? null : JsonSerializer.SerializeToNode(value, value.GetType(), ValueOptions);
+    // A JSON field is recorded as its value without the members whose names would make a property secret (spec/audit.md section 5); any other value that holds such a member is not recorded at all.
+    private static JsonNode? ToNode(object? value) => value switch
+    {
+        null => null,
+        JsonField field => AuditRedaction.WithoutSecrets(JsonNode.Parse(field.Text)),
+        _ => JsonSerializer.SerializeToNode(value, value.GetType(), ValueOptions),
+    };
 
     // A value that is a JSON object or array can hold a secret under a key (a settings blob with an apiToken). The property is then recorded as changed without its values, like a secret property:
     // the entry must never carry the secret, and recording must never fail the save of an entity because of what it holds.
