@@ -135,7 +135,8 @@ public static class ListQueryParser
     private const int MaxSortKeys = 4;
     private const int MaxFilterValues = 100;
     private const int MaxValueLength = 200;
-    private const int MaxCursorLength = 4000;
+    // A cursor holds a position of up to 500 characters of text; written as JSON, encrypted and in base64 that is under this.
+    private const int MaxCursorLength = 6000;
     private static readonly string[] RangeOperators = ["gte", "gt", "lte", "lt"];
 
     /// <summary>Parses the query string of <paramref name="request"/> against <paramref name="spec"/>.</summary>

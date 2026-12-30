@@ -47,6 +47,7 @@ internal static class LoadReportHtml
             .Append(".failed{color:#a00}.passed{color:#060}tr{page-break-inside:avoid}.sign{margin-top:4em}</style></head><body>\n");
         var passed = report.Verdict == "passed";
         page.Append(CultureInfo.InvariantCulture, $"<h1 class=\"{report.Verdict}\">{(passed ? "PASSED: the old and the new data agree" : "NOT PASSED: the old and the new data do not agree yet")}</h1>\n");
+        page.Append(CultureInfo.InvariantCulture, $"<p><strong>{report.HoldsIf}</strong></p>\n");
         page.Append("<p><strong>This report holds personal data.</strong> Keep it where only those who need it can read it.</p>\n");
         Table(page, "What was compared", ["", ""],
         [
