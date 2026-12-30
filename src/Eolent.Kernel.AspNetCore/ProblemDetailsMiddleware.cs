@@ -67,6 +67,10 @@ public sealed partial class ProblemDetailsMiddleware
     {
         switch (exception)
         {
+            case DatabaseRefusedException refused:
+                // The names, never the database's message or the values (spec/error-format.md section 4b).
+                LogRefused(context.Request.Method, LoggedPath(context), refused.ErrorCode, refused.ConstraintName, refused.TableName);
+                return ProblemSpec.From(refused);
             case EolentException known:
                 if (known.Status >= 500)
                 {
@@ -137,6 +141,9 @@ public sealed partial class ProblemDetailsMiddleware
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Unhandled failure in {Method} {Path}")]
     private partial void LogUnexpected(Exception exception, string method, string path);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The existing database refused {Method} {Path}: error {Error}, constraint {Constraint}, table {Table}")]
+    private partial void LogRefused(string method, string path, string error, string? constraint, string? table);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "The unique rule {ConstraintName} refused the save of {Method} {Path}, and no code of the module answers for it")]
     private partial void LogDuplicate(string? constraintName, string method, string path);

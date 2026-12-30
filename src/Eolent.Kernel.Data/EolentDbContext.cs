@@ -168,6 +168,10 @@ public abstract class EolentDbContext : DbContext
         {
             throw Named(violation, exception);
         }
+        catch (DbUpdateException exception) when (Refused(exception) is { } refused)
+        {
+            throw refused;
+        }
         finally
         {
             AfterNumbering.Clear();
@@ -210,6 +214,10 @@ public abstract class EolentDbContext : DbContext
         {
             // Another request got there first: a typed error, so the application can answer with the message of its own check.
             throw Named(violation, exception);
+        }
+        catch (DbUpdateException exception) when (Refused(exception) is { } refused)
+        {
+            throw refused;
         }
         finally
         {
@@ -399,6 +407,10 @@ public abstract class EolentDbContext : DbContext
             entity.AssignNumber(await SequenceCounter.NextAsync(this, tenant, key, cancellationToken).ConfigureAwait(false));
         }
     }
+
+    // A rule of the other application's database refused a write to its tables: an answer of its own, not a fault.
+    private static DatabaseRefusedException? Refused(DbUpdateException exception)
+        => DatabaseRefusals.Imported([.. exception.Entries]) ? DatabaseRefusals.Read(exception) : null;
 
     // The database kept failing in ways that may pass and the retries of the provider are used up: every save of an Eolent context answers the same, 503 Eolent.Unavailable with the cause kept for the log,
     // so the client is asked to try again instead of getting a 500.

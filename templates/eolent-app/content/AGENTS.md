@@ -51,7 +51,7 @@ Keep a module's own text in its `AGENTS.md` (outside the block the tool writes, 
 
 Write the PRD and the ERD of a module before its code (the hub's `docs/prd/` and `docs/erd/` show how) and name tests after the PRD requirement they check.
 
-Data of the application this one replaces is loaded with `eolent load`, never your own script: [docs/agents/load.md](docs/agents/load.md).
+Old data: `eolent load`, not a script ([docs/agents/load.md](docs/agents/load.md)).
 
 ## Health, logs and telemetry
 

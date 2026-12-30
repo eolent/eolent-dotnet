@@ -117,7 +117,11 @@ internal sealed class DbColumn
     public string? DefaultName { get; set; }
 }
 
-internal sealed record DbForeignKey(string Name, IReadOnlyList<string> Columns, string Schema, string Table, IReadOnlyList<string> ReferencedColumns);
+internal sealed record DbForeignKey(string Name, IReadOnlyList<string> Columns, string Schema, string Table, IReadOnlyList<string> ReferencedColumns)
+{
+    /// <summary>The database holds every row to it: it is validated and not switched off.</summary>
+    public bool Enforced { get; init; } = true;
+}
 
 internal sealed record DbUnique(string Name, IReadOnlyList<string> Columns, bool Valid);
 

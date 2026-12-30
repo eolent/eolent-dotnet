@@ -190,20 +190,48 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
             return await work(cancellationToken).ConfigureAwait(false);
         }
 
+        return await ExecuteOwnedAsync(work, System.Data.IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A constraint or a trigger of the other application that is checked at the commit (PostgreSQL, deferred) speaks of the rows this transaction wrote to its tables, which the context still tracks.
+    private Exception? RefusedAtCommit(System.Data.Common.DbException exception)
+    {
+        if (!_context.ChangeTracker.Entries().Any(static e => e.Metadata.FindAnnotation(BoundTenantModelExtensions.Module) is not null))
+        {
+            return null;
+        }
+
+        return (Exception?)UniqueViolations.Read(new DbUpdateException(exception.Message, exception)) ?? DatabaseRefusals.Read(exception);
+    }
+
+    /// <inheritdoc />
+    public override async Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        if (_context.Database.CurrentTransaction is not null || _context.Database.ProviderName?.Contains("InMemory", StringComparison.Ordinal) == true)
+        {
+            return await work(cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ExecuteOwnedAsync(work, System.Data.IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<T> ExecuteOwnedAsync<T>(Func<CancellationToken, Task<T>> work, System.Data.IsolationLevel isolation, CancellationToken cancellationToken)
+    {
         var attempt = 0;
         try
         {
-            return await ExecuteSerializableCoreAsync(work, () => attempt++ > 0, cancellationToken).ConfigureAwait(false);
+            return await ExecuteOwnedCoreAsync(work, isolation, () => attempt++ > 0, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not ConcurrencyConflictException && SerializationFailures.Is(exception))
         {
             // The attempts of the provider's retrying strategy are used up (or it is off) and the database still reports that this transaction lost against a concurrent one: that is a lost race,
             // the same as a stale version, and ConflictRetry repeats the use case for it.
-            throw new ConcurrencyConflictException("A serializable transaction lost against a concurrent one.", exception);
+            throw new ConcurrencyConflictException("The transaction lost against a concurrent one.", exception);
         }
     }
 
-    private async Task<T> ExecuteSerializableCoreAsync<T>(Func<CancellationToken, Task<T>> work, Func<bool> repeated, CancellationToken cancellationToken)
+    private async Task<T> ExecuteOwnedCoreAsync<T>(Func<CancellationToken, Task<T>> work, System.Data.IsolationLevel isolation, Func<bool> repeated, CancellationToken cancellationToken)
     {
         return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
@@ -216,11 +244,19 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
                 _idempotency?.RestoreTakenClaims();
             }
 
-            var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
+            var transaction = await _context.Database.BeginTransactionAsync(isolation, cancellationToken).ConfigureAwait(false);
             await using (transaction.ConfigureAwait(false))
             {
                 var result = await work(cancellationToken).ConfigureAwait(false);
-                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (System.Data.Common.DbException exception) when (RefusedAtCommit(exception) is { } refused)
+                {
+                    throw refused;
+                }
+
                 _idempotency?.ForgetTakenClaims();
                 return result;
             }
