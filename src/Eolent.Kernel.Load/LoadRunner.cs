@@ -709,7 +709,7 @@ public static partial class LoadRunner
                     return await WriteBatchAsync(scope, db, unit, load, entry, rows, alone: false, () => failedSaves, cancellationToken).ConfigureAwait(false);
                 }
 #pragma warning disable CA1031 // Whatever failed, the second pass finds the row or fails with what stops the run.
-                catch (Exception exception) when (exception is not (OperationCanceledException or LoadRefusedException))
+                catch (Exception exception) when (exception is not (OperationCanceledException or LoadRefusedException or CommitUnknownException))
 #pragma warning restore CA1031
                 {
                     db.ChangeTracker.Clear();

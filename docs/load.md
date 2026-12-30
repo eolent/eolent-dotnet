@@ -52,6 +52,8 @@ A `--server` field that the mapping leaves out stays as a create would write it.
 
 Each takes `--json`; `--dry-run` writes nothing (`run --dry-run` is a plan; a dry check does not count for a close). The `eolent` command passes no terminal on, so it cannot ask: run the project itself (`dotnet run --project src/<App>.Load -- close`) to be asked.
 
+A run that stops goes on when it is started again. When the connection is lost while a batch is committed, the load does not write that batch again, because it may have arrived: the run stops, and the next one finds what did.
+
 An agent passes `--confirm` or `--confirm-changes` only with the consent of the person whose data it is.
 
 ## Old change history

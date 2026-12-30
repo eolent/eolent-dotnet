@@ -18,6 +18,7 @@ using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
 using Eolent.Mail.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -297,6 +298,56 @@ public abstract partial class LoadContract : IDisposable
         var after = await RowsAsync(host);
         Assert.Equal((1, 1), (after["eolent_mail_messages"], after["eolent_job_runs"]));
         Assert.Contains(await EventsAsync(host), static e => e.GetProperty("type").GetString() == "sales.customer.created");
+    }
+
+    // The database took the commit and only its answer was lost: a batch that is written again would be refused for keys that are its own.
+    private sealed class LoseTheAnswerOfACommit : DbTransactionInterceptor
+    {
+        public bool Armed { get; set; }
+
+        public int Lost { get; private set; }
+
+        public override Task TransactionCommittedAsync(System.Data.Common.DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            if (!Armed)
+            {
+                return Task.CompletedTask;
+            }
+
+            Armed = false;
+            Lost++;
+            // Transient for every provider: the execution strategy would repeat it.
+            throw new TimeoutException("the connection was lost after the commit");
+        }
+    }
+
+    [Fact]
+    public async Task A_batch_whose_commit_arrived_before_the_connection_was_lost_is_not_written_again()
+    {
+        WriteSample();
+        await using var whole = await HostAsync();
+        await RunAsync(whole);
+        var lose = new LoseTheAnswerOfACommit();
+        await using var cut = await HostAsync(configure: services => services.ConfigureDbContext<LoadContext>(options => options.AddInterceptors(lose)));
+        var creates = 0;
+        cut.Switches.Before = _ =>
+        {
+            // The commit of the second batch.
+            lose.Armed |= ++creates == 11;
+            return Task.CompletedTask;
+        };
+
+        var failure = await Assert.ThrowsAsync<LoadFailedException>(() => RunAsync(cut));
+
+        Assert.Equal(1, lose.Lost);
+        Assert.StartsWith("The run stopped: ", failure.Message, StringComparison.Ordinal);
+        cut.Switches.Before = null;
+        var result = await RunAsync(cut);
+        Assert.Empty(result.Rejected);
+        Assert.Equal(Customers - 20, result.Entries[0].Created);
+        Assert.Equal(await StateAsync(whole), await StateAsync(cut));
+        Assert.Equal(Customers, await CountedAsync(cut, "Sales.Customer"));
+        Assert.Equal(Invoices, await CountedAsync(cut, "Sales.Invoice"));
     }
 
     [Theory]
