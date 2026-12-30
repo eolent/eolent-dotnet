@@ -198,7 +198,7 @@ public sealed class TenantService : ITenantLookup, ITenantAdministratorHandover
     {
         if (_reserved.IsReserved(slug))
         {
-            throw new EolentValidationException([ValidationItem.Invalid("slug")]);
+            throw new EolentValidationException([ValidationItem.Invalid("/slug")]);
         }
 
         var existing = await _store.FindBySlugAsync(slug, cancellationToken).ConfigureAwait(false);
