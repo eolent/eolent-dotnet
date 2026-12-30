@@ -11,6 +11,9 @@ internal sealed record GenColumn(ReportColumn Source, string Member, string Clr,
     /// <summary>A column of a table that is written, whose default the database gives when a create leaves it out: the row holds none then.</summary>
     public bool Defaulted { get; init; }
 
+    /// <summary>The key of the table, shown as a number because people use it (<c>key.shown</c>).</summary>
+    public bool Number { get; init; }
+
     /// <summary>What the generated code writes here on its own: <c>fixed</c>, <c>timeOfCreate</c>, <c>timeOfChange</c> or null.</summary>
     public string? Written { get; init; }
 
@@ -48,6 +51,12 @@ internal sealed record GenEntity(ReportEntity Source, IReadOnlyList<GenPart> Par
 
     /// <summary>The properties the list is filtered by besides <c>id</c>.</summary>
     public IReadOnlyList<GenListed> Filters { get; init; } = [];
+
+    /// <summary>The key of the table where people use it as a number; else null.</summary>
+    public GenProperty? Number => Properties.FirstOrDefault(static p => p.Column.Number);
+
+    /// <summary>The columns of the list after the one that names the record, as the screens name them.</summary>
+    public IReadOnlyList<string> Columns { get; init; } = [];
 
     /// <summary>The schema of the entity's tables.</summary>
     public required string Schema { get; init; }
@@ -128,6 +137,7 @@ internal static class ImportModel
 
     public static GenModule Build(ImportReport report)
     {
+        ImportPlanner.CheckShownKeys(report);
         var entities = report.Usable().ToList();
         var writable = entities.Where(e => e.Writing.Enabled && !e.RootOnly && !ImportPlanner.AgainstWriting(report, e).Any()).ToList();
         var written = writable.SelectMany(static e => e.AllTables()).ToHashSet(StringComparer.Ordinal);
@@ -137,7 +147,7 @@ internal static class ImportModel
             tables[name] = Table(report.Table(name)!, written.Contains(name));
         }
 
-        var built = entities.Select(e => Entity(e, entities, tables, report.Schema, writable.Contains(e))).ToList();
+        var built = entities.Select(e => Entity(e, entities, tables, report, writable.Contains(e))).ToList();
         return new GenModule(report, [.. tables.Values.OrderBy(t => t.Class, StringComparer.Ordinal)], built);
     }
 
@@ -223,7 +233,7 @@ internal static class ImportModel
         };
     }
 
-    private static GenEntity Entity(ReportEntity entity, List<ReportEntity> all, Dictionary<string, GenTable> tables, string schema, bool writable)
+    private static GenEntity Entity(ReportEntity entity, List<ReportEntity> all, Dictionary<string, GenTable> tables, ImportReport report, bool writable)
     {
         var parts = new List<GenPart> { new(tables[entity.Root], "root", false) };
         parts.AddRange(entity.RequiredParts.Select((t, i) => new GenPart(tables[t], "p" + (i + 1).ToString(CultureInfo.InvariantCulture), false)));
@@ -298,13 +308,29 @@ internal static class ImportModel
             }
         }
 
+        if (tables[entity.Root].Source.Key?.Shown is { Answer: "yes" } number)
+        {
+            var root = parts[0];
+            var key = root.Table.Source.Columns.First(c => c.Use == "key");
+            var column = new GenColumn(new ReportColumn { Column = key.Column, DatabaseType = key.DatabaseType, Use = "readOnly", Property = number.Property, Type = root.Table.Source.Key!.Type }, "Key", root.Table.KeyClr, false) { Number = true };
+            var name = Pascal(number.Property);
+            if (name == entity.Name || Reserved.Contains(name))
+            {
+                throw new ImportException($"{root.Table.Source.Table}: key.shown.property cannot be {number.Property} for {entity.Name}");
+            }
+
+            properties.Insert(0, new GenProperty(name, number.Property, ApiClr(root.Table.Source.Key!.Type), false, false, root, column));
+        }
+
         var twice = properties.Select(static p => p.Name).GroupBy(static n => n, StringComparer.Ordinal).FirstOrDefault(static g => g.Count() > 1);
         if (twice is not null)
         {
             throw new ImportException($"{entity.Name} would have two properties named {twice.Key}: give one of the columns another property name");
         }
 
-        var display = properties.FirstOrDefault(p => p.Column.Source.Property == entity.DisplayField && p.Type == "string" && !p.Part.Optional && p.Column.Source.Codes is null);
+        // A number that people use names the record unless the report chose another field, or the short id.
+        var display = properties.FirstOrDefault(p => p.Column.Source.Property == entity.DisplayField && p.Type == "string" && !p.Part.Optional && p.Column.Source.Codes is null)
+            ?? properties.Find(p => p.Column.Number && (entity.DisplayField is null || entity.DisplayField == p.Column.Source.Property));
         GenListed Listed(string name, string list)
         {
             var listed = name == "createdAt" ? created : name == "updatedAt" ? updated : properties.FirstOrDefault(p => p.Column.Source.Property == name);
@@ -318,21 +344,32 @@ internal static class ImportModel
                 : new GenListed(listed.Wire, listed.Name, listed, references.FirstOrDefault(r => r.Property == listed));
         }
 
-        var sorts = (entity.SortBy ?? []).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "sortBy")).ToList();
+        var always = properties.Where(static p => p.Column.Number).Select(static p => p.Column.Source.Property!).ToList();
+        var sorts = (entity.SortBy ?? []).Concat(always).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "sortBy")).ToList();
         if (sorts.Find(static s => s.Reference is not null || s.Property.Nullable || s.Property.Part.Optional || s.Property.Column.Source.Codes is not null
             || s.Property.Type is not ("string" or "int" or "long" or "decimal" or "DateOnly" or "DateTimeOffset")) is { } unsortable)
         {
             throw new ImportException($"{entity.Name}: sortBy names {unsortable.Wire}, which cannot be sorted by: a list is sorted by a text, a number, a date or a time that every record has, not by a code or a reference");
         }
 
-        var filters = (entity.FilterBy ?? []).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "filterBy")).ToList();
+        var filters = (entity.FilterBy ?? []).Concat(always).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "filterBy")).ToList();
         if (filters.Find(static f => f.Name is "SearchText" or "SortBy" or "Ascending" or "Id"
             || (f.Reference is null && f.Property.Column.Source.Codes is not null && f.Property.Column.Clr is not ("string" or "int" or "long" or "short" or "byte"))) is { } unfiltered)
         {
             throw new ImportException($"{entity.Name}: filterBy names {unfiltered.Wire}, which cannot be filtered by: take it out, or give the column another property name");
         }
 
-        return new GenEntity(entity, parts, properties, references, created, updated, display) { Schema = schema, Writable = writable, Sorts = sorts, Filters = filters };
+        // A column that is named and not shown (left out, a fixed value, a time that was not confirmed) is passed over.
+        var known = entity.AllTables().SelectMany(t => report.Table(t)!.Columns).Select(static c => c.Property).OfType<string>().Append("createdAt").ToHashSet(StringComparer.Ordinal);
+        if (entity.Columns?.FirstOrDefault(n => !known.Contains(n) && !properties.Exists(p => p.Column.Source.Property == n)) is { } unknown)
+        {
+            throw new ImportException($"{entity.Name}: columns names {unknown}, which is not a property of it: correct the report");
+        }
+
+        var columns = (entity.Columns ?? ImportPlanner.ListColumns(report, entity)).Distinct(StringComparer.Ordinal)
+            .Select(n => n == "createdAt" ? (created is null ? null : "createdAt") : properties.Find(p => p.Column.Source.Property == n)?.Wire)
+            .OfType<string>().Where(n => n != display?.Wire).ToList();
+        return new GenEntity(entity, parts, properties, references, created, updated, display) { Schema = report.Schema, Writable = writable, Sorts = sorts, Filters = filters, Columns = columns };
     }
 
     /// <summary>The class of a column as the row holds it: narrow integers stay narrow, a time without a zone is a <c>DateTime</c>.</summary>

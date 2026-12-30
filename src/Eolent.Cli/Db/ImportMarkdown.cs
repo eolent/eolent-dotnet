@@ -65,19 +65,19 @@ internal static class ImportMarkdown
         {
             var tables = string.Join(" + ", entity.RequiredParts.Prepend(entity.Root))
                 + string.Concat(entity.OptionalParts.Select(p => $"; {p.Table} when {p.ChosenBy ?? "?"} = {p.Value ?? "?"}"));
-            Line($"| {entity.Name} ({entity.Plural}) | {Cell(tables)} | {(entity.RootOnly ? "never" : entity.Writing.Enabled ? "on" : "off")} | {(entity.Delete ? "on" : "off")} | {entity.DisplayField} | {Cell(entity.Note)} |");
+            Line($"| {entity.Name} ({entity.Plural}) | {Cell(tables)} | {(entity.RootOnly ? "never" : entity.Writing.Enabled ? "on" : "off")} | {(entity.Delete ? "on" : "off")} | {entity.DisplayField ?? (report.Table(entity.Root)?.Key?.Shown is { Answer: "yes" } shown ? shown.Property : null)} | {Cell(entity.Note)} |");
         }
 
         Line();
         Line("## Lists");
         Line();
-        Line("What each list is sorted and filtered by besides the identifier (`entities[].sortBy` and `filterBy`: property names, `createdAt`, `updatedAt`). `q` searches the texts of a record and reads every row to do so.");
+        Line("The columns of each list after the one that names the record (chosen for you: a code of the record, then references with a name, codes and states, amounts and dates; to change them write `entities[].columns`, a list of property names and `createdAt` in your order), and what the list is sorted and filtered by besides the identifier (`entities[].sortBy` and `filterBy`: property names, `createdAt`, `updatedAt`). The screens filter only by columns that they show. `q` searches the text that names a record, or its number, and reads every row to search a text.");
         Line();
-        Line("| Entity | Sorted by | Filtered by |");
-        Line("|---|---|---|");
+        Line("| Entity | Columns | Sorted by | Filtered by |");
+        Line("|---|---|---|---|");
         foreach (var entity in report.Entities)
         {
-            Line($"| {entity.Name} | {Cell(string.Join(", ", entity.SortBy ?? []))} | {Cell(string.Join(", ", entity.FilterBy ?? []))} |");
+            Line($"| {entity.Name} | {Cell(string.Join(", ", entity.Columns ?? ImportPlanner.ListColumns(report, entity)))} | {Cell(string.Join(", ", entity.SortBy ?? []))} | {Cell(string.Join(", ", entity.FilterBy ?? []))} |");
         }
 
         var unindexed = Unindexed(report).ToList();
@@ -229,6 +229,11 @@ internal static class ImportMarkdown
 
         foreach (var table in report.Tables.Where(t => t.Decision == "import"))
         {
+            if (table.Key is { Shown: { Answer: null } } key)
+            {
+                yield return $"{table.Table}.{key.Column}: do people use this key as a number (an order number)? Answer `key.shown.answer` of the table with yes or no; without an answer the key stays on the server. After yes every record shows it as the read-only property `{key.Shown.Property}`, which names the record and can be searched, sorted and filtered by. A running number tells whoever reads it how many records there are.";
+            }
+
             foreach (var column in table.Columns)
             {
                 if (column.Timestamp is { Confirmed: null } time)

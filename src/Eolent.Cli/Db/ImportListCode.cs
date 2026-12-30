@@ -83,7 +83,7 @@ internal static class ImportListCode
             yield return "Eolent.Kernel.Persistence";
         }
 
-        if (entity.Filters.Any(static f => f.Reference is null && f.Property.Column.Source.Codes is not null && f.Property.Column.Clr != "string"))
+        if (entity.Number is not null || entity.Filters.Any(static f => f.Reference is null && f.Property.Column.Source.Codes is not null && f.Property.Column.Clr != "string"))
         {
             yield return "System.Globalization";
         }
@@ -242,6 +242,25 @@ internal static class ImportListCode
 
     private static string Search(GenEntity entity, string? searched)
     {
+        if (entity.Number is { } number)
+        {
+            var clr = number.Column.Clr;
+            var text = searched is null ? "" : $" || {searched}{(entity.Display!.Nullable ? "!" : "")}.ToLower().Contains(needle)";
+            var lower = searched is null ? "" : "            var needle = filter.SearchText.ToLowerInvariant();\n";
+            return $$"""
+
+                        if (!string.IsNullOrEmpty(filter.SearchText))
+                        {
+                            // People use the key as a number: q is that number, as it is written.
+                            {{clr}}? number = {{clr}}.TryParse(filter.SearchText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var asked) ? asked : null;
+                {{lower}}#pragma warning disable CA1304, CA1311, CA1862
+                            rows = rows.Where(x => x.Root.Key == number{{text}});
+                #pragma warning restore CA1304, CA1311, CA1862
+                        }
+
+                """;
+        }
+
         if (searched is not null)
         {
             return $$"""

@@ -266,7 +266,7 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Contains("LockAsync([new ImportedRow(typeof(ProductsRow), key), new ImportedRow(typeof(ProductPersonsRow), key)]", writer, StringComparison.Ordinal);
         Assert.Contains("precondition(before);", writer, StringComparison.Ordinal);
         Assert.Contains("audit.RecordCreate(\"shop\", \"Product\"", writer, StringComparison.Ordinal);
-        Assert.False(File.Exists(Path.Combine(folder, "Acme.Shop.Infrastructure", "CategoryWriter.cs")));
+        Assert.False(File.Exists(Path.Combine(folder, "Acme.Shop.Application", "CategoryInput.cs")));
         // The refusal of a unique index has a text, or a person reads its key.
         Assert.Equal("Shop.Product.Duplicate", manifest.RootElement.GetProperty("errors")[0].GetProperty("code").GetString());
         Assert.Contains("\"Shop.Product.Duplicate.Title\"", Read("Acme.Shop.Api/i18n/en.json"), StringComparison.Ordinal);
@@ -388,6 +388,65 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Contains("int.CreateSaturating(", writer, StringComparison.Ordinal);
         var tests = await File.ReadAllTextAsync(Path.Combine(_root, "tests", "Acme.Shop.Tests", "WriteTests.cs"));
         Assert.Contains("Product_is_saved_though_CategoryId_names_a_record_that_is_gone", tests, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_key_that_people_use_is_a_read_only_number_that_names_the_record_and_is_searched()
+    {
+        var report = Report();
+        report.Entities[0].DisplayField = null;
+        report.Tables[0].Columns.RemoveAt(1);
+        report.Tables[0].Key!.Shown = new ReportShownKey { Answer = "yes" };
+        SwitchOn(report.Entities[0]);
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        using var definition = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "entities", "Category.json")));
+        var number = definition.RootElement.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "number");
+        Assert.True(number.GetProperty("readOnly").GetBoolean());
+        Assert.Equal("int", number.GetProperty("type").GetString());
+        var store = File.ReadAllText(Path.Combine(folder, "Acme.Shop.Infrastructure", "CategoryStore.cs"));
+        Assert.Contains("rows.Where(x => x.Root.Key == number)", store, StringComparison.Ordinal);
+        Assert.Contains("x.Number.ToString(CultureInfo.InvariantCulture)", store, StringComparison.Ordinal);
+        Assert.DoesNotContain("Number", File.ReadAllText(Path.Combine(folder, "Acme.Shop.Application", "CategoryInput.cs")), StringComparison.Ordinal);
+        using var product = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "entities", "Product.json")));
+        Assert.Contains("kind", product.RootElement.GetProperty("columns").EnumerateArray().Select(c => c.GetString()));
+    }
+
+    [Theory]
+    [InlineData("maybe", "number", "key.shown.answer is yes, no or null")]
+    [InlineData("yes", "name", "key.shown.property")]
+    [InlineData("yes", "id", "key.shown.property")]
+    public async Task A_wrong_answer_about_a_shown_key_is_named(string answer, string property, string error)
+    {
+        var report = Report();
+        report.Tables[0].Key!.Shown = new ReportShownKey { Answer = answer, Property = property };
+        await SaveAsync(report);
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains(error, _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_owners_columns_are_written_in_their_order_and_an_unknown_one_is_refused()
+    {
+        var report = Report();
+        report.Entities[1].Columns = ["categoryId", "createdAt", "kind"];
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        using var product = JsonDocument.Parse(File.ReadAllText(Path.Combine(_root, "src", "Acme.Shop", "entities", "Product.json")));
+        Assert.Equal(["categoryId", "createdAt", "kind"], product.RootElement.GetProperty("columns").EnumerateArray().Select(c => c.GetString()!));
+
+        report.Entities[1].Columns = ["colour"];
+        await SaveAsync(report);
+        Directory.Delete(Path.Combine(_root, "src"), recursive: true);
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+        Assert.Contains("columns names colour", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

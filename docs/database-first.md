@@ -39,7 +39,16 @@ On SQL Server the host must use it too: add the package `Eolent.Kernel.Data.SqlS
 
 ## 3. Answers
 
-Edit `import/Sales.import.json` and run the same `db import` again until it says the report is ready: names of tables and fields, the meaning of codes, which columns hold the time of create and of change, what each list is sorted and filtered by (`sortBy`, `filterBy`; the report names the columns among them that have no index, and none is added), the required columns of a table you want to write, and `compatibility[].answer`. **Every entity is read-only until you switch its `writing` on.** The [table of what you can edit](../src/Eolent.Cli/README.md#the-adoption-script) lists all of them.
+Edit `import/Sales.import.json` and run the same `db import` again until it says the report is ready: names of tables and fields, the meaning of codes, which columns hold the time of create and of change, what each list is sorted and filtered by (`sortBy`, `filterBy`; the report names the columns among them that have no index, and none is added), the required columns of a table you want to write, and `compatibility[].answer`. **Every entity is read-only until you switch its `writing` on.**
+
+Four answers change what people see on the screens:
+
+- **What names a record** (`entities[].displayField`). The import suggests a name, then a description, then a code. Where it took the code and a text says it better, write the text: `"displayField": "description"`.
+- **A code without a name** stays a code on the screens (`V9`, `V0`). The import cannot know what it means: write it beside the value, `"codes": [{ "value": "V9", "name": "Invoiced" }, { "value": "V0", "name": "Open" }]`, or take the names from a `--describe` file.
+- **A number that people use**, such as an order number that is the table's key: where no field names a record, the report asks, and `"shown": { "answer": "yes", "property": "number" }` under the table's `key` shows it as a read-only field that names the record and is searched, sorted and filtered by. Without yes the key stays on the server. A running number tells whoever reads it how many records there are.
+- **The columns of a list** (`entities[].columns`). Chosen for you: a code of the record, then references with a name, codes and states, amounts and dates. To choose yourself, write the property names in your order, for example `["customerId", "status", "total"]`. A list has a filter only on a column that it shows.
+
+The [table of what you can edit](../src/Eolent.Cli/README.md#the-adoption-script) lists all of them.
 
 ## 4. The module and its screens
 
@@ -51,7 +60,7 @@ dotnet test      # needs Docker for the database tests
 
 This writes the module, its tests and its screens, registers it in the host, and in a host with its own tokens maps `GET /api/v1/me/access` with its operation in the module's manifest.
 
-The page of a record shows the records of the same module that refer to it, such as the lines of a sale. Records of another module are not listed there, so import into one module what is to be seen together.
+The page of a record shows the records of the same module that refer to it, such as the lines of a sale. Records of another module are not listed there. So to see the orders on the customer's page, import `customers` and `orders` into one module (name both in `--tables`); a module that is made is not merged with another later.
 
 ## 5. The adoption script
 
@@ -82,7 +91,7 @@ dotnet run --project src/Shop.Host -- --migrate
 
 ## 8. Sign-in
 
-The accounts and the login are your application's own ([web project](../templates/eolent-app/content/docs/agents/web-project.md)). To try the screens, add this to `src/Shop.Host/Program.cs` before `app.MapEolentOpenApi`. It works in Development only and knows one account, the administrator that `appsettings.Development.json` lists:
+Signing in needs code of yours: the import and the generator write none. The accounts and the login are your application's own ([web project](../templates/eolent-app/content/docs/agents/web-project.md)). To try the screens, add this to `src/Shop.Host/Program.cs` before `app.MapEolentOpenApi`. It works in Development only and knows one account, the administrator that `appsettings.Development.json` lists:
 
 ```csharp
 if (app.Environment.IsDevelopment())

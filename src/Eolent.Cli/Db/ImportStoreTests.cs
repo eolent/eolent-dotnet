@@ -307,11 +307,12 @@ internal static class ImportStoreTests
     private static string EntityTests(GenEntity entity, bool sqlServer)
     {
         var name = entity.Name;
-        var search = entity.Display is { } display
+        // A number that people use is searched by the number itself: the rows below have the keys 1, 2 and so on.
+        var search = entity.Number is not null || entity.Display is not null
             ? $$"""
 
 
-                        var found = (await store.ListAsync(10, null, new {{name}}Filter(SearchText: {{Literal(Text(display.Column.Source, 2))}}), CancellationToken.None))!;
+                        var found = (await store.ListAsync(10, null, new {{name}}Filter(SearchText: {{Literal(entity.Number is not null ? "2" : Text(entity.Display!.Column.Source, 2))}}), CancellationToken.None))!;
                         Assert.Single(found.Items);
                 """
             : "";

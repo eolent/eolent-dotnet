@@ -65,7 +65,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null, IReadOnlyList<string>? columns = null)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -84,6 +84,18 @@ internal static class WebDefinition
             if ((display ?? entity.NameWithoutText) is { } named)
             {
                 json.WriteString("display", named);
+            }
+
+            // The columns of the list after the one that names the record, where the owner of an imported table chose them.
+            if (columns is not null)
+            {
+                json.WriteStartArray("columns");
+                foreach (var column in columns)
+                {
+                    json.WriteStringValue(column);
+                }
+
+                json.WriteEndArray();
             }
 
             json.WriteStartArray("fields");

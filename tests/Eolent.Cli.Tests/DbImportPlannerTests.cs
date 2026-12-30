@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Eolent.Cli.Db;
 
 namespace Eolent.Cli.Tests;
@@ -22,5 +23,37 @@ public sealed class DbImportPlannerTests
         var report = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, null, new Dictionary<string, EarlierTable>(StringComparer.Ordinal)));
 
         Assert.Equal(shown, Assert.Single(report.Entities).DisplayField ?? "id");
+    }
+
+    [Fact]
+    public void A_whole_number_key_without_a_name_is_asked_about_and_the_columns_are_chosen_by_what_they_say()
+    {
+        var customers = Table("customers", ("id", "int4", false, null), ("name", "varchar", false, 100));
+        var orders = Table("orders", ("id", "int4", false, null), ("due_on", "date", false, null), ("total", "numeric", false, null), ("remark", "text", true, null),
+            ("discount", "numeric", true, null), ("state", "varchar", false, 1), ("customer_id", "int4", false, null));
+        orders.ForeignKeys.Add(new DbForeignKey("orders_customer", ["customer_id"], "shop", "customers", ["id"]));
+        var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
+        schema.Tables.Add(customers);
+        schema.Tables.Add(orders);
+        orders.Columns.Single(c => c.Name == "state").Codes = ["N", "P"];
+
+        var report = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, null, new Dictionary<string, EarlierTable>(StringComparer.Ordinal)));
+
+        var order = report.Entities.Single(e => e.Root == "orders");
+        Assert.Null(report.Table("customers")!.Key!.Shown);
+        Assert.Equal("number", report.Table("orders")!.Key!.Shown!.Property);
+        Assert.Equal(["customerId", "state", "total", "dueOn"], ImportPlanner.ListColumns(report, order));
+    }
+
+    private static DbTable Table(string name, params (string Name, string Type, bool Nullable, int? Length)[] columns)
+    {
+        var table = new DbTable { Name = name };
+        foreach (var (column, type, nullable, length) in columns)
+        {
+            table.Columns.Add(new DbColumn { Name = column, Type = type, BaseType = type, Length = length, Nullable = nullable });
+        }
+
+        table.PrimaryKey.Add("id");
+        return table;
     }
 }

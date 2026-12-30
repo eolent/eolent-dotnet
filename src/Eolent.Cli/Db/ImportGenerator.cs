@@ -373,8 +373,10 @@ internal static class ImportGenerator
             }
         }
 
-        var search = entity.Display is { } display ? $"x.{(display.Part.Alias == "root" ? "Root" : ImportModel.Pascal(display.Part.Alias))}.{display.Column.Member}" : null;
-        var nameOf = entity.Display is { } shown ? $"x.{shown.Name}" + (shown.Nullable ? " ?? string.Empty" : "") : "x.Id.ToString()";
+        var search = entity.Display is { Column.Number: false } display ? $"x.{(display.Part.Alias == "root" ? "Root" : ImportModel.Pascal(display.Part.Alias))}.{display.Column.Member}" : null;
+        var nameOf = entity.Display is not { } shown ? "x.Id.ToString()"
+            : shown.Column.Number ? $"x.{shown.Name}.ToString(CultureInfo.InvariantCulture)"
+            : $"x.{shown.Name}" + (shown.Nullable ? " ?? string.Empty" : "");
         var keyType = root.KeyClr;
         var lists = ImportListCode.Store(entity, search);
 
@@ -672,7 +674,8 @@ internal static class ImportGenerator
             listFilters: entity.References.All(r => entity.Filters.Any(f => f.Reference == r)),
             sameRecordAs: SameRecordAs(module, entity),
             // The screens would otherwise pick a text field of their own, also one that may be empty.
-            display: entity.Display?.Wire ?? "id"));
+            display: entity.Display?.Wire ?? "id",
+            columns: entity.Columns));
     }
 
     // The referred entities whose records include these under the same id: the same first table, and no table that these may lack. A sales order is the sale it is, so the lines of the sale are its lines.

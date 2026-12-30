@@ -494,14 +494,24 @@ internal static class ImportPlanner
         return new ReportAdoption { Identifier = identifier, Version = version };
     }
 
+    // What names a record, the best first: a name or a title; a text that says it is a name; a description; a code; else any text every record has.
     private static string? DisplayField(ImportReport report, ReportEntity entity)
     {
         var columns = entity.RequiredParts.Prepend(entity.Root).SelectMany(t => report.Table(t)?.Columns ?? []).Where(c => c.Use == "field" && c.Type == "string")
             // A code (a few values to choose from, or three letters) tells one record from another badly.
             .Where(c => c.Codes is null && c.Length is null or > 3).ToList();
-        return (columns.Find(c => c.Property == "name") ?? columns.Find(c => c.Property == "title") ?? columns.Find(c => c.Property == "code")
-            ?? columns.Find(c => c.Property!.EndsWith("Name", StringComparison.Ordinal)) ?? columns.Find(c => !c.Nullable))?.Property;
+        return (columns.Find(c => c.Property is "name" or "title")
+            ?? columns.Find(c => c.Property!.EndsWith("Name", StringComparison.Ordinal) || c.Property.StartsWith("nome", StringComparison.Ordinal) || c.Property.EndsWith("Nome", StringComparison.Ordinal))
+            // A long or an empty description names a record badly.
+            ?? columns.Find(c => !c.Nullable && c.Length is <= 255 && Describes(c.Property!))
+            ?? columns.Find(c => IsCode(c.Property!))
+            ?? columns.Find(c => !c.Nullable))?.Property;
     }
+
+    private static bool Describes(string property) => property is "label" || property.StartsWith("descr", StringComparison.Ordinal)
+        || property.EndsWith("Desc", StringComparison.Ordinal) || property.EndsWith("Description", StringComparison.Ordinal) || property.EndsWith("Descricao", StringComparison.Ordinal) || property.EndsWith("Label", StringComparison.Ordinal);
+
+    private static bool IsCode(string property) => property is "code" or "codigo";
 
     private static void Describe(ImportReport report, ImportDescription description)
     {
@@ -625,6 +635,105 @@ internal static class ImportPlanner
         return (sort, filter);
     }
 
+    // Where the key is a whole number and no field names a record, the owner is asked whether people use the key; an answer stands.
+    private static void SettleKeys(ImportReport report)
+    {
+        var roots = report.Usable().GroupBy(static e => e.Root).ToDictionary(static g => g.Key, static g => g.ToList(), StringComparer.Ordinal);
+        foreach (var table in report.Tables.Where(t => t.Decision == "import" && t.Key is not null))
+        {
+            var key = table.Key!;
+            if (key.Shown?.Answer is null)
+            {
+                var entities = roots.GetValueOrDefault(table.Table);
+                var asked = key.Type is "int" or "long" && entities is not null && entities.TrueForAll(static e => e.DisplayField is null);
+                key.Shown = asked ? key.Shown ?? new ReportShownKey() : null;
+            }
+        }
+
+        CheckShownKeys(report);
+    }
+
+    /// <summary>Refuses an answer about a shown key that nothing can be made of.</summary>
+    public static void CheckShownKeys(ImportReport report)
+    {
+        var entities = report.Usable().ToList();
+        foreach (var table in report.Tables.Where(t => t.Decision == "import" && t.Key?.Shown is { Answer: not null }))
+        {
+            var (key, shown) = (table.Key!, table.Key!.Shown!);
+            if (shown.Answer is not ("yes" or "no"))
+            {
+                throw new ImportException($"{table.Table}: key.shown.answer is yes, no or null, not \"{shown.Answer}\"");
+            }
+
+            if (shown.Answer == "no")
+            {
+                continue;
+            }
+
+            if (key.Type is not ("int" or "long"))
+            {
+                throw new ImportException($"{table.Table}: key.shown is for a key that is a whole number; the key {key.Column} is not one");
+            }
+
+            var taken = entities.Where(e => e.Root == table.Table).SelectMany(static e => e.AllTables()).SelectMany(t => report.Table(t)?.Columns ?? []).Any(c => c.Property == shown.Property);
+            if (taken || shown.Property is "id" or "key" or "version" or "createdAt" or "updatedAt" || shown.Property.Length == 0 || !char.IsAsciiLetterLower(shown.Property[0]) || !shown.Property.All(char.IsAsciiLetterOrDigit))
+            {
+                throw new ImportException($"{table.Table}: key.shown.property is a name in camelCase that no other property of the record has, not \"{shown.Property}\"");
+            }
+        }
+    }
+
+    private const int ColumnCount = 4;
+
+    /// <summary>The columns of a list after the one that names the record, where the report does not say them: a code of the record, then in turn a reference with a name, a code or state, an amount and a date.</summary>
+    public static List<string> ListColumns(ImportReport report, ReportEntity entity)
+    {
+        var own = entity.RequiredParts.Prepend(entity.Root).SelectMany(t => report.Table(t)?.Columns ?? []).ToList();
+        var columns = own.Concat(entity.OptionalParts.SelectMany(p => report.Table(p.Table)?.Columns ?? []))
+            .Where(c => c.Property is not null && c.Use is "field" or "readOnly" or "reference" && c.Timestamp is null or { Confirmed: false } && c.Property != entity.DisplayField
+                // A long text is no column.
+                && !(c.Type == "string" && c.Use != "reference" && c.Codes is null && c.Length is null or > 500))
+            .ToList();
+        bool Named(ReportColumn c) => c.References is { } to && (to.Module is not null
+            || report.Entities.Exists(e => e.Root == to.Table && (e.DisplayField is not null || report.Table(e.Root)?.Key?.Shown is { Answer: "yes" })));
+        var dates = columns.Where(static c => c.Use != "reference" && c.Type is "date" or "datetime").Select(static c => c.Property!).ToList();
+        if (dates.Count == 0 && own.Exists(static c => c.Timestamp is { As: "createdAt", Confirmed: not false }))
+        {
+            dates.Add("createdAt");
+        }
+
+        List<string>[] groups =
+        [
+            [.. columns.Where(c => c.Use == "reference" && Named(c)).Select(static c => c.Property!)],
+            [.. columns.Where(static c => c.Use != "reference" && c.Codes is not null)
+                .OrderByDescending(static c => IsState(c.Property!)).ThenByDescending(static c => c.Codes!.Count).Select(static c => c.Property!)],
+            [.. columns.Where(static c => c.Use != "reference" && c.Codes is null && c.Type == "decimal")
+                .OrderByDescending(static c => c.Property!.Contains("total", StringComparison.OrdinalIgnoreCase)).Select(static c => c.Property!)],
+            dates,
+        ];
+        var code = columns.Find(static c => c.Use != "reference" && c.Codes is null && IsCode(c.Property!))?.Property;
+        var picked = groups.Select(static _ => new List<string>()).ToArray();
+        var count = code is null ? 0 : 1;
+        for (var turn = 0; count < ColumnCount && groups.Any(g => g.Count > turn); turn++)
+        {
+            for (var i = 0; i < groups.Length && count < ColumnCount; i++)
+            {
+                if (groups[i].Count > turn)
+                {
+                    picked[i].Add(groups[i][turn]);
+                    count++;
+                }
+            }
+        }
+
+        List<string> chosen = [.. code is null ? Array.Empty<string>() : [code], .. picked.SelectMany(static g => g)];
+        chosen.AddRange(columns.Where(c => c.Use != "reference" && !chosen.Contains(c.Property!)).Select(static c => c.Property!).Take(ColumnCount - chosen.Count));
+        return chosen;
+    }
+
+    private static bool IsState(string property) => property.Contains("status", StringComparison.OrdinalIgnoreCase) || property.Contains("state", StringComparison.OrdinalIgnoreCase)
+        || property.Contains("situacao", StringComparison.OrdinalIgnoreCase) || property.Equals("estado", StringComparison.OrdinalIgnoreCase);
+
     private static ImportReport Merge(ImportReport previous, ImportReport auto, ImportReport now, IReadOnlyCollection<string>? chosen)
     {
         if (previous.Database != now.Database || previous.Schema != now.Schema)
@@ -663,6 +772,11 @@ internal static class ImportPlanner
                 {
                     table.Adoption.Version = "absent";
                 }
+            }
+
+            if (table.Key is not null && was.Key?.Shown is { } shown)
+            {
+                table.Key.Shown = shown;
             }
 
             // A table that is left out keeps what the owner answered, for when it is imported again.
@@ -834,6 +948,7 @@ internal static class ImportPlanner
         }
 
         SettleReferences(report, input);
+        SettleKeys(report);
 
         foreach (var entity in report.Usable().Where(e => e.Writing.Enabled))
         {

@@ -127,7 +127,7 @@ public sealed partial class CliApp
                 ? "run the command without --dry-run to write these files"
                 : ImportModel.Open(report).Count > 0
                     ? $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again"
-                    : $"`eolent db import --module {module} --generate` writes the module; what is left to answer in import/{module}.import.md is needed only to switch writing on or to name codes");
+                    : $"`eolent db import --module {module} --generate` writes the module; what is left to answer in import/{module}.import.md is needed only to switch writing on, to name codes or to show a key as a number");
         }
         catch (ImportException exception)
         {
