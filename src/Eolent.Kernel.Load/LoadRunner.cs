@@ -632,11 +632,33 @@ public static partial class LoadRunner
             return ids;
         }
 
+        // Of the references without a record, those whose old row has a tombstone (spec/load.md section 9.3).
+        private static async Task<HashSet<(string Entity, string LegacyKey)>> ErasedAsync(
+            EolentDbContext db, IEnumerable<PreparedRow> rows, Dictionary<(string Entity, string LegacyKey), Guid> found, CancellationToken cancellationToken)
+        {
+            var erased = new HashSet<(string Entity, string LegacyKey)>();
+            var missing = rows.SelectMany(static r => r.References)
+                .Select(static r => (r.Field.Target!.Entity, r.LegacyId))
+                .Where(r => !found.ContainsKey((r.Entity, LegacyIds.Sha256(r.LegacyId))))
+                .GroupBy(static r => r.Entity, static r => r.LegacyId);
+            foreach (var target in missing)
+            {
+                var entity = target.Key;
+                var keys = target.Distinct(StringComparer.Ordinal).Select(static id => LegacyIds.Sha256(id)).ToList();
+                var there = await db.Set<LoadTombstoneRow>().AsNoTracking().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).Select(static t => t.LegacyKey)
+                    .ToListAsync(cancellationToken).ConfigureAwait(false);
+                erased.UnionWith(there.Select(key => (entity, key)));
+            }
+
+            return erased;
+        }
+
         // A row whose reference has no record is rejected. A new record leaves the fields of "later" empty; an update fills what has a target already.
         private async Task<List<Work>> ResolveAsync(EolentDbContext db, PlanEntry entry, LoadEntryResult result, List<Work> work, CancellationToken cancellationToken)
         {
             var later = entry.Mapping.Later;
             var ids = await TargetsAsync(db, work.Select(static w => w.Row), cancellationToken).ConfigureAwait(false);
+            var erased = await ErasedAsync(db, work.Select(static w => w.Row), ids, cancellationToken).ConfigureAwait(false);
             var ready = new List<Work>();
             foreach (var one in work)
             {
@@ -673,7 +695,8 @@ public static partial class LoadRunner
                     }
                     else
                     {
-                        missing = new LoadRowException(LoadRowException.UnknownValue, field.Name);
+                        var code = erased.Contains((field.Target!.Entity, LegacyIds.Sha256(legacyId))) ? LoadRowException.ReferenceErased : LoadRowException.UnknownValue;
+                        missing = new LoadRowException(code, field.Name);
                     }
                 }
 

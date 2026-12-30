@@ -74,4 +74,7 @@ internal sealed class LoadRowException(string code, string? field = null) : Exce
     public const string Duplicate = "Eolent.Validation.Duplicate";
 
     public const string UnknownValue = "Eolent.Validation.UnknownValue";
+
+    // The reference names an old row whose record was erased here: the mapping is right, and there is nothing to point to.
+    public const string ReferenceErased = "Eolent.Load.ReferenceErased";
 }
