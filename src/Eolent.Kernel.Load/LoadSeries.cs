@@ -116,8 +116,8 @@ internal static class LoadSeriesNumbers
 
                         var key = KeyOf(series, year);
                         highest[key] = Math.Max(number, highest.GetValueOrDefault(key));
-                        // A merged row writes no record, so it holds no number.
-                        if (kept && !merged.ContainsKey((entry.Entity, legacyId)) && !old.TryAdd((year, number), (entry.Entity, legacyId)))
+                        // A merged row writes no record, so it holds no number; one old row may hold its number in two fields of the series.
+                        if (kept && !merged.ContainsKey((entry.Entity, legacyId)) && !old.TryAdd((year, number), (entry.Entity, legacyId)) && old[(year, number)] != (entry.Entity, legacyId))
                         {
                             twice.Add(request.Key.IdOf(request.TenantId, entry.Entity, legacyId));
                         }
