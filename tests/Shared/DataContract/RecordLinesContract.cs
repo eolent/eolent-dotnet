@@ -180,6 +180,19 @@ namespace Eolent.Kernel.Data.Contract
         }
 
         [Fact]
+        public void The_key_of_a_line_to_its_record_never_cascades()
+        {
+            // Set by the kernel's convention, which EF's own cascade convention for a required key must not override: a soft delete keeps the lines.
+            using var host = Host();
+            using var scope = host.CreateScope();
+            var model = scope.ServiceProvider.GetRequiredService<LinesContext>().Model;
+            foreach (var type in new[] { typeof(BasketLine), typeof(TrayLine) })
+            {
+                Assert.Equal(DeleteBehavior.NoAction, Assert.Single(model.FindEntityType(type)!.GetForeignKeys()).DeleteBehavior);
+            }
+        }
+
+        [Fact]
         public async Task Every_change_of_the_lines_is_a_change_of_the_record_with_its_entries()
         {
             await using var host = Host();
