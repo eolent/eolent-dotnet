@@ -285,6 +285,10 @@ internal sealed class ReportReference
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Entity { get; set; }
+
+    /// <summary>True when a foreign key that the database enforces holds it; without that the generated property is optional.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Enforced { get; set; }
 }
 
 internal sealed class ReportDeclaredReference

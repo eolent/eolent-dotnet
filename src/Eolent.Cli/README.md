@@ -50,13 +50,14 @@ Exit codes: 0 done, 1 a step failed, 2 the command line is wrong.
 
 ## Reading an existing database
 
-`eolent db import` is the first step of putting screens over the tables of a database that another application keeps using (hub [ADR 0018](https://github.com/eolent/eolent/blob/main/docs/adr/0018-imported-entities.md)). It reads one schema of PostgreSQL or SQL Server and **never changes the database**. It does not generate a module yet.
+`eolent db import` is the first step of putting screens over the tables of a database that another application keeps using (hub [ADR 0018](https://github.com/eolent/eolent/blob/main/docs/adr/0018-imported-entities.md)). It reads one schema of PostgreSQL or SQL Server and **never changes the database**. Then `--generate` writes a module from the answered report.
 
 ```bash
 export EOLENT_DB_CONNECTION='Host=localhost;Database=shop;Username=reader;Password=...'
 eolent db import --module Shop --schema shop --dry-run   # reads, writes nothing, lists the files
 eolent db import --module Shop --schema shop             # the report and the scripts
 eolent db import --module Shop --provider sqlserver --driver src/Shop.Host/bin/Debug/net10.0/Shop.Host.dll
+eolent db import --module Shop --generate                # the module, from the answered report
 ```
 
 - **The connection string** comes from an environment variable (`EOLENT_DB_CONNECTION`, or the one `--connection` names) or is asked for without echo. It is never an argument and is in no file, message or report. Read with a user that may only read: the reader sends `SELECT` statements only, in a read-only transaction on PostgreSQL (SQL Server has none), with a statement and a lock timeout.
@@ -64,8 +65,23 @@ eolent db import --module Shop --provider sqlserver --driver src/Shop.Host/bin/D
 - **SQL Server** needs the driver of a built application that references `Eolent.Kernel.Data.SqlServer` (found below the current folder, or `--driver`); the tool itself does not carry it.
 - **Files:** `import/Shop.import.json` is the report a person edits; `import/Shop.import.md` shows the same and lists what is still to answer. A repeated import keeps your answers, and on an unchanged database changes nothing. A table that is left out keeps them for when it is imported again. The key cannot be left out, and a column the database computes or generates cannot be a `field`: the import stops and names it.
 - **Not imported:** views, tables without a primary key, composite primary keys, partitioned, temporal and foreign tables, Django's and migration tools' own tables. Columns of other types than text, whole numbers, decimal, boolean, date, date and time and UUID are left out, and so are columns that look secret. Tables whose primary keys refer to each other get no entity, and the report says so.
-- **Row-level security (PostgreSQL):** where it applies to the user that reads, the counts and codes are of the rows that user sees. The report says so for each such table; read with a user that sees every row. Such a policy limits the application's own database user too, which the report says among its risks. SQL Server's security policies are not detected.
+- **Row-level security (PostgreSQL):** where it applies to the user that reads, the codes and counted values are of the rows that user sees, and the number of rows is the database's own estimate of all rows when that is larger. The report says so for each such table; read with a user that sees every row. Such a policy limits the application's own database user too, which the report says among its risks. SQL Server's security policies are not detected.
 - **A reference without a foreign key** (hub ADR 0018, decision 19): where a column's name and type suggest it (`customer_id` and a table of customers), the report asks, and you can write `declaredReference` yourself. It holds only after `"answer": "yes"`. The property is optional, because nothing keeps the target there; the report counts the rows that name none. A column that refers to a table you leave out is left out too, with the reason.
+
+### The generated module
+
+`--generate` reads `import/Shop.import.json` alone and connects to nothing. While the report has an open question it names it and writes nothing; a module that exists is never rewritten. Run it inside an application, as `eolent module add`.
+
+- **Read-only** entities (no create, change or delete yet), over one table or several tables that share a key. A chosen part's properties are absent when the record has no row in it.
+- A list and a read per entity, marked `x-eolent-imported` in the API description; the lists page by the table's key, which never leaves the server, and filter by `id`. A reference shows the identifier of the record it points to; a code shows its name.
+- The tables are excluded from the migrations. The records belong to the bound tenant: set `Eolent:BoundTenants:<module>` unless the deployment is single-tenant. A time without a zone is read as UTC unless `<Module>:TimeZone` names a zone.
+- **Changes the other application makes are not in the history.** The operation descriptions and the module's `AGENTS.md` say so; the screen definitions have no place for that notice yet.
+- A reference to the records of another imported module makes that module a dependency: generate the referred module first.
+- The test project gets `StoreTests`: paging, search, a record over several tables, its version and another tenant, on a real database in a container (Docker; category `Database`). The tables are made from the report, with three rows each and no constraints but the keys.
+- A reference to a table without an entity has no property: the report and the command name each one.
+- A reference is required only when the database enforces it (`references.enforced`: a validated, enabled foreign key). Otherwise the property is optional, and a row that names a record that is gone is shown without it.
+- In a multi-tenant application the command names the bound tenant setting that is missing, with the line to add.
+- The command does not build or test what it generated: run `dotnet test`.
 
 ### The adoption script
 
