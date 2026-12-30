@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -248,6 +249,32 @@ internal static class ImportWriteTests
                         var without = (await Read{{name}}Async(made.Id))!.Version;
                         await ShopAsync({{Literal($"INSERT INTO {Table(optional.Table)} ({names}) SELECT {list}")}}, made.Id);
                         await RefusedAsync(412, () => Change{{name}}Async(made.Id, IfMatch<{{name}}>(without)));
+                    }
+                """);
+        }
+
+        foreach (var field in fields.Where(f => f != chooser && f.Column.Source is { Use: "reference", References.Enforced: not true }))
+        {
+            var table = field.Part.Table;
+            var column = Quote(field.Column.Source.Column, sqlServer);
+            // Far from the rows the tests make.
+            var missing = Value(field.Column.Source, field.Column.Source.DatabaseType.StartsWith("tinyint", StringComparison.Ordinal) ? 200 : 30000, sqlServer);
+            var held = $"SELECT COUNT(*) AS {Quote("Value", sqlServer)} FROM {Table(table)} WHERE {column} = {missing}";
+            text.Append($$"""
+
+
+                    [Fact]
+                    public async Task {{name}}_is_saved_though_{{field.Name}}_names_a_record_that_is_gone()
+                    {
+                        var made = await Create{{name}}Async();
+                        var before = await CountAsync({{Literal(held)}});
+                        await ShopAsync({{Literal($"UPDATE {Table(table)} SET {column} = {missing} WHERE {Where(table)}")}}, made.Id);
+                        Assert.Null((await Read{{name}}Async(made.Id))!.{{field.Name}});
+                        await Change{{name}}Async(made.Id, static _ => { });
+                        // What a form sends back: nothing, as it read.
+                        var body = JsonSerializer.SerializeToElement(new Dictionary<string, object?> { [{{Literal(field.Property.Wire)}}] = null });
+                        await InTenantAsync(services => services.GetRequiredService<I{{name}}Writer>().UpdateAsync(made.Id, body, static _ => { }, CancellationToken.None));
+                        Assert.Equal(before + 1, await CountAsync({{Literal(held)}}));
                     }
                 """);
         }

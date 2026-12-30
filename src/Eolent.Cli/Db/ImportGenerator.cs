@@ -22,6 +22,7 @@ internal static class ImportGenerator
 
     public static IReadOnlyList<GenFile> Files(string prefix, GenModule module, string version, Func<string, string, ReferenceTarget?> external, IReadOnlyList<string> installed, IReadOnlyList<GenModule>? others)
     {
+        Narrower(module, others);
         var p = prefix + "." + module.Name;
         var files = new List<GenFile>();
         files.AddRange(module.Tables.Select(t => Row(p, t)));
@@ -65,6 +66,21 @@ internal static class ImportGenerator
         }
 
         return files;
+    }
+
+    // The store asks another module by the key of its table: the column that holds it may be narrower than that key, not wider.
+    private static void Narrower(GenModule module, IReadOnlyList<GenModule>? others)
+    {
+        string[] widths = ["byte", "short", "int", "long"];
+        foreach (var reference in module.Entities.SelectMany(static e => e.References).Where(static r => r.Module is not null))
+        {
+            var target = others?.FirstOrDefault(m => m.Name == reference.Module)?.Entities.FirstOrDefault(e => e.Name == reference.Entity);
+            var column = reference.Property.Column;
+            if (target is not null && Array.IndexOf(widths, target.Root.KeyClr) is >= 0 and var key && Array.IndexOf(widths, column.Clr) > key)
+            {
+                throw new ImportException($"{reference.Property.Part.Table.Source.Table}.{column.Source.Column} ({column.Source.DatabaseType}) is wider than the key of {reference.Entity} of the module {reference.Module}: set the column's use to skip");
+            }
+        }
     }
 
     internal static string Lower(string text) => char.ToLowerInvariant(text[0]) + text[1..];

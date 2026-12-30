@@ -107,6 +107,10 @@ internal static class ImportModel
 
         foreach (var table in entities.SelectMany(e => e.AllTables()).Distinct().Select(t => report.Table(t)!))
         {
+            // A table that is left out has no rows the module could show or name.
+            open.AddRange(table.Columns.Where(c => c is { Use: "reference", References.Module: null } && report.Table(c.References.Table)?.Decision != "import")
+                .Select(c => $"{table.Table}.{c.Column} refers to the table {c.References!.Table}, which is not imported: import that table too, or set the column's use to skip"));
+
             open.AddRange(table.Columns.Where(c => c.Timestamp is { Confirmed: null }).Select(c => $"{table.Table}.{c.Column}: is it the time of {(c.Timestamp!.As == "createdAt" ? "create" : "change")} (timestamp.confirmed: true or false)?"));
         }
 

@@ -260,6 +260,36 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_reference_to_a_table_that_is_left_out_is_refused_before_anything_is_written()
+    {
+        var report = Report();
+        report.Entities.RemoveAt(0);
+        report.Tables[0].Decision = "skip";
+        await SaveAsync(report);
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains("products.category_id refers to the table categories, which is not imported", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task An_update_asks_only_about_a_reference_that_it_changes_and_checks_that_its_key_fits()
+    {
+        var report = Report();
+        SwitchOn(report.Entities[1]);
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var writer = await File.ReadAllTextAsync(Path.Combine(_root, "src", "Acme.Shop", "Acme.Shop.Infrastructure", "ProductWriter.cs"));
+        Assert.Contains("!= before.CategoryId", writer, StringComparison.Ordinal);
+        Assert.Contains("int.CreateSaturating(", writer, StringComparison.Ordinal);
+        var tests = await File.ReadAllTextAsync(Path.Combine(_root, "tests", "Acme.Shop.Tests", "WriteTests.cs"));
+        Assert.Contains("Product_is_saved_though_CategoryId_names_a_record_that_is_gone", tests, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_existing_module_is_never_rewritten_and_the_database_options_are_refused()
     {
         await SaveAsync(Report());

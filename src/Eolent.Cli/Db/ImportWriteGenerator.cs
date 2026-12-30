@@ -280,25 +280,35 @@ internal static class ImportWriteGenerator
         ctor.Add("IAuditTrail? audit = null");
 
         string Local(Field f) => Lower(f.Name) + "Value";
-        var read = new List<string> { "var errors = new List<ValidationItem>();", $"var input = {name}Input.Read(body, errors);" };
-        foreach (var (field, (lookup, reference)) in lookups)
+        // The values of the request, and the keys the references stand for. An update asks only about a reference that it changes: the record may show one
+        // that no lookup finds any more, and that must not keep the other values from being saved.
+        List<string> Read(bool updating)
         {
-            var key = field.Column.Clr;
-            var targetKey = reference.Target?.KeyClr ?? key;
-            read.Add($"{key}? {Local(field)}Key = null;");
-            read.Add($"if (input.{field.Name}.Value is {{ }} {Local(field)}Id)");
-            read.Add("{");
-            read.Add($"    var keys = await {lookup}.KeysOfIdsAsync([{Local(field)}Id], cancellationToken).ConfigureAwait(false);");
-            read.Add($"    if (keys.TryGetValue({Local(field)}Id, out var {Local(field)}Match))");
-            read.Add("    {");
-            read.Add($"        {Local(field)}Key = {(targetKey == key ? "" : $"({key})")}{Local(field)}Match;");
-            read.Add("    }");
-            read.Add("    else");
-            read.Add("    {");
-            read.Add($"        errors.Add(new ValidationItem(\"Eolent.Validation.UnknownValue\", {Quote(field.Pointer)}));");
-            read.Add("    }");
-            read.Add("}");
-            read.Add("");
+            var read = new List<string> { "var errors = new List<ValidationItem>();", $"var input = {name}Input.Read(body, errors);" };
+            foreach (var (field, (lookup, _)) in lookups)
+            {
+                var key = field.Column.Clr;
+                var found = $"{Local(field)}Match";
+                var changed = updating ? $" && {Local(field)}Id != before.{field.Name}" : "";
+                // The column may be narrower than the key it refers to: a key that does not fit names no record this column can hold.
+                var number = key is "int" or "long" or "short" or "byte";
+                read.Add($"{key}? {Local(field)}Key = null;");
+                read.Add($"if (input.{field.Name}.Value is {{ }} {Local(field)}Id{changed})");
+                read.Add("{");
+                read.Add($"    var keys = await {lookup}.KeysOfIdsAsync([{Local(field)}Id], cancellationToken).ConfigureAwait(false);");
+                read.Add($"    if (keys.TryGetValue({Local(field)}Id, out var {found}){(number ? $" && {key}.CreateSaturating({found}) == {found}" : "")})");
+                read.Add("    {");
+                read.Add($"        {Local(field)}Key = {(number ? $"{key}.CreateSaturating({found})" : found)};");
+                read.Add("    }");
+                read.Add("    else");
+                read.Add("    {");
+                read.Add($"        errors.Add(new ValidationItem(\"Eolent.Validation.UnknownValue\", {Quote(field.Pointer)}));");
+                read.Add("    }");
+                read.Add("}");
+                read.Add("");
+            }
+
+            return read;
         }
 
         // Takes the value of a request into a row; `missing` says what a value that is not there means.
@@ -360,7 +370,7 @@ internal static class ImportWriteGenerator
         string Chosen(GenPart part) => "root." + chosen[part.Alias];
 
         // Create.
-        var create = new List<string>(read);
+        var create = Read(updating: false);
         if (usesClock)
         {
             create.Add("var now = clock.GetUtcNow();");
@@ -471,7 +481,7 @@ internal static class ImportWriteGenerator
             update[1] = "if (found is not { } key)";
         }
 
-        update.AddRange(read);
+        update.AddRange(Read(updating: true));
         update.AddRange(entity.Parts.Select(x => $"var {Variable(x)} = await context.Set<{x.Table.Class}>().{(x.Optional ? "SingleOrDefaultAsync" : "SingleAsync")}(r => r.Key == key, cancellationToken).ConfigureAwait(false);"));
         update.Add("");
 
@@ -501,9 +511,9 @@ internal static class ImportWriteGenerator
             {
                 var empty = field.Column.Nullable && field.Column.Source.Required?.Answer != "request" ? $"{variable}.{field.Column.Member} = null;" : Required(field);
                 var lines = Assign(field, variable, "", [empty]);
-                if (field.Column.Source.Codes is not null)
+                if (field.Column.Source.Codes is not null || field.Column.Source.Use == "reference")
                 {
-                    // The name the record shows now is accepted as it is, a stored code that has no name included.
+                    // What the record shows now is accepted as it is: a stored code that has no name, and no record where the one named is gone.
                     lines = [$"if (input.{field.Name}.Value != before.{field.Name})", "{", .. lines.Select(static l => "    " + l), "}"];
                 }
 
