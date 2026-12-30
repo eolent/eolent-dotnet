@@ -51,6 +51,20 @@ public abstract partial class LoadContract
     private static string Acceptance(params object[] lines) => JsonSerializer.Serialize(lines);
 
     [Fact]
+    public async Task A_check_may_name_the_column_of_the_key()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Checked);
+
+        var mapping = Checked.Replace("""{ "id": "Customers", "kind": "count", "table": "clients",""", """{ "id": "Customers", "kind": "count", "table": "clients", "only": { "column": "id", "in": [1] },""", StringComparison.Ordinal);
+        var report = await CheckAsync(host, mapping);
+
+        Assert.Equal(["Customers  1 25 24 False"], Differences(report));
+    }
+
+    [Fact]
     public async Task A_right_load_passes_its_check_and_the_report_says_so_in_a_page_and_in_json()
     {
         var logs = new Logs();
@@ -91,6 +105,7 @@ public abstract partial class LoadContract
         Assert.Contains("Date: ____", html, StringComparison.Ordinal);
         if (!OperatingSystem.IsWindows())
         {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(folder));
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(folder, "report.html")));
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(folder, "report.json")));
         }
