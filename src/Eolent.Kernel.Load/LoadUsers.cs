@@ -27,9 +27,9 @@ internal static class LoadUsers
 {
     private static readonly string[] Header = ["oldId", "signInName", "email", "active", "userId"];
 
-    // The user of each old user id, null for one that has none. Writes the file.
+    // The user of each old user id, null for one that has none. Writes the file, unless told not to.
     public static async Task<Dictionary<string, Guid?>> ResolveAsync(
-        ILoadSnapshot snapshot, MappingUsers mapping, IReadOnlyList<string> secretColumns, string path, IServiceProvider services, CancellationToken cancellationToken)
+        ILoadSnapshot snapshot, MappingUsers mapping, IReadOnlyList<string> secretColumns, string path, IServiceProvider services, CancellationToken cancellationToken, bool write = true)
     {
         string?[] names = [mapping.Key, mapping.SignInName, mapping.Email, mapping.Active];
         bool Secret(string column) => LoadPlan.IsSecretName(column) || secretColumns.Contains(mapping.From + "." + column, StringComparer.Ordinal);
@@ -80,7 +80,11 @@ internal static class LoadUsers
 
         // Old users that are gone keep their line.
         rows.AddRange(written.Values);
-        Write(path, rows);
+        if (write)
+        {
+            Write(path, rows);
+        }
+
         return users;
     }
 

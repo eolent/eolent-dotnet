@@ -30,6 +30,9 @@ public sealed class LoadResult
 
     /// <summary>The records deleted because their old row is gone (<see cref="LoadRequest.DeleteGone"/>).</summary>
     public required int DeletedGone { get; init; }
+
+    /// <summary>The groups of the merge file that are not merged because some of their rows are not confirmed.</summary>
+    public IReadOnlyList<LoadUnconfirmedGroup> UnconfirmedGroups { get; init; } = [];
 }
 
 /// <summary>The counts of one entry. <see cref="Read"/> is the sum of the others.</summary>

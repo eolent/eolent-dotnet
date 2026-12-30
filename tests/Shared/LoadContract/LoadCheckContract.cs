@@ -113,7 +113,7 @@ public abstract partial class LoadContract
         Assert.Equal(["Amounts billed  3487.5 3480 -7.5 False", "Billed per month 2024-03 3487.5 3480 -7.5 False"], Differences(report));
         var html = await File.ReadAllTextAsync(Path.Combine(folder, "report.html"));
         Assert.Contains("NOT PASSED", html, StringComparison.Ordinal);
-        Assert.Contains("<td>-7.5</td><td>DOES NOT AGREE</td>", html, StringComparison.Ordinal);
+        Assert.Contains("<td>-7.5</td><td>0</td><td>DOES NOT AGREE</td>", html, StringComparison.Ordinal);
         await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host, Wrong));
 
         // A person accepts it: the exact amount of each group, with a reason. Another amount accepts nothing.

@@ -49,7 +49,7 @@ public abstract partial class LoadContract
     private async Task ConfirmAllAsync()
     {
         var lines = await File.ReadAllLinesAsync(MergeFile);
-        await File.WriteAllLinesAsync(MergeFile, lines.Select((l, i) => i == 0 ? l : l + "yes"));
+        await File.WriteAllLinesAsync(MergeFile, lines.Select((l, i) => i == 0 ? l : l.Replace(",yes,,", ",yes,yes,", StringComparison.Ordinal).Replace(",no,,", ",no,yes,", StringComparison.Ordinal)));
     }
 
     // Each customer with the numbers of the bills that point to it.
@@ -70,7 +70,7 @@ public abstract partial class LoadContract
         var found = await DuplicatesAsync(host);
 
         Assert.Equal(new LoadDuplicatesResult(1, 1), found);
-        Assert.Equal(["entity,group,legacyId,survivor,confirmed", $"Sales.Customer,g1,{First},yes,", $"Sales.Customer,g1,{Second},no,"], await File.ReadAllLinesAsync(MergeFile));
+        Assert.Equal(["entity,group,legacyId,survivor,confirmed,name", $"Sales.Customer,g1,{First},yes,,Acme s.r.o.", $"Sales.Customer,g1,{Second},no,,\"ACME, sro\""], await File.ReadAllLinesAsync(MergeFile));
         Assert.Empty(await ReadAsync(host, TenantA, static db => db.Set<LoadMapRow>().ToListAsync()));
         if (!OperatingSystem.IsWindows())
         {
@@ -81,6 +81,7 @@ public abstract partial class LoadContract
         await File.WriteAllTextAsync(MergeFile, $"entity,group,legacyId,survivor,confirmed\nSales.Customer,g1,{First},yes,yes\nSales.Customer,g1,{Second},no,\n");
         var run = await MergingRunAsync(host);
         Assert.Equal(0, run.Entries[0].Merged);
+        Assert.Equal(new LoadUnconfirmedGroup("Sales.Customer", "g1", 1, 1), Assert.Single(run.UnconfirmedGroups));
         Assert.Equal(["C1 INV-1", "C2 INV-2", "C3"], await CompaniesAsync(host));
     }
 
@@ -126,6 +127,24 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_sum_over_merged_rows_says_how_much_of_the_difference_they_make()
+    {
+        await using var host = await HostAsync();
+        WriteCompanies();
+        var mapping = Merging.Replace("\"Sales.Customer\", \"by\": [{ \"field\": \"name\", \"compare\": \"lettersAndDigits\" }]", "\"Sales.Invoice\", \"by\": [{ \"field\": \"number\" }]", StringComparison.Ordinal)
+            .Replace("\"checks\": [", "\"checks\": [{ \"id\": \"Billed\", \"kind\": \"sum\", \"table\": \"bills\", \"columns\": [\"net\"], \"target\": { \"entity\": \"Sales.Invoice\", \"field\": \"total\" } }, ", StringComparison.Ordinal);
+        var twice = Bill(2, 20, "INV-1");
+        Write("bills", [Bill(1, 10, "INV-1"), twice]);
+        await File.WriteAllTextAsync(MergeFile, "entity,group,legacyId,survivor,confirmed\nSales.Invoice,g1,oldshop:bills:1,yes,yes\nSales.Invoice,g1,oldshop:bills:2,no,yes\n");
+        await MergingRunAsync(host, mapping);
+
+        var report = await CheckAsync(host, mapping);
+
+        var billed = report.Sums.Single(static s => s.Check == "Billed");
+        Assert.Equal(("30", "10", "-20", "-20"), (billed.Source, billed.Target, billed.Difference, billed.Merged));
+    }
+
+    [Fact]
     public async Task Rows_that_were_loaded_apart_are_not_merged_later_and_that_is_listed()
     {
         await using var host = await HostAsync();
@@ -168,7 +187,8 @@ public abstract partial class LoadContract
 
         Assert.Equal(new LoadDuplicatesResult(1, 0), await DuplicatesAsync(host));
 
-        Assert.Equal(["entity,group,legacyId,survivor,confirmed", $"Sales.Customer,'=1,{First},no,yes", $"Sales.Customer,'=1,{Second},yes,Yes"], await File.ReadAllLinesAsync(MergeFile));
+        // The file had no names; it has them now.
+        Assert.Equal(["entity,group,legacyId,survivor,confirmed,name", $"Sales.Customer,'=1,{First},no,yes,Acme s.r.o.", $"Sales.Customer,'=1,{Second},yes,Yes,\"ACME, sro\""], await File.ReadAllLinesAsync(MergeFile));
         await MergingRunAsync(host);
         Assert.Equal(["C2 INV-1+INV-2", "C3"], await CompaniesAsync(host));
 

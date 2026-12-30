@@ -12,12 +12,13 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Load;
 
-// load/merge.csv: the groups of rows that may be one thing, one line per row. A person says which row survives and confirms. It names old rows, so only its owner can read it.
+// load/merge.csv: the groups of rows that may be one thing, one line per row. A person says which row survives and confirms. It names old rows and what a person knows them by, so only its owner can read it.
+// The name is there to be read by that person and by nothing else: it is never written to the tables of the load, a log or the report.
 internal static class LoadMergeFile
 {
-    private static readonly string[] Header = ["entity", "group", "legacyId", "survivor", "confirmed"];
+    private static readonly string[] Header = ["entity", "group", "legacyId", "survivor", "confirmed", "name"];
 
-    public sealed record Line(string Entity, string Group, string LegacyId, string Survivor, string Confirmed)
+    public sealed record Line(string Entity, string Group, string LegacyId, string Survivor, string Confirmed, string Name = "")
     {
         public bool IsSurvivor => Yes(Survivor);
 
@@ -34,12 +35,14 @@ internal static class LoadMergeFile
         }
 
         var records = LoadCsv.Parse(File.ReadAllText(path, Encoding.UTF8));
-        if (records.Count == 0 || !records[0].SequenceEqual(Header) || records.Any(static r => r.Length != Header.Length))
+        // A file without the column of names is as good as one with it.
+        var columns = records.Count == 0 ? 0 : records[0].Length;
+        if (columns < Header.Length - 1 || columns > Header.Length || !records[0].SequenceEqual(Header.Take(columns)) || records.Any(r => r.Length != columns))
         {
             throw new LoadRefusedException($"The merge file does not have the columns \"{string.Join(',', Header)}\" in every line; it is left as it is.");
         }
 
-        var lines = records.Skip(1).Select(static r => r.Select(LoadCsv.Unguard).ToArray()).Select(static r => new Line(r[0], r[1], r[2], r[3], r[4])).ToList();
+        var lines = records.Skip(1).Select(static r => r.Select(LoadCsv.Unguard).ToArray()).Select(static r => new Line(r[0], r[1], r[2], r[3], r[4], r.Length > 5 ? r[5] : string.Empty)).ToList();
         return lines.DistinctBy(static l => (l.Entity, l.LegacyId)).Count() == lines.Count
             ? lines
             : throw new LoadRefusedException("The merge file has a row in two lines; it is left as it is.");
@@ -50,11 +53,16 @@ internal static class LoadMergeFile
         var text = new StringBuilder(LoadCsv.Line(Header));
         foreach (var line in lines)
         {
-            text.Append(LoadCsv.Line(new[] { line.Entity, line.Group, line.LegacyId, line.Survivor, line.Confirmed }.Select(LoadCsv.Guard)));
+            text.Append(LoadCsv.Line(new[] { line.Entity, line.Group, line.LegacyId, line.Survivor, line.Confirmed, line.Name }.Select(LoadCsv.Guard)));
         }
 
         LoadFiles.Write(path, text.ToString());
     }
+
+    // The groups that a person has begun to confirm and that are not merged for the lines that are not confirmed yet.
+    public static IReadOnlyList<LoadUnconfirmedGroup> Unfinished(IEnumerable<Line> lines)
+        => [.. lines.GroupBy(static l => (l.Entity, l.Group)).Where(static g => g.Any(static l => l.IsConfirmed) && g.Any(static l => !l.IsConfirmed))
+            .Select(static g => new LoadUnconfirmedGroup(g.Key.Entity, g.Key.Group, g.Count(static l => l.IsConfirmed), g.Count(static l => !l.IsConfirmed)))];
 
     // The merged rows of the confirmed groups, each with the survivor of its group.
     public static Dictionary<(string Entity, string LegacyId), string> Confirmed(IEnumerable<Line> lines)
@@ -78,6 +86,13 @@ internal static class LoadMergeFile
     }
 }
 
+/// <summary>A group of the merge file with confirmed and unconfirmed rows: it is not merged until a person confirms every one.</summary>
+/// <param name="Entity">The entity.</param>
+/// <param name="Group">The group in the file.</param>
+/// <param name="Confirmed">The rows that are confirmed.</param>
+/// <param name="Unconfirmed">The rows that are not.</param>
+public sealed record LoadUnconfirmedGroup(string Entity, string Group, int Confirmed, int Unconfirmed);
+
 /// <summary>What a search for duplicates needs.</summary>
 public sealed class LoadDuplicatesRequest
 {
@@ -92,6 +107,9 @@ public sealed class LoadDuplicatesRequest
 
     /// <summary>The path of <c>load/merge.csv</c>. It holds personal data: keep it out of version control.</summary>
     public required string MergeFile { get; init; }
+
+    /// <summary>Counts the groups and writes no file.</summary>
+    public bool DryRun { get; init; }
 }
 
 /// <summary>What a search for duplicates left in the file.</summary>
@@ -134,6 +152,7 @@ public static partial class LoadRunner
             foreach (var rule in request.Mapping.Merge)
             {
                 var alike = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+                var names = new Dictionary<string, string>(StringComparer.Ordinal);
                 foreach (var entry in plan.Entries.Where(e => e.Entity == rule.Entity))
                 {
                     await foreach (var row in snapshot.ReadAsync(entry.Read, cancellationToken).ConfigureAwait(false))
@@ -155,17 +174,22 @@ public static partial class LoadRunner
                             if (!ids.Contains(legacyId))
                             {
                                 ids.Add(legacyId);
+                                names[legacyId] = NameOf(rule, prepared);
                             }
                         }
                     }
                 }
 
-                Join(lines, rule.Entity, alike.Values.Where(static ids => ids.Count > 1));
+                Join(lines, rule.Entity, alike.Values.Where(static ids => ids.Count > 1), names);
             }
         }
 
         var groups = lines.GroupBy(static l => (l.Entity, l.Group)).ToList();
-        LoadMergeFile.Write(request.MergeFile, groups.SelectMany(static g => g));
+        if (!request.DryRun)
+        {
+            LoadMergeFile.Write(request.MergeFile, groups.SelectMany(static g => g));
+        }
+
         return new LoadDuplicatesResult(groups.Count, groups.Count(static g => !g.All(static l => l.IsConfirmed)));
     }
 
@@ -197,9 +221,23 @@ public static partial class LoadRunner
         return parts.ToJsonString();
     }
 
-    // Puts the groups found into the file. A line that is there is never changed; a row that joins it is not confirmed.
-    private static void Join(List<LoadMergeFile.Line> lines, string entity, IEnumerable<List<string>> found)
+    // What a person knows the row by: its name, else what the rule compares.
+    private static string NameOf(MappingMerge rule, PreparedRow row)
+        => row.Values["name"]?.ToString() is { Length: > 0 } name
+            ? name
+            : string.Join(' ', rule.By.Select(by => row.Values[by.Field]?.ToString() ?? row.References.Where(r => r.Field.Name == by.Field).Select(static r => r.LegacyId).FirstOrDefault()));
+
+    // Puts the groups found into the file. What a person says in a line is never changed; a row that joins it is not confirmed.
+    private static void Join(List<LoadMergeFile.Line> lines, string entity, IEnumerable<List<string>> found, Dictionary<string, string> names)
     {
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (lines[i].Entity == entity && names.TryGetValue(lines[i].LegacyId, out var now))
+            {
+                lines[i] = lines[i] with { Name = now };
+            }
+        }
+
         var there = lines.Where(l => l.Entity == entity).ToDictionary(static l => l.LegacyId, static l => l.Group, StringComparer.Ordinal);
         var taken = lines.Where(l => l.Entity == entity).Select(static l => l.Group).ToHashSet(StringComparer.Ordinal);
         var next = 1;
@@ -215,7 +253,7 @@ public static partial class LoadRunner
 
             foreach (var (id, at) in ids.Where(id => !there.ContainsKey(id)).Select(static (id, at) => (id, at)))
             {
-                lines.Add(new LoadMergeFile.Line(entity, group, id, isNew && at == 0 ? "yes" : "no", string.Empty));
+                lines.Add(new LoadMergeFile.Line(entity, group, id, isNew && at == 0 ? "yes" : "no", string.Empty, names.GetValueOrDefault(id, string.Empty)));
             }
         }
     }
@@ -230,9 +268,13 @@ public static partial class LoadRunner
 
         private readonly List<(PlanEntry Entry, PreparedRow Row, LoadEntryResult Result)> _merging = [];
 
+        private IReadOnlyList<LoadUnconfirmedGroup> _unfinished = [];
+
         private async Task PlanMergesAsync(CancellationToken cancellationToken)
         {
-            var confirmed = request.MergeFile is { } path ? LoadMergeFile.Confirmed(LoadMergeFile.Read(path)) : [];
+            var lines = request.MergeFile is { } path ? LoadMergeFile.Read(path) : [];
+            _unfinished = LoadMergeFile.Unfinished(lines);
+            var confirmed = LoadMergeFile.Confirmed(lines);
             var entities = plan.Entries.Select(static e => e.Entity).Distinct(StringComparer.Ordinal).ToList();
             if (confirmed.Keys.FirstOrDefault(k => !entities.Contains(k.Entity)) is { Entity: { } unknown })
             {

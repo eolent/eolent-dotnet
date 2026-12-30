@@ -223,6 +223,66 @@ public static partial class LoadRunner
     [LoggerMessage(Level = LogLevel.Warning, Message = "Load of {Entity}: a row is rejected, {Code} {Field}, record {Id}")]
     private static partial void LogRejected(ILogger logger, string entity, string code, string? field, Guid? id);
 
+    // The rows of an entry that it keeps, prepared, each with the number of rows that have its key: they follow each other.
+    private static async IAsyncEnumerable<(PreparedRow Row, int Rows)> RowsOfAsync(
+        ILoadSnapshot snapshot, LoadPlan plan, string source, PlanEntry entry, IReadOnlyDictionary<string, Guid?>? users, LoadEntryResult? result,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        PreparedRow? previous = null;
+        var rows = 0;
+        await foreach (var values in snapshot.ReadAsync(entry.Read, cancellationToken).ConfigureAwait(false))
+        {
+            if (result is not null)
+            {
+                result.Read++;
+            }
+
+            if (!LoadValues.Keeps(entry, values))
+            {
+                if (result is not null)
+                {
+                    result.LeftOut++;
+                }
+
+                continue;
+            }
+
+            var prepared = LoadValues.Prepare(plan, source, entry, values, users);
+            if (previous?.LegacyId is not null && previous.LegacyId == prepared.LegacyId)
+            {
+                rows++;
+                continue;
+            }
+
+            if (previous is not null)
+            {
+                yield return (previous, rows);
+            }
+
+            (previous, rows) = (prepared, 1);
+        }
+
+        if (previous is not null)
+        {
+            yield return (previous, rows);
+        }
+    }
+
+    private static object Bind(PlanEntry entry, PreparedRow row)
+    {
+        try
+        {
+            return entry.Writer.Bind(row.Values);
+        }
+        catch (JsonException exception)
+        {
+            // The message holds the value; only the field is taken from it.
+            var field = entry.Writer.Request.Properties.Select(static p => p.Name).FirstOrDefault(n => exception.Path == "$." + n)
+                ?? row.Values.Where(static v => v.Value is null).Select(static v => v.Key).FirstOrDefault(n => exception.Message.Contains("'" + n, StringComparison.OrdinalIgnoreCase));
+            throw new LoadRowException(field is not null && row.Values[field] is null ? LoadRowException.Required : LoadRowException.Invalid, field);
+        }
+    }
+
     private sealed partial class Run(IServiceProvider services, LoadRequest request, LoadPlan plan, ILogger logger)
     {
         private readonly List<LoadRejection> _rejected = [];
@@ -298,6 +358,7 @@ public static partial class LoadRunner
                     Entries = results,
                     Rejected = _rejected,
                     Listed = _listed,
+                    UnconfirmedGroups = _unfinished,
                     Marked = _marked,
                     DeletedGone = _deletedGone,
                     ChangedValues = [.. _changes.Select(static c => new LoadChangedValue(c.Key.Entity, c.Key.Field, c.Key.Rule, c.Value.Count, c.Value.Difference))],
@@ -361,49 +422,8 @@ public static partial class LoadRunner
             }
         }
 
-        // The rows of an entry that it keeps, prepared, each with the number of rows that have its key: they follow each other.
-        private async IAsyncEnumerable<(PreparedRow Row, int Rows)> ReadRowsAsync(
-            ILoadSnapshot snapshot, PlanEntry entry, LoadEntryResult? result, [EnumeratorCancellation] CancellationToken cancellationToken)
-        {
-            PreparedRow? previous = null;
-            var rows = 0;
-            await foreach (var values in snapshot.ReadAsync(entry.Read, cancellationToken).ConfigureAwait(false))
-            {
-                if (result is not null)
-                {
-                    result.Read++;
-                }
-
-                if (!LoadValues.Keeps(entry, values))
-                {
-                    if (result is not null)
-                    {
-                        result.LeftOut++;
-                    }
-
-                    continue;
-                }
-
-                var prepared = LoadValues.Prepare(plan, request.Mapping.Source, entry, values, _users);
-                if (previous?.LegacyId is not null && previous.LegacyId == prepared.LegacyId)
-                {
-                    rows++;
-                    continue;
-                }
-
-                if (previous is not null)
-                {
-                    yield return (previous, rows);
-                }
-
-                (previous, rows) = (prepared, 1);
-            }
-
-            if (previous is not null)
-            {
-                yield return (previous, rows);
-            }
-        }
+        private IAsyncEnumerable<(PreparedRow Row, int Rows)> ReadRowsAsync(ILoadSnapshot snapshot, PlanEntry entry, LoadEntryResult? result, CancellationToken cancellationToken)
+            => RowsOfAsync(snapshot, plan, request.Mapping.Source, entry, _users, result, cancellationToken);
 
         private void Reject(PlanEntry entry, LoadEntryResult result, PreparedRow row, LoadRowException rejection)
         {
@@ -873,21 +893,6 @@ public static partial class LoadRunner
                 Version = load.RecordVersion,
                 State = row.Pending ? "pending" : "created",
             }, marks);
-        }
-
-        private static object Bind(PlanEntry entry, PreparedRow row)
-        {
-            try
-            {
-                return entry.Writer.Bind(row.Values);
-            }
-            catch (JsonException exception)
-            {
-                // The message holds the value; only the field is taken from it.
-                var field = entry.Writer.Request.Properties.Select(static p => p.Name).FirstOrDefault(n => exception.Path == "$." + n)
-                    ?? row.Values.Where(static v => v.Value is null).Select(static v => v.Key).FirstOrDefault(n => exception.Message.Contains("'" + n, StringComparison.OrdinalIgnoreCase));
-                throw new LoadRowException(field is not null && row.Values[field] is null ? LoadRowException.Required : LoadRowException.Invalid, field);
-            }
         }
 
         // Why a row is rejected, or null for what stops the run: a database that is gone, a fault of the program.
