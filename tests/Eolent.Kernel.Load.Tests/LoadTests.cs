@@ -83,8 +83,8 @@ public sealed class LoadTests
         using var services = new ServiceCollection().AddLogging().AddEolent(static b => b.AddModule(new ShopModule())).BuildServiceProvider();
         var writers = new LoadWriter[]
         {
-            new LoadWriter<Item> { Module = "shop", Entity = "Item", Create = static (_, _, record, _) => System.Threading.Tasks.Task.FromResult(record.Id) },
-            new LoadWriter<Item> { Module = "shop", Entity = "Rate", Create = static (_, _, record, _) => System.Threading.Tasks.Task.FromResult(record.Id) },
+            new LoadWriter<Item> { Module = "shop", Entity = "Item", RecordType = typeof(Item), Create = static (_, _, record, _) => System.Threading.Tasks.Task.FromResult(record.Id) },
+            new LoadWriter<Item> { Module = "shop", Entity = "Rate", RecordType = typeof(Item), Create = static (_, _, record, _) => System.Threading.Tasks.Task.FromResult(record.Id) },
         };
         var mapping = LoadMapping.Parse($$"""{ "mappingVersion": "1", "source": "old", "timeZone": "Europe/Prague"{{rest}}, "entities": [ { {{entry}}, "fields": { {{fields}} } } ] }""");
         return LoadPlan.Build(mapping, writers, [], services.GetRequiredService<IModuleCatalog>());
@@ -110,11 +110,16 @@ public sealed class LoadTests
 
     // What a mapping asks for is done or refused, never left out without a word.
     [Theory]
-    [InlineData("series", "[]")]
     [InlineData("merge", "[]")]
     [InlineData("checks", "[]")]
     public void A_part_that_is_not_built_yet_is_refused(string part, string value)
         => Assert.Contains($"\"{part}\" is not built", Assert.Throws<LoadRefusedException>(() => Plan(Name, rest: $", \"{part}\": {value}")).Message, StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("\"name\": { \"column\": \"a\", \"round\": true }", "\"round\" is for a decimal field")]
+    [InlineData("\"name\": { \"user\": \"a\" }", "needs the \"users\" part")]
+    public void A_rule_that_does_not_fit_its_field_is_refused(string fields, string message)
+        => Assert.Contains(message, Assert.Throws<LoadRefusedException>(() => Plan(fields)).Message, StringComparison.Ordinal);
 
     private static PreparedRow Prepare(string fields, params object?[] row)
     {

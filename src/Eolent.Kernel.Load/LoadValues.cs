@@ -25,9 +25,19 @@ internal sealed class PreparedRow
     public List<(PlanField Field, string LegacyId)> References { get; } = [];
 
     public LoadRowException? Rejection { get; set; }
+
+    // Marks that the values alone give: a value that was put in.
+    public List<(string Code, string Field)> Marks { get; } = [];
+
+    public List<(string Field, string Rule, decimal Difference)> Changes { get; } = [];
+
+    // Old users of this row that have no user here.
+    public List<string> UnmatchedUsers { get; } = [];
+
+    public bool InexactTime { get; set; }
 }
 
-// The rules of section 3 and the values of section 12.1 that need no default, rounding or count.
+// The rules of section 3 and the values of section 12.1.
 internal static class LoadValues
 {
     public static bool IsSupported(Type type)
@@ -93,7 +103,7 @@ internal static class LoadValues
         return [.. texts];
     }
 
-    public static PreparedRow Prepare(LoadPlan plan, string source, PlanEntry entry, object?[] row)
+    public static PreparedRow Prepare(LoadPlan plan, string source, PlanEntry entry, object?[] row, IReadOnlyDictionary<string, Guid?>? users = null)
     {
         var prepared = new PreparedRow();
         try
@@ -119,7 +129,7 @@ internal static class LoadValues
                 }
                 else
                 {
-                    var (node, text) = Convert(plan, entry, field, row);
+                    var (node, text) = Convert(plan, entry, field, row, prepared, users);
                     prepared.Values[field.Name] = node;
                     canonical = text;
                 }
@@ -159,13 +169,30 @@ internal static class LoadValues
     }
 
     // The value of a field as the request reads it, and its canonical text for the hash.
-    private static (JsonNode? Node, string? Canonical) Convert(LoadPlan plan, PlanEntry entry, PlanField field, object?[] row)
+    public static (JsonNode? Node, string? Canonical) Convert(LoadPlan plan, PlanEntry entry, PlanField field, object?[] row, PreparedRow prepared, IReadOnlyDictionary<string, Guid?>? users)
     {
         var rule = field.Rule;
         object? Old(string column) => row[entry.Columns[column]] is var value && value is LoadBadValue ? throw new LoadRowException(LoadRowException.Invalid, field.Name) : value;
         object? Present(string column) => Old(column) is var value && value is string text && text.Trim().Length == 0 ? null : value;
 
         object? value;
+        if (rule.User is { } column)
+        {
+            if (Old(column) is not { } old || old is string { Length: 0 })
+            {
+                return (null, null);
+            }
+
+            var key = Text(old, field.Name);
+            if (users is not null && users.TryGetValue(key, out var user) && user is { } found)
+            {
+                return Typed(plan, field, Nullable.GetUnderlyingType(field.Property.PropertyType) ?? field.Property.PropertyType, found, prepared);
+            }
+
+            prepared.UnmatchedUsers.Add(key);
+            return (null, null);
+        }
+
         if (rule.Value is { } fixedValue)
         {
             value = Scalar(fixedValue);
@@ -212,13 +239,24 @@ internal static class LoadValues
             Checked(s, field.Name);
             var trimmed = s.Trim();
             value = trimmed.Length == 0 && !rule.KeepEmpty ? null : trimmed;
+            if (trimmed.Length != s.Length)
+            {
+                prepared.Changes.Add((field.Name, value is null ? "blank" : "trimmed", 0));
+            }
         }
 
-        return value is null ? (null, null) : Typed(plan, Nullable.GetUnderlyingType(field.Property.PropertyType) ?? field.Property.PropertyType, value, field.Name);
+        if (value is null && rule.Default is { } otherwiseGiven)
+        {
+            value = Scalar(otherwiseGiven);
+            prepared.Marks.Add(("defaulted", field.Name));
+        }
+
+        return value is null ? (null, null) : Typed(plan, field, Nullable.GetUnderlyingType(field.Property.PropertyType) ?? field.Property.PropertyType, value, prepared);
     }
 
-    private static (JsonNode Node, string Canonical) Typed(LoadPlan plan, Type type, object value, string field)
+    private static (JsonNode Node, string Canonical) Typed(LoadPlan plan, PlanField planned, Type type, object value, PreparedRow prepared)
     {
+        var field = planned.Name;
         static (JsonNode, string) Of(string text) => (JsonValue.Create(text), text);
         var wrong = new LoadRowException(LoadRowException.Invalid, field);
         if (type == typeof(string) || type.IsEnum)
@@ -235,6 +273,12 @@ internal static class LoadValues
         if (IsWhole(type) || type == typeof(decimal) || type == typeof(double) || type == typeof(float))
         {
             var number = Number(value, field);
+            if (planned.Scale is { } scale && decimal.Round(number, scale, MidpointRounding.AwayFromZero) is var rounded && rounded != number)
+            {
+                prepared.Changes.Add((field, "rounded", rounded - number));
+                number = rounded;
+            }
+
             var canonical = LegacyIds.Text(number)!;
             // Written without trailing zeros, so a whole number held as 5.00 is read as 5.
             return IsWhole(type) && number != decimal.Truncate(number) ? throw wrong : (JsonNode.Parse(canonical)!, canonical);
@@ -262,14 +306,18 @@ internal static class LoadValues
             return value is byte[] bytes ? Of(System.Convert.ToBase64String(bytes)) : throw wrong;
         }
 
-        var moment = Moment(plan.TimeZone, value) ?? throw wrong;
+        var moment = Moment(plan.TimeZone, value, out var inexact) ?? throw wrong;
+        prepared.InexactTime |= inexact;
         var written = moment.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture);
         return Of(written);
     }
 
     // A moment without a zone is read in the zone of the mapping: a time that does not exist is moved forward by the gap, a time that exists twice is the earlier one (section 12.1).
-    internal static DateTimeOffset? Moment(TimeZoneInfo zone, object value)
+    internal static DateTimeOffset? Moment(TimeZoneInfo zone, object value) => Moment(zone, value, out _);
+
+    private static DateTimeOffset? Moment(TimeZoneInfo zone, object value, out bool inexact)
     {
+        inexact = false;
         DateTime local;
         switch (value)
         {
@@ -291,6 +339,7 @@ internal static class LoadValues
 
         try
         {
+            inexact = zone.IsInvalidTime(local) || zone.IsAmbiguousTime(local);
             if (zone.IsInvalidTime(local))
             {
                 // Read with the offset from before the gap, which is the time moved forward by the gap.

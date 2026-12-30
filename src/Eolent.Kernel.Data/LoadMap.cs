@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,7 +58,51 @@ public sealed class LoadKeyRow
     public string Fingerprint { get; set; } = string.Empty;
 }
 
-/// <summary>The tables of the load: <c>eolent_load_map</c> and <c>eolent_load_key</c>.</summary>
+/// <summary>
+/// A mark on a record (spec/load.md section 5.2): a load wrote it although it breaks a rule that the module lets a load pass, or with a value it had to put in. A load rewrites the marks of each record it writes;
+/// otherwise they only go with a purge or an erasure of the record.
+/// </summary>
+public sealed class LoadMarkRow : ITenantScoped
+{
+    /// <summary>The tenant of the record.</summary>
+    public Guid TenantId { get; set; }
+
+    /// <summary>The entity, <c>Module.Entity</c>.</summary>
+    public string Entity { get; set; } = string.Empty;
+
+    /// <summary>The record.</summary>
+    public Guid RecordId { get; set; }
+
+    /// <summary>The code of the rule, as a create would report it, or <c>defaulted</c>, <c>no-owner</c> or <c>unresolved</c>.</summary>
+    public string Code { get; set; } = string.Empty;
+
+    /// <summary>The field of the record; empty when the mark is of the whole record.</summary>
+    public string Field { get; set; } = string.Empty;
+}
+
+// The marks of a record that is purged go with it (spec/load.md section 5.2).
+internal sealed class LoadMarkPurge(EolentDbContext context) : IDeletionHandler
+{
+    public async Task DeletingAsync(IReadOnlyList<object> deleted, CancellationToken cancellationToken)
+    {
+        var ids = new List<Guid>();
+        foreach (var row in deleted.Where(static r => r is not (LoadMarkRow or LoadMapRow)))
+        {
+            var entry = context.Entry(row);
+            if (entry.Metadata.FindPrimaryKey() is { Properties: [var key] } && entry.Property(key.Name).CurrentValue is Guid id)
+            {
+                ids.Add(id);
+            }
+        }
+
+        if (ids.Count > 0)
+        {
+            context.RemoveRange(await context.Set<LoadMarkRow>().Where(m => ids.Contains(m.RecordId)).ToListAsync(cancellationToken).ConfigureAwait(false));
+        }
+    }
+}
+
+/// <summary>The tables of the load: <c>eolent_load_map</c>, <c>eolent_load_key</c> and <c>eolent_load_mark</c>.</summary>
 public sealed class LoadMapModel : IModuleModel
 {
     /// <inheritdoc />
@@ -73,6 +121,15 @@ public sealed class LoadMapModel : IModuleModel
             entity.Property(static r => r.State).HasMaxLength(20);
             entity.HasIndex(static r => new { r.TenantId, r.NewId }).HasDatabaseName("ix_eolent_load_map_record");
             entity.HasIndex(static r => new { r.TenantId, r.Entity, r.Counted }).HasDatabaseName("ix_eolent_load_map_counted");
+        });
+        modelBuilder.Entity<LoadMarkRow>(entity =>
+        {
+            entity.ToTable("eolent_load_mark");
+            entity.HasKey(static r => new { r.TenantId, r.Entity, r.RecordId, r.Code, r.Field });
+            entity.Property(static r => r.Entity).HasMaxLength(200);
+            entity.Property(static r => r.Code).HasMaxLength(200);
+            entity.Property(static r => r.Field).HasMaxLength(100);
+            entity.HasIndex(static r => new { r.TenantId, r.RecordId }).HasDatabaseName("ix_eolent_load_mark_record");
         });
         modelBuilder.Entity<LoadKeyRow>(entity =>
         {
@@ -94,6 +151,7 @@ public static class LoadMapServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, LoadMapModel>());
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeletionHandler, LoadMarkPurge>(static provider => new LoadMarkPurge(provider.GetRequiredService<EolentDbContext>())));
         return services;
     }
 }

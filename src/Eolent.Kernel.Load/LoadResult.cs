@@ -18,8 +18,14 @@ public sealed class LoadResult
     /// <summary>The rows that were not written.</summary>
     public required IReadOnlyList<LoadRejection> Rejected { get; init; }
 
-    /// <summary>The rows that changed since they were loaded and whose record the ordinary create cannot update.</summary>
-    public required IReadOnlyList<LoadListed> NotUpdatable { get; init; }
+    /// <summary>What the run lists of the other rows, each with its code (spec/load.md section 12.3), such as <c>not-updatable</c> or <c>unmatched-user</c>.</summary>
+    public required IReadOnlyList<LoadListed> Listed { get; init; }
+
+    /// <summary>The marks of the records this run wrote.</summary>
+    public required IReadOnlyList<LoadMarked> Marked { get; init; }
+
+    /// <summary>How many values of the records this run wrote were changed by the rules of values (spec/load.md section 12.1).</summary>
+    public required IReadOnlyList<LoadChangedValue> ChangedValues { get; init; }
 }
 
 /// <summary>The counts of one entry. <see cref="Read"/> is the sum of the others.</summary>
@@ -62,10 +68,31 @@ public sealed record LoadRejection(string Entity, string? LegacyId, string? Fiel
 }
 
 /// <summary>An old row the run lists.</summary>
-/// <param name="Entity">The entity.</param>
+/// <param name="Entity">The entity; for an old user, the table of the old users.</param>
 /// <param name="LegacyId">The old row.</param>
-public sealed record LoadListed(string Entity, string LegacyId)
+/// <param name="Code">Why it is listed.</param>
+public sealed record LoadListed(string Entity, string LegacyId, string Code)
 {
     /// <summary>Without the legacy identifier, which can be personal data.</summary>
-    public override string ToString() => Entity;
+    public override string ToString() => $"{Entity} {Code}";
 }
+
+/// <summary>A mark on a record that the run wrote.</summary>
+/// <param name="Entity">The entity.</param>
+/// <param name="LegacyId">The old row.</param>
+/// <param name="Id">The record.</param>
+/// <param name="Field">The field; empty when the mark is of the whole record.</param>
+/// <param name="Code">The rule, or <c>defaulted</c>, <c>no-owner</c> or <c>unresolved</c>.</param>
+public sealed record LoadMarked(string Entity, string LegacyId, Guid Id, string Field, string Code)
+{
+    /// <summary>Without the legacy identifier, which can be personal data.</summary>
+    public override string ToString() => $"{Entity} {Id} {Field} {Code}";
+}
+
+/// <summary>Values of one field that a rule changed.</summary>
+/// <param name="Entity">The entity.</param>
+/// <param name="Field">The field.</param>
+/// <param name="Rule"><c>trimmed</c>, <c>blank</c> (a text of white space became no value) or <c>rounded</c>.</param>
+/// <param name="Count">How many values.</param>
+/// <param name="Difference">For <c>rounded</c>, what rounding added in total.</param>
+public sealed record LoadChangedValue(string Entity, string Field, string Rule, int Count, decimal Difference);
