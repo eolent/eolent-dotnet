@@ -82,6 +82,16 @@ public sealed class Account : ITenantScoped
     public string Code { get; set; } = string.Empty;
 }
 
+/// <summary>Tenant data with a unique rule that leaves the tenant out, which is a fault of a module: the contract of the typed unique violation says so.</summary>
+public sealed class Badge : ITenantScoped
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid TenantId { get; set; }
+
+    public string Code { get; set; } = string.Empty;
+}
+
 /// <summary>A tenant-scoped record that is soft-deleted (hub ADR 0039): the contract of the soft delete filter, the conversion, the purge and restore.</summary>
 public sealed class Memo : ITenantScoped, IVersioned, ISoftDeletable
 {

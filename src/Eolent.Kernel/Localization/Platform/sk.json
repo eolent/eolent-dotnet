@@ -21,6 +21,8 @@
   "Eolent.Internal.Title": "Niečo sa pokazilo",
   "Eolent.Unavailable.Title": "Služba je dočasne nedostupná",
   "Eolent.ExternallyManaged.Title": "Roly a oprávnenia sa spravujú mimo tejto aplikácie",
+  "Eolent.Duplicate.Title": "Táto hodnota sa už používa",
+  "Eolent.Duplicate.Detail": "Iný záznam má rovnakú hodnotu: {properties}.",
   "Eolent.Validation.Required.Detail": "Hodnota je povinná.",
   "Eolent.Validation.Invalid.Detail": "Hodnota nie je platná.",
   "Eolent.Validation.OutOfRange.Detail": "Hodnota je mimo rozsahu.",

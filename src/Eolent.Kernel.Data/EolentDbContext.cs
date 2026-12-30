@@ -192,16 +192,17 @@ public abstract class EolentDbContext : DbContext
             return violation;
         }
 
-        var properties = exception.Entries.Select(static entry => entry.Metadata).Concat(Model.GetEntityTypes())
-            .Select(type => type.GetIndexes().FirstOrDefault(index => index.GetDatabaseName() == name)?.Properties
-                ?? type.GetKeys().FirstOrDefault(key => key.GetName() == name)?.Properties)
-            .FirstOrDefault(static found => found is not null);
-        return properties is null
+        var rule = exception.Entries.Select(static entry => entry.Metadata).Concat(Model.GetEntityTypes())
+            .Select(type => (Type: type, Properties: type.GetIndexes().FirstOrDefault(index => index.GetDatabaseName() == name)?.Properties
+                ?? type.GetKeys().FirstOrDefault(key => key.GetName() == name)?.Properties))
+            .FirstOrDefault(static found => found.Properties is not null);
+        return rule.Properties is null
             ? violation
             : new UniqueViolationException(violation.Message, violation.InnerException!)
             {
                 ConstraintName = name,
-                Properties = [.. properties.Select(static property => property.Name).Where(static property => property != nameof(ITenantScoped.TenantId))],
+                Properties = [.. rule.Properties.Select(static property => property.Name).Where(static property => property != nameof(ITenantScoped.TenantId))],
+                AcrossTenants = typeof(ITenantScoped).IsAssignableFrom(rule.Type.ClrType) && !rule.Properties.Any(static property => property.Name == nameof(ITenantScoped.TenantId)),
             };
     }
 

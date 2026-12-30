@@ -58,7 +58,7 @@ public interface IUnitOfWorkBatch
 
 /// <summary>
 /// A unique index rejected a save: another request got there first. The data layer raises it for PostgreSQL (23505) and SQL Server (2601, 2627). An application that has a good message for the rule catches it
-/// where its own check runs first and answers with that message; uncaught, it is an unexpected error.
+/// where its own check runs first and answers with that message; uncaught, the request is answered <c>409 Eolent.Duplicate</c> (spec/error-format.md section 4a).
 /// </summary>
 public sealed class UniqueViolationException : Exception
 {
@@ -88,6 +88,12 @@ public sealed class UniqueViolationException : Exception
     /// has no index or key of that name (one added by hand in a migration). The names only, never a value.
     /// </summary>
     public IReadOnlyList<string> Properties { get; init; } = [];
+
+    /// <summary>
+    /// Whether the rule is one of tenant data that does not include the tenant, so that the value may be another tenant's: a fault of the module, which in a deployment with several tenants is answered as an
+    /// unexpected error. False when the model does not know the rule.
+    /// </summary>
+    public bool AcrossTenants { get; init; }
 }
 
 /// <summary>
