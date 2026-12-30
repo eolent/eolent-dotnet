@@ -95,6 +95,11 @@ public sealed class AuditTrail : IAuditTrail
         ArgumentException.ThrowIfNullOrEmpty(moduleName);
         ArgumentException.ThrowIfNullOrEmpty(entity);
         ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (Loading.LoadScope.IsActive)
+        {
+            throw new InvalidOperationException("The entry of a load is recorded after its scope is closed: inside it a unit of work publishes nothing, and the entry would be lost.");
+        }
+
         Add(moduleName, entity, null, AuditKind.Action, [], "load", count);
     }
 
