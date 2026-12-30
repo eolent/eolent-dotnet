@@ -46,6 +46,12 @@ public interface IPermissionChecker
     /// <exception cref="InvalidOperationException">The permission is not declared by any installed module: checking it is an error.</exception>
     Task<bool> HasAsync(Caller caller, string permission, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// <paramref name="permissions"/> without those that pass no check in the tenant the caller acts in (the create of a <c>boundTenant</c> entity outside the module's bound tenant): what the access
+    /// endpoint lists, so that a screen offers nothing that would be refused. The effective permissions themselves are unchanged: such a permission can still be put into a role.
+    /// </summary>
+    IReadOnlySet<string> Usable(Caller caller, IReadOnlySet<string> permissions) => permissions;
+
     /// <summary>Throws <c>403 Eolent.Forbidden</c> (the code does not name the permission) unless the caller holds <paramref name="permission"/>.</summary>
     Task RequireAsync(Caller caller, string permission, CancellationToken cancellationToken);
 }
@@ -157,6 +163,13 @@ internal sealed class PermissionChecker : IPermissionChecker
             default:
                 return permissions;
         }
+    }
+
+    public IReadOnlySet<string> Usable(Caller caller, IReadOnlySet<string> permissions)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        ArgumentNullException.ThrowIfNull(permissions);
+        return _bound is null ? permissions : permissions.Where(p => !_bound.Refuses(caller, p)).ToHashSet(StringComparer.Ordinal);
     }
 
     public async Task<bool> HasAsync(Caller caller, string permission, CancellationToken cancellationToken)
