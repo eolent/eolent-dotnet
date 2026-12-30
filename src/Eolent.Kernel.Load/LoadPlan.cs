@@ -25,7 +25,7 @@ internal sealed class LoadPlan
     public static LoadPlan Build(LoadMapping mapping, IReadOnlyList<LoadWriter> writers, IReadOnlyList<LoadTransform> transforms, IModuleCatalog catalog)
     {
         var problems = new List<string>();
-        foreach (var (part, value) in new[] { ("users", mapping.Users), ("files", mapping.Files), ("history", mapping.History) })
+        foreach (var (part, value) in new[] { ("users", mapping.Users), ("files", mapping.Files), ("history", mapping.History), ("series", mapping.Series), ("merge", mapping.Merge), ("checks", mapping.Checks) })
         {
             if (value is not null)
             {

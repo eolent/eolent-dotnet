@@ -35,6 +35,10 @@ public sealed class LoadMapping
 
     internal JsonElement? History { get; init; }
 
+    internal JsonElement? Series { get; init; }
+    internal JsonElement? Merge { get; init; }
+    internal JsonElement? Checks { get; init; }
+
     /// <summary>Reads a mapping and checks it against the schema.</summary>
     /// <exception cref="LoadRefusedException">The text is not a mapping.</exception>
     public static LoadMapping Parse(string json)
@@ -68,6 +72,9 @@ public sealed class LoadMapping
             Users = Part("users"),
             Files = Part("files"),
             History = Part("history"),
+            Series = Part("series"),
+            Merge = Part("merge"),
+            Checks = Part("checks"),
         };
     }
 }
