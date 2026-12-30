@@ -75,7 +75,8 @@ internal static class LoadSeriesNumbers
 {
     // Reads before anything is written. Answers the highest number of each series key; lists the numbers that do not have the shape.
     public static async Task<Dictionary<string, long>> CheckAsync(
-        ILoadSnapshot snapshot, LoadPlan plan, LoadRequest request, IServiceProvider services, IReadOnlyDictionary<string, Guid?>? users, List<LoadListed> listed, CancellationToken cancellationToken)
+        ILoadSnapshot snapshot, LoadPlan plan, LoadRequest request, IServiceProvider services, IReadOnlyDictionary<string, Guid?>? users, IReadOnlyDictionary<(string Entity, string LegacyId), string> merged, List<LoadListed> listed,
+        CancellationToken cancellationToken)
     {
         var highest = new Dictionary<string, long>(StringComparer.Ordinal);
         var twice = new List<Guid>();
@@ -115,8 +116,8 @@ internal static class LoadSeriesNumbers
 
                         var key = KeyOf(series, year);
                         highest[key] = Math.Max(number, highest.GetValueOrDefault(key));
-                        // One old row may hold its number in two fields of the series.
-                        if (kept && !old.TryAdd((year, number), (entry.Entity, legacyId)) && old[(year, number)] != (entry.Entity, legacyId))
+                        // A merged row writes no record, so it holds no number; one old row may hold its number in two fields of the series.
+                        if (kept && !merged.ContainsKey((entry.Entity, legacyId)) && !old.TryAdd((year, number), (entry.Entity, legacyId)) && old[(year, number)] != (entry.Entity, legacyId))
                         {
                             twice.Add(request.Key.IdOf(request.TenantId, entry.Entity, legacyId));
                         }
@@ -143,7 +144,7 @@ internal static class LoadSeriesNumbers
             {
                 var db = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
                 var entity = field.Entry.Entity;
-                var loaded = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).ToDictionaryAsync(static r => r.NewId, static r => r.LegacyId, cancellationToken).ConfigureAwait(false);
+                var loaded = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.State != "merged").ToDictionaryAsync(static r => r.NewId, static r => r.LegacyId, cancellationToken).ConfigureAwait(false);
                 var records = LoadRecords.ReadValuesAsync(db, field.Entry.Writer.RecordType, PlanSeries.PropertyName(field.Field.Name));
                 await foreach (var (id, value) in records.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {

@@ -73,7 +73,8 @@ public static partial class LoadRunner
                         foreach (var chunk in (await GoneRowsAsync(db, entry, seen, cancellationToken).ConfigureAwait(false)).Chunk(request.BatchSize))
                         {
                             var records = await LoadRecords.ReadAsync(db, entry.Writer.RecordType, [.. chunk.Select(static r => r.NewId)], cancellationToken).ConfigureAwait(false);
-                            deleted += chunk.Count(m => Untouched(records, m));
+                            var held = await HeldAsync(db, entry.Entity, chunk, cancellationToken).ConfigureAwait(false);
+                            deleted += chunk.Count(m => Untouched(records, m) && !held.Contains(m.NewId));
                         }
                     }
                 }
@@ -95,6 +96,14 @@ public static partial class LoadRunner
 
         private static bool Untouched(Dictionary<Guid, RecordState> records, LoadMapRow row)
             => row.Version is not null && records.TryGetValue(row.NewId, out var record) && !record.Deleted && record.Version == row.Version;
+
+        // The records that other rows were merged into: they stand for those rows too, so they are not deleted when their own row is gone.
+        private static async Task<HashSet<Guid>> HeldAsync(EolentDbContext db, string entity, IReadOnlyList<LoadMapRow> rows, CancellationToken cancellationToken)
+        {
+            var ids = rows.Select(static r => r.NewId).ToList();
+            return (await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.State == "merged" && ids.Contains(r.NewId)).Select(static r => r.NewId)
+                .ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet();
+        }
 
         // The map rows of the entry that no row of it has the key of any more.
         private async Task<List<LoadMapRow>> GoneRowsAsync(EolentDbContext db, PlanEntry entry, HashSet<string> seen, CancellationToken cancellationToken)
@@ -141,11 +150,12 @@ public static partial class LoadRunner
                 var db = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
                 var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 var records = await LoadRecords.ReadAsync(db, entry.Writer.RecordType, [.. rows.Select(static r => r.NewId)], cancellationToken).ConfigureAwait(false);
+                var held = await HeldAsync(db, entry.Entity, rows, cancellationToken).ConfigureAwait(false);
                 var delete = new List<LoadMapRow>();
                 foreach (var row in rows)
                 {
                     var here = records.TryGetValue(row.NewId, out var record) && !record.Deleted;
-                    if (here && request.DeleteGone && entry.Writer.Delete is not null && Untouched(records, row) && _deletedGone + delete.Count < _confirmed.Deleted)
+                    if (here && request.DeleteGone && entry.Writer.Delete is not null && Untouched(records, row) && !held.Contains(row.NewId) && _deletedGone + delete.Count < _confirmed.Deleted)
                     {
                         delete.Add(row);
                     }
