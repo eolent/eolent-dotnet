@@ -435,6 +435,7 @@ public static class AuthorizationExtensions
     public static IApplicationBuilder UseEolentAuthorization(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        TenancyApplicationBuilderExtensions.RefuseLoadProgram(app);
         // Check registrations without resolving them: the stores are usually scoped, which the root provider cannot resolve.
         var registered = app.ApplicationServices.GetService<IServiceProviderIsService>()
             ?? throw new InvalidOperationException("The service provider cannot tell which services are registered.");

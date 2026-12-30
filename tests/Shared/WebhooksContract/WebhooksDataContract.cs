@@ -230,6 +230,36 @@ public abstract class WebhooksDataContract
         Assert.Equal(WebhookDeliveryStatus.Succeeded, Assert.Single(await DeliveriesAsync(one)).Status);
     }
 
+    [Theory]
+    [InlineData("load", 0)]
+    [InlineData("importer", 1)]
+    public async Task The_audit_entry_of_a_load_is_not_delivered(string component, int deliveries)
+    {
+        var database = Guid.NewGuid().ToString();
+        var keys = Path.Combine(Path.GetTempPath(), "eolent-webhooks-contract-" + database);
+        await using var host = Instance(database, 9, TimeProvider.System, keys);
+        await SubscribeAsync(host, "http://127.0.0.1:9/audit", "audit.*");
+        var envelope = new EventEnvelope
+        {
+            Id = Guid.CreateVersion7(),
+            Source = "urn:eolent:module:audit",
+            Type = "audit.entry.recorded",
+            Time = DateTimeOffset.UtcNow,
+            Subject = "1",
+            Data = JsonDocument.Parse("{\"actor\":{\"type\":\"system\",\"x-component\":\"" + component + "\"}}").RootElement.Clone(),
+            TenantId = TenantA,
+            TraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+            ActorType = ActorType.System,
+        };
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var scope = host.CreateAsyncScope();
+            await scope.ServiceProvider.GetServices<Eolent.Kernel.Outbox.IEventSubscriber>().OfType<WebhookFanOut>().Single().HandleAsync(envelope, CancellationToken.None);
+        }
+
+        Assert.Equal(deliveries, (await DeliveriesAsync(host)).Count);
+    }
+
     [Fact]
     public async Task A_failing_receiver_is_retried_until_the_period_ends_then_the_subscription_is_paused_with_its_event()
     {
