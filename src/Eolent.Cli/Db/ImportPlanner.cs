@@ -1012,7 +1012,9 @@ internal static class ImportPlanner
                     }
 
                     var held = previous.Table(table)?.Columns.Find(c => c.Column == column.Column) is { Use: "reference" } && previous.Table(to.Table)?.Decision == "import";
-                    if (!held)
+                    // A table that the owner keeps without an entity has none still: the list could not name it.
+                    var nameable = previous.Table(to.Table)?.Decision != "import" || previous.Entities.Any(e => e.AllTables().Contains(to.Table));
+                    if (!held && nameable)
                     {
                         yield return property;
                     }
