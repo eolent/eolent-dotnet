@@ -14,6 +14,9 @@ internal sealed record GenColumn(ReportColumn Source, string Member, string Clr,
     /// <summary>The key of the table, shown as a number because people use it (<c>key.shown</c>).</summary>
     public bool Number { get; init; }
 
+    /// <summary>The number of a 64-bit key: the API gives it as a string of its digits, because a browser cannot hold every such number. The server still compares and orders it as a number.</summary>
+    public bool AsText => Number && Clr == "long";
+
     /// <summary>What the generated code writes here on its own: <c>fixed</c>, <c>timeOfCreate</c>, <c>timeOfChange</c> or null.</summary>
     public string? Written { get; init; }
 
@@ -35,7 +38,8 @@ internal sealed record GenPart(GenTable Table, string Alias, bool Optional);
 /// <summary>One property of an entity's answer.</summary>
 internal sealed record GenProperty(string Name, string Wire, string Type, bool Nullable, bool Omit, GenPart Part, GenColumn Column)
 {
-    public string Declared => Type + (Nullable ? "?" : "");
+    /// <summary>The type of the property in the record that the API answers; <see cref="Type"/> is the type it is compared in.</summary>
+    public string Declared => (Column.AsText ? "string" : Type) + (Nullable ? "?" : "");
 }
 
 /// <summary>A reference to a record: its API identifier is read with the record (same module) or asked of the other module's contracts (an earlier one).</summary>
@@ -326,7 +330,7 @@ internal static class ImportModel
         {
             var root = parts[0];
             var key = root.Table.Source.Columns.First(c => c.Use == "key");
-            var column = new GenColumn(new ReportColumn { Column = key.Column, DatabaseType = key.DatabaseType, Use = "readOnly", Property = number.Property, Type = root.Table.Source.Key!.Type }, "Key", root.Table.KeyClr, false) { Number = true };
+            var column = new GenColumn(new ReportColumn { Column = key.Column, DatabaseType = key.DatabaseType, Use = "readOnly", Property = number.Property, Type = root.Table.Source.Key!.Type, Length = root.Table.KeyClr == "long" ? 20 : null }, "Key", root.Table.KeyClr, false) { Number = true };
             var name = Pascal(number.Property);
             if (name == entity.Name || Reserved.Contains(name))
             {
