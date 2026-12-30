@@ -75,6 +75,15 @@ internal static partial class WebTool
     /// <summary>The first @eolent/web with <c>soft-delete</c>, which brings written screens to the soft delete.</summary>
     internal const string FirstSoftDeleteScreensRelease = "0.2.0-alpha.21";
 
+    /// <summary>The first @eolent/web whose screens show and edit the lines of a record (<c>lines</c> of the definition); an older one ignores them.</summary>
+    internal const string FirstLinesWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Why the screens of a record with lines cannot be written with @eolent/web of <paramref name="version"/> (no <c>EOLENT_WEB_PACKAGE</c>); null when they can.</summary>
+    internal static string? LinesProblem(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstLinesWebVersion)
+            ? $"--ui of lines writes the record's screens with its lines, and the screens of this application's @eolent/web ({version}) would leave them out: they need {FirstLinesWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
+            : null;
+
     /// <summary>The first @eolent/web that keeps a long text out of the list and shows it in a textarea.</summary>
     internal const string FirstLongTextWebVersion = "0.2.0-alpha.21";
 

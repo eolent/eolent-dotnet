@@ -32,9 +32,10 @@ public sealed partial class CliApp
         ("owned", "a line is owned as its record is"),
         ("import", "an import creates records, not their lines"),
         ("no-import", "an import creates records, not their lines"),
-        ("ui", "the screens do not show lines yet: write the record's screens with --ui when you add the record"),
-        ("web", "the screens do not show lines yet: write the record's screens with --ui when you add the record"),
     ];
+
+    // The files of a record's page: what @eolent/web screens writes again once they are deleted.
+    private static readonly string[] PageFileEnds = [".tsx", ".messages.ts", ".test.tsx"];
 
     private static async Task<string?> LinesAddAsync(Session session, Args args)
     {
@@ -169,6 +170,26 @@ public sealed partial class CliApp
             return $"the module {module} has no entity {parent} as eolent entity add writes it ({missing} does not exist): the record comes first (eolent entity add {parent} --module {module})";
         }
 
+        string? web = null;
+        if (args.Flag("ui"))
+        {
+            web = WebProject(root, session.WorkingDirectory, args.Get("web"), out var webProblem);
+            if (webProblem is not null)
+            {
+                return webProblem;
+            }
+
+            if (WebTool.LinesProblem(WebTool.ApplicationVersion(root)) is { } versionProblem)
+            {
+                return versionProblem;
+            }
+
+            if (!File.Exists(WebDefinition.PathOf(moduleFolder, parent)))
+            {
+                return $"--ui writes the screens of {parent} from its definition, and {WebDefinition.PathOf(moduleFolder, parent)} does not exist: run eolent entity add of {parent} again to write one, then this command";
+            }
+        }
+
         var repeat = File.Exists(Path.Combine(api, parent + "Lines.cs"));
         if (LinesProblem(File.ReadAllText(manifest), api, module, parent, name) is { } lineProblem)
         {
@@ -227,6 +248,23 @@ public sealed partial class CliApp
             if (!File.Exists(Path.Combine(api, target + "Endpoints.cs")))
             {
                 return $"a field is ref={target}, and the module {module} has no entity {target}: ref= names an entity of the same module, so add it first";
+            }
+        }
+
+        if (web is not null)
+        {
+            // The pickers of a line's references are made from the targets' own definitions, as for a record with --ui.
+            var (_, referenceProblem) = ReferenceTarget.ReadAll(moduleFolder, module, line);
+            if (referenceProblem is not null)
+            {
+                return referenceProblem;
+            }
+
+            // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
+            if (!session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
+            {
+                session.Fail(nodeProblem);
+                return null;
             }
         }
 
@@ -296,10 +334,40 @@ public sealed partial class CliApp
         if (!session.Failed)
         {
             session.Next.Add($"eolent migrations add Add{name}   (the table of the lines{(total is null ? string.Empty : $", and the column {total.Name} of {parent}: rows that are there start at 0")})");
-            session.Next.Add("eolent web sync   (the typed client gets the lines; the screens do not show them yet)");
+            await AddLinesScreensAsync(session, root, web, moduleFolder, shape).ConfigureAwait(false);
         }
 
         return null;
+    }
+
+    // The screens of the record show its lines: written now when the record has no page yet, else the person is told how to have them written again (@eolent/web never overwrites a file).
+    private static async Task AddLinesScreensAsync(Session session, string root, string? web, string moduleFolder, LinesShape shape)
+    {
+        var folder = web ?? Path.Combine(root, WebFolder);
+        var file = ApiRoute.SegmentOf(shape.Parent);
+        var pages = Path.Combine(folder, "src", "modules", ApiRoute.SegmentOf(shape.Module));
+        var page = Path.Combine(pages, file + ".tsx");
+        var written = File.Exists(page);
+        if (written && File.ReadAllText(page).Contains("RecordLines<", StringComparison.Ordinal))
+        {
+            session.Next.Add("eolent web sync   (the typed client gets the lines)");
+            return;
+        }
+
+        if (web is not null && !written)
+        {
+            await AddWebScreensAsync(session, root, web, moduleFolder, shape.Parent).ConfigureAwait(false);
+            return;
+        }
+
+        session.Next.Add("eolent web sync   (the typed client gets the lines)");
+        if (!written)
+        {
+            return;
+        }
+
+        var files = string.Join(", ", PageFileEnds.Select(end => Path.GetRelativePath(root, Path.Combine(pages, file + end)).Replace('\\', '/')));
+        session.Next.Add($"the screens of {shape.Parent} do not show the lines: its page exists and is never overwritten. To have it written with the lines, delete {files} (what you changed in them is lost: keep a copy) and run this command again with --ui");
     }
 
     // Why these lines cannot be added, from the manifest and the files, or null.

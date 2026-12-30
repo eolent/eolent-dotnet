@@ -56,6 +56,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             and with --ui the create form and the menu entry, or the edit form of the detail (a read-only view). The service still has CreateAsync and UpdateAsync, for the application's own code.
             --attachments gives every record files (list, add, download and remove under /api/v1/<plural>/{id}/files), as `eolent attachments add` does for an entity that exists.
             --lines-of makes the entity the lines of an entity of the same module (spec/lines.md): saved, read and deleted only with their record, with a preview and a list of their own. --total total=quantity*unitPrice adds an amount to each line and its sum to the record.
+            With --ui the record's screens are written with its lines when the record has no page yet; else the report says which files to delete first.
             A new entity with a create and --ui has an import, as `eolent import add` gives one to an entity that exists; where it cannot have one, it is left out and the report says why. --no-import leaves it out; --import asks for it
             also without --ui (and refuses where it cannot be). With --import a field ref=<this entity> is allowed (not required, and without --ui), and a row may name an earlier one.
         eolent import add --entity <Entity> [--module <Module>] [--prefix <Prefix>]
@@ -752,7 +753,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
                     WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
                 }
 
-                await AddWebScreensAsync(session, root, web, projectFolder, first).ConfigureAwait(false);
+                await AddWebScreensAsync(session, root, web, projectFolder, first.Name).ConfigureAwait(false);
             }
         }
 
