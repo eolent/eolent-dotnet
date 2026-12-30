@@ -129,6 +129,30 @@ internal static class ModuleWiring
         return json.EndsWith('\n') ? text + "\n" : text;
     }
 
+    /// <summary>Lists <c>GET /api/v1/me/access</c> (<c>app.MapEolentAccess("key")</c>) among the manifest's operations; a manifest that has it is left alone.</summary>
+    public static string AddAccessOperation(string json, string key)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        var manifest = JsonNode.Parse(json) as JsonObject ?? throw new InvalidOperationException("module.json is not a JSON object.");
+        var operations = manifest["operations"] as JsonArray ?? [];
+        if (operations.Any(static o => o?["path"]?.GetValue<string>() == "/api/v1/me/access"))
+        {
+            return json;
+        }
+
+        operations.Add((JsonNode)new JsonObject
+        {
+            ["operationId"] = key + "MeAccessGet",
+            ["method"] = "GET",
+            ["path"] = "/api/v1/me/access",
+            ["description"] = "What the current caller may do in the current tenant: the permissions and the features.",
+            ["tenancy"] = "tenantScoped",
+        });
+        manifest["operations"] ??= operations;
+        var text = manifest.ToJsonString(ManifestJson);
+        return json.EndsWith('\n') ? text + "\n" : text;
+    }
+
     /// <summary>Adds a line at the end of the generated block of a module's <c>AGENTS.md</c> (before <c>&lt;!-- eolent:end --&gt;</c>); a guide that has the line is left alone.</summary>
     public static string AddGuideLine(string text, string line)
     {
