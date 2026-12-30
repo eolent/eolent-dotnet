@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Eolent.Cli.Db;
@@ -116,6 +117,54 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Contains("Product_list_pages_by_a_cursor", stores, StringComparison.Ordinal);
         Assert.Contains("Product_version_changes", stores, StringComparison.Ordinal);
         Assert.Contains("Product_is_not_seen_in_another_tenant", stores, StringComparison.Ordinal);
+    }
+
+    private static void SwitchOn(ReportEntity entity)
+        => entity.Writing = new ReportWriting { Enabled = true, OtherApplicationKeepsOtherDataUpToDate = "no", OtherApplicationStoppedWriting = "yes" };
+
+    [Fact]
+    public async Task An_entity_with_writing_switched_on_is_created_and_changed_and_the_others_stay_read_only()
+    {
+        var report = Report();
+        SwitchOn(report.Entities[1]);
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        string Read(string file) => File.ReadAllText(Path.Combine(folder, file));
+        using var manifest = JsonDocument.Parse(Read("Acme.Shop.Api/module.json"));
+        var operations = manifest.RootElement.GetProperty("operations").EnumerateArray().Select(o => o.GetProperty("method").GetString() + " " + o.GetProperty("path").GetString() + " " + o.GetProperty("permission").GetString()).ToList();
+        Assert.Contains("POST /api/v1/products Shop.Products.Create", operations);
+        Assert.Contains("PATCH /api/v1/products/{productId} Shop.Products.Update", operations);
+        Assert.DoesNotContain(operations, static o => o.StartsWith("DELETE", StringComparison.Ordinal) || o.Contains("/categories", StringComparison.Ordinal) && !o.StartsWith("GET", StringComparison.Ordinal));
+        var writer = Read("Acme.Shop.Infrastructure/ProductWriter.cs");
+        // The rows are locked, the root first, before the record is read and compared.
+        Assert.Contains("LockAsync([new ImportedRow(typeof(ProductsRow), key), new ImportedRow(typeof(ProductPersonsRow), key)]", writer, StringComparison.Ordinal);
+        Assert.Contains("precondition(before);", writer, StringComparison.Ordinal);
+        Assert.Contains("audit.RecordCreate(\"shop\", \"Product\"", writer, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(folder, "Acme.Shop.Infrastructure", "CategoryWriter.cs")));
+        Assert.Contains("\"create\": true", Read("entities/Product.json"), StringComparison.Ordinal);
+        Assert.Contains("Product_refuses_a_version", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Shop.Tests", "WriteTests.cs")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Writing_that_cannot_be_done_is_refused_and_named()
+    {
+        var report = Report();
+        SwitchOn(report.Entities[1]);
+        report.Entities[1].Writing.OtherApplicationKeepsOtherDataUpToDate = "unknown";
+        report.Entities[1].Delete = true;
+        report.Tables[1].Key!.Generated = false;
+        await SaveAsync(report);
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var output = _output.ToString();
+        Assert.Contains("otherApplicationKeepsOtherDataUpToDate", output, StringComparison.Ordinal);
+        Assert.Contains("delete is not generated yet", output, StringComparison.Ordinal);
+        Assert.Contains("the database does not give the key products.product_id", output, StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
     }
 
     [Fact]

@@ -66,12 +66,15 @@ eolent db import --module Shop --generate                # the module, from the 
 
 `--generate` reads `import/Shop.import.json` alone and connects to nothing. While the report has an open question it names it and writes nothing; a module that exists is never rewritten. Run it inside an application, as `eolent module add`.
 
-- **Read-only** entities (no create, change or delete yet), over one table or several tables that share a key. A chosen part's properties are absent when the record has no row in it.
+- Entities over one table or several tables that share a key. A chosen part's properties are absent when the record has no row in it.
+- **Read-only until you switch writing on** for an entity (`entities[].writing`: `enabled`, `otherApplicationKeepsOtherDataUpToDate` `no`, `otherApplicationStoppedWriting`), and only when every required column of its tables has an answer. Such an entity is also created and changed (`<Module>.<Plural>.Create` and `.Update`); nothing is deleted.
+- A create writes all the tables of a record in one transaction, or nothing. A change locks the rows of the record, the root first, and only then compares `If-Match`, so a change the other application made to any of them is `412`. The value that chooses a part cannot be changed.
+- A unique index of the database answers `409 <Module>.<Entity>.Duplicate`; another constraint that the module does not know fails the request (`500`) and writes nothing. The other application checks no version: one program should write a table.
 - A list and a read per entity, marked `x-eolent-imported` in the API description; the lists page by the table's key, which never leaves the server, and filter by `id`. A reference shows the identifier of the record it points to; a code shows its name.
 - The tables are excluded from the migrations. The records belong to the bound tenant: set `Eolent:BoundTenants:<module>` unless the deployment is single-tenant. A time without a zone is read as UTC unless `<Module>:TimeZone` names a zone.
 - **Changes the other application makes are not in the history.** The operation descriptions and the module's `AGENTS.md` say so; the screen definitions have no place for that notice yet.
 - A reference to the records of another imported module makes that module a dependency: generate the referred module first.
-- The test project gets `StoreTests`: paging, search, a record over several tables, its version and another tenant, on a real database in a container (Docker; category `Database`). The tables are made from the report, with three rows each and no constraints but the keys.
+- The test project gets `StoreTests`: paging, search, a record over several tables, its version and another tenant (and `WriteTests` where writing is on: the other application changes, removes, adds or holds a row between the read and the write, and an insert into a further table fails), on a real database in a container (Docker; category `Database`). The tables are made from the report, with three rows each and no constraints but the keys and the defaults.
 - A reference to a table without an entity has no property: the report and the command name each one.
 - In a multi-tenant application the command names the bound tenant setting that is missing, with the line to add.
 - The command does not build or test what it generated: run `dotnet test`.

@@ -14,7 +14,7 @@ namespace Eolent.Cli.Db;
 /// </summary>
 internal static class ImportStoreTests
 {
-    private const int Rows = 3;
+    internal const int Rows = 3;
 
     public static GenFile File(string prefix, string p, GenModule module, IReadOnlyList<GenModule> others, IReadOnlyList<string> installed)
     {
@@ -72,6 +72,9 @@ internal static class ImportStoreTests
                     private readonly {{provider}}TestServer _server = new();
                     private ServiceProvider? _services;
 
+                    /// <summary>The connection string of the database, for the writes of the other application.</summary>
+                    public string Connection { get; private set; } = string.Empty;
+
                     /// <summary>The application over the database.</summary>
                     public ServiceProvider Services => _services!;
 
@@ -86,6 +89,7 @@ internal static class ImportStoreTests
                                 context.Database.ExecuteSqlRaw(statement);
                             }
                         });
+                        Connection = connection;
                         var services = new ServiceCollection();
                         services.AddLogging();
                         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -119,9 +123,9 @@ internal static class ImportStoreTests
         return new GenFile("StoreTests.cs", CSharpUsings.Sort(text), Test: true);
     }
 
-    private static string Literal(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+    internal static string Literal(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
-    private static string Quote(string name, bool sqlServer) => sqlServer ? $"[{name.Replace("]", "]]", StringComparison.Ordinal)}]" : $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+    internal static string Quote(string name, bool sqlServer) => sqlServer ? $"[{name.Replace("]", "]]", StringComparison.Ordinal)}]" : $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
     private static string TableName(GenModule module, GenTable table, bool sqlServer) => Quote(module.Report.Schema, sqlServer) + "." + Quote(table.Source.Table, sqlServer);
 
@@ -137,6 +141,7 @@ internal static class ImportStoreTests
         }
 
         var made = new HashSet<string>(StringComparer.Ordinal);
+        var newId = sqlServer ? "NEWID()" : "gen_random_uuid()";
         var number = 0;
         foreach (var module in modules)
         {
@@ -144,11 +149,24 @@ internal static class ImportStoreTests
             {
                 number++;
                 var key = table.Source.Columns.First(c => c.Use == "key");
-                var columns = new List<string> { $"{Quote(table.KeyColumn, sqlServer)} {key.DatabaseType} PRIMARY KEY" };
+                // A key that the database gives comes from a sequence or a new UUID, so that the rows below can name theirs.
+                var given = "";
+                if (table.Source.Key!.Generated && table.KeyClr == "Guid")
+                {
+                    given = " DEFAULT " + newId;
+                }
+                else if (table.Source.Key.Generated && table.KeyClr != "string")
+                {
+                    var sequence = Quote(module.Report.Schema, sqlServer) + "." + Quote("test_key_" + number.ToString(CultureInfo.InvariantCulture), sqlServer);
+                    statements.Add($"CREATE SEQUENCE {sequence} START WITH 1000");
+                    given = sqlServer ? $" DEFAULT (NEXT VALUE FOR {sequence})" : $" DEFAULT nextval('{sequence}')";
+                }
+
+                var columns = new List<string> { $"{Quote(table.KeyColumn, sqlServer)} {key.DatabaseType} PRIMARY KEY{given}" };
                 var names = new List<string> { Quote(table.KeyColumn, sqlServer) };
                 if (table.IdentifierMember == "Id")
                 {
-                    columns.Add($"{Quote("eolent_id", sqlServer)} {(sqlServer ? "uniqueidentifier" : "uuid")} NOT NULL UNIQUE");
+                    columns.Add($"{Quote("eolent_id", sqlServer)} {(sqlServer ? "uniqueidentifier" : "uuid")} NOT NULL UNIQUE DEFAULT {newId}");
                     names.Add(Quote("eolent_id", sqlServer));
                 }
 
@@ -159,7 +177,7 @@ internal static class ImportStoreTests
 
                 // A column the database fills itself is made and not written.
                 var written = table.Columns.Where(c => c.Source.DatabaseType is not ("timestamp" or "rowversion") || !sqlServer).ToList();
-                columns.AddRange(table.Columns.Select(c => $"{Quote(c.Source.Column, sqlServer)} {(sqlServer && c.Source.DatabaseType == "timestamp" ? "rowversion" : c.Source.DatabaseType)}{(c.Source.Nullable ? "" : " NOT NULL")}"));
+                columns.AddRange(table.Columns.Select(c => $"{Quote(c.Source.Column, sqlServer)} {(sqlServer && c.Source.DatabaseType == "timestamp" ? "rowversion" : c.Source.DatabaseType)}{(c.Source.Nullable ? "" : " NOT NULL")}{(c.Defaulted ? " DEFAULT " + Value(c.Source, 1, sqlServer) : "")}"));
                 names.AddRange(written.Select(c => Quote(c.Source.Column, sqlServer)));
                 var name = TableName(module, table, sqlServer);
                 statements.Add($"CREATE TABLE {name} ({string.Join(", ", columns)})");
@@ -182,7 +200,7 @@ internal static class ImportStoreTests
     }
 
     // A value of the column's type for a row: the rows of a table differ, and the row with the same number is the one a reference names.
-    private static string Value(ReportColumn column, int row, bool sqlServer)
+    internal static string Value(ReportColumn column, int row, bool sqlServer)
     {
         var type = column.DatabaseType.Split('(', ' ')[0];
         var number = row.ToString(CultureInfo.InvariantCulture);
