@@ -51,7 +51,7 @@ Exit codes: 0 done, 1 a step failed, 2 the command line is wrong.
 ```bash
 export EOLENT_DB_CONNECTION='Host=localhost;Database=shop;Username=reader;Password=...'
 eolent db import --module Shop --schema shop --dry-run   # reads, writes nothing, lists the files
-eolent db import --module Shop --schema shop             # the report
+eolent db import --module Shop --schema shop             # the report and the scripts
 eolent db import --module Shop --provider sqlserver --driver src/Shop.Host/bin/Debug/net10.0/Shop.Host.dll
 ```
 
@@ -60,6 +60,17 @@ eolent db import --module Shop --provider sqlserver --driver src/Shop.Host/bin/D
 - **SQL Server** needs the driver of a built application that references `Eolent.Kernel.Data.SqlServer` (found below the current folder, or `--driver`); the tool itself does not carry it.
 - **Files:** `import/Shop.import.json` is the report a person edits; `import/Shop.import.md` shows the same and lists what is still to answer. A repeated import keeps your answers, and on an unchanged database changes nothing.
 - **Not imported:** views, tables without a primary key, composite primary keys, partitioned, temporal and foreign tables, Django's and migration tools' own tables. Columns of other types than text, whole numbers, decimal, boolean, date, date and time and UUID are left out, and so are columns that look secret.
+
+### The adoption script
+
+`import/Shop.adopt.<database>.sql` adds what the API needs to the root tables: `eolent_id` with a default, filled in batches, then required and unique (and on SQL Server `eolent_version`, a `rowversion`). `eolent` writes it and **never runs it**; `Shop.rollback.<database>.sql` undoes it.
+
+- Back up first and try it on a copy of the database with the other application's own tests. The header lists the tables with their rows, the disk space the fill needs and the questions about the other application that are not answered.
+- Run it as the owner of the tables, statement by statement, **outside a transaction**: `psql -v ON_ERROR_STOP=1 -f Shop.adopt.postgresql.sql`, or `sqlcmd -I -b -i Shop.adopt.sqlserver.sql`. It can be run again after a stop at any statement.
+- A statement that changes a table waits half a second for its lock and tries again, so that the other application never queues behind it. It does wait for long transactions, which the script lists first.
+- On SQL Server, `Shop.adopt-window.sqlserver.sql` holds what **blocks** the table while it runs (the `rowversion` column, the optional `NOT NULL`, which builds the unique index again on every edition, and that index itself on editions that cannot build one online): for a maintenance window.
+- The fill writes every row: update triggers fire and every row gets a new version.
+- A column the script adds is marked as added by it (a column comment on PostgreSQL, the extended property `eolent_adoption` on SQL Server). So an import without its earlier report still writes a rollback that removes it. A column `eolent_id` or `eolent_version` without the mark is somebody else's: the report says so and no rollback touches it. A rollback script with steps is never replaced by one without.
 
 What you edit in the JSON report:
 
