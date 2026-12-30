@@ -175,6 +175,15 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public void The_access_endpoint_is_mapped_in_a_test_once()
+    {
+        var once = HostWiring.AddAccessEndpointToTest("using System;\n\nclass A\n{\n    void B()\n    {\n        app.MapEolentShop();\n    }\n}\n", "Shop", "shop");
+
+        Assert.Contains("app.MapEolentAccess(\"shop\");", once, StringComparison.Ordinal);
+        Assert.Equal(once, HostWiring.AddAccessEndpointToTest(once, "Shop", "shop"));
+    }
+
+    [Fact]
     public void Changes_under_generated_code_are_stops_and_the_others_are_information()
     {
         var before = Report();
