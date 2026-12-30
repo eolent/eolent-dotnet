@@ -9,6 +9,7 @@ using System.Text.Json.Schema;
 using Eolent.Kernel.Idempotency;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
@@ -518,17 +519,18 @@ public sealed record DeclaredOperation(string Module, string OperationId, string
 public static class OpenApiChecks
 {
     /// <summary>
-    /// An endpoint that the application itself mapped, such as its login: its handler is a delegate of an assembly that holds no module and is not this one (the kernel's helpers that map for a module count as the module's). It is no operation of a module, so no manifest
+    /// An endpoint that the application itself mapped and opened to anyone (<c>AllowAnonymous()</c>), such as its login: its handler is a delegate of an assembly that holds no module and is not this one (the kernel's helpers that map for a module count as the module's). It is no operation of a module, so no manifest
     /// lists it and the description leaves it out. An endpoint that cannot be told apart (no handler method) counts as a module's.
     /// </summary>
-    private static bool IsOfTheHost(RouteEndpoint endpoint)
+    private static bool IsPublicEndpointOfTheHost(RouteEndpoint endpoint)
         // A minimal API handler is in the metadata; a plain RequestDelegate is the endpoint's own delegate.
-        => (endpoint.Metadata.GetMetadata<MethodInfo>() ?? endpoint.RequestDelegate?.Method)?.DeclaringType?.Assembly is { } assembly
+        => endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null
+            && (endpoint.Metadata.GetMetadata<MethodInfo>() ?? endpoint.RequestDelegate?.Method)?.DeclaringType?.Assembly is { } assembly
             && assembly != typeof(OpenApiChecks).Assembly
             && !assembly.GetTypes().Any(static type => !type.IsAbstract && typeof(IEolentModule).IsAssignableFrom(type));
 
     /// <summary>
-    /// The problems of the endpoints themselves: an endpoint of a module under <c>/api/v1/</c> that is not declared with <c>EolentOperation</c> would be missing from the description (one that the host mapped is left out of it), and an operation
+    /// The problems of the endpoints themselves: an endpoint of a module under <c>/api/v1/</c> that is not declared with <c>EolentOperation</c> would be missing from the description (one that the host mapped with <c>AllowAnonymous()</c>, such as a login, is left out of it), and an operation
     /// mapped for more than one method would be described as one, so both are refused; then the problems of the declared operations.
     /// </summary>
     public static IReadOnlyList<string> Check(IEnumerable<EndpointDataSource> sources, IModuleCatalog catalog)
@@ -539,9 +541,9 @@ public static class OpenApiChecks
         {
             var path = endpoint.RoutePattern.RawText ?? string.Empty;
             var declared = endpoint.Metadata.GetMetadata<EolentOperationAttribute>();
-            if (declared is null && path.StartsWith("/api/v1/", StringComparison.Ordinal) && !IsOfTheHost(endpoint))
+            if (declared is null && path.StartsWith("/api/v1/", StringComparison.Ordinal) && !IsPublicEndpointOfTheHost(endpoint))
             {
-                problems.Add($"the endpoint \"{path}\" is under /api/v1/ but is not declared with EolentOperation, so it would be missing from the description and the manifest");
+                problems.Add($"the endpoint \"{path}\" is under /api/v1/ but is not declared with EolentOperation, so it would be missing from the description and the manifest (an endpoint of the application itself that anyone may call, such as a login, says AllowAnonymous())");
             }
 
             var methods = endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
