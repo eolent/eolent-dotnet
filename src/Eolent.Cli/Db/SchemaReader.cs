@@ -50,9 +50,11 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
                     var table = result.Tables.Single(t => t.Name == reference.Table);
                     var target = result.Tables.Single(t => t.Name == reference.Target);
                     var name = $"{reference.Table}.{reference.Column}";
-                    if (TooLarge(table) || TooLarge(target))
+                    // Of a table whose policies hide rows, a hidden row would look like a missing one.
+                    if (target.RowSecurity || TooLarge(table) || TooLarge(target))
                     {
-                        result.Unchecked.Add(new DbNote(table.Name, $"{name}: too many rows to read through, so its rows that name no row of {target.Name} were not counted"));
+                        var cause = target.RowSecurity ? $"row-level security may hide rows of {target.Name}" : "too many rows to read through";
+                        result.Unchecked.Add(new DbNote(table.Name, $"{name}: {cause}, so its rows that name no row of {target.Name} were not counted"));
                         continue;
                     }
 

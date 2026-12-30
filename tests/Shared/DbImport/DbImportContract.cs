@@ -469,7 +469,7 @@ public abstract class DbImportContract
     }
 
     // Two tables that keep a category's key without a foreign key; one row of each names no category.
-    private async Task<ImportDatabase> LabelsAsync()
+    private protected async Task<ImportDatabase> LabelsAsync()
     {
         var database = await ShopAsync();
         var s = database.Schema;

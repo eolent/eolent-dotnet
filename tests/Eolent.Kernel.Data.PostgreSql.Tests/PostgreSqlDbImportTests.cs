@@ -23,7 +23,7 @@ public sealed class PostgreSqlDbImportTests(PostgreSqlFixture fixture) : DbImpor
     [Fact]
     public async Task Rows_hidden_by_row_level_security_are_said_to_be_missing()
     {
-        var database = await ShopAsync();
+        var database = await LabelsAsync();
         // A role is of the whole server, so each run has its own.
         var reader = "reader_" + Guid.NewGuid().ToString("N");
         foreach (var sql in new[]
@@ -49,6 +49,10 @@ public sealed class PostgreSqlDbImportTests(PostgreSqlFixture fixture) : DbImpor
         Assert.Contains(report.Risks, r => r.StartsWith("Row-level security on categories limits the application's own database user", StringComparison.Ordinal));
         Assert.False(report.Table("categories")!.RowsExact);
         Assert.True(report.Table("products")!.RowsExact);
+
+        // A hidden category would look like a missing one, so the rows that name none are not counted.
+        Assert.Null(report.Table("labels")!.Columns.Single(c => c.Column == "category_id").DeclaredReference!.RowsWithoutTarget);
+        Assert.Contains(report.Risks, r => r.StartsWith("labels.category_id: row-level security may hide rows of categories", StringComparison.Ordinal));
 
         folder.Change(r => r.Table("categories")!.Decision = "skip");
         await folder.ImportAsync(limited);
