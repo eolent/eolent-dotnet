@@ -23,7 +23,8 @@ if mode == "sqlserver":
 else:
     tenant_a, tenant_b = sys.argv[3], sys.argv[4]
     # An application with its own tokens has no identity module, so the access endpoint is mapped here and belongs to no manifest
-    # (the manifests were checked before this edit).
+    # (the manifests were checked before this edit). The check of the description against the manifests would refuse the
+    # access operation that no manifest lists, so it is off for this run only; the script has already run --manifests=check.
     text = swap(text, "app.MapEolentSettings();", "app.MapEolentSettings();\napp.MapEolentAccess(\"tenants\");")
     text = swap(text, "=> options.Title = \"Acme\";", "{ options.Title = \"Acme\"; options.CheckManifests = false; }")
     text = swap(text, "await app.RunAsync();", f"""foreach (var (tenantId, slug) in new[] {{ (Guid.Parse("{tenant_a}"), "alpha"), (Guid.Parse("{tenant_b}"), "beta") }})

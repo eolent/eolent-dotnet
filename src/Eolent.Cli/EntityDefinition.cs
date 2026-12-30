@@ -145,6 +145,12 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     /// <summary>The sample department of the generated tests: the one the test host puts the administrator in.</summary>
     public const string TestDepartment = "11111111-1111-4111-8111-111111111111";
 
+    /// <summary>The route the entity's own endpoints have, or null for a new entity.</summary>
+    public ApiRoute? Existing { get; init; }
+
+    /// <summary>Where the list and the record are in the API.</summary>
+    public ApiRoute Route => Existing ?? new ApiRoute(ApiRoute.SegmentOf(Plural), ApiRoute.IdParamOf(Name));
+
     /// <summary>The fields a client writes (all but the <see cref="EntityField.Server"/> ones), in their order.</summary>
     public IReadOnlyList<EntityField> ClientFields => [.. Fields.Where(static f => f.Client)];
 

@@ -22,11 +22,5 @@ fixtures["deployment"] = {"tenancy": "multi", "capabilities": ["concurrency", "a
 fixtures["importedModule"].pop("referrer", None)
 fixtures["importedModule"]["createPermission"] = "Shop.Products.Create"
 
-# The collections of this implementation: a path is the plural in lower case, without hyphens (partycustomers), as for every entity.
-text = json.dumps(fixtures, indent=2)
-for hyphenated in ("party-customers", "party-suppliers"):
-    assert hyphenated in text, "the hub's fixtures no longer name " + hyphenated
-    text = text.replace(hyphenated, hyphenated.replace("-", ""))
-
 with open(target, "w", encoding="utf-8") as file:
-    file.write(text)
+    json.dump(fixtures, file, indent=2)

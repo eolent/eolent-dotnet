@@ -580,6 +580,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         }
 
         var projectFolder = Path.Combine(root, "src", prefix + "." + module);
+        first = first with { Existing = ApiRoute.Of(Path.Combine(projectFolder, prefix + "." + module + ".Api"), entity, plural) };
         var created = !Directory.Exists(projectFolder);
         ImportShape? shape = null;
         // A module that exists is given no entity here unless fields are given: there is then nothing new to import.
