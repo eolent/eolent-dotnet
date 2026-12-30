@@ -69,6 +69,10 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             Adds a background job to a module (spec/jobs.md): its class in the Application layer (<Name> without dots + Job, implementing IJob), its registration and its manifest entry, with the run permission
             <Module>.Jobs.Run (<Module>.HostJobs.Run for a host job) that lets a person start it, unless --no-run-permission. <Name> is PascalCase segments, the module prefix added (Cnb.Load gives <Module>.Cnb.Load).
             Without --cron the job runs only when started. Calendars: workingDays, workingDays:CZ, workingDays:US or one the application registers. The host needs the jobs module (the command says so).
+        eolent db import --module <Name> [--provider postgresql|sqlserver] [--schema <schema>] [--connection <ENV_VARIABLE>] [--tables a,b,c] [--describe <names.json>] [--driver <Host.dll>]
+            Reads an existing database, without changing it, and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md. It does not generate a
+            module yet. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
+            echo; it is never an argument. --dry-run writes nothing and lists the files. SQL Server uses the driver of the built application (one that references Eolent.Kernel.Data.SqlServer).
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
@@ -143,6 +147,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             "action add" => await ActionAddAsync(session, args).ConfigureAwait(false),
             "web add" => await WebAddAsync(session, args).ConfigureAwait(false),
             "web sync" => await WebSyncAsync(session, args).ConfigureAwait(false),
+            "db import" => await DbImportAsync(session, args).ConfigureAwait(false),
             "migrations add" => await MigrationsAddAsync(session, args).ConfigureAwait(false),
             "migrations apply" => await MigrationsApplyAsync(session, args).ConfigureAwait(false),
             _ => "unknown command \"" + string.Join(' ', positional) + "\"",

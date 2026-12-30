@@ -1,0 +1,840 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+namespace Eolent.Cli.Db;
+
+/// <summary>A table that an earlier import of another module holds, from that module's report.</summary>
+internal sealed record EarlierTable(string Module, string? Entity);
+
+internal sealed record PlanInput(
+    string Module,
+    DbSchema Schema,
+    IReadOnlyCollection<string>? Chosen,
+    ImportReport? Previous,
+    ImportDescription? Description,
+    IReadOnlyDictionary<string, EarlierTable> Earlier);
+
+/// <summary>
+/// Makes the report from what the reader found: what Eolent proposes, then the description's names, and over both what the owner changed in the report before. The same database, report and description give the same report.
+/// </summary>
+internal static class ImportPlanner
+{
+    private const string IdentifierColumn = "eolent_id";
+    private const string VersionColumn = "eolent_version";
+
+    private static readonly string[] DjangoTables = ["django_migrations", "django_content_type", "django_session", "django_admin_log", "django_site"];
+
+    private static readonly string[] CreatedNames = ["createdat", "createdon", "created", "datecreated", "createddate", "creationdate", "datacriacao", "datacadastro"];
+
+    private static readonly string[] UpdatedNames = ["updatedat", "updatedon", "updated", "modifiedat", "modifiedon", "modified", "datemodified", "dateupdated", "lastmodified", "lastupdated", "dataedicao", "dataalteracao", "dataatualizacao"];
+
+    private static readonly (string Id, string Question)[] Questions =
+    [
+        ("insertsWithoutColumnList", "Does any code insert without a column list (INSERT INTO t VALUES (...)) or read by column position (SELECT * mapped by index)? A new column breaks both."),
+        ("ormDropsUnknownColumns", "Does the other application's ORM compare its model with the database and drop or refuse columns it does not know (schema update, push or validate at deploy)?"),
+        ("copiesByPosition", "Does any report, ETL job or replication copy these tables by column position or with a fixed column list?"),
+        ("triggers", "Are there triggers on these tables that filling the new column would fire with an effect that matters?"),
+    ];
+
+    // What is known of every Django application, so that the owner is not asked. Whether something copies the tables by position, and what their triggers do, no framework tells.
+    private static readonly Dictionary<string, string> DjangoAnswers = new(StringComparer.Ordinal)
+    {
+        ["insertsWithoutColumnList"] = "Django's ORM names every column it reads and writes. Only SQL written by hand in the application (raw(), cursor.execute()) can differ: look for it.",
+        ["ormDropsUnknownColumns"] = "Django's migrations compare the models with the earlier migrations, never with the database, so they do not see a column that was added beside them.",
+    };
+
+    // The reasons the reader itself gives for leaving a table or column out: they go when they no longer hold.
+    private static readonly string[] AutomaticReasons = ["no primary key", "a composite primary key", "its primary key", "imported by the module", "the type ", "foreign key to ", "a partitioned table", "a foreign table", "a temporal table", "a memory-optimized table", "an external table"];
+
+    public static ImportReport Plan(PlanInput input)
+    {
+        var auto = Propose(input with { Description = null, Previous = null });
+        var described = input.Description is null ? auto : Propose(input with { Previous = null });
+        if (input.Description is not null)
+        {
+            Describe(described, input.Description);
+        }
+
+        var result = input.Previous is null ? described : Merge(input.Previous, auto, described, input.Chosen);
+        Finish(result, input);
+        return result;
+    }
+
+    private static ImportReport Propose(PlanInput input)
+    {
+        var schema = input.Schema;
+        var django = schema.Tables.Exists(t => t.Name == "django_migrations");
+        var report = new ImportReport
+        {
+            Module = input.Module,
+            Database = schema.Kind == DbKind.PostgreSql ? "postgresql" : "sqlserver",
+            ServerVersion = schema.ServerVersion,
+            Schema = schema.Schema,
+            Django = django,
+            Compatibility = [.. Questions.Select(q => django && DjangoAnswers.TryGetValue(q.Id, out var why)
+                ? new ReportQuestion { Id = q.Id, Question = q.Question, Answer = "safe", Why = why }
+                : new ReportQuestion { Id = q.Id, Question = q.Question })],
+        };
+
+        foreach (var view in schema.Views)
+        {
+            report.Tables.Add(new ReportTable { Table = view.Name, Decision = "skip", Reason = "a view" });
+        }
+
+        foreach (var table in schema.Tables)
+        {
+            var entry = new ReportTable
+            {
+                Table = table.Name,
+                Comment = table.Comment,
+                Rows = table.Rows,
+                RowsExact = table.RowsExact,
+                Bytes = table.Bytes,
+                Triggers = table.Triggers.Count > 0 ? [.. table.Triggers] : null,
+                Checks = table.Checks.Count > 0 ? [.. table.Checks.Select(c => c.Definition)] : null,
+                // The index of the adoption is not the other application's rule, so an adopted table reads as before.
+                Unique = table.Uniques.Exists(u => !u.Columns.Contains(IdentifierColumn)) ? [.. table.Uniques.Where(u => !u.Columns.Contains(IdentifierColumn)).Select(u => u.Columns.ToList())] : null,
+            };
+            report.Tables.Add(entry);
+            var reason = WhyNot(schema, table, django);
+            if (reason is null && input.Chosen is not null && !input.Chosen.Contains(table.Name))
+            {
+                reason = "not chosen (--tables)";
+            }
+
+            if (reason is null && input.Earlier.TryGetValue(table.Name, out var earlier))
+            {
+                reason = $"imported by the module {earlier.Module}";
+            }
+
+            if (reason is not null)
+            {
+                (entry.Decision, entry.Reason) = ("skip", reason);
+                continue;
+            }
+
+            var key = table.Column(table.PrimaryKey[0])!;
+            entry.Key = new ReportKey { Column = key.Name, Type = FieldType(schema.Kind, key)!, DatabaseType = key.Type, Generated = key.Identity || key.Default is not null };
+        }
+
+        report.Tables.Sort((a, b) => string.CompareOrdinal(a.Table, b.Table));
+        var imported = schema.Tables.Where(t => report.Table(t.Name)!.Decision == "import").OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
+        var parents = Parents(schema, imported);
+        var prefix = django ? null : Naming.CommonPrefix([.. imported.Select(t => t.Name)], 2);
+        report.Entities = ProposeEntities(schema, imported, parents, prefix, django);
+
+        foreach (var table in imported)
+        {
+            var entry = report.Table(table.Name)!;
+            var columnPrefix = Naming.CommonPrefix([.. table.Columns.Where(c => !c.Name.StartsWith("eolent_", StringComparison.Ordinal)).Select(c => c.Name)], 3);
+            foreach (var column in table.Columns.Where(c => c.Name is not (IdentifierColumn or VersionColumn)))
+            {
+                entry.Columns.Add(Column(input, report, table, column, columnPrefix, parents.ContainsKey(table.Name)));
+            }
+
+            entry.Adoption = Adoption(schema, table, parents.ContainsKey(table.Name), report.Module);
+        }
+
+        foreach (var entity in report.Entities)
+        {
+            entity.DisplayField = DisplayField(report, entity);
+        }
+
+        return report;
+    }
+
+    /// <summary>Why a table cannot be an entity; null when it can.</summary>
+    private static string? WhyNot(DbSchema schema, DbTable table, bool django)
+    {
+        if (django && (DjangoTables.Contains(table.Name) || table.Name.StartsWith("auth_", StringComparison.Ordinal)))
+        {
+            return "Django's own table";
+        }
+
+        if (table.Name.StartsWith("__EFMigrations", StringComparison.Ordinal) || table.Name == "flyway_schema_history" || table.Name == "sysdiagrams")
+        {
+            return "a migration tool's own table";
+        }
+
+        if (table.Unsupported is not null)
+        {
+            return table.Unsupported;
+        }
+
+        if (table.PrimaryKey.Count == 0)
+        {
+            return "no primary key";
+        }
+
+        if (table.PrimaryKey.Count > 1)
+        {
+            return "a composite primary key";
+        }
+
+        var key = table.Column(table.PrimaryKey[0])!;
+        return FieldType(schema.Kind, key) is "string" or "int" or "long" or "guid" ? null : $"its primary key has the type {key.Type}, which is not supported";
+    }
+
+    /// <summary>The API type of a column; null when the type is not supported.</summary>
+    internal static string? FieldType(DbKind kind, DbColumn column) => (kind, column.BaseType) switch
+    {
+        (DbKind.PostgreSql, "varchar" or "text" or "bpchar") => "string",
+        (DbKind.PostgreSql, "int2" or "int4") => "int",
+        (DbKind.PostgreSql, "int8") => "long",
+        (DbKind.PostgreSql, "numeric") => column.Precision is null or <= 28 ? "decimal" : null,
+        (DbKind.PostgreSql, "bool") => "bool",
+        (DbKind.PostgreSql, "timestamp" or "timestamptz") => "datetime",
+        (DbKind.PostgreSql, "uuid") => "guid",
+        (DbKind.SqlServer, "nvarchar" or "varchar" or "nchar" or "char") => "string",
+        (DbKind.SqlServer, "tinyint" or "smallint" or "int") => "int",
+        (DbKind.SqlServer, "bigint") => "long",
+        (DbKind.SqlServer, "decimal" or "numeric") => column.Precision <= 28 ? "decimal" : null,
+        (DbKind.SqlServer, "bit") => "bool",
+        (DbKind.SqlServer, "datetime" or "datetime2" or "smalldatetime" or "datetimeoffset") => "datetime",
+        (DbKind.SqlServer, "uniqueidentifier") => "guid",
+        (_, "date") => "date",
+        _ => null,
+    };
+
+    private static Dictionary<string, string> Parents(DbSchema schema, List<DbTable> imported)
+    {
+        var names = imported.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        return schema.SharedKeys.Where(s => names.Contains(s.Child) && names.Contains(s.Parent)).ToDictionary(s => s.Child, s => s.Parent, StringComparer.Ordinal);
+    }
+
+    private static List<ReportEntity> ProposeEntities(DbSchema schema, List<DbTable> imported, Dictionary<string, string> parents, string? prefix, bool django)
+    {
+        string Name(string table) => django
+            ? Naming.Entity(table, table.Contains('_', StringComparison.Ordinal) ? table[..(table.IndexOf('_', StringComparison.Ordinal) + 1)] : null, singular: false)
+            : Naming.Entity(table, prefix, singular: true);
+
+        List<string> Chain(string table)
+        {
+            var chain = new List<string> { table };
+            while (parents.TryGetValue(chain[0], out var parent) && !chain.Contains(parent))
+            {
+                chain.Insert(0, parent);
+            }
+
+            return chain;
+        }
+
+        var chains = imported.ToDictionary(t => t.Name, t => Chain(t.Name), StringComparer.Ordinal);
+        var entities = new List<ReportEntity>();
+        foreach (var root in imported.Where(t => !parents.ContainsKey(t.Name)))
+        {
+            var below = imported.Where(t => t.Name != root.Name && chains[t.Name][0] == root.Name).ToList();
+            if (below.Count == 0)
+            {
+                entities.Add(Entity(Name(root.Name), root.Name));
+                continue;
+            }
+
+            // Django's model inheritance names the key of a child <parent>_ptr_id; another table that shares the key beside such children is a part of them.
+            var subclasses = django ? below.Where(t => t.PrimaryKey[0].EndsWith("_ptr_id", StringComparison.Ordinal)).ToList() : [];
+            var optional = subclasses.Count == 0 ? [] : below.Where(t => !subclasses.Contains(t) && parents[t.Name] == root.Name && below.All(o => parents[o.Name] != t.Name)).ToList();
+            foreach (var child in below.Except(optional))
+            {
+                var entity = Entity(Name(child.Name), root.Name);
+                entity.RequiredParts = chains[child.Name].Skip(1).ToList();
+                entity.OptionalParts = [.. optional.Select(o => Part(schema, root, o.Name))];
+                entities.Add(entity);
+            }
+
+            var rootOnly = Entity(Name(root.Name), root.Name);
+            rootOnly.RootOnly = true;
+            rootOnly.Note = "every row of the root, read-only, for references to the record itself";
+            entities.Add(rootOnly);
+        }
+
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entity in entities)
+        {
+            var name = entity.Name;
+            for (var i = 2; !used.Add(entity.Name); i++)
+            {
+                entity.Name = name + i.ToString(CultureInfo.InvariantCulture);
+            }
+
+            entity.Plural = Naming.Plural(entity.Name);
+        }
+
+        return entities;
+
+        static ReportEntity Entity(string name, string root) => new() { Name = name, Root = root };
+    }
+
+    private static string Evidence(DbSchema schema, string root, IEnumerable<string> children)
+    {
+        var lines = schema.SharedKeys.Where(s => children.Contains(s.Child))
+            .SelectMany(s => s.SeenWith.Where(c => c.Value.Count > 0).Select(c => $"{s.Child} has rows where {root}.{c.Key} is {string.Join(", ", c.Value.Keys)}"))
+            .Order(StringComparer.Ordinal).ToList();
+        return lines.Count == 0 ? "" : " (" + string.Join("; ", lines) + ")";
+    }
+
+    private static ReportPart Part(DbSchema schema, DbTable root, string table)
+    {
+        var part = new ReportPart { Table = table };
+        var seen = schema.SharedKeys.Find(s => s.Child == table)?.SeenWith.Where(c => c.Value.Count == 1).Select(c => (Column: c.Key, Value: c.Value.Keys.First())).FirstOrDefault();
+        if (seen is { Column: not null } found && root.Column(found.Column) is not null)
+        {
+            (part.ChosenBy, part.Value) = (Naming.Property(found.Column, null, false), found.Value);
+        }
+
+        return part;
+    }
+
+    private static ReportColumn Column(PlanInput input, ImportReport report, DbTable table, DbColumn column, string? prefix, bool isPart)
+    {
+        var kind = input.Schema.Kind;
+        var entry = new ReportColumn { Column = column.Name, DatabaseType = column.Type, Nullable = column.Nullable, Default = column.Default };
+        if (table.PrimaryKey[0] == column.Name)
+        {
+            (entry.Use, entry.Reason) = ("key", isPart ? "shared with the root" : FieldType(kind, column) == "guid" ? "the identifier of the API" : "the key inside the database, never in the API");
+            return entry;
+        }
+
+        if (column.BaseType == "rowversion")
+        {
+            (entry.Use, entry.Reason) = ("version", "the version of the row");
+            return entry;
+        }
+
+        var link = table.ForeignKeys.Find(f => f.Columns.Contains(column.Name));
+        var type = FieldType(kind, column);
+        if (Sensitive.LooksSecret(column.Name))
+        {
+            (entry.Use, entry.Reason) = ("secret", "looks like a secret: left out of the API");
+        }
+        else if (link is not null)
+        {
+            Reference(input, report, entry, link);
+        }
+        else if (type is null)
+        {
+            (entry.Use, entry.Reason) = ("skip", $"the type {column.Type} is not supported");
+        }
+        else if (column.Computed)
+        {
+            (entry.Use, entry.Reason) = ("readOnly", "computed by the database");
+        }
+        else if (column.Identity)
+        {
+            (entry.Use, entry.Reason) = ("readOnly", "generated by the database");
+        }
+
+        if (entry.Use is "field" or "readOnly" or "reference")
+        {
+            entry.Property = Naming.Property(column.Name, prefix, entry.Use == "reference");
+            if (entry.Property is "id" or "version" or "createdAt" or "updatedAt" or "deletedAt" or "deletedBy")
+            {
+                entry.Property = "source" + char.ToUpperInvariant(entry.Property[0]) + entry.Property[1..];
+            }
+
+            entry.Type = entry.Use == "reference" ? "guid" : type;
+            entry.ConfirmName = Naming.NeedsConfirmation(column.Name);
+            if (entry.Use != "reference")
+            {
+                (entry.Length, entry.Precision, entry.Scale) = (type == "string" ? column.Length : null, column.Precision, column.Scale);
+                if (type == "datetime" && column.BaseType is not ("timestamptz" or "datetimeoffset"))
+                {
+                    entry.Zone = "configured (UTC by default)";
+                }
+
+                entry.Codes = column.Codes?.Select(v => new ReportCode { Value = v }).ToList();
+            }
+
+            var flat = string.Concat(Naming.Words(column.Name));
+            if (type is "datetime" or "date" && (CreatedNames.Contains(flat) || UpdatedNames.Contains(flat)))
+            {
+                entry.Timestamp = new ReportTimestamp { As = CreatedNames.Contains(flat) ? "createdAt" : "updatedAt" };
+            }
+        }
+
+        var given = column.Default is not null || column.Identity || column.Computed || column.Nullable || entry.Use == "version";
+        if (!given)
+        {
+            entry.Required = new ReportRequired();
+        }
+        else if (column.Default is not null && entry.Timestamp is { As: "updatedAt" })
+        {
+            entry.Required = new ReportRequired { Needed = false };
+        }
+
+        return entry;
+    }
+
+    private static void Reference(PlanInput input, ImportReport report, ReportColumn entry, DbForeignKey link)
+    {
+        var target = link.Schema == input.Schema.Schema ? report.Table(link.Table) : null;
+        input.Earlier.TryGetValue(link.Schema == input.Schema.Schema ? link.Table : link.Schema + "." + link.Table, out var earlier);
+        var onKey = link.Columns.Count == 1 && target?.Key?.Column == link.ReferencedColumns[0];
+        if (link.Columns.Count == 1 && target is { Decision: "import" } && onKey)
+        {
+            (entry.Use, entry.References) = ("reference", new ReportReference { Table = link.Table });
+        }
+        else if (link.Columns.Count == 1 && earlier is not null)
+        {
+            (entry.Use, entry.References) = ("reference", new ReportReference { Table = link.Table, Module = earlier.Module, Entity = earlier.Entity });
+        }
+        else
+        {
+            var why = link.Columns.Count > 1 ? "a foreign key over several columns" : target is { Decision: "import" } ? "it refers to a column that is not the primary key" : "it refers to a table that is not imported (import that table too to get a reference)";
+            (entry.Use, entry.Reason) = ("skip", $"foreign key to {link.Table}: {why}; its value is the other application's key and is not shown");
+        }
+    }
+
+    private static ReportAdoption Adoption(DbSchema schema, DbTable table, bool isPart, string module)
+    {
+        var existing = table.Column(IdentifierColumn);
+        var uuidKey = FieldType(schema.Kind, table.Column(table.PrimaryKey[0])!) == "guid";
+        var identifier = isPart ? "none" : uuidKey ? "key" : "add";
+        if (identifier == "add" && existing is not null && !AdoptionMarks.AddedIdentifier(schema.Kind, table, module))
+        {
+            var reusable = FieldType(schema.Kind, existing) == "guid" && existing.Default is not null && table.Uniques.Any(u => u.Valid && u.Columns.Count == 1 && u.Columns[0] == IdentifierColumn);
+            identifier = reusable ? "present" : "add";
+        }
+
+        var rowversion = table.Columns.Find(c => c.BaseType == "rowversion");
+        var version = schema.Kind == DbKind.PostgreSql ? "xmin" : rowversion is null || AdoptionMarks.AddedVersion(table, module) ? "add" : "reuse:" + rowversion.Name;
+        return new ReportAdoption { Identifier = identifier, Version = version };
+    }
+
+    private static string? DisplayField(ImportReport report, ReportEntity entity)
+    {
+        var columns = entity.RequiredParts.Prepend(entity.Root).SelectMany(t => report.Table(t)?.Columns ?? []).Where(c => c.Use == "field" && c.Type == "string").ToList();
+        return (columns.Find(c => c.Property == "name") ?? columns.Find(c => c.Property == "title") ?? columns.Find(c => c.Property == "code")
+            ?? columns.Find(c => c.Property!.EndsWith("Name", StringComparison.Ordinal)) ?? columns.Find(c => !c.Nullable) ?? columns.FirstOrDefault())?.Property;
+    }
+
+    private static void Describe(ImportReport report, ImportDescription description)
+    {
+        foreach (var (name, table) in description.Tables)
+        {
+            var entry = report.Table(name) ?? throw new ImportException($"the description names the table \"{name}\", which the schema does not have");
+            foreach (var (columnName, column) in table.Columns)
+            {
+                var target = entry.Columns.Find(c => c.Column == columnName) ?? throw new ImportException($"the description names the column \"{name}.{columnName}\", which is not there or whose table is skipped");
+                target.Property = column.Property ?? target.Property;
+                foreach (var (value, codeName) in column.Codes)
+                {
+                    target.Codes ??= [];
+                    if (target.Codes.Find(c => c.Value == value) is not { } code)
+                    {
+                        target.Codes.Add(code = new ReportCode { Value = value });
+                        target.Codes.Sort((a, b) => string.CompareOrdinal(a.Value, b.Value));
+                    }
+
+                    code.Name = codeName;
+                }
+            }
+
+            if (table.PartOf is { } part)
+            {
+                var own = report.Entities.Find(e => !e.RootOnly && e.RequiredParts.Count > 0 && e.RequiredParts[^1] == name);
+                var root = own?.Root ?? report.Entities.Find(e => e.OptionalParts.Exists(p => p.Table == name))?.Root
+                    ?? throw new ImportException($"the description makes \"{name}\" a part, but it does not share the key of another table");
+                if (own is not null)
+                {
+                    report.Entities.Remove(own);
+                    foreach (var sibling in report.Entities.Where(e => e.Root == root && !e.RootOnly && !e.RequiredParts.Contains(name)))
+                    {
+                        sibling.OptionalParts.Add(new ReportPart { Table = name });
+                        sibling.OptionalParts.Sort((a, b) => string.CompareOrdinal(a.Table, b.Table));
+                    }
+                }
+
+                foreach (var chosen in report.Entities.SelectMany(e => e.OptionalParts).Where(p => p.Table == name))
+                {
+                    (chosen.ChosenBy, chosen.Value) = (part.ChosenBy, part.Value);
+                }
+            }
+
+            foreach (var entity in report.Entities.Where(e => (e.RootOnly || e.RequiredParts.Count == 0 ? e.Root : e.RequiredParts[^1]) == name && (e.RootOnly || e.Root == name || e.RequiredParts.Count > 0)))
+            {
+                entity.Name = table.Entity ?? entity.Name;
+                entity.Plural = table.Plural ?? (table.Entity is null ? entity.Plural : Naming.Plural(table.Entity));
+            }
+        }
+
+        foreach (var entity in report.Entities)
+        {
+            entity.DisplayField = DisplayField(report, entity);
+        }
+    }
+
+    /// <summary>The owner's value when they changed it (it differs from what Eolent proposed), else the value of now.</summary>
+    private static T Pick<T>(T previous, T auto, T now) => EqualityComparer<T>.Default.Equals(previous, auto) ? now : previous;
+
+    private static ImportReport Merge(ImportReport previous, ImportReport auto, ImportReport now, IReadOnlyCollection<string>? chosen)
+    {
+        if (previous.Database != now.Database || previous.Schema != now.Schema)
+        {
+            throw new ImportException($"the report of the module is of another database or schema ({previous.Database}, {previous.Schema}); use another --module or move the report away");
+        }
+
+        foreach (var question in now.Compatibility)
+        {
+            // The owner's answer wins, also over a ready one, whose reason then goes.
+            if (previous.Compatibility.Find(q => q.Id == question.Id)?.Answer is { } answer && answer != question.Answer)
+            {
+                (question.Answer, question.Why) = (answer, null);
+            }
+        }
+
+        foreach (var table in now.Tables)
+        {
+            var was = previous.Table(table.Table);
+            var proposed = auto.Table(table.Table)!;
+            if (was is null)
+            {
+                continue;
+            }
+
+            // A table the owner skipped stays skipped; --tables chooses anew, and a reason of Eolent's own that no longer holds goes away.
+            if (chosen is null && was.Decision == "skip" && table.Decision == "import" && !Automatic(was.Reason))
+            {
+                (table.Decision, table.Reason) = ("skip", was.Reason);
+            }
+
+            if (table.Adoption is not null && was.Adoption is not null)
+            {
+                // The owner may decline the column; what is there already is read from the database and its marks, not from the old report.
+                if (was.Adoption.Version == "absent" && table.Adoption.Version == "add")
+                {
+                    table.Adoption.Version = "absent";
+                }
+            }
+
+            foreach (var column in table.Columns)
+            {
+                var before = was.Columns.Find(c => c.Column == column.Column);
+                var suggested = proposed.Columns.Find(c => c.Column == column.Column);
+                if (before is null || suggested is null)
+                {
+                    continue;
+                }
+
+                // What the owner may change: leaving a column out, and making a field read-only or writable.
+                var leftOut = before.Use == "skip" && suggested.Use != "skip" && !Automatic(before.Reason);
+                if (leftOut || (before.Use != suggested.Use && before.Use is "field" or "readOnly" && suggested.Use is "field" or "readOnly"))
+                {
+                    (column.Use, column.Reason) = (before.Use, before.Reason);
+                    column.Property = before.Property ?? column.Property;
+                    column.Type ??= before.Type;
+                }
+                else
+                {
+                    column.Property = column.Property is null ? null : Pick(before.Property, suggested.Property, column.Property);
+                }
+
+                if (column.Codes is not null || before.Codes is not null)
+                {
+                    foreach (var code in before.Codes?.Where(c => c.Name is not null) ?? [])
+                    {
+                        var target = column.Codes?.Find(c => c.Value == code.Value);
+                        if (target is null)
+                        {
+                            (column.Codes ??= []).Add(target = new ReportCode { Value = code.Value });
+                            column.Codes.Sort((a, b) => string.CompareOrdinal(a.Value, b.Value));
+                        }
+
+                        target.Name = code.Name;
+                    }
+                }
+
+                if (column.Timestamp is not null && before.Timestamp is not null)
+                {
+                    column.Timestamp.As = before.Timestamp.As;
+                    column.Timestamp.Confirmed = before.Timestamp.Confirmed;
+                }
+                else if (before.Timestamp is { Confirmed: true })
+                {
+                    column.Timestamp = before.Timestamp;
+                }
+
+                if (before.Required?.Answer is not null)
+                {
+                    column.Required ??= new ReportRequired { Needed = false };
+                    (column.Required.Answer, column.Required.Value) = (before.Required.Answer, before.Required.Value);
+                }
+            }
+        }
+
+        // The owner's list of entities stands. A table that is new to the report brings its proposal.
+        var entities = previous.Entities;
+        var known = previous.Tables.Where(t => t.Decision == "import").Select(t => t.Table).ToHashSet(StringComparer.Ordinal);
+        // Untouched grouping: what a description now says about it may replace it.
+        if (Shape(entities) == Shape(auto.Entities) && Shape(now.Entities) != Shape(auto.Entities))
+        {
+            foreach (var entity in now.Entities)
+            {
+                if (entities.Find(e => Same(e, entity)) is { } was)
+                {
+                    (entity.Writing, entity.Delete) = (was.Writing, was.Delete);
+                }
+            }
+
+            entities = now.Entities;
+        }
+
+        foreach (var entity in entities)
+        {
+            var proposed = auto.Entities.Find(e => Same(e, entity));
+            var described = now.Entities.Find(e => Same(e, entity));
+            if (proposed is not null && described is not null)
+            {
+                entity.Name = Pick(entity.Name, proposed.Name, described.Name);
+                entity.Plural = Pick(entity.Plural, proposed.Plural, described.Plural);
+                entity.DisplayField = Pick(entity.DisplayField, proposed.DisplayField, described.DisplayField);
+                foreach (var part in entity.OptionalParts)
+                {
+                    var before = described.OptionalParts.Find(p => p.Table == part.Table);
+                    (part.ChosenBy, part.Value) = (part.ChosenBy ?? before?.ChosenBy, part.Value ?? before?.Value);
+                }
+            }
+        }
+
+        var added = now.Entities.Where(e => e.AllTables().Any(t => !known.Contains(t)) && !entities.Any(x => Same(x, e))).ToList();
+        now.Entities = [.. entities, .. added];
+        return now;
+
+        static bool Automatic(string? reason) => reason is not null && AutomaticReasons.Any(a => reason.StartsWith(a, StringComparison.Ordinal));
+
+        static bool Same(ReportEntity a, ReportEntity b) => a.RootOnly == b.RootOnly && a.Root == b.Root && a.RequiredParts.SequenceEqual(b.RequiredParts);
+
+        static string Shape(List<ReportEntity> list) => string.Join(';', list.Select(e => $"{e.Root}:{string.Join(',', e.RequiredParts)}:{string.Join(',', e.OptionalParts.Select(p => p.Table))}:{e.RootOnly}").Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>What follows from the answers: entities that lost a table, what stands against writing, the space, the grants and the risks.</summary>
+    private static void Finish(ImportReport report, PlanInput input)
+    {
+        var schema = input.Schema;
+        var problems = new List<string>();
+        // Such an entity stays in the report, so that it comes back with its table, but nothing is generated for it.
+        foreach (var entity in report.Entities)
+        {
+            var gone = entity.AllTables().Where(t => report.Table(t)?.Decision != "import").ToList();
+            if (gone.Count > 0)
+            {
+                problems.Add($"the entity {entity.Name} is left out: {string.Join(", ", gone)} is not imported");
+            }
+        }
+
+        if (input.Chosen?.FirstOrDefault(t => report.Table(t) is null) is { } unknown)
+        {
+            throw new ImportException($"--tables names \"{unknown}\", which the schema does not have");
+        }
+
+        foreach (var table in report.Tables.Where(t => t.Decision == "import"))
+        {
+            var found = schema.Tables.Find(t => t.Name == table.Table)!;
+            if (table.Adoption is { Identifier: "add" } && found.Column(IdentifierColumn) is { } identifier)
+            {
+                var ours = AdoptionMarks.AddedIdentifier(schema.Kind, found, report.Module);
+                if (FieldType(schema.Kind, identifier) != "guid" || !ours)
+                {
+                    var owner = identifier.AddedBy is { } other && other != report.Module ? $"the adoption of the module {other} added it: import as that module" : "it has no mark of this adoption";
+                    throw new ImportException($"{table.Table} has a column {IdentifierColumn} that cannot be reused (a uuid with a default and a unique index of its own): {owner}. The import does not rename, change or remove it (hub ADR 0018, decision 7)");
+                }
+            }
+
+            if (table.Adoption is { Identifier: "add" or "present" } && found.Column(IdentifierColumn) is { Default: null, Nullable: false })
+            {
+                throw new ImportException($"{table.Table} has a required column {IdentifierColumn} without a default: the import does not reuse it (hub ADR 0018, decision 7)");
+            }
+
+            if (found.Column(VersionColumn) is { } version && version.BaseType != "rowversion")
+            {
+                throw new ImportException($"{table.Table} has a column {VersionColumn} that the database does not maintain: the import does not rename or reuse it (hub ADR 0018, decision 7)");
+            }
+
+            table.RowsWithoutPart = null;
+        }
+
+        foreach (var root in report.Usable().GroupBy(e => e.Root).Where(g => g.Any(e => e.RootOnly)))
+        {
+            if (input.Schema.RowsWithoutPart.TryGetValue(root.Key, out var count))
+            {
+                report.Table(root.Key)!.RowsWithoutPart = count;
+            }
+        }
+
+        foreach (var entity in report.Usable().Where(e => e.Writing.Enabled))
+        {
+            problems.AddRange(AgainstWriting(report, entity).Select(why => $"writing cannot be switched on for {entity.Name}: {why}"));
+        }
+
+        foreach (var entity in report.Usable())
+        {
+            foreach (var part in entity.OptionalParts.Where(p => p.ChosenBy is null || p.Value is null))
+            {
+                problems.Add($"{entity.Name}: say which value of the root chooses the part {part.Table} (chosenBy, value)");
+            }
+
+            var properties = entity.AllTables().SelectMany(t => report.Table(t)!.Columns).Where(c => c.Property is not null).GroupBy(c => c.Property).Where(g => g.Count() > 1).Select(g => g.Key);
+            problems.AddRange(properties.Select(p => $"{entity.Name}: two columns give the property {p}; rename one"));
+        }
+
+        Notes(report, schema);
+        problems.AddRange(report.Entities.GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => $"two entities are named {g.Key}; rename one"));
+
+        foreach (var (name, earlier) in input.Earlier)
+        {
+            // An earlier module's table refers to one of this module: the two modules would depend on each other.
+            var back = schema.Tables.Find(t => t.Name == name)?.ForeignKeys.FirstOrDefault(f => f.Schema == schema.Schema && report.Table(f.Table)?.Decision == "import");
+            var forward = report.Tables.Where(t => t.Decision == "import").SelectMany(t => t.Columns).Any(c => c.References?.Module == earlier.Module);
+            if (back is not null && forward)
+            {
+                problems.Add($"{name} (module {earlier.Module}) and {back.Table} refer to each other across the two modules: they must be in one module");
+            }
+        }
+
+        problems.AddRange(schema.Notes);
+        report.Problems = [.. problems.Distinct()];
+        report.Space = Space(report);
+        report.Grants = Grants(report);
+        report.Risks = Risks(report);
+        report.Risks.AddRange(NotOurs(report, schema));
+    }
+
+    // The note is Eolent's own question about a record over several tables, asked while it is open.
+    private static void Notes(ImportReport report, DbSchema schema)
+    {
+        foreach (var entity in report.Entities.Where(e => !e.RootOnly))
+        {
+            var siblings = report.Entities.Where(e => !e.RootOnly && e.Root == entity.Root && e.RequiredParts.Count > 0).ToList();
+            entity.Note = entity.OptionalParts.Count > 0
+                ? entity.OptionalParts.TrueForAll(p => p.ChosenBy is not null && p.Value is not null) ? null : "confirm which value chooses each optional part"
+                : entity.RequiredParts.Count > 0 && siblings.Count > 1 && siblings.TrueForAll(e => e.OptionalParts.Count == 0)
+                    ? "is another table of this record a part of this entity, chosen by a value of the root? Then move it to optionalParts and remove its own entity" + Evidence(schema, entity.Root, siblings.Select(e => e.RequiredParts[^1]))
+                    : null;
+        }
+    }
+
+    /// <summary>What still stands against switching writing on for an entity (hub ADR 0018, decisions 14 and 15); the generator refuses while there is anything.</summary>
+    public static IEnumerable<string> AgainstWriting(ImportReport report, ReportEntity entity)
+    {
+        if (entity.RootOnly)
+        {
+            yield return "an entity over the root alone is always read-only";
+        }
+
+        if (entity.Writing.OtherApplicationKeepsOtherDataUpToDate != "no")
+        {
+            yield return "the other application must not keep other data up to date from these tables (otherApplicationKeepsOtherDataUpToDate: no)";
+        }
+
+        if (entity.Writing.OtherApplicationStoppedWriting is not ("yes" or "no"))
+        {
+            yield return "answer whether the other application has stopped writing these tables (otherApplicationStoppedWriting)";
+        }
+
+        foreach (var table in entity.AllTables())
+        {
+            var columns = report.Table(table)!.Columns;
+            foreach (var column in columns.Where(c => c.Required is { Needed: true } r && c.Use != "key" && (r.Answer is not ("request" or "fixed" or "timeOfCreate" or "timeOfChange") || (r.Answer == "fixed" && r.Value is null) || (r.Answer == "request" && c.Use is not ("field" or "reference")))))
+            {
+                yield return $"{table}.{column.Column} is required and has no answer that gives it a value";
+            }
+        }
+    }
+
+    // Columns with the names of the adoption that it did not add: used as they are, and no rollback removes them.
+    private static IEnumerable<string> NotOurs(ImportReport report, DbSchema schema)
+    {
+        foreach (var table in report.Tables.Where(t => t.Decision == "import"))
+        {
+            var found = schema.Tables.Find(t => t.Name == table.Table)!;
+            if (table.Adoption!.Identifier == "present" && !AdoptionMarks.AddedIdentifier(schema.Kind, found, report.Module))
+            {
+                yield return $"{table.Table}: {IdentifierColumn} is there already and the adoption of this module did not add it. It is used as it is.";
+            }
+
+            if (table.Adoption.Version == "reuse:" + VersionColumn)
+            {
+                yield return $"{table.Table}: {VersionColumn} is there already and the adoption of this module did not add it. It is used as it is.";
+            }
+        }
+    }
+
+    private static ReportSpace Space(ImportReport report)
+    {
+        var tables = report.Usable().Select(e => e.Root).Distinct().Order(StringComparer.Ordinal)
+            .Select(name => report.Table(name)!)
+            .Where(t => t.Adoption!.Identifier == "add")
+            // Filling writes every row anew (a second copy until the space is reused) and builds one index over 16 bytes a row.
+            .Select(t => new ReportSpaceTable { Table = t.Table, Rows = t.Rows, Bytes = t.Bytes, ExtraBytes = t.Bytes + (t.Rows * 45) })
+            .ToList();
+        return new ReportSpace
+        {
+            Note = "An estimate of the disk space the fill needs beyond what the tables use now (the transaction log, and on SQL Server the rewrite of a rowversion step, come on top).",
+            ExtraBytes = tables.Sum(t => t.ExtraBytes),
+            Tables = tables,
+        };
+    }
+
+    private static List<string> Grants(ImportReport report)
+    {
+        var postgres = report.Database == "postgresql";
+        string Quote(string name) => postgres ? "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : "[" + name.Replace("]", "]]", StringComparison.Ordinal) + "]";
+        var grants = new List<string>
+        {
+            "CREATE SCHEMA eolent AUTHORIZATION eolent_app;",
+        };
+        if (postgres)
+        {
+            grants.Add($"GRANT USAGE ON SCHEMA {Quote(report.Schema)} TO eolent_app;");
+        }
+
+        foreach (var table in report.Usable().SelectMany(e => e.AllTables()).Distinct().Order(StringComparer.Ordinal))
+        {
+            var writers = report.Usable().Where(e => e.Writing.Enabled && !AgainstWriting(report, e).Any() && e.AllTables().Contains(table)).ToList();
+            var rights = writers.Count == 0 ? "SELECT" : writers.Exists(e => e.Delete) ? "SELECT, INSERT, UPDATE, DELETE" : "SELECT, INSERT, UPDATE";
+            var on = Quote(report.Schema) + "." + Quote(table);
+            grants.Add(postgres ? $"GRANT {rights} ON {on} TO eolent_app;" : $"GRANT {rights} ON OBJECT::{on} TO eolent_app;");
+        }
+
+        return grants;
+    }
+
+    private static List<string> Risks(ImportReport report)
+    {
+        var imported = report.Tables.Where(t => t.Decision == "import").ToList();
+        var risks = new List<string>
+        {
+            "Adding a column changes someone else's table: back up first and run the script against a copy, with the other application's own tests, before the real database.",
+            "The other application does not check the version: a form it opened before a change made here and saved after it overwrites that change without a word. One program should write a table at a time.",
+            "Changes the other application makes are not in the audit log and are not published as events. Rules that only its code enforces are not in the schema and are not enforced here.",
+            "The database lets anyone who may update a table change eolent_id, which breaks links to the record. Eolent adds no trigger against it; generated code never writes the column.",
+            "A foreign key never appears as a key of the database in the API; a column that holds one to a table that is not imported is left out.",
+        };
+        if (report.Database == "postgresql")
+        {
+            risks.Add("The version is PostgreSQL's xmin: every update changes it, also one that changes nothing (a needless 412), and a dump and restore gives every row a new one.");
+        }
+        else
+        {
+            risks.Add("SQL Server adds a rowversion column only by writing every row, which blocks the table while it runs: it is a step of its own for a maintenance window.");
+        }
+
+        if (imported.Exists(t => t.Triggers is not null))
+        {
+            risks.Add("These tables have triggers, which the fill fires: " + string.Join(", ", imported.Where(t => t.Triggers is not null).Select(t => $"{t.Table} ({string.Join(", ", t.Triggers!)})")) + ".");
+        }
+
+        if (imported.Exists(t => t.Checks is not null))
+        {
+            risks.Add("Check constraints are not translated into validation rules; the database refuses the value and the request fails.");
+        }
+
+        if (report.Django)
+        {
+            risks.Add("Django: dumpdata and loaddata do not carry eolent_id, so rows loaded again get new identifiers; only a copy of the database keeps them. Defaults in the models are not in the database: each required column needs an answer. A form that was opened in the Django application before a change here, and is saved after it, writes its old values over the change without a warning.");
+        }
+
+        return risks;
+    }
+}

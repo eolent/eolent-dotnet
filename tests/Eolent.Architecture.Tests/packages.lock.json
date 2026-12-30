@@ -663,7 +663,8 @@
       "eolent.cli": {
         "type": "Project",
         "dependencies": {
-          "ModelContextProtocol": "[2.4.1, )"
+          "ModelContextProtocol": "[2.4.1, )",
+          "Npgsql": "[10.0.4, )"
         }
       },
       "eolent.files": {
