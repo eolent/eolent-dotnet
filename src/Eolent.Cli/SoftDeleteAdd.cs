@@ -61,12 +61,13 @@ public sealed partial class CliApp
             return null;
         }
 
-        if (!text.Contains($"MapDelete(\"/api/v1/{plural.ToLowerInvariant()}/{{", StringComparison.Ordinal))
+        var route = ApiRoute.Read(text, entity, plural);
+        if (!text.Contains($"MapDelete(\"/api/v1/{route.Segment}/{{", StringComparison.Ordinal))
         {
             return $"{entity} has no delete operation: write the delete first (eolent entity add {entity} --module {module} --delete for a new entity), then run this";
         }
 
-        var edits = SoftDeleteEdits(prefix, module, entity, plural, moduleFolder, root);
+        var edits = SoftDeleteEdits(prefix, module, entity, plural, route, moduleFolder, root);
         var missing = edits.FirstOrDefault(static e => !File.Exists(e.Path) && e.Required);
         if (missing is not null)
         {
@@ -116,7 +117,7 @@ public sealed partial class CliApp
 
         // The hints say what the entity is now, not what this run changed: a repeat (after a failed test run, say) names the migration again, and a failed test run does not hide it.
         session.Next.Add($"eolent migrations add SoftDelete{entity}   (three columns: IsDeleted, DeletedAt, DeletedBy; existing rows are not deleted)");
-        session.Next.Add($"a person with {module}.{plural}.Restore or .Purge lists the deleted rows (GET /api/v1/{plural.ToLowerInvariant()}?filter[deleted]=true) and restores or purges one (POST .../actions/restore, .../actions/purge); the administrator holds both");
+        session.Next.Add($"a person with {module}.{plural}.Restore or .Purge lists the deleted rows (GET /api/v1/{route.Segment}?filter[deleted]=true) and restores or purges one (POST .../actions/restore, .../actions/purge); the administrator holds both");
         session.Next.Add($"the unique index of {entity} keeps a deleted row's key: a new record with it is refused until the deleted one is purged (the retention period is the setting Jobs.SoftDelete.RetentionDays)");
 
         return null;
@@ -124,11 +125,11 @@ public sealed partial class CliApp
 
     private sealed record SoftEdit(string Path, string Description, Func<string, string> Change, bool Required = true);
 
-    private static SoftEdit[] SoftDeleteEdits(string prefix, string module, string entity, string plural, string moduleFolder, string root)
+    private static SoftEdit[] SoftDeleteEdits(string prefix, string module, string entity, string plural, ApiRoute route, string moduleFolder, string root)
     {
         var ns = prefix + "." + module;
         var tests = Path.Combine(root, "tests", ns + ".Tests");
-        string Snippet(string name) => EntityGenerator.SoftSnippetText(name, prefix, module, entity, plural) + "\n";
+        string Snippet(string name) => EntityGenerator.SoftSnippetText(name, prefix, module, entity, plural, route) + "\n";
         var lower = entity.ToLowerInvariant();
         return
         [
@@ -140,12 +141,12 @@ public sealed partial class CliApp
             new(Path.Combine(moduleFolder, ns + ".Api", "module.json"), "the Restore and Purge permissions and softDelete in the manifest", json => SoftManifest(json, module, entity, plural)),
             new(Path.Combine(tests, "Memory" + entity + "Store.cs"), "the test store lists the deleted rows", code => SoftOnce(code, "ListDeletedAsync(", "public void Remove(" + entity + " entity) => Rows.Remove(entity);\n", Snippet("SoftFake"), true), false),
             new(Path.Combine(tests, entity + "StoreTests.cs"), "a store test for a deleted row", code => SoftLast(code, "A_deleted_row_is_hidden_from_the_list_and_listed_as_deleted", Snippet("SoftStoreTest")), false),
-            new(Path.Combine(tests, entity + "ApiTests.cs"), "an API test for delete, restore and purge", code => SoftApiTests(code, lower, ApiTestSnippet(prefix, module, entity, plural)), false),
+            new(Path.Combine(tests, entity + "ApiTests.cs"), "an API test for delete, restore and purge", code => SoftApiTests(code, lower, ApiTestSnippet(prefix, module, entity, plural, route)), false),
         ];
     }
 
-    private static string ApiTestSnippet(string prefix, string module, string entity, string plural)
-        => EntityGenerator.SoftSnippetText("SoftApiTest", prefix, module, entity, plural);
+    private static string ApiTestSnippet(string prefix, string module, string entity, string plural, ApiRoute route)
+        => EntityGenerator.SoftSnippetText("SoftApiTest", prefix, module, entity, plural, route);
 
     private static string SoftDomain(string code, string entity)
     {

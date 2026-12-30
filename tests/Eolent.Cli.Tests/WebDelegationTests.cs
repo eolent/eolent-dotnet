@@ -95,7 +95,7 @@ public sealed class WebDelegationTests : IDisposable
         var expected = JsonNode.Parse("""
             {
               "definitionVersion": 2, "module": "Tracker", "entity": "WorkItem", "plural": "WorkItems",
-              "apiPath": "workitems", "idParam": "workitemId", "operationPrefix": "trackerWorkItems",
+              "apiPath": "work-items", "idParam": "workItemId", "operationPrefix": "trackerWorkItems",
               "fields": [
                 { "name": "title", "type": "string", "required": true, "length": 120 },
                 { "name": "estimate", "type": "int", "required": false },
