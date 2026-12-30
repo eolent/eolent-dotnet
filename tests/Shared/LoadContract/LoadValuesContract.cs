@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
+using Eolent.Kernel.Numbering;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -144,6 +146,39 @@ public abstract partial class LoadContract
         Assert.Equal("31", await NextNumberAsync(host));
         await RunAsync(host, mapping: WithSeries);
         Assert.Equal("32", await NextNumberAsync(host));
+    }
+
+    [Fact]
+    public async Task A_run_that_stops_half_way_has_raised_the_series_already()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients(1));
+        Write("bills", [Bill(1, 1, "INV-7"), Bill(2, 1, "INV-30")]);
+        host.Switches.Before = static _ => throw new InvalidOperationException("the process stops");
+
+        await Assert.ThrowsAsync<LoadFailedException>(() => RunAsync(host, mapping: WithSeries));
+
+        host.Switches.Before = null;
+        Assert.Equal("31", await NextNumberAsync(host));
+    }
+
+    [Fact]
+    public async Task A_store_that_cannot_raise_a_series_refuses_the_run_before_it_writes()
+    {
+        await using var host = await HostAsync(configure: static services => services.AddScoped<ISequenceAdmin, StoreThatCannotRaise>());
+        Write("clients", Clients(1));
+        Write("bills", [Bill(1, 1, "INV-7")]);
+
+        await Assert.ThrowsAsync<LoadRefusedException>(() => RunAsync(host, mapping: WithSeries));
+
+        Assert.Empty(await ReadAsync(host, TenantA, static db => db.Set<LoadMapRow>().ToListAsync()));
+    }
+
+    private sealed class StoreThatCannotRaise : ISequenceAdmin
+    {
+        public Task EnsureAsync(string key, long first, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<long?> LastAsync(string key, CancellationToken cancellationToken) => Task.FromResult<long?>(null);
     }
 
     [Theory]
