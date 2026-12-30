@@ -143,6 +143,26 @@ public abstract partial class BatchContract
     }
 
     [Fact]
+    public async Task A_property_given_twice_is_one_error_and_a_blank_link_is_left_out()
+    {
+        using var ambient = new Ambient();
+        using var host = await ImportHostAsync(this);
+        static JsonElement Raw(string json) => JsonDocument.Parse(json).RootElement;
+
+        var answer = await ImportAsync(
+            host,
+            dryRun: true,
+            Raw("""{ "code": "a", "title": "t", "Title": "u" }"""),
+            Raw("""{ "code": "b", "title": "t", "title": "u", "title": "v" }"""),
+            Raw("""{ "code": "c", "title": "t", "partner": "Acme", "Partner": "Acme" }"""),
+            Raw("""{ "code": "d", "title": "t", "nothing": 1, "Nothing": 2 }"""),
+            Raw("""{ "code": "e", "title": "t", "partner": "   " }"""));
+
+        Assert.Equal(["1 Title Eolent.Validation.Invalid", "2 title Eolent.Validation.Invalid", "3 Partner Eolent.Validation.Invalid", "4 Nothing Eolent.Validation.Invalid"], Found(answer));
+        Assert.Equal(1, answer.WouldCreate);
+    }
+
+    [Fact]
     public async Task Right_rows_are_created_in_order_with_one_import_entry_and_sent_again_are_skipped()
     {
         using var ambient = new Ambient();

@@ -1,8 +1,11 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Cli.Db;
 using Eolent.DbImport.Contract;
 using Npgsql;
+using Xunit.Abstractions;
 
 namespace Eolent.Kernel.Data.PostgreSql.Tests;
 
@@ -46,5 +49,63 @@ public sealed class PostgreSqlDbImportTests(PostgreSqlFixture fixture) : DbImpor
         report = folder.Report();
         Assert.Equal(("breaks", null), (report.Compatibility[0].Answer, report.Compatibility[0].Why));
         Assert.NotNull(report.Compatibility[1].Why);
+    }
+}
+
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlDbAdoptionTests(PostgreSqlFixture fixture, ITestOutputHelper output) : DbAdoptionContract(output)
+{
+    internal override Task<ImportDatabase> EmptyDatabaseAsync()
+        => Task.FromResult(new ImportDatabase("postgresql", fixture.EmptyConnectionString(Guid.NewGuid().ToString("N")), "shop", () => new NpgsqlConnection(), []));
+
+    [Fact]
+    public async Task An_index_left_invalid_by_a_stopped_build_is_dropped_and_built_again()
+    {
+        const string Valid = "SELECT indisvalid::text FROM pg_catalog.pg_index WHERE indexrelid = to_regclass('shop.big_eolent_id_uq')";
+        var database = await EmptyDatabaseAsync();
+        await database.ExecuteAsync("CREATE SCHEMA shop");
+        await database.ExecuteAsync("CREATE TABLE shop.big (id integer PRIMARY KEY, label varchar(20))");
+        await database.ExecuteAsync("INSERT INTO shop.big SELECT g, 'x' FROM generate_series(1, 100) g");
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        var adopt = AdoptionScripts.Parse(folder.Read("Shop.adopt.postgresql.sql"));
+        var index = adopt.FindIndex(s => s.Sql.StartsWith("CREATE UNIQUE INDEX CONCURRENTLY", StringComparison.Ordinal));
+        await using var connection = await database.OpenAsync();
+        foreach (var step in adopt.Take(index))
+        {
+            await using var command = new NpgsqlCommand(step.Sql, (NpgsqlConnection)connection);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        // The build waits for a transaction that has written the table; ending it there leaves the index behind, invalid.
+        await using (var holder = await database.OpenAsync())
+        {
+            await using var transaction = await holder.BeginTransactionAsync();
+            await using var write = new NpgsqlCommand("UPDATE shop.big SET label = 'y' WHERE id = 1", (NpgsqlConnection)holder);
+            await write.ExecuteNonQueryAsync();
+
+            await using var builder = await database.OpenAsync();
+            await using var build = new NpgsqlCommand(adopt[index].Sql, (NpgsqlConnection)builder);
+            using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            var running = build.ExecuteNonQueryAsync(stop.Token);
+            while (!running.IsCompleted && (await database.ColumnAsync(Valid)).Count == 0)
+            {
+                await Task.Delay(20, stop.Token);
+            }
+
+            build.Cancel();
+            await Assert.ThrowsAnyAsync<Exception>(() => running);
+            await transaction.RollbackAsync();
+        }
+
+        Assert.Equal(["false"], await database.ColumnAsync(Valid));
+        foreach (var step in adopt)
+        {
+            await using var command = new NpgsqlCommand(step.Sql, (NpgsqlConnection)connection);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        Assert.Equal(["true"], await database.ColumnAsync(Valid));
     }
 }
