@@ -118,7 +118,7 @@ public abstract partial class LoadContract : IDisposable
         return host;
     }
 
-    private static List<Dictionary<string, object?>> Clients(int count = Customers) => [.. Enumerable.Range(1, count).Select(static i => new Dictionary<string, object?>
+    protected static List<Dictionary<string, object?>> Clients(int count = Customers) => [.. Enumerable.Range(1, count).Select(static i => new Dictionary<string, object?>
     {
         ["id"] = i,
         ["code"] = $"C{i:000}",
@@ -138,7 +138,7 @@ public abstract partial class LoadContract : IDisposable
         ["paid"] = "2024-03-06T10:00:00",
     })];
 
-    private void Write(string table, IReadOnlyList<Dictionary<string, object?>> rows) => File.WriteAllText(Path.Combine(_folder, table + ".json"), JsonSerializer.Serialize(rows));
+    protected void Write(string table, IReadOnlyList<Dictionary<string, object?>> rows) => File.WriteAllText(Path.Combine(_folder, table + ".json"), JsonSerializer.Serialize(rows));
 
     protected void WriteSample()
     {

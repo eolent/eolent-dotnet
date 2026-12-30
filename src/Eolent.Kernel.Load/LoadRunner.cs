@@ -285,6 +285,7 @@ public static partial class LoadRunner
 
     private sealed partial class Run(IServiceProvider services, LoadRequest request, LoadPlan plan, ILogger logger)
     {
+        private readonly HashSet<string> _entities = plan.Entries.Select(static e => e.Entity).ToHashSet(StringComparer.Ordinal);
         private readonly List<LoadRejection> _rejected = [];
         private readonly List<LoadListed> _listed = [];
         private readonly List<LoadMarked> _marked = [];
@@ -824,7 +825,7 @@ public static partial class LoadRunner
             // Further ids of an update are not those of the create, nor those of another update.
             using var item = load.Item(id, further => request.Key.IdOf(request.TenantId, entry.Entity, legacyId + "\n" + row.Hash, further), exists: true);
             load.Audited = audited;
-            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal) };
+            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal), Entities = _entities };
             await entry.Writer.UpdateAsync(scope, body, record, cancellationToken).ConfigureAwait(false);
             if (db.ChangeTracker.HasChanges())
             {
@@ -860,7 +861,7 @@ public static partial class LoadRunner
             var id = request.Key.IdOf(request.TenantId, entry.Entity, legacyId);
             var body = Bind(entry, row);
             using var item = load.Item(id, further => request.Key.IdOf(request.TenantId, entry.Entity, legacyId, further));
-            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal) };
+            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal), Entities = _entities };
             var created = await entry.Writer.CreateAsync(scope, body, record, cancellationToken).ConfigureAwait(false);
             if (created != id)
             {
@@ -906,6 +907,8 @@ public static partial class LoadRunner
             DbUpdateConcurrencyException => null,
             DbUpdateException { InnerException: DbException { IsTransient: false } } => new(LoadRowException.Invalid),
             ArgumentException => new(LoadRowException.Invalid),
+            // What PostgreSQL checks only at the commit is checked at the end of the row and arrives as the database's own exception: an integrity rule (class 23) or a trigger that raises.
+            DbException { IsTransient: false, SqlState: { } state } when state.StartsWith("23", StringComparison.Ordinal) || state == "P0001" => new(LoadRowException.Invalid),
             _ => null,
         };
 

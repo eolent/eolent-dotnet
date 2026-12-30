@@ -249,8 +249,8 @@ internal static partial class WebTool
             session.Record(step);
         }
 
-        // Of the tool's next steps only the words it could not translate are passed on: the others this command says itself.
-        foreach (var next in (report?.Next ?? []).Where(static next => next.Contains("toTranslate", StringComparison.Ordinal)))
+        // Of the tool's next steps only the words it could not translate are passed on, and only after a run that succeeded: the others this command says itself.
+        foreach (var next in (error is null ? report?.Next ?? [] : []).Where(static next => next.Contains("toTranslate", StringComparison.Ordinal)))
         {
             session.Next.Add(next);
         }
