@@ -152,6 +152,8 @@ expected=40; [[ "$auth" == own ]] && expected=45
 grep -rq "<RecordSection<" src/modules --include='*.tsx' && expected=$((expected + 6))
 # a kit whose generated screens handle a soft delete (Undo, the Deleted view, Restore and Purge, the notice of a deleted record) writes twelve more, for the entities that `entity add --delete` now writes with a delete that keeps the row
 grep -rq "useSoftDeleteAccess" src/modules --include='*.tsx' && expected=$((expected + 12))
+# a kit whose generated list has a search box (a definition that says "search") writes one more for each entity: what is typed goes to the list as q
+expected=$((expected + $( (grep -rl "searches the list for what is typed" src/modules --include='*.test.tsx' || true) | wc -l )))
 # a kit that writes _Import from Excel_ writes three more for each entity with a create: Priority, Ticket, Comment and Entry
 imports=$(find src/modules -name '*.import.tsx' | wc -l)
 [[ $imports -eq 0 || $imports -eq 4 ]] || { echo "Screens to import are written for $imports entities instead of the four with a create."; exit 1; }

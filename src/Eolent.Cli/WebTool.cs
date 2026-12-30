@@ -240,6 +240,12 @@ internal static partial class WebTool
             session.Record(step);
         }
 
+        // Of the tool's next steps only the words it could not translate are passed on, and only after a run that succeeded: the others this command says itself.
+        foreach (var next in (error is null ? report?.Next ?? [] : []).Where(static next => next.Contains("toTranslate", StringComparison.Ordinal)))
+        {
+            session.Next.Add(next);
+        }
+
         if (error is not null)
         {
             session.Fail(error);
@@ -248,7 +254,7 @@ internal static partial class WebTool
         return error is null;
     }
 
-    private sealed record ToolReport(bool Ok, string? Error, IReadOnlyList<ReportStep> Steps);
+    private sealed record ToolReport(bool Ok, string? Error, IReadOnlyList<ReportStep> Steps, IReadOnlyList<string> Next);
 
     // The JSON report is the first value on stdout; the runner gives stdout and then stderr as one text, so the value is read from its first brace and whatever follows it is ignored.
     private static ToolReport? Report(string output)
@@ -280,7 +286,10 @@ internal static partial class WebTool
                     Text(s, "status") ?? "done",
                     Text(s, "detail"))).ToList()
                 : [];
-            return new ToolReport(ok.GetBoolean(), Text(root, "error"), steps);
+            var next = root.TryGetProperty("next", out var lines) && lines.ValueKind == JsonValueKind.Array
+                ? lines.EnumerateArray().Where(static l => l.ValueKind == JsonValueKind.String).Select(static l => l.GetString()!).ToList()
+                : [];
+            return new ToolReport(ok.GetBoolean(), Text(root, "error"), steps, next);
         }
     }
 
