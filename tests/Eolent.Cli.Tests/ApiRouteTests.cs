@@ -43,6 +43,17 @@ public sealed class ApiRouteTests : IDisposable
         Assert.Equal(id, ApiRoute.IdParamOf(entity));
     }
 
+    // An entity that has a list and no call for one record: the id is written as the release that wrote the path would have.
+    [Theory]
+    [InlineData("party-customers", "partyCustomerId")]
+    [InlineData("partycustomers", "partycustomerId")]
+    public void An_entity_without_a_call_for_one_record_gets_the_id_of_its_own_path(string segment, string id)
+    {
+        var route = ApiRoute.Read($"endpoints.MapGet(\"/api/v1/{segment}\", ListAsync);", "PartyCustomer", "PartyCustomers");
+
+        Assert.Equal((segment, id), (route.Segment, route.IdParam));
+    }
+
     private const string Api = "src/Octo.Supply/Octo.Supply.Api/";
 
     private async Task RunAsync(params string[] words)

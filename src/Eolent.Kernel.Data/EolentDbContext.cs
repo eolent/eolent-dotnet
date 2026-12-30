@@ -229,7 +229,12 @@ public abstract class EolentDbContext : DbContext
             .FirstOrDefault(static found => found.Properties is not null);
         if (rule.Properties is null)
         {
-            return violation;
+            // The model does not know this rule (an index added by hand in a migration). When the rows of the save are data of a tenant, it may leave the tenant out, so it is taken as one that does.
+            return new UniqueViolationException(violation.Message, violation.InnerException!)
+            {
+                ConstraintName = name,
+                AcrossTenants = exception.Entries.Count == 0 || exception.Entries.Any(static entry => IsTenantData(entry.Metadata) || Owners(entry.Metadata).Any(static key => IsTenantData(key.PrincipalEntityType))),
+            };
         }
 
         // The keys that tie a table an entity owns beside its own (an owned collection, the link table of a many-to-many) to the tenant-scoped row: such a table has no tenant column, and a rule of it

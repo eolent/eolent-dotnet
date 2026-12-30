@@ -97,7 +97,7 @@ public sealed class UniqueViolationException : Exception
 
     /// <summary>
     /// Whether the rule is one of tenant data that does not include the tenant, so that the value may be another tenant's: a fault of the module, which in a deployment with several tenants is answered as an
-    /// unexpected error. False when the model does not know the rule.
+    /// unexpected error. True as well when the model does not know the rule and the rows of the save are data of a tenant, because the rule may leave the tenant out.
     /// </summary>
     public bool AcrossTenants { get; init; }
 }
