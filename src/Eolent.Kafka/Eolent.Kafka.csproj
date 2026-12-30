@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Kafka</RootNamespace>
+    <Description>The optional Eolent Kafka module: writes chosen events to a Kafka topic and reads topics into events. Brings the Confluent client and its native library; see THIRD-PARTY-NOTICES.md.</Description>
+    <EolentPackageReadme>$(MSBuildThisFileDirectory)README.md</EolentPackageReadme>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Eolent.Kernel\Eolent.Kernel.csproj" />
+    <ProjectReference Include="..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+    <!-- The Kafka client. Its native library carries licences outside the allowed list: hub ADR 0005 accepts them for this package only, so nothing else here references either. -->
+    <PackageReference Include="Confluent.Kafka" />
+    <PackageReference Include="librdkafka.redist" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="module.json" />
+    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Eolent.Kafka.Tests" />
+    <InternalsVisibleTo Include="Eolent.Kernel.Data.PostgreSql.Tests" />
+    <InternalsVisibleTo Include="Eolent.Kernel.Data.SqlServer.Tests" />
+  </ItemGroup>
+
+</Project>
