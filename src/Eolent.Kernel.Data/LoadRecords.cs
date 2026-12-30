@@ -89,7 +89,7 @@ internal static class LoadRecords
         Guid? last = null;
         while (true)
         {
-            var records = All<T>(context);
+            var records = All<T>(context).Where(e => EF.Property<object?>(e, property) != null);
             if (last is { } after)
             {
                 records = records.Where(e => EF.Property<Guid>(e, key).CompareTo(after) > 0);
