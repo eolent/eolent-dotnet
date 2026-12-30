@@ -673,6 +673,30 @@ public abstract class DbImportContract
         Assert.Contains(why, folder.Output, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("nokey", "code int")]
+    [InlineData("pairs", "a int NOT NULL, b int NOT NULL, PRIMARY KEY (a, b)")]
+    public async Task A_declared_reference_to_a_table_without_a_key_of_one_column_leaves_the_column_out(string target, string columns)
+    {
+        var database = await LabelsAsync();
+        await using (var connection = await database.OpenAsync())
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"CREATE TABLE {database.Schema}.{target} ({columns})";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        folder.Change(r => Column(r, "labels", "main").DeclaredReference = new ReportDeclaredReference { Table = target, Answer = "yes" });
+
+        await folder.ImportAsync(database);
+
+        var column = Column(folder.Report(), "labels", "main");
+        Assert.Equal(("skip", "yes", null), (column.Use, column.DeclaredReference!.Answer, column.DeclaredReference.RowsWithoutTarget));
+        Assert.StartsWith($"the reference to {target} is declared, but", column.Reason, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task The_rows_without_a_target_are_not_counted_in_a_large_table()
     {

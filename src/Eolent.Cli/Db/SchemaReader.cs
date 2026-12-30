@@ -50,10 +50,11 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
                     var table = result.Tables.Single(t => t.Name == reference.Table);
                     var target = result.Tables.Single(t => t.Name == reference.Target);
                     var name = $"{reference.Table}.{reference.Column}";
-                    // Of a table whose policies hide rows, a hidden row would look like a missing one.
-                    if (target.RowSecurity || TooLarge(table) || TooLarge(target))
+                    // Where policies hide rows of the target, a hidden row would look like a missing one; where they hide rows that refer to it, the count would be too low.
+                    var hidden = string.Join(" and ", new[] { table, target }.Where(static t => t.RowSecurity).Select(static t => t.Name).Distinct());
+                    if (hidden.Length > 0 || TooLarge(table) || TooLarge(target))
                     {
-                        var cause = target.RowSecurity ? $"row-level security may hide rows of {target.Name}" : "too many rows to read through";
+                        var cause = hidden.Length > 0 ? $"row-level security may hide rows of {hidden}" : "too many rows to read through";
                         result.Unchecked.Add(new DbNote(table.Name, $"{name}: {cause}, so its rows that name no row of {target.Name} were not counted"));
                         continue;
                     }
