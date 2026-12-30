@@ -726,6 +726,26 @@ public abstract class DbImportContract
     }
 
     [Fact]
+    public async Task For_a_load_nothing_about_adopting_the_tables_is_asked_or_written()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+
+        await folder.ImportAsync(database, "--for-load");
+
+        var report = await File.ReadAllTextAsync(folder.PathOf("Shop.import.md"));
+        Assert.Contains("Written by `eolent db import --for-load`", report, StringComparison.Ordinal);
+        Assert.Contains("## Tables", report, StringComparison.Ordinal);
+        foreach (var part in new[] { "## Entities", "## Space", "## Grants", "## Risks", "compatibility.", "Identifier:", "required without" })
+        {
+            Assert.DoesNotContain(part, report, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(folder.PathOf("Shop.import.json"))!, "*.sql"));
+        Assert.Contains("eolent load add", folder.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_description_gives_names_codes_and_parts()
     {
         var database = await ShopAsync();
