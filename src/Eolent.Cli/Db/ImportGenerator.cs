@@ -377,6 +377,26 @@ internal static class ImportGenerator
             ? "            var key = await context.Set<" + root.Class + ">().Where(r => r." + root.IdentifierMember + " == start).Select(r => r.Key).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);\n            if (key is null)\n"
             : "            var found = await context.Set<" + root.Class + ">().Where(r => r." + root.IdentifierMember + " == start).Select(r => (" + keyType + "?)r.Key).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);\n            if (found is not { } key)\n";
 
+        // Without a text, a record is named by the end of its id (as a record of `entity add` is), and searched by it: a picker asks with q.
+        var condition = search is null ? $$"""
+
+                    if (!string.IsNullOrEmpty(search))
+                    {
+                        // No text names a record: q is its short id, the last eight hexadecimal digits of the id, or a part of it of at least four characters. No index holds it: the rows are scanned.
+                        var needle = search.Trim().ToLowerInvariant();
+                        if (needle.Length < 4)
+                        {
+                            return rows.Where(static x => false);
+                        }
+
+                        // EF Core translates neither a culture nor a range: ToString() and ToLower() become the text of the id in lower case on both databases.
+            #pragma warning disable CA1304, CA1305, CA1311, CA1862, IDE0057
+                        rows = rows.Where(x => {{id}}.ToString().ToLower().Substring(28).Contains(needle));
+            #pragma warning restore CA1304, CA1305, CA1311, CA1862, IDE0057
+                    }
+
+            """ : $"\n        if (!string.IsNullOrEmpty(search))\n        {{\n            rows = rows.Where(x => {search}{(entity.Display!.Nullable ? "!" : "")}.Contains(search));\n        }}\n";
+
         var body = $$"""
             /// <summary>
             /// Reads the records from the tables. The data layer lets only the bound tenant see them, and a record is there when its required parts are (hub ADR 0018, decision 13).
@@ -395,7 +415,7 @@ internal static class ImportGenerator
                         var wanted = ids.ToList();
                         rows = rows.Where(x => wanted.Contains({{id}}));
                     }
-            {{(search is null ? "" : $"\n        if (!string.IsNullOrEmpty(search))\n        {{\n            rows = rows.Where(x => {search}{(entity.Display!.Nullable ? "!" : "")}.Contains(search));\n        }}\n")}}
+            {{condition}}
                     return rows;
                 }
 
@@ -524,7 +544,8 @@ internal static class ImportGenerator
                     Sortable = ["id"],
                     Filterable = [new ListFilterSpec("id", ListFilterType.Uuid)],
                     // The order of the key of the table: stable and indexed; the key itself is never shown.
-                    DefaultSort = new ListSort("id", Descending: false),{{(entity.Display is null ? "" : "\n        Searchable = true,")}}
+                    DefaultSort = new ListSort("id", Descending: false),
+                    Searchable = true,
                 };
 
                 /// <summary>Maps the operations of the entity.</summary>
