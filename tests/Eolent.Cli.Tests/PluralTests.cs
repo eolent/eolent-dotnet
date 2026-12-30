@@ -32,6 +32,7 @@ public sealed class PluralTests : IDisposable
         await RunAsync("entity", "add", "Day", "--module", "Tracker");
         await RunAsync("entity", "add", "Quiz", "--module", "Tracker");
         await RunAsync("entity", "add", "Box", "--module", "Tracker", "--plural", "Boxs");
+        await RunAsync("entity", "add", "Person", "--module", "Tracker", "--plural", "People");
         var written = Snapshot();
 
         await RunAsync("entity", "add", "Box", "--module", "Tracker");
@@ -40,10 +41,13 @@ public sealed class PluralTests : IDisposable
         var plurals = Entities.Select(PluralOf);
         Assert.Equal("Categories VATClasses Days Quizzes Boxs", string.Join(' ', plurals));
 
-        // A plain `s` is recognised in the manifest too, where the definition is gone.
-        File.Delete(Path.Combine(_root, "src", "Octo.Tracker", "entities", "Box.json"));
-        await RunAsync("entity", "add", "Box", "--module", "Tracker");
-        Assert.Equal(written, Snapshot());
+        // It is read from the endpoints where the definition is gone.
+        foreach (var entity in new[] { "Box", "Person" })
+        {
+            File.Delete(Path.Combine(_root, "src", "Octo.Tracker", "entities", entity + ".json"));
+            await RunAsync("entity", "add", entity, "--module", "Tracker");
+            Assert.Equal(written, Snapshot());
+        }
     }
 
     private void Application()

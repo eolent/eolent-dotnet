@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace Eolent.Cli;
@@ -162,7 +162,7 @@ public sealed partial class CliApp
         }
 
         // The default is for a new entity: one that is there keeps the plural it was written with.
-        if (args.Get("plural") is null && RecordedPlural(moduleFolder, module, Path.Combine(moduleFolder, $"{prefix}.{module}.Api", "module.json"), name) is { } recorded)
+        if (args.Get("plural") is null && RecordedPlural(moduleFolder, prefix, module, name) is { } recorded)
         {
             plural = recorded;
         }
@@ -497,34 +497,40 @@ public sealed partial class CliApp
         return problem is null ? folder : null;
     }
 
-    // The plural an entity that is there was written with: from its definition, or, where that file is gone, the plain `s` of earlier versions if the manifest has its permissions.
-    private static string? RecordedPlural(string moduleFolder, string module, string manifest, string entity)
+    // The plural an entity that is there was written with: from its definition, or, where that has none, from the read permission in its endpoints.
+    private static string? RecordedPlural(string moduleFolder, string prefix, string module, string entity)
     {
         if (!PascalName().IsMatch(entity))
         {
             return null;
         }
 
+        var path = WebDefinition.PathOf(moduleFolder, entity);
+        var endpoints = Path.Combine(moduleFolder, $"{prefix}.{module}.Api", entity + "Endpoints.cs");
+        return (File.Exists(path) ? DefinedPlural(File.ReadAllText(path)) : null)
+            ?? (File.Exists(endpoints) && ReadPermission(module, File.ReadAllText(endpoints)) is { Success: true } said ? said.Groups["plural"].Value : null);
+    }
+
+    private static string? DefinedPlural(string json)
+    {
         try
         {
-            var path = WebDefinition.PathOf(moduleFolder, entity);
-            if (File.Exists(path))
-            {
-                using var definition = JsonDocument.Parse(File.ReadAllText(path));
-                return definition.RootElement.TryGetProperty("plural", out var plural) && plural.GetString() is { } said && PascalName().IsMatch(said) ? said : null;
-            }
-
-            return File.Exists(manifest)
-                && (JsonNode.Parse(File.ReadAllText(manifest)) as JsonObject)?["permissions"] is JsonArray permissions
-                && permissions.OfType<JsonObject>().Any(p => p["name"] is JsonValue name && name.TryGetValue<string>(out var said) && said == $"{module}.{entity}s")
-                ? entity + "s"
-                : null;
+            using var definition = JsonDocument.Parse(json);
+            return definition.RootElement.ValueKind == JsonValueKind.Object
+                && definition.RootElement.TryGetProperty("plural", out var plural)
+                && plural.ValueKind == JsonValueKind.String
+                && plural.GetString() is { } said
+                && PascalName().IsMatch(said) ? said : null;
         }
         catch (JsonException)
         {
             return null;
         }
     }
+
+    // `RequirePermission("Module.Plural.Read")` in the endpoints of an entity.
+    internal static Match ReadPermission(string module, string endpoints)
+        => Regex.Match(endpoints, "RequirePermission\\(\"" + Regex.Escape(module) + "\\.(?<plural>[A-Z][A-Za-z0-9]*)\\.Read\"\\)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>
     /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
