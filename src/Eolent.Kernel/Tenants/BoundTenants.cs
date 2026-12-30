@@ -47,14 +47,21 @@ internal sealed class ConfiguredBoundTenantProvider(IServiceProvider services) :
 }
 
 // An application whose modules declare boundTenant entities and whose bound tenant cannot be determined does not start (spec/tenancy.md section 4).
-internal sealed class BoundTenantStartCheck(IServiceProvider services, IBoundTenantProvider provider) : IHostedService
+// It asks in a scope of its own: an application's provider may be scoped.
+internal sealed class BoundTenantStartCheck(IServiceScopeFactory scopes) : IHostedService
 {
-    public Task StartAsync(CancellationToken cancellationToken)
+    public async Task StartAsync(CancellationToken cancellationToken)
     {
-        var missing = EolentBoundTenantServiceCollectionExtensions.ModulesWithBoundEntities(services).Where(m => provider.BoundTenantOf(m) is null).ToList();
-        return missing.Count == 0
-            ? Task.CompletedTask
-            : throw new InvalidOperationException($"No bound tenant for the boundTenant entities of {string.Join(", ", missing.Select(static m => $"module \"{m}\""))}: set Eolent:BoundTenants:<module> to the tenant's id (a single deployment uses its built-in tenant).");
+        var scope = scopes.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            var provider = scope.ServiceProvider.GetRequiredService<IBoundTenantProvider>();
+            var missing = EolentBoundTenantServiceCollectionExtensions.ModulesWithBoundEntities(scope.ServiceProvider).Where(m => provider.BoundTenantOf(m) is null).ToList();
+            if (missing.Count > 0)
+            {
+                throw new InvalidOperationException($"No bound tenant for the boundTenant entities of {string.Join(", ", missing.Select(static m => $"module \"{m}\""))}: set Eolent:BoundTenants:<module> to the tenant's id (a single deployment uses its built-in tenant).");
+            }
+        }
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

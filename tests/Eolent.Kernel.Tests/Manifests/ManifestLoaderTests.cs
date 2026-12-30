@@ -324,6 +324,25 @@ public sealed class ManifestLoaderTests
     }
 
     [Fact]
+    public void A_permission_that_creates_boundTenant_rows_is_not_shared_with_another_entity()
+    {
+        string With(string other) => Samples.Changed("identity", m =>
+        {
+            var entities = m["entities"]!.AsArray();
+            entities[0]!.AsObject()["tenancy"] = "boundTenant";
+            entities.Add(new JsonObject { ["name"] = "Note", ["tenancy"] = "tenantScoped" });
+            m["permissions"]!.AsArray().Add(new JsonObject { ["name"] = "Identity.People.Create" });
+            m["permissions"]!.AsArray().Add(new JsonObject { ["name"] = "Identity.Notes.Create" });
+            m["operations"]!.AsArray().Add(new JsonObject { ["operationId"] = "identityPeopleCreate", ["method"] = "POST", ["path"] = "/api/v1/people", ["permission"] = "Identity.People.Create", ["entity"] = "User" });
+            m["operations"]!.AsArray().Add(new JsonObject { ["operationId"] = "identityNotesCreate", ["method"] = "POST", ["path"] = "/api/v1/notes", ["permission"] = other, ["entity"] = "Note" });
+        });
+
+        var problem = Assert.Single(Assert.Throws<ManifestException>(() => ManifestLoader.Load(With("Identity.People.Create"), "x")).Problems);
+        Assert.Contains("\"identityNotesCreate\"", problem, System.StringComparison.Ordinal);
+        Assert.NotNull(ManifestLoader.Load(With("Identity.Notes.Create"), "x"));
+    }
+
+    [Fact]
     public void An_operation_of_a_boundTenant_entity_is_not_of_no_tenant()
     {
         var json = Samples.Changed("identity", m =>
