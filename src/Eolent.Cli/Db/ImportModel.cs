@@ -8,7 +8,13 @@ namespace Eolent.Cli.Db;
 /// <summary>A column of a row class of the generated module.</summary>
 internal sealed record GenColumn(ReportColumn Source, string Member, string Clr, bool Nullable)
 {
-    public string Declared => Clr + (Nullable ? "?" : "");
+    /// <summary>A column of a table that is written, whose default the database gives when a create leaves it out: the row holds none then.</summary>
+    public bool Defaulted { get; init; }
+
+    /// <summary>What the generated code writes here on its own: <c>fixed</c>, <c>timeOfCreate</c>, <c>timeOfChange</c> or null.</summary>
+    public string? Written { get; init; }
+
+    public string Declared => Clr + (Nullable || Defaulted ? "?" : "");
 }
 
 /// <summary>A table of the generated module: the row class that maps it. A table may belong to several entities, the class is one.</summary>
@@ -37,6 +43,9 @@ internal sealed record GenEntity(ReportEntity Source, IReadOnlyList<GenPart> Par
     /// <summary>The schema of the entity's tables.</summary>
     public required string Schema { get; init; }
 
+    /// <summary>Whether the entity can be created and changed: its writing is switched on in the report and nothing stands against it.</summary>
+    public bool Writable { get; init; }
+
     public string Name => Source.Name;
 
     public string Plural => Source.Plural;
@@ -46,7 +55,8 @@ internal sealed record GenEntity(ReportEntity Source, IReadOnlyList<GenPart> Par
     /// <summary>Whether every table of the record has a version, so the record has one.</summary>
     public bool Versioned => Parts.All(p => p.Table.VersionMember is not null);
 
-    public bool Zoned => new[] { Created, Updated }.Concat(Properties).Any(p => p is not null && p.Column.Source.Zone is not null);
+    public bool Zoned => new[] { Created, Updated }.Concat(Properties).Any(p => p is not null && p.Column.Source.Zone is not null)
+        || (Writable && Parts.SelectMany(static p => p.Table.Columns).Any(static c => c.Written is not null && c.Clr == "DateTime"));
 }
 
 /// <summary>What the generator writes a module from: an answered report.</summary>
@@ -59,17 +69,19 @@ internal sealed record GenModule(ImportReport Report, IReadOnlyList<GenTable> Ta
     public IEnumerable<string> OtherModules => Entities.SelectMany(e => e.References).Select(r => r.Module).OfType<string>().Distinct().Order(StringComparer.Ordinal);
 
     public bool Zoned => Entities.Any(e => e.Zoned);
+
+    public bool Writes => Entities.Any(static e => e.Writable);
 }
 
 /// <summary>Reads an answered report into the model of a module; <see cref="Open"/> names what has to be answered before.</summary>
 internal static class ImportModel
 {
-    private static readonly string[] Reserved = ["Key", "Id", "Version", "CreatedAt", "UpdatedAt", "Equals", "GetHashCode", "ToString", "GetType"];
+    private static readonly string[] Reserved = ["Key", "Id", "Version", "CreatedAt", "UpdatedAt", "Equals", "GetHashCode", "ToString", "GetType", "Read"];
 
     /// <summary>What keeps a module from being generated, in the order of the report; empty when the report is answered.</summary>
     public static IReadOnlyList<string> Open(ImportReport report)
     {
-        var open = new List<string>(report.Problems);
+        var open = report.Problems.Where(p => !ImportPlanner.IsLeftOut(p)).ToList();
         open.AddRange(report.Compatibility.Where(q => q.Answer is null).Select(q => $"compatibility.{q.Id} (safe or breaks): {q.Question}"));
         var entities = report.Usable().ToList();
         if (entities.Count == 0)
@@ -77,8 +89,28 @@ internal static class ImportModel
             open.Add("no entity has all its tables imported");
         }
 
+        foreach (var entity in entities.Where(static e => e.Writing.Enabled))
+        {
+            open.AddRange(ImportPlanner.AgainstWriting(report, entity).Select(why => $"writing cannot be switched on for {entity.Name}: {why}").Where(line => !open.Contains(line)));
+            if (entity.Delete)
+            {
+                open.Add($"{entity.Name}: delete is not generated yet; set delete to false");
+            }
+
+            // The key of a new record comes from the database, or is a new UUID.
+            var root = report.Table(entity.Root)!;
+            if (root.Key is { Generated: false } key && key.Type != "guid")
+            {
+                open.Add($"{entity.Name}: the database does not give the key {root.Table}.{key.Column}, so a record cannot be created; leave writing off");
+            }
+        }
+
         foreach (var table in entities.SelectMany(e => e.AllTables()).Distinct().Select(t => report.Table(t)!))
         {
+            // A table that is left out has no rows the module could show or name.
+            open.AddRange(table.Columns.Where(c => c is { Use: "reference", References.Module: null } && report.Table(c.References.Table)?.Decision != "import")
+                .Select(c => $"{table.Table}.{c.Column} refers to the table {c.References!.Table}, which is not imported: import that table too, or set the column's use to skip"));
+
             open.AddRange(table.Columns.Where(c => c.Timestamp is { Confirmed: null }).Select(c => $"{table.Table}.{c.Column}: is it the time of {(c.Timestamp!.As == "createdAt" ? "create" : "change")} (timestamp.confirmed: true or false)?"));
         }
 
@@ -88,13 +120,15 @@ internal static class ImportModel
     public static GenModule Build(ImportReport report)
     {
         var entities = report.Usable().ToList();
+        var writable = entities.Where(e => e.Writing.Enabled && !e.RootOnly && !ImportPlanner.AgainstWriting(report, e).Any()).ToList();
+        var written = writable.SelectMany(static e => e.AllTables()).ToHashSet(StringComparer.Ordinal);
         var tables = new Dictionary<string, GenTable>(StringComparer.Ordinal);
         foreach (var name in entities.SelectMany(e => e.AllTables()).Distinct(StringComparer.Ordinal))
         {
-            tables[name] = Table(report.Table(name)!, report.Database);
+            tables[name] = Table(report.Table(name)!, written.Contains(name));
         }
 
-        var built = entities.Select(e => Entity(e, entities, tables, report.Schema)).ToList();
+        var built = entities.Select(e => Entity(e, entities, tables, report.Schema, writable.Contains(e))).ToList();
         return new GenModule(report, [.. tables.Values.OrderBy(t => t.Class, StringComparer.Ordinal)], built);
     }
 
@@ -108,7 +142,7 @@ internal static class ImportModel
             .ToList();
     }
 
-    private static GenTable Table(ReportTable table, string database)
+    private static GenTable Table(ReportTable table, bool written)
     {
         var adoption = table.Adoption!;
         var key = table.Columns.First(c => c.Use == "key");
@@ -117,10 +151,12 @@ internal static class ImportModel
         var identifier = adoption.Identifier == "key" ? "Key" : adoption.Identifier == "none" ? "" : "Id";
         var columns = new List<GenColumn>();
         var reused = adoption.Version.StartsWith("reuse:", StringComparison.Ordinal) ? adoption.Version[6..] : null;
-        foreach (var column in table.Columns.Where(c => c.Use is "field" or "readOnly" or "reference" || c.Column == reused))
+        // A column the generated code writes on its own is mapped whatever the API does with it.
+        string? Own(ReportColumn c) => written && c.Use != "key" && c.Required?.Answer is "fixed" or "timeOfCreate" or "timeOfChange" ? c.Required.Answer : null;
+        foreach (var column in table.Columns.Where(c => c.Use is "field" or "readOnly" or "reference" || c.Column == reused || Own(c) is not null))
         {
-            var clr = column.Use == "reference" ? OfDatabase(column.DatabaseType) : Clr(column.Type ?? "datetime", column.DatabaseType, column.Zone);
-            var member = column.Property is null ? "Stamp" : Pascal(column.Property);
+            var clr = column.Use == "reference" ? OfDatabase(column.DatabaseType) : column.Type is { } type ? Clr(type, column.DatabaseType, column.Zone) : OfHidden(column, column.Column == reused);
+            var member = column.Property is not null ? Pascal(column.Property) : column.Column == reused ? "Stamp" : Naming.Pascal(Naming.Words(column.Column));
             if (column.Use == "reference")
             {
                 // The column holds the key of another record, of the type the database gives the column.
@@ -131,7 +167,16 @@ internal static class ImportModel
                 member = "Source" + member;
             }
 
-            columns.Add(new GenColumn(column, member, clr, column.Nullable));
+            if (columns.Exists(c => c.Member == member))
+            {
+                member = "Source" + member;
+            }
+
+            columns.Add(new GenColumn(column, member, clr, column.Nullable)
+            {
+                Written = Own(column),
+                Defaulted = written && column.Default is not null && column.Use is "field" or "reference" && Own(column) is null,
+            });
         }
 
         var doubled = columns.GroupBy(static c => c.Member, StringComparer.Ordinal).FirstOrDefault(static g => g.Count() > 1);
@@ -150,7 +195,26 @@ internal static class ImportModel
         return new GenTable(table, Naming.Pascal(Naming.Words(table.Table)) + "Row", key.Column, keyClr, identifier, columns, versionMember, versionClr, versionColumn);
     }
 
-    private static GenEntity Entity(ReportEntity entity, List<ReportEntity> all, Dictionary<string, GenTable> tables, string schema)
+    // The class of a column the report gives no type for: one it keeps out of the API.
+    private static string OfHidden(ReportColumn column, bool version)
+    {
+        var database = column.DatabaseType.Split('(', ' ')[0].ToLowerInvariant();
+        return database switch
+        {
+            _ when version => column.Zone is null ? "DateTimeOffset" : "DateTime",
+            "varchar" or "character" or "char" or "nvarchar" or "nchar" or "text" or "ntext" => "string",
+            "boolean" or "bool" or "bit" => "bool",
+            "numeric" or "decimal" or "money" or "smallmoney" => "decimal",
+            "date" => "DateOnly",
+            "datetimeoffset" or "timestamptz" => "DateTimeOffset",
+            "timestamp" => column.DatabaseType.Contains("with time zone", StringComparison.Ordinal) ? "DateTimeOffset" : "DateTime",
+            "datetime" or "datetime2" or "smalldatetime" => "DateTime",
+            _ when OfDatabase(database) is { } other && other != "string" => other,
+            _ => throw new ImportException($"the column {column.Column} has the type {column.DatabaseType}, which the generated code cannot write"),
+        };
+    }
+
+    private static GenEntity Entity(ReportEntity entity, List<ReportEntity> all, Dictionary<string, GenTable> tables, string schema, bool writable)
     {
         var parts = new List<GenPart> { new(tables[entity.Root], "root", false) };
         parts.AddRange(entity.RequiredParts.Select((t, i) => new GenPart(tables[t], "p" + (i + 1).ToString(CultureInfo.InvariantCulture), false)));
@@ -164,6 +228,12 @@ internal static class ImportModel
             foreach (var column in part.Table.Columns.Where(c => c.Source.Property is not null))
             {
                 var source = column.Source;
+                // A fixed value is the application's own business: the API does not show it.
+                if (writable && column.Written == "fixed")
+                {
+                    continue;
+                }
+
                 var type = source.Use == "reference" ? "Guid" : source.Codes is not null ? "string" : ApiClr(source.Type!);
                 // Without a foreign key that the database enforces, a row may name a record that is gone; a record of another
                 // module may be one that the module does not answer.
@@ -226,7 +296,7 @@ internal static class ImportModel
         }
 
         var display = properties.FirstOrDefault(p => p.Column.Source.Property == entity.DisplayField && p.Type == "string" && !p.Part.Optional && p.Column.Source.Codes is null);
-        return new GenEntity(entity, parts, properties, references, created, updated, display) { Schema = schema };
+        return new GenEntity(entity, parts, properties, references, created, updated, display) { Schema = schema, Writable = writable };
     }
 
     /// <summary>The class of a column as the row holds it: narrow integers stay narrow, a time without a zone is a <c>DateTime</c>.</summary>
