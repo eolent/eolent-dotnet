@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Eolent.Kernel.Audit;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
+using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -42,6 +43,9 @@ public static class EolentDataServiceCollectionExtensions
         services.TryAddSingleton<IConflictRetry, ConflictRetryService>();
         // The database is one of the things GET /health/ready asks about.
         services.TryAddEnumerable(ServiceDescriptor.Scoped<Eolent.Kernel.Health.IReadinessCheck, DatabaseReadinessCheck<TContext>>());
+        // The tables of bound-tenant entities, which no migration covers, and the tenant they belong to (hub ADR 0017 and 0018).
+        services.TryAddSingleton<ImportedTablesState<TContext>>();
+        services.AddEolentBoundTenants();
         // Warns at start-up while a registered secret column holds values on a legacy purpose; without columns it does nothing.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, LegacySecretCheck>());
         return services;
