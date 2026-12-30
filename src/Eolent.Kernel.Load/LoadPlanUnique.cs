@@ -138,17 +138,23 @@ internal sealed class PlanUnique
         return values;
     }
 
-    // Takes the values of the row for it, or says which rule has given one of them away.
+    // Takes the values of the row for it, or says which rule has given one of them away. A refused row is noted under every rule that has given its value away, and takes no other value.
     public (string Code, string Field)? Claim(IReadOnlyList<string?> values, string legacyId)
     {
         var mine = _mine.TryGetValue(LegacyIds.Short(legacyId), out var record) ? record : (Guid?)null;
+        (string Code, string Field)? refused = null;
         for (var i = 0; i < _rules.Count; i++)
         {
             if (values[i] is { } value && _rules[i].Claimed.TryGetValue(value, out var holders) && holders.Any(h => h.Record is null || h.Record != mine))
             {
                 holders.Add((mine, legacyId));
-                return (_rules[i].Declared.Code, string.Join('+', _rules[i].Fields.Select(static f => f.Name)));
+                refused ??= (_rules[i].Declared.Code, string.Join('+', _rules[i].Fields.Select(static f => f.Name)));
             }
+        }
+
+        if (refused is not null)
+        {
+            return refused;
         }
 
         for (var i = 0; i < _rules.Count; i++)
