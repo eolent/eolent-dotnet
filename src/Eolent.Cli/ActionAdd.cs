@@ -77,9 +77,9 @@ public sealed partial class CliApp
                     return "--request " + fieldProblem;
                 }
 
-                if (field.IsSecret || field.Reference is not null || field.Values is not null || field.Server)
+                if (field.IsSecret || field.IsJson || field.Reference is not null || field.Values is not null || field.Server)
                 {
-                    return $"--request: the field {field.Name} of the request takes required, a length or precision=P,S only (no secret, ref=, values= or server)";
+                    return $"--request: the field {field.Name} of the request takes required, a length or precision=P,S only (no secret, json, ref=, values= or server)";
                 }
 
                 if (request.Any(f => string.Equals(f.Name, field.Name, StringComparison.OrdinalIgnoreCase)))

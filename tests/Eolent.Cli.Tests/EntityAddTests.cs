@@ -328,6 +328,33 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("no write-only input", _output.ToString(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("data:json:40001", "from 1 to 40000")]
+    [InlineData("data:json:default=x", "default")]
+    [InlineData("data:json:values=A|B", "values=A|B|C is for a string field")]
+    [InlineData("data:json:ref=Customer", "is for a guid field")]
+    public void A_json_field_that_cannot_work_is_refused_with_the_reason(string text, string reason)
+    {
+        var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
+        Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_json_field_is_read_of_one_record_and_left_out_of_a_list()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "data:json:required", "--field", "extra:json:500"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var entity = File.ReadAllText(Path.Combine(module, "Acme.Billing.Domain", "Customer.cs"));
+        Assert.Contains("public JsonField Data { get; set; } = JsonField.Parse(\"{}\");", entity, StringComparison.Ordinal);
+        Assert.Contains("public JsonField? Extra { get; set; }", entity, StringComparison.Ordinal);
+        var rules = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerRules.cs"));
+        Assert.Contains("public const int DataLength = 20000;", rules, StringComparison.Ordinal);
+        Assert.Contains("public const int ExtraLength = 500;", rules, StringComparison.Ordinal);
+        var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        Assert.Contains("record CustomerListItem(Guid Id, string Name, string Version,", endpoints, StringComparison.Ordinal);
+        Assert.Contains("Extra = ReadObject(patch, \"extra\", cleared)", endpoints, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_field_of_fixed_values_gets_its_codes_its_check_and_its_default_on_create()
     {

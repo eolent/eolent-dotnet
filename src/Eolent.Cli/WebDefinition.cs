@@ -102,7 +102,7 @@ internal static class WebDefinition
                 json.WriteString("name", field.Wire);
                 json.WriteString("type", TypeName(field.Type));
                 json.WriteBoolean("required", field.Required);
-                if (field.Type == FieldType.String)
+                if (field.Type is FieldType.String or FieldType.Json)
                 {
                     json.WriteNumber("length", field.Length);
                 }
@@ -251,6 +251,7 @@ internal static class WebDefinition
         FieldType.DateTime => "datetime",
         FieldType.Guid => "guid",
         FieldType.Secret => "secret",
+        FieldType.Json => "json",
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, "a field type the definition has no name for"),
     };
 }

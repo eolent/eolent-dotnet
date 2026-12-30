@@ -19,6 +19,8 @@ internal enum FieldType
     Guid,
     /// <summary>A secret of the record: written, never read back (hub spec/settings.md section 2a).</summary>
     Secret,
+    /// <summary>A JSON field: an object of a shape that is not fixed (spec/api-conventions.md section 4).</summary>
+    Json,
 }
 
 /// <summary>One field of a generated entity, as <c>--field name:type[:option]...</c> describes it.</summary>
@@ -47,6 +49,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     public string Clr => Type switch
     {
         FieldType.String or FieldType.Secret => "string",
+        FieldType.Json => "JsonField",
         FieldType.Int => "int",
         FieldType.Long => "long",
         FieldType.Decimal => "decimal",
@@ -57,7 +60,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     };
 
     /// <summary>Whether the type is a value type (so that "no value" needs a nullable type).</summary>
-    public bool IsValue => !IsText;
+    public bool IsValue => !IsText && !IsJson;
 
     /// <summary>Whether the property of the entity is a text: a string, or the protected text of a secret.</summary>
     public bool IsText => Type is FieldType.String or FieldType.Secret;
@@ -65,11 +68,14 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     /// <summary>Whether the field is a secret of the record.</summary>
     public bool IsSecret => Type == FieldType.Secret;
 
+    /// <summary>Whether the field is a JSON field: no list carries it, nothing sorts or filters by it, and it never names a row.</summary>
+    public bool IsJson => Type == FieldType.Json;
+
     /// <summary>The type of the property of the entity and of the response: required text and value types are not nullable.</summary>
     public string PropertyType => Required ? Clr : Clr + "?";
 
     /// <summary>The type of the parameter of the create record: a value that is required is still nullable, so that a missing one is told apart from zero; a text with a default is nullable, so that a missing one takes the default.</summary>
-    public string CreateType => IsText && Default is null ? PropertyType : Clr + "?";
+    public string CreateType => (IsText && Default is null) || IsJson ? PropertyType : Clr + "?";
 
     /// <summary>The type of the property of the change: every one is nullable (an absent property leaves the field alone).</summary>
     public string ChangeType => Clr + "?";
@@ -80,6 +86,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
         FieldType.String when Values is not null => "\"" + Values[0] + "\"",
         FieldType.String => Text("Sample"),
         FieldType.Secret => "\"sample-secret-1\"",
+        FieldType.Json => "JsonField.Parse(\"{\\\"size\\\":1}\")",
         FieldType.Int => "1",
         FieldType.Long => "1L",
         FieldType.Decimal => DecimalSample(first: true),
@@ -95,6 +102,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
         FieldType.String when Values is not null => "\"" + Values[^1] + "\"",
         FieldType.String => Text("Other"),
         FieldType.Secret => "\"sample-secret-2\"",
+        FieldType.Json => "JsonField.Parse(\"{\\\"size\\\":2}\")",
         FieldType.Int => "2",
         FieldType.Long => "2L",
         FieldType.Decimal => DecimalSample(first: false),
@@ -386,11 +394,12 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             "DATETIME" => FieldType.DateTime,
             "GUID" => FieldType.Guid,
             "SECRET" => FieldType.Secret,
+            "JSON" => FieldType.Json,
             _ => null,
         };
         if (type is null)
         {
-            return (null, $"the type \"{parts[1]}\" of \"{name}\" is not one of string, int, long, decimal, bool, date, datetime, guid, secret");
+            return (null, $"the type \"{parts[1]}\" of \"{name}\" is not one of string, int, long, decimal, bool, date, datetime, guid, secret, json");
         }
 
         if (type == FieldType.Secret)
@@ -423,11 +432,20 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             {
                 server = true;
             }
-            else if (length is null && type == FieldType.String && LooksLikeLength(option) && !TryLength(option, out _))
+            else if (length is null && type == FieldType.Json && LooksLikeLength(option))
+            {
+                if (!TryLength(option, JsonMaxLength, out var characters))
+                {
+                    return (null, $"the length of \"{name}\" must be a whole number from 1 to {JsonMaxLength} (\"{option}\"), the longest JSON field");
+                }
+
+                length = characters;
+            }
+            else if (length is null && type == FieldType.String && LooksLikeLength(option) && !TryLength(option, MaxLength, out _))
             {
                 return (null, $"the length of \"{name}\" must be a whole number from 1 to {MaxLength} (\"{option}\"); there is no unbounded text type yet: give {MaxLength} and widen it in the validators and the model by hand if the text can be longer");
             }
-            else if (length is null && TryLength(option, out var parsed))
+            else if (length is null && TryLength(option, MaxLength, out var parsed))
             {
                 if (type != FieldType.String)
                 {
@@ -481,7 +499,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             }
         }
 
-        var field = new EntityField(name, type.Value, required, length ?? 100, precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server);
+        var field = new EntityField(name, type.Value, required, length ?? (type == FieldType.Json ? JsonDefaultLength : 100), precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server);
         if (defaultValue is not null && (values is null || !values.Contains(defaultValue, StringComparer.Ordinal)))
         {
             return (null, $"default={defaultValue} of \"{name}\" is not one of its values; a default needs values=A|B|C and names one of them");
@@ -519,12 +537,17 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
 
     private const int MaxLength = 4000;
 
+    // The limits of JsonField, which the tool does not reference.
+    private const int JsonDefaultLength = 20_000;
+
+    private const int JsonMaxLength = 40_000;
+
     private static bool LooksLikeLength(string option)
         => option.StartsWith("len=", StringComparison.OrdinalIgnoreCase) || (option.Length > 0 && option.All(char.IsAsciiDigit));
 
-    private static bool TryLength(string option, out int length)
+    private static bool TryLength(string option, int limit, out int length)
     {
         var text = option.StartsWith("len=", StringComparison.OrdinalIgnoreCase) ? option[4..] : option;
-        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out length) && length is >= 1 and <= MaxLength;
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out length) && length is >= 1 && length <= limit;
     }
 }
