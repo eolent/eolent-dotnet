@@ -649,8 +649,8 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Contains("ListFilterType.LargeWholeNumber", File.ReadAllText(Path.Combine(folder, "Acme.Shop.Api", "CategoryEndpoints.cs")), StringComparison.Ordinal);
         using var definition = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "entities", "Category.json")));
         var number = definition.RootElement.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "number");
-        Assert.Equal("string", number.GetProperty("type").GetString());
-        Assert.Equal(20, number.GetProperty("length").GetInt32());
+        // The screens show and export it as the 64-bit number it is; only the API's answer holds it as a string.
+        Assert.Equal("long", number.GetProperty("type").GetString());
         Assert.True(number.GetProperty("readOnly").GetBoolean());
     }
 

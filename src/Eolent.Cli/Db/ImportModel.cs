@@ -330,7 +330,7 @@ internal static class ImportModel
         {
             var root = parts[0];
             var key = root.Table.Source.Columns.First(c => c.Use == "key");
-            var column = new GenColumn(new ReportColumn { Column = key.Column, DatabaseType = key.DatabaseType, Use = "readOnly", Property = number.Property, Type = root.Table.Source.Key!.Type, Length = root.Table.KeyClr == "long" ? 20 : null }, "Key", root.Table.KeyClr, false) { Number = true };
+            var column = new GenColumn(new ReportColumn { Column = key.Column, DatabaseType = key.DatabaseType, Use = "readOnly", Property = number.Property, Type = root.Table.Source.Key!.Type }, "Key", root.Table.KeyClr, false) { Number = true };
             var name = Pascal(number.Property);
             if (name == entity.Name || Reserved.Contains(name))
             {

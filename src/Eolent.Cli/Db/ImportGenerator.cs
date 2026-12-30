@@ -640,7 +640,7 @@ internal static class ImportGenerator
         var fields = entity.Properties.Select(x =>
         {
             var source = x.Column.Source;
-            var type = source.Use == "reference" ? FieldType.Guid : source.Codes is not null || x.Column.AsText ? FieldType.String : x.Type switch
+            var type = source.Use == "reference" ? FieldType.Guid : source.Codes is not null ? FieldType.String : x.Type switch
             {
                 "string" => FieldType.String,
                 "int" => FieldType.Int,
