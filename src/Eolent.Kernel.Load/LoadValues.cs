@@ -227,7 +227,8 @@ internal static class LoadValues
             value = Old(rule.Column!);
             if (field.Transform is { } transform)
             {
-                value = transform.Apply(value);
+                // A module's transform gets an object as its JSON text, as it gets every value of a JSON column.
+                value = transform.Apply(value is LoadJsonObject nested ? nested.Json : value);
             }
 
             if (rule.Map is { } map && value is not null && value is not string { Length: 0 })
@@ -268,12 +269,12 @@ internal static class LoadValues
             return Of(Text(value, field));
         }
 
-        // JSON text, or a column of a JSON type, which a source reads as text (spec/load.md section 3). The length is the target's to check.
+        // JSON text, a column of a JSON type, which a source reads as text, or an object in a folder of JSON files (spec/load.md section 3). The length is the target's to check.
         if (type == typeof(JsonField))
         {
             try
             {
-                var parsed = JsonField.Parse(value as string ?? throw wrong);
+                var parsed = JsonField.Parse(value is LoadJsonObject nested ? nested.Json : value as string ?? throw wrong);
                 return (JsonNode.Parse(parsed.Text)!, parsed.Text);
             }
             catch (FormatException)

@@ -23,6 +23,8 @@ public sealed class Customer : ITenantScoped, IVersioned, ISoftDeletable
 
     public string? Note { get; set; }
 
+    public JsonField? Profile { get; set; }
+
     public decimal InvoiceTotal { get; set; }
 
     public Guid? ReferredById { get; set; }
