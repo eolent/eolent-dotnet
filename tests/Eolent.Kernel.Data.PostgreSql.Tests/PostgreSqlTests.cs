@@ -640,3 +640,13 @@ public sealed class PostgreSqlBatchTests(PostgreSqlFixture fixture) : BatchContr
         Assert.Equal(1, undone);
     }
 }
+
+/// <summary>The example of a call to another system between two commits (docs/integrations.md), on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlOutsideCallTests(PostgreSqlFixture fixture) : Eolent.Bookings.DataContract.OutsideCallContract
+{
+    protected override string EmptyDatabase() => fixture.EmptyConnectionString(Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentPostgreSql(connectionString);
+}
