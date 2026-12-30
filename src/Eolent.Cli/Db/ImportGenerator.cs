@@ -497,7 +497,7 @@ internal static class ImportGenerator
             /// <summary>The envelope of the list (spec/api-conventions.md section 5).</summary>
             public sealed record {{name}}ListResponse(IReadOnlyList<{{name}}> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
 
-            /// <summary>The operations of the entity: {{(entity.Writable ? "it is listed, read, created and changed, not deleted" : "it is read-only, so there are no others")}}. {{Notice}}</summary>
+            /// <summary>The operations of the entity: {{(entity.Deletable ? "it is listed, read, created, changed and deleted" : entity.Writable ? "it is listed, read, created and changed, not deleted" : "it is read-only, so there are no others")}}. {{Notice}}</summary>
             public static class {{name}}Endpoints
             {
                 private const string Module = {{module.Name}}Endpoints.Module;
@@ -668,7 +668,7 @@ internal static class ImportGenerator
             targets[reference.Property.Name] = new ReferenceTarget(target.Name, target.Plural, ApiRoute.SegmentOf(target.Plural), ApiRoute.IdParamOf(target.Name), target.Display?.Wire ?? "id", false);
         }
 
-        var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Create: entity.Writable, Update: entity.Writable);
+        var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Delete: entity.Deletable, Create: entity.Writable, Update: entity.Writable);
         return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets, imported: true, createdAt: entity.Created is not null,
             // The screens put a section of these records under a record they refer to, which filters the list by that reference.
             listFilters: entity.References.All(r => entity.Filters.Any(f => f.Reference == r)),
@@ -695,10 +695,17 @@ internal static class ImportGenerator
         foreach (var entity in module.Entities.Where(static e => e.Writable))
         {
             texts[$"{module.Name}.{entity.Name}.Duplicate.Title"] = "Another record has one of these values, and it must be unique; nothing was written";
+            if (KeepsRoot(module, entity))
+            {
+                texts[$"{module.Name}.{entity.Name}.PartOfAnother.Title"] = "This record is also a record of another kind, which deleting it would take along; nothing was written";
+            }
         }
 
         return new GenFile($"{p}.Api/i18n/en.json", texts.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = "\n" }) + "\n");
     }
+
+    // A delete of this entity can be refused because another entity keeps a part on the same root (decision 13).
+    private static bool KeepsRoot(GenModule module, GenEntity entity) => entity.Deletable && ImportWriteGenerator.Siblings(module, entity).Count > 0;
 
     private static GenFile Manifest(string p, GenModule module, string version, bool access)
     {
@@ -714,6 +721,11 @@ internal static class ImportGenerator
             {
                 permissions.Add(new JsonObject { ["name"] = permission + ".Create", ["displayName"] = "Create " + entity.Plural, ["parent"] = permission });
                 permissions.Add(new JsonObject { ["name"] = permission + ".Update", ["displayName"] = "Change " + entity.Plural, ["parent"] = permission });
+            }
+
+            if (entity.Deletable)
+            {
+                permissions.Add(new JsonObject { ["name"] = permission + ".Delete", ["displayName"] = "Delete " + entity.Plural, ["parent"] = permission });
             }
 
             entities.Add(new JsonObject { ["name"] = entity.Name, ["tenancy"] = "boundTenant", ["auditing"] = true });
@@ -735,6 +747,11 @@ internal static class ImportGenerator
             {
                 operations.Add(Operation("Create", path, $"Create a {entity.Name}.", "POST", "Create"));
                 operations.Add(Operation("Update", path + "/{" + ApiRoute.IdParamOf(entity.Name) + "}", $"Change a {entity.Name} (JSON Merge Patch).", "PATCH", "Update"));
+            }
+
+            if (entity.Deletable)
+            {
+                operations.Add(Operation("Delete", path + "/{" + ApiRoute.IdParamOf(entity.Name) + "}", $"Delete a {entity.Name}.", "DELETE", "Delete"));
             }
         }
 
@@ -769,12 +786,10 @@ internal static class ImportGenerator
         manifest["operations"] = operations;
         if (module.Writes)
         {
-            manifest["errors"] = new JsonArray([.. module.Entities.Where(static e => e.Writable).Select(e => (JsonNode)new JsonObject
-            {
-                ["code"] = $"{module.Name}.{e.Name}.Duplicate",
-                ["status"] = 409,
-                ["description"] = $"A unique index of the database refuses the {e.Name}: another record has one of its values.",
-            })]);
+            JsonObject Refusal(string code, string description) => new() { ["code"] = code, ["status"] = 409, ["description"] = description };
+            var errors = module.Entities.Where(static e => e.Writable).Select(e => (JsonNode)Refusal($"{module.Name}.{e.Name}.Duplicate", $"A unique index of the database refuses the {e.Name}: another record has one of its values."));
+            var kept = module.Entities.Where(e => KeepsRoot(module, e)).Select(e => (JsonNode)Refusal($"{module.Name}.{e.Name}.PartOfAnother", $"The {e.Name} is also a record of another entity of the module, so it is not deleted."));
+            manifest["errors"] = new JsonArray([.. errors, .. kept]);
             manifest["localization"] = new JsonObject { ["defaultCulture"] = "en", ["resources"] = new JsonArray("i18n/en.json") };
         }
 
@@ -787,7 +802,7 @@ internal static class ImportGenerator
 
             Screens over the schema `{module.Report.Schema}` of a database that another application owns and keeps writing. Generated by `eolent db import` from `import/{module.Name}.import.json`; the code is yours.
 
-            - {(module.Writes ? $"Created and changed through the API, as the report switched writing on: {string.Join(", ", module.Entities.Where(static e => e.Writable).Select(static e => e.Name))}. Nothing is deleted. The other application checks no version, so it must have stopped writing these tables, or it can overwrite a change without a word." : "Every entity is read-only.")} **{Notice}** Say so on the screens you build over it.
+            - {(module.Writes ? $"Created and changed through the API, as the report switched writing on: {string.Join(", ", module.Entities.Where(static e => e.Writable).Select(static e => e.Name))}. {(module.Entities.Any(static e => e.Deletable) ? "Deleted: " + string.Join(", ", module.Entities.Where(static e => e.Deletable).Select(static e => e.Name)) + "." : "Nothing is deleted.")} The other application checks no version, so it must have stopped writing these tables, or it can overwrite a change without a word." : "Every entity is read-only.")} **{Notice}** Say so on the screens you build over it.
             - The tables are not in the migrations. The scripts in `import/` added what Eolent needs (`eolent_id`, on SQL Server `eolent_version`); run them before the application, and `rollback` to remove them.
             - The records belong to one tenant: set `Eolent:BoundTenants:{module.Key}` to its id (a single-tenant deployment needs no setting).
             - The key of a table never leaves the server: the API names a row by `eolent_id` (or by its UUID key).

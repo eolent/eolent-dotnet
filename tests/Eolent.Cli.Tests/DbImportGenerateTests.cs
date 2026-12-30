@@ -425,6 +425,37 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public async Task Delete_switched_on_in_the_report_removes_the_parts_first_and_needs_writing()
+    {
+        var report = Report();
+        report.Entities[1].Delete = true;
+        await SaveAsync(report);
+        Assert.Equal(1, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+        Assert.Contains("Product: delete needs writing to be switched on", _output.ToString(), StringComparison.Ordinal);
+
+        SwitchOn(report.Entities[1]);
+        await SaveAsync(report);
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        string Read(string file) => File.ReadAllText(Path.Combine(folder, file));
+        using var manifest = JsonDocument.Parse(Read("Acme.Shop.Api/module.json"));
+        var deletes = manifest.RootElement.GetProperty("operations").EnumerateArray().Where(static o => o.GetProperty("method").GetString() == "DELETE")
+            .Select(static o => o.GetProperty("path").GetString() + " " + o.GetProperty("permission").GetString()).ToList();
+        Assert.Equal(["/api/v1/products/{productId} Shop.Products.Delete"], deletes);
+        var writer = Read("Acme.Shop.Infrastructure/ProductWriter.cs");
+        var removal = writer[writer.IndexOf("public Task DeleteAsync", StringComparison.Ordinal)..];
+        Assert.Contains("precondition(before);", removal, StringComparison.Ordinal);
+        Assert.True(removal.IndexOf("Set<ProductPersonsRow>", StringComparison.Ordinal) < removal.IndexOf("Set<ProductsRow>().SingleAsync", StringComparison.Ordinal));
+        Assert.Contains("audit.RecordDelete(\"shop\", \"Product\"", removal, StringComparison.Ordinal);
+        Assert.Contains(".RequiresIfMatch()", Read("Acme.Shop.Api/ProductEndpoints.cs"), StringComparison.Ordinal);
+        using var definition = JsonDocument.Parse(Read("entities/Product.json"));
+        Assert.True(definition.RootElement.GetProperty("delete").GetBoolean());
+        Assert.False(definition.RootElement.TryGetProperty("softDelete", out _));
+    }
+
+    [Fact]
     public async Task Ui_writes_the_screens_of_every_entity_into_the_web_project()
     {
         await SaveAsync(Report());
@@ -470,7 +501,6 @@ public sealed class DbImportGenerateTests : IDisposable
         var report = Report();
         SwitchOn(report.Entities[1]);
         report.Entities[1].Writing.OtherApplicationKeepsOtherDataUpToDate = "unknown";
-        report.Entities[1].Delete = true;
         report.Tables[1].Key!.Generated = false;
         await SaveAsync(report);
 
@@ -478,7 +508,6 @@ public sealed class DbImportGenerateTests : IDisposable
 
         var output = _output.ToString();
         Assert.Contains("otherApplicationKeepsOtherDataUpToDate", output, StringComparison.Ordinal);
-        Assert.Contains("delete is not generated yet", output, StringComparison.Ordinal);
         Assert.Contains("the database does not give the key products.product_id", output, StringComparison.Ordinal);
         Assert.Empty(_runner.Commands);
     }

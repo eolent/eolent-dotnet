@@ -67,6 +67,9 @@ internal sealed record GenEntity(ReportEntity Source, IReadOnlyList<GenPart> Par
     /// <summary>Whether the entity can be created and changed: its writing is switched on in the report and nothing stands against it.</summary>
     public bool Writable { get; init; }
 
+    /// <summary>The report switched delete on for an entity that is written (hub ADR 0018, decisions 9 and 13).</summary>
+    public bool Deletable { get; init; }
+
     public string Name => Source.Name;
 
     public string Plural => Source.Plural;
@@ -113,11 +116,6 @@ internal static class ImportModel
         foreach (var entity in entities.Where(static e => e.Writing.Enabled))
         {
             open.AddRange(ImportPlanner.AgainstWriting(report, entity).Select(why => $"writing cannot be switched on for {entity.Name}: {why}").Where(line => !open.Contains(line)));
-            if (entity.Delete)
-            {
-                open.Add($"{entity.Name}: delete is not generated yet; set delete to false");
-            }
-
             // The key of a new record comes from the database, or is a new UUID.
             var root = report.Table(entity.Root)!;
             if (root.Key is { Generated: false } key && key.Type != "guid")
@@ -125,6 +123,9 @@ internal static class ImportModel
                 open.Add($"{entity.Name}: the database does not give the key {root.Table}.{key.Column}, so a record cannot be created; leave writing off");
             }
         }
+
+        // Delete is a write: it needs the answers that switching writing on asks for.
+        open.AddRange(entities.Where(static e => e.Delete && !e.Writing.Enabled).Select(static e => $"{e.Name}: delete needs writing to be switched on (writing.enabled)"));
 
         foreach (var table in entities.SelectMany(e => e.AllTables()).Distinct().Select(t => report.Table(t)!))
         {
@@ -389,7 +390,7 @@ internal static class ImportModel
             }
         }
 
-        return new GenEntity(entity, parts, properties, references, created, updated, display) { Searched = searched, Schema = report.Schema, Writable = writable, Sorts = sorts, Filters = filters, Columns = columns };
+        return new GenEntity(entity, parts, properties, references, created, updated, display) { Searched = searched, Schema = report.Schema, Writable = writable, Deletable = writable && entity.Delete, Sorts = sorts, Filters = filters, Columns = columns };
     }
 
     /// <summary>The class of a column as the row holds it: narrow integers stay narrow, a time without a zone is a <c>DateTime</c>.</summary>

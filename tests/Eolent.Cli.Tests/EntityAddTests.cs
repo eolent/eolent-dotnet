@@ -71,6 +71,9 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("return Results.NoContent();", endpoints, StringComparison.Ordinal);
         Assert.Contains("A_deleted_customer_is_removed_and_committed", Read("../../tests/Acme.Billing.Tests/CustomerServiceTests.cs"), StringComparison.Ordinal);
         Assert.Contains("A_removed_row_is_gone_after_the_save", Read("../../tests/Acme.Billing.Tests/CustomerStoreTests.cs"), StringComparison.Ordinal);
+        // The entity is the application's own: its screens say nothing of another application.
+        using var definition = JsonDocument.Parse(Read("entities/Customer.json"));
+        Assert.False(definition.RootElement.TryGetProperty("externalChanges", out _));
         using var manifest = JsonDocument.Parse(File.ReadAllText(Api("module.json")));
         Assert.Contains(manifest.RootElement.GetProperty("permissions").EnumerateArray(), static p => p.GetProperty("name").GetString() == "Billing.Customers.Delete" && p.GetProperty("parent").GetString() == "Billing.Customers");
     }
