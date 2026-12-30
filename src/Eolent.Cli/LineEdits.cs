@@ -96,20 +96,38 @@ internal static class LineEdits
         var lines = s.Service;
         var byHand = $"{p}Endpoints is not as eolent entity add writes it (a create, read or change handler or its mapping differs): answer the {p} with its lines there by hand, as {p}Lines.cs shows, or undo the change and run again";
         text = Once(text, $"public static class {p}Endpoints\n", $"public static partial class {p}Endpoints\n", byHand);
-        var response = Regex.Match(text, $@"^public sealed record {p}Response\(.*\)(?<end>;)$", RegexOptions.Multiline | RegexOptions.CultureInvariant, Limit);
+        if (s.Total is { } total)
+        {
+            text = text.Replace("string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt", $"decimal {total.Name}, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt", StringComparison.Ordinal)
+                .Replace("entity.Version, entity.CreatedAt, entity.UpdatedAt", $"entity.{total.Name}, entity.Version, entity.CreatedAt, entity.UpdatedAt", StringComparison.Ordinal);
+        }
+
+        var response = Regex.Match(text, $@"^public sealed record {p}Response\((?<fields>.*)\)(?<end>;)$", RegexOptions.Multiline | RegexOptions.CultureInvariant, Limit);
         if (!response.Success)
         {
             throw new InvalidOperationException(byHand);
         }
 
+        var fields = response.Groups["fields"].Value;
         var semicolon = response.Groups["end"].Index;
         text = string.Concat(text.AsSpan(0, semicolon),
-            $"\n{{\n    /// <summary>The lines, in their order; the items of a list have none.</summary>\n    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]\n    public IReadOnlyList<{s.Child}Response>? Lines {{ get; init; }}\n}}",
+            $"\n{{\n    /// <summary>The lines, in their order.</summary>\n    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]\n    public IReadOnlyList<{s.Child}Response>? Lines {{ get; init; }}\n}}",
             text.AsSpan(semicolon + 1));
-        if (s.Total is { } total)
+
+        // The items of a list have no lines, in the answer and in the description (spec/lines.md section 2): a list answers a record of its own, as it does already for a record with long text.
+        if (!text.Contains($"public sealed record {p}ListItem(", StringComparison.Ordinal))
         {
-            text = text.Replace("string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt", $"decimal {total.Name}, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt", StringComparison.Ordinal)
-                .Replace("entity.Version, entity.CreatedAt, entity.UpdatedAt", $"entity.{total.Name}, entity.Version, entity.CreatedAt, entity.UpdatedAt", StringComparison.Ordinal);
+            var envelope = "/// <summary>The envelope of a list";
+            text = Once(text, envelope, $"/// <summary>An item of a list of {p}: without the lines, which the read of one {p} carries (spec/lines.md section 2).</summary>\npublic sealed record {p}ListItem({fields});\n\n{envelope}", byHand);
+            text = Once(text, $"public sealed record {p}ListResponse(IReadOnlyList<{p}Response> Items", $"public sealed record {p}ListResponse(IReadOnlyList<{p}ListItem> Items", byHand);
+            var show = Regex.Match(text, $@"^    (private|internal) static {p}Response Show\({p} entity\) => new(?<args>\(.*\));\n", RegexOptions.Multiline | RegexOptions.CultureInvariant, Limit);
+            if (!show.Success || !text.Contains(".Select(Show)", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(byHand);
+            }
+
+            text = text.Insert(show.Index + show.Length, $"\n    private static {p}ListItem Item({p} entity) => new{show.Groups["args"].Value};\n")
+                .Replace(".Select(Show)", ".Select(Item)", StringComparison.Ordinal);
         }
 
         var one = $"(Func<string, HttpContext, {p}Service, Task<IResult>>)";
@@ -150,7 +168,7 @@ internal static class LineEdits
             text = string.Concat(text.AsSpan(0, restore.Index),
                 "Restore = static async (context, id) =>\n            {\n"
                 + $"                var entity = {restore.Groups["call"].Value};\n"
-                + $"                return Document(entity, await context.RequestServices.GetRequiredService<{lines}>().OfAsync(entity.Id, context.RequestAborted).ConfigureAwait(false));\n"
+                + "                return await DocumentAsync(context, entity).ConfigureAwait(false);\n"
                 + "            },\n",
                 text.AsSpan(restore.Index + restore.Length));
         }
@@ -158,6 +176,11 @@ internal static class LineEdits
         text = WithUsing(text, "Eolent.Kernel.Lines");
         return WithUsing(text, "System.Collections.Generic");
     }
+
+    // What an action that answers the record returns, without and with the lines.
+    public static string ShownAnswer(string entity) => $"return Results.Ok({entity}Endpoints.Show(entity));";
+
+    public static string DocumentAnswer(string entity) => $"return Results.Ok(await {entity}Endpoints.DocumentAsync(context, entity).ConfigureAwait(false));";
 
     public static string Domain(string text, LinesShape s)
     {

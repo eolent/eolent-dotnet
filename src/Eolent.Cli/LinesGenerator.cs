@@ -647,6 +647,7 @@ internal static class LinesGenerator
             using Microsoft.AspNetCore.Builder;
             using Microsoft.AspNetCore.Http;
             using Microsoft.AspNetCore.Routing;
+            using Microsoft.Extensions.DependencyInjection;
 
             namespace {{s.Ns}}.Api;
 
@@ -689,6 +690,10 @@ internal static class LinesGenerator
                         .EolentList(LineSpec)
                         .Produces<{{child}}ListResponse>(StatusCodes.Status200OK);
                 }
+
+                // The answer of an operation that answers the record (spec/lines.md section 2): an action calls this too.
+                internal static async Task<{{parent}}Response> DocumentAsync(HttpContext context, {{parent}} entity)
+                    => Document(entity, await context.RequestServices.GetRequiredService<{{s.Service}}>().OfAsync(entity.Id, context.RequestAborted).ConfigureAwait(false));
 
                 private static {{parent}}Response Document({{parent}} entity, IReadOnlyList<{{child}}> lines)
                     => Show(entity) with { Lines = [.. lines.OrderBy(static l => l.Position).Select(static line => new {{child}}Response(line.Id, {{lineShow}}))] };
@@ -846,6 +851,8 @@ internal static class LinesGenerator
                     var after = await ReadRecordAsync(client, id);
                     Assert.Equal(2, after.Body.GetProperty("lines").GetArrayLength());
                     Assert.NotEqual(before.ETag, after.ETag);
+                    using var records = await client.GetAsync(new Uri("/api/v1/{{s.ParentRoute.Segment}}", UriKind.Relative));
+                    Assert.False((await {{s.Module}}ApiHost.ReadAsync(records)).GetProperty("items")[0].TryGetProperty("lines", out _));
                     using var list = await client.GetAsync(new Uri($"/api/v1/{{s.Segment}}?filter[{{s.ParentIdWire}}]={id}&limit=1", UriKind.Relative));
                     var page = await {{s.Module}}ApiHost.ReadAsync(list);
                     Assert.Equal(id, page.GetProperty("items")[0].GetProperty("{{s.ParentIdWire}}").GetGuid());

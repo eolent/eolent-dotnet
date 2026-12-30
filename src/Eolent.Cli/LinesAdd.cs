@@ -278,6 +278,12 @@ public sealed partial class CliApp
             session.Edit(path, description, _ => text);
         }
 
+        // The actions the record has already answer it without the lines.
+        foreach (var file in Directory.EnumerateFiles(api, parent + "*Endpoints.cs").Where(f => File.ReadAllText(f).Contains(LineEdits.ShownAnswer(parent), StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList())
+        {
+            session.Edit(file, "answer the record with its lines", code => code.Replace(LineEdits.ShownAnswer(parent), LineEdits.DocumentAnswer(parent), StringComparison.Ordinal));
+        }
+
         session.Edit(moduleClass, "register " + name, code => LineEdits.Registration(code, shape));
         session.Edit(manifest, "the lines entity", json => LineEdits.Manifest(json, shape));
         AddLinesDefinition(session, moduleFolder, shape);
