@@ -165,7 +165,14 @@ internal static class LoadSeriesNumbers
             var scope = services.CreateAsyncScope();
             await using (scope.ConfigureAwait(false))
             {
-                await scope.ServiceProvider.GetRequiredService<ISequenceAdmin>().RaiseAsync(key, number, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await scope.ServiceProvider.GetRequiredService<ISequenceAdmin>().RaiseAsync(key, number, cancellationToken).ConfigureAwait(false);
+                }
+                catch (NotSupportedException)
+                {
+                    throw new LoadRefusedException("The store of the number series of this application cannot raise a series (ISequenceAdmin.RaiseAsync).");
+                }
             }
         }
     }
