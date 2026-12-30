@@ -750,12 +750,12 @@ internal static class ImportPlanner
             var found = schema.Tables.Find(t => t.Name == table.Table)!;
             if (table.Adoption!.Identifier == "present" && !AdoptionMarks.AddedIdentifier(schema.Kind, found, report.Module))
             {
-                yield return $"{table.Table}: {IdentifierColumn} is there already and the adoption of this module did not add it. It is used as it is.";
+                yield return $"{table.Table}: {IdentifierColumn} is there already and the adoption of this module did not add it. It is used as it is, and the rollback script does not touch it.";
             }
 
             if (table.Adoption.Version == "reuse:" + VersionColumn)
             {
-                yield return $"{table.Table}: {VersionColumn} is there already and the adoption of this module did not add it. It is used as it is.";
+                yield return $"{table.Table}: {VersionColumn} is there already and the adoption of this module did not add it. It is used as it is, and the rollback script does not touch it.";
             }
         }
     }

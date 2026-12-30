@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import"], 3);
         if (problem is not null)
         {
             return problem;
@@ -154,6 +154,11 @@ public sealed partial class CliApp
             return moduleProblem;
         }
 
+        if (EntityNames.Problem(name, prefix, module) is { } unbuildable)
+        {
+            return unbuildable;
+        }
+
         var ns = prefix + "." + module;
         var api = Path.Combine(moduleFolder, ns + ".Api");
         var moduleClass = Path.Combine(api, module + "Module.cs");
@@ -177,6 +182,17 @@ public sealed partial class CliApp
                 {
                     if (string.Equals(reference.Reference, name, StringComparison.Ordinal))
                     {
+                        // A row of an import may name an earlier one, so an imported entity may refer to itself; its service checks the row with its own store.
+                        if (args.Flag("import") && !args.Flag("no-import") && !reference.Required)
+                        {
+                            continue;
+                        }
+
+                        if (args.Flag("import"))
+                        {
+                            return $"{reference.Name} is ref={name} and required: no first {name} could be created; leave out :required";
+                        }
+
                         return $"{reference.Name} is ref={reference.Reference} in {name} itself: an entity cannot pick from its own list yet (its screens do not exist before the entity does); use a plain guid field";
                     }
 
@@ -188,7 +204,7 @@ public sealed partial class CliApp
 
                 // The entity's definition names the targets it can read (their own definitions); --ui later needs them all and says which is missing.
                 targets = fields.Where(static f => f.Reference is not null)
-                    .Select(f => (f.Name, Target: WebDefinition.Target(moduleFolder, f.Reference!)))
+                    .Select(f => (f.Name, Target: string.Equals(f.Reference, name, StringComparison.Ordinal) ? SelfTarget(entity) : WebDefinition.Target(moduleFolder, f.Reference!)))
                     .Where(static t => t.Target is not null)
                     .ToDictionary(static t => t.Name, static t => t.Target!, StringComparer.Ordinal);
             }
@@ -217,7 +233,14 @@ public sealed partial class CliApp
             return null;
         }
 
-        var files = EntityGenerator.Files(prefix, module, entity).Select(f => (Path: Path.GetFullPath(Path.Combine(moduleFolder, f.Path)), f.Text)).ToList();
+        var (shape, importProblem) = ImportOfNew(session, args, moduleFolder, prefix, module, entity, targets);
+        if (importProblem is not null)
+        {
+            return importProblem;
+        }
+
+        var files = EntityGenerator.Files(prefix, module, entity).Select(f => (Path: Path.GetFullPath(Path.Combine(moduleFolder, f.Path)), f.Text))
+            .Select(f => (f.Path, Text: OrImported(f.Path, f.Text, module, entity))).ToList();
         // A repeat for an entity whose files exist (to finish a half-done run, or to write the definition of an entity made before definitions) cannot tell whether its table has a migration yet.
         var existed = files.All(static f => File.Exists(f.Path));
         var differing = files.FirstOrDefault(f => Session.Differs(f.Path, f.Text));
@@ -239,6 +262,7 @@ public sealed partial class CliApp
         AddSecrets(session, moduleClass, manifest, entity);
         AddMirrorNote(session, moduleFolder, entity);
         var owner = new FilesOwner(prefix, module, name, plural, entity.Delete, entity.SoftDelete);
+        owner = owner with { RowKey = entity.KeyField is { } rowKey && !entity.Lookup ? $"{rowKey.Name} = {EntityGenerator.DistinctValue(rowKey.Type, rowKey.Length)}, " : string.Empty };
         var wiredFiles = attachments && !session.Failed && AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
         {
@@ -248,6 +272,17 @@ public sealed partial class CliApp
 
         // The definition for the web project once the entity is wired in, so a failed edit leaves none without the backend it describes.
         WriteDefinition(session, moduleFolder, module, entity, targets, attachments);
+        if (shape is not null)
+        {
+            // The files written above are what the dry run of the import reads.
+            var planned = files.ToDictionary(static f => f.Path, static f => f.Text, StringComparer.Ordinal);
+            var written = new ModuleFiles(moduleFolder, session.DryRun ? planned : new Dictionary<string, string>(StringComparer.Ordinal));
+            AddImport(session, root, written, prefix, module, shape);
+            if (session.Failed)
+            {
+                return null;
+            }
+        }
 
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
 
@@ -268,6 +303,11 @@ public sealed partial class CliApp
             AttachmentsMigration(session, wiredFiles);
         }
 
+        if (shape is not null && !session.Failed)
+        {
+            ImportNext(session, prefix, module, shape, new ModuleFiles(moduleFolder, new Dictionary<string, string>(StringComparer.Ordinal)));
+        }
+
         if (web is not null && !session.Failed)
         {
             await AddWebScreensAsync(session, root, web, moduleFolder, entity).ConfigureAwait(false);
@@ -275,6 +315,10 @@ public sealed partial class CliApp
 
         return null;
     }
+
+    /// <summary>What a picker of an entity's own rows needs: none when the entity has no field that names a row.</summary>
+    private static ReferenceTarget SelfTarget(EntityDefinition entity)
+        => new(entity.Name, entity.Plural, WebDefinition.ApiPath(entity.Plural), WebDefinition.IdParam(entity.Name), entity.Display?.Wire ?? entity.NameWithoutText!, entity.Lookup);
 
     /// <summary>
     /// The operations of the manifest come from the endpoints: the module's manifest test rewrites them (and fails by design when it did), a build makes the module carry the new manifest, and the tests
@@ -289,11 +333,15 @@ public sealed partial class CliApp
             return;
         }
 
+        // The import tests need a database server (Docker), which the command does not ask of a machine: they are left to the person.
+        string[] filter = Directory.EnumerateFiles(Path.GetDirectoryName(tests)!, "*ImportTests.cs").Any(static f => File.ReadAllText(f).Contains("[Trait(\"Category\", \"Database\")]", StringComparison.Ordinal))
+            ? ["--filter", "Category!=Database"]
+            : [];
         var environment = new Dictionary<string, string> { ["EOLENT_UPDATE_MANIFESTS"] = "1" };
-        if (await session.RunExpectingAsync(root, "dotnet", environment, "module.json was rewritten", "test", tests).ConfigureAwait(false)
+        if (await session.RunExpectingAsync(root, "dotnet", environment, "module.json was rewritten", ["test", tests, .. filter]).ConfigureAwait(false)
             && await session.RunAsync(root, "dotnet", "build", tests).ConfigureAwait(false))
         {
-            await session.RunAsync(root, "dotnet", "test", tests, "--no-build").ConfigureAwait(false);
+            await session.RunAsync(root, "dotnet", ["test", tests, "--no-build", .. filter]).ConfigureAwait(false);
         }
     }
 
@@ -394,7 +442,16 @@ public sealed partial class CliApp
         if (File.Exists(moduleClass) && File.Exists(manifest))
         {
             session.Edit(moduleClass, "the secret columns of " + entity.Name, code => ModuleWiring.AddSecretColumns(code, entity.Name, properties));
-            session.Edit(manifest, "the secrets of " + entity.Name + " are sensitive", json => ModuleWiring.AddSensitiveProperties(json, entity.Name, wires));
+            var description = "the secrets of " + entity.Name + " are sensitive";
+            if (session.DryRun && !File.ReadAllText(manifest).Contains($"\"name\": \"{entity.Name}\"", StringComparison.Ordinal))
+            {
+                // The entity that this run would add is not in the manifest yet.
+                session.Record(new ReportStep("edit", manifest, "planned", description));
+            }
+            else
+            {
+                session.Edit(manifest, description, json => ModuleWiring.AddSensitiveProperties(json, entity.Name, wires));
+            }
         }
         else
         {
@@ -423,7 +480,7 @@ public sealed partial class CliApp
         // The module's folder is src/<Prefix>.<Module> under the application's root.
         var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(moduleFolder))) ?? moduleFolder;
         // A repeat without --attachments keeps what an earlier run said: the files are still there.
-        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path));
+        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path));
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");

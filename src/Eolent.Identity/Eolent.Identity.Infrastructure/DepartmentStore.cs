@@ -6,13 +6,32 @@ using System.Threading.Tasks;
 using Eolent.Identity.Application;
 using Eolent.Identity.Domain;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.RecordAccess;
 using Microsoft.EntityFrameworkCore;
 
 namespace Eolent.Identity.Infrastructure;
 
 /// <summary>Reads and writes the departments through the application's context: the tenant filter of the data layer decides what exists.</summary>
-public sealed class EfDepartmentStore(EolentDbContext context) : IDepartmentStore
+public sealed class EfDepartmentStore(EolentDbContext context) : IDepartmentStore, IDepartmentNames
 {
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<NamedDepartment>> FindActiveAsync(IReadOnlyList<string> names, IReadOnlyCollection<Guid?>? among, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        // The stored form of a name: trimmed and lower-cased, unique in the tenant.
+#pragma warning disable CA1308
+        var normalized = names.Select(static n => n.Trim().ToLowerInvariant()).ToList();
+#pragma warning restore CA1308
+        var found = context.Set<Department>().AsNoTracking().Where(d => d.IsActive && normalized.Contains(d.NormalizedName));
+        if (among is not null)
+        {
+            var ids = among.OfType<Guid>().ToList();
+            found = found.Where(d => ids.Contains(d.Id));
+        }
+
+        return await found.Select(static d => new NamedDepartment(d.Id, d.NormalizedName)).ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     /// <inheritdoc />
     public Task<Department?> GetAsync(Guid id, CancellationToken cancellationToken) => context.Set<Department>().SingleOrDefaultAsync(e => e.Id == id, cancellationToken);
 

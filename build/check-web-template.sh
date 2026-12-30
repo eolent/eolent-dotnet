@@ -81,7 +81,7 @@ dotnet restore src/Tickets.Host >/dev/null
 dotnet build src/Tickets.Host --no-restore -c Release > "$work/host-build.log" 2>&1 || { grep -E "error" "$work/host-build.log" | sort -u | head -20; echo "The host does not build."; exit 1; }
 # The module's own tests: its rules, its store, and the API tests of every entity (another tenant cannot read or change a row, a person without the permission is refused, a reference to another tenant's row is refused,
 # the lookup's starting rows and its order).
-dotnet test tests/Tickets.Tracker.Tests -c Release > "$work/module-tests.log" 2>&1 || { grep -E "error|\[FAIL\]|Assert" "$work/module-tests.log" | head -30; echo "The module's tests fail."; exit 1; }
+dotnet test tests/Tickets.Tracker.Tests -c Release > "$work/module-tests.log" 2>&1 || { grep -E "error|\[FAIL\]|Assert|Expected:|Actual:" "$work/module-tests.log" | head -60; echo "The module's tests fail."; exit 1; }
 grep -E "Passed!" "$work/module-tests.log"
 
 # The template engine's conditions are lines of the source (//#if, #if, <!--#if-->): none may be left in what it generated, whichever file type's rules missed one.

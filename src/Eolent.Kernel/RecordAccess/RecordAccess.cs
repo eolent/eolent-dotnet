@@ -118,6 +118,21 @@ public interface IDepartmentMembership
     Task<bool> IsActiveAsync(Guid departmentId, CancellationToken cancellationToken);
 }
 
+/// <summary>A department found by its name.</summary>
+/// <param name="Id">Its id.</param>
+/// <param name="Name">The text it was matched by.</param>
+public sealed record NamedDepartment(Guid Id, string Name);
+
+/// <summary>Finds departments by name, for input that carries names and not ids (an import). The identity module implements it; without it no name is known.</summary>
+public interface IDepartmentNames
+{
+    /// <summary>
+    /// The active departments of the current tenant whose name is one of <paramref name="names"/>, compared trimmed and without case; with <paramref name="among"/> only those with one of these ids.
+    /// One question to the database for all the names. Who may name which department is the caller's to say, through <paramref name="among"/>.
+    /// </summary>
+    Task<IReadOnlyList<NamedDepartment>> FindActiveAsync(IReadOnlyList<string> names, IReadOnlyCollection<Guid?>? among, CancellationToken cancellationToken);
+}
+
 /// <summary>The membership of an application without the identity module: nobody belongs to a department and none exists.</summary>
 public sealed class NoDepartments : IDepartmentMembership
 {

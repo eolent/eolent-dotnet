@@ -39,6 +39,8 @@ public sealed class IdentityModule : EolentModule
         services.TryAddScoped<DepartmentService>();
         // The record access filter asks which departments a person belongs to (hub ADR 0034).
         services.Replace(ServiceDescriptor.Scoped<Eolent.Kernel.RecordAccess.IDepartmentMembership>(static provider => provider.GetRequiredService<DepartmentService>()));
+        // A row of an import names a department by its name (spec/import.md section 4).
+        services.TryAddScoped<Eolent.Kernel.RecordAccess.IDepartmentNames, EfDepartmentStore>();
         services.TryAddScoped<IHostStore, EfHostStore>();
         // The tenants module's host reads say whether a tenant has an administrator (it is an optional dependency: a single deployment has no such reads).
         services.TryAddScoped<ITenantAdministratorReport, EfTenantAdministratorReport>();
