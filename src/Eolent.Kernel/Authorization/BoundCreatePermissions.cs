@@ -10,8 +10,8 @@ namespace Eolent.Kernel.Authorization;
 
 /// <summary>
 /// The permissions that create rows of a <c>boundTenant</c> entity (a <c>POST</c> on its collection). In any tenant but the module's bound tenant they pass no check, the tenant administrator's
-/// included (spec/tenancy.md section 4), so no other tenant can write rows that the bound tenant would see. Only the checks refuse it: the grants and the effective permissions are unchanged, so an
-/// administrator of another tenant can still put it into a role.
+/// included (spec/tenancy.md section 4), so no other tenant can write rows that the bound tenant would see. The checks refuse it and the access endpoint leaves it out; the grants and the effective permissions are unchanged,
+/// so an administrator of another tenant can still put it into a role.
 /// </summary>
 internal sealed class BoundCreatePermissions
 {
