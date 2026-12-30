@@ -593,6 +593,20 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         var projectFolder = Path.Combine(root, "src", prefix + "." + module);
         first = first with { Existing = ApiRoute.Of(Path.Combine(projectFolder, prefix + "." + module + ".Api"), entity, plural) };
         var created = !Directory.Exists(projectFolder);
+        if (created)
+        {
+            var (pathProblem, restored) = await PathProblemAsync(session, args, root, projectFolder, first.Route.Segment).ConfigureAwait(false);
+            if (!restored)
+            {
+                return null;
+            }
+
+            if (pathProblem is not null)
+            {
+                return pathProblem;
+            }
+        }
+
         ImportShape? shape = null;
         // A module that exists is given no entity here unless fields are given: there is then nothing new to import.
         if (created || givenFields.Count > 0 || args.Flag("import"))
@@ -897,6 +911,27 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         }
 
         return await session.RunAsync(Path.GetDirectoryName(host)!, "dotnet", "restore", host).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Why the path of a new entity is taken (see <see cref="ServedPaths"/>), or null. The host is restored first where it never was, since the installed packages are read from what a restore wrote;
+    /// a dry run restores nothing and judges what is there. Restored is false when that restore failed.
+    /// </summary>
+    private static async Task<(string? Problem, bool Restored)> PathProblemAsync(Session session, Args args, string root, string moduleFolder, string segment)
+    {
+        var host = args.Get("host") is { } given ? Path.GetFullPath(given, session.WorkingDirectory) : HostWiring.FindHostProject(root, out _);
+        if (host is not null && !File.Exists(host))
+        {
+            host = null;
+        }
+
+        // Only a host that takes packages of Eolent has anything to read from a restore.
+        if (host is not null && !session.DryRun && File.ReadAllText(host).Contains("Include=\"Eolent.", StringComparison.Ordinal) && !await RestoreIfNeededAsync(session, host).ConfigureAwait(false))
+        {
+            return (null, false);
+        }
+
+        return (ServedPaths.Problem(root, host, moduleFolder, segment), true);
     }
 
     private static string? FindHost(Session session, Args args)

@@ -834,6 +834,23 @@ public sealed class EntityAddTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => ModuleWiring.AddEndpointMapping("class X { }", "Customer", "Billing"));
     }
 
+    [Fact]
+    public async Task An_entity_whose_path_another_module_serves_is_refused_and_nothing_is_written()
+    {
+        var other = Path.Combine(_root, "src", "Acme.Stock", "Acme.Stock.Api");
+        Directory.CreateDirectory(other);
+        File.WriteAllText(Path.Combine(other, "module.json"), "{\"name\":\"stock\",\"operations\":[{\"path\":\"/api/v1/units\"}]}");
+
+        Assert.Equal(2, await RunAsync("entity", "add", "Unit", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Contains("/api/v1/units is already served by the module stock", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Api("UnitEndpoints.cs")));
+        Assert.False(File.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Unit.cs")));
+        Assert.Equal(2, await RunAsync("module", "add", "Warehouse", "--entity", "Unit"));
+        Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Warehouse")));
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Unit", "--plural", "BillingUnits", "--module", "Billing", "--field", "name:string:required"));
+    }
+
     private sealed class Recorder : IProcessRunner
     {
         public List<string> Commands { get; } = [];
