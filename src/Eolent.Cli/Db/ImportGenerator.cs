@@ -653,7 +653,8 @@ internal static class ImportGenerator
             var values = source.Codes?.Where(c => c.Name is not null).Select(c => c.Name!).ToList();
             var reference = entity.References.FirstOrDefault(r => r.Property == x);
             var required = requiredToCreate?.Contains(x.Name) ?? (!x.Nullable && source.Use != "readOnly" && !x.Column.Defaulted);
-            return new EntityField(x.Name, type, required, type == FieldType.String ? source.Length ?? 0 : 0, source.Precision ?? 0, source.Scale ?? 0,
+            return new EntityField(x.Name, type, required, // A code is shown by its name, which may be longer than the column that holds the code.
+                type == FieldType.String ? Math.Max(source.Length ?? 0, values is { Count: > 0 } ? values.Max(static v => v.Length) : 0) : 0, source.Precision ?? 0, source.Scale ?? 0,
                 reference?.Entity, values is { Count: > 0 } ? values : null, ReadOnly: written is not null && !written.Contains(x.Name));
         }).ToList();
         var targets = new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal);

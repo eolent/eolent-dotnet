@@ -41,6 +41,7 @@ public sealed class DbImportGenerateTests : IDisposable
     private static ImportReport Report()
     {
         var kind = Column("kind", "field", "kind", "string", "character varying(1)");
+        kind.Length = 1;
         kind.Codes = [new ReportCode { Value = "P", Name = "Person" }, new ReportCode { Value = "C" }];
         var added = Column("added_on", "field", "addedOn", "datetime", "timestamp without time zone");
         added.Zone = "configured (UTC by default)";
@@ -286,6 +287,10 @@ public sealed class DbImportGenerateTests : IDisposable
 
         Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", "--ui"));
 
+        // The column of a code is one letter long; the value the API shows is its name.
+        using var definition = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(_root, "src", "Acme.Shop", "entities", "Product.json")));
+        var kind = definition.RootElement.GetProperty("fields").EnumerateArray().Single(static f => f.GetProperty("name").GetString() == "kind");
+        Assert.Equal("Person".Length, kind.GetProperty("length").GetInt32());
         var screens = _runner.Commands.Where(static c => c.Contains("eolent-web screens", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, screens.Count);
         Assert.Contains(screens, static c => c.Contains("Product.json", StringComparison.Ordinal));
