@@ -46,7 +46,7 @@ internal static class ImportPlanner
     };
 
     // The reasons the reader itself gives for leaving a table or column out: they go when they no longer hold.
-    private static readonly string[] AutomaticReasons = ["no primary key", "a composite primary key", "its primary key", "imported by the module", "the type ", "foreign key to ", "a partitioned table", "a foreign table", "a temporal table", "a memory-optimized table", "an external table"];
+    private static readonly string[] AutomaticReasons = ["no primary key", "a composite primary key", "its primary key", "imported by the module", "the type ", "foreign key to ", "the reference to ", "a partitioned table", "a foreign table", "a temporal table", "a memory-optimized table", "an external table"];
 
     public static ImportReport Plan(PlanInput input)
     {
@@ -129,7 +129,7 @@ internal static class ImportPlanner
         foreach (var table in imported)
         {
             var entry = report.Table(table.Name)!;
-            var columnPrefix = Naming.CommonPrefix([.. table.Columns.Where(c => !c.Name.StartsWith("eolent_", StringComparison.Ordinal)).Select(c => c.Name)], 3);
+            var columnPrefix = ColumnPrefix(table);
             foreach (var column in table.Columns.Where(c => c.Name is not (IdentifierColumn or VersionColumn)))
             {
                 entry.Columns.Add(Column(input, report, table, column, columnPrefix, parents.ContainsKey(table.Name), rootless));
@@ -395,12 +395,7 @@ internal static class ImportPlanner
 
         if (entry.Use is "field" or "readOnly" or "reference")
         {
-            entry.Property = Naming.Property(column.Name, prefix, entry.Use == "reference");
-            if (entry.Property is "id" or "version" or "createdAt" or "updatedAt" or "deletedAt" or "deletedBy")
-            {
-                entry.Property = "source" + char.ToUpperInvariant(entry.Property[0]) + entry.Property[1..];
-            }
-
+            entry.Property = PropertyName(column.Name, prefix, entry.Use == "reference");
             entry.Type = entry.Use == "reference" ? "guid" : type;
             entry.ConfirmName = Naming.NeedsConfirmation(column.Name);
             if (entry.Use != "reference")
@@ -643,6 +638,7 @@ internal static class ImportPlanner
                 }
 
                 Refuse(table.Table, before, suggested, was.Key);
+                column.DeclaredReference = before.DeclaredReference;
 
                 // What the owner may change: leaving a column out, and making a field read-only or writable.
                 var leftOut = before.Use == "skip" && suggested.Use != "skip" && !Automatic(before.Reason);
@@ -654,7 +650,9 @@ internal static class ImportPlanner
                 }
                 else
                 {
-                    column.Property = column.Property is null ? null : Pick(before.Property, suggested.Property, column.Property);
+                    // The name of an entry that was no field before, or whose declaration the owner now refuses, is made anew.
+                    var renew = before.Property is null || (before is { Use: "reference", DeclaredReference.Answer: "no" } && suggested.Use != "reference");
+                    column.Property = column.Property is null || renew ? column.Property : Pick(before.Property, suggested.Property, column.Property);
                 }
 
                 if (column.Codes is not null || before.Codes is not null)
@@ -789,6 +787,8 @@ internal static class ImportPlanner
             }
         }
 
+        SettleReferences(report, input);
+
         foreach (var entity in report.Usable().Where(e => e.Writing.Enabled))
         {
             problems.AddRange(AgainstWriting(report, entity).Select(why => $"writing cannot be switched on for {entity.Name}: {why}"));
@@ -822,13 +822,187 @@ internal static class ImportPlanner
             }
         }
 
-        problems.AddRange(schema.Notes);
+        problems.AddRange(About(report, schema.Notes));
         report.Problems = [.. problems.Distinct()];
         report.Space = Space(report);
         report.Grants = Grants(report);
         report.Risks = Risks(report);
         report.Risks.AddRange(NotOurs(report, schema));
-        report.Risks.AddRange(schema.Unchecked);
+        report.Risks.AddRange(About(report, schema.Unchecked));
+        var secured = schema.Tables.Where(t => t.RowSecurity && report.Table(t.Name)!.Decision == "import").Select(t => t.Name).Order(StringComparer.Ordinal).ToList();
+        if (secured.Count > 0)
+        {
+            report.Risks.Add($"Row-level security on {string.Join(", ", secured)} limits the application's own database user too: eolent_app sees and changes only the rows that the policies give it. Check the policies before the application runs.");
+        }
+    }
+
+    // What was said of a table that is left out concerns nobody.
+    private static IEnumerable<string> About(ImportReport report, List<DbNote> notes)
+        => notes.Where(n => report.Table(n.Table)?.Decision != "skip").Select(n => n.Text);
+
+    /// <summary>The columns of a plan whose rows without a target are worth counting: asked about or declared.</summary>
+    public static List<(string Table, string Column, string Target)> ReferencesToCount(ImportReport report)
+        => [.. report.Tables.Where(t => t.Decision == "import")
+            .SelectMany(t => t.Columns.Where(c => c.DeclaredReference is { Answer: not "no" }).Select(c => (t.Table, c.Column, c.DeclaredReference!.Table)))];
+
+    // Declared references and their questions, then every reference to a table that no entity covers is taken back.
+    private static void SettleReferences(ImportReport report, PlanInput input)
+    {
+        var schema = input.Schema;
+        var covered = report.Usable().SelectMany(e => e.AllTables()).ToHashSet(StringComparer.Ordinal);
+        var removed = new HashSet<string>(StringComparer.Ordinal);
+
+        // What a reference to a table would say; null when nothing can refer to it.
+        ReportReference? To(string name) => input.Earlier.TryGetValue(name, out var earlier)
+            ? earlier.Entity is null ? null : new ReportReference { Table = name, Module = earlier.Module, Entity = earlier.Entity }
+            : covered.Contains(name) ? new ReportReference { Table = name } : null;
+
+        string? KeyType(string name) => schema.Tables.Find(t => t.Name == name) is { PrimaryKey.Count: 1, Unsupported: null } target ? FieldType(schema.Kind, target.Column(target.PrimaryKey[0])!) : null;
+
+        static bool Fits(string? column, string? key) => column is not null && key is not null && (column == key || (column is "int" or "long" && key is "int" or "long"));
+
+        foreach (var table in report.Tables.Where(t => t.Decision == "import"))
+        {
+            var found = schema.Tables.Find(t => t.Name == table.Table)!;
+            var prefix = ColumnPrefix(found);
+            foreach (var column in table.Columns)
+            {
+                var read = found.Column(column.Column)!;
+                var type = FieldType(schema.Kind, read);
+                var name = $"{table.Table}.{column.Column}";
+                var declared = column.DeclaredReference;
+                if (declared is { Answer: not (null or "yes" or "no") })
+                {
+                    throw new ImportException($"{name}: declaredReference.answer is yes, no or null, not \"{declared.Answer}\"");
+                }
+
+                var link = found.ForeignKeys.Find(f => f.Columns.Contains(column.Column));
+                if (link is not null)
+                {
+                    if (declared is { Answer: "yes" } && declared.Table != link.Table)
+                    {
+                        throw new ImportException($"{name} has a foreign key to {link.Table}, so the reference comes from it: remove its declaredReference");
+                    }
+
+                    column.DeclaredReference = null;
+                }
+                else if (declared is { Answer: "yes" })
+                {
+                    if (column.Use is "key" or "secret" or "version")
+                    {
+                        throw new ImportException($"{name} has use \"{column.Use}\" and cannot hold a declared reference: remove its declaredReference");
+                    }
+
+                    if (schema.Tables.All(t => t.Name != declared.Table))
+                    {
+                        throw new ImportException($"{name}: declaredReference names the table \"{declared.Table}\", which the schema does not have");
+                    }
+
+                    if (To(declared.Table) is null)
+                    {
+                        if (column.Use is "field" or "readOnly" or "reference")
+                        {
+                            LeaveOut(column, prefix, $"the reference to {declared.Table} is declared, but {declared.Table} is not imported (import that table too to get a reference); its value is the other application's key and is not shown");
+                        }
+                    }
+                    else if (!Fits(type, KeyType(declared.Table)))
+                    {
+                        throw new ImportException($"{name} cannot refer to {declared.Table}: its type {read.Type} does not fit the key of that table");
+                    }
+                    else if (column.Use is "field" or "readOnly" or "reference")
+                    {
+                        Refer(column, To(declared.Table)!, prefix);
+                    }
+                }
+                else if (declared?.Answer is null)
+                {
+                    column.DeclaredReference = null;
+                    if (column.Use is "field" or "readOnly")
+                    {
+                        // The owner may have written the table without an answer; else the name may suggest one.
+                        var target = declared is not null && To(declared.Table) is not null && Fits(type, KeyType(declared.Table))
+                            ? declared.Table
+                            : Suggest(report, input, table.Table, column.Column, t => To(t) is not null && Fits(type, KeyType(t)));
+                        column.DeclaredReference = target is null ? null : new ReportDeclaredReference { Table = target };
+                    }
+                }
+
+                if (column.DeclaredReference is { } asked)
+                {
+                    asked.RowsWithoutTarget = schema.MissingTargets.TryGetValue((table.Table, column.Column, asked.Table), out var missing) ? missing : null;
+                }
+
+                if (column is { Use: "reference", References: { Module: null } reference } && !covered.Contains(reference.Table))
+                {
+                    LeaveOut(column, prefix, $"foreign key to {reference.Table}: it refers to a table that is not imported (import that table too to get a reference); its value is the other application's key and is not shown");
+                }
+            }
+        }
+
+        foreach (var entity in report.Entities.Where(e => e.DisplayField is not null && removed.Contains(e.DisplayField)))
+        {
+            entity.DisplayField = DisplayField(report, entity);
+        }
+
+        void LeaveOut(ReportColumn column, string? prefix, string reason)
+        {
+            if (column.Property is not null)
+            {
+                removed.Add(column.Property);
+                // A name the owner gave is kept for when the table is imported again.
+                if (column.Property == PropertyName(column.Column, prefix, reference: false) || column.Property == PropertyName(column.Column, prefix, reference: true))
+                {
+                    column.Property = null;
+                }
+            }
+
+            (column.Use, column.Reason, column.References) = ("skip", reason, null);
+            (column.Type, column.Length, column.Precision, column.Scale) = (null, null, null, null);
+            (column.Zone, column.ConfirmName, column.Codes, column.Timestamp) = (null, false, null, null);
+        }
+
+        void Refer(ReportColumn column, ReportReference reference, string? prefix)
+        {
+            // A name the owner gave stays.
+            if (column.Property is null || column.Property == PropertyName(column.Column, prefix, reference: false))
+            {
+                if (column.Property is not null)
+                {
+                    removed.Add(column.Property);
+                }
+
+                column.Property = PropertyName(column.Column, prefix, reference: true);
+            }
+
+            (column.Use, column.Reason, column.References, column.Type) = ("reference", null, reference, "guid");
+            (column.Length, column.Precision, column.Scale, column.Zone, column.Codes, column.Timestamp) = (null, null, null, null, null, null);
+            column.ConfirmName = Naming.NeedsConfirmation(column.Column);
+        }
+    }
+
+    // A column such as customer_id, id_customer or customerid and a table of customers: the one such table, if there is one.
+    private static string? Suggest(ImportReport report, PlanInput input, string table, string column, Func<string, bool> possible)
+    {
+        var words = Naming.Words(column).ToList();
+        var flat = string.Concat(words);
+        var stems = new[] { flat.EndsWith("id", StringComparison.Ordinal) ? flat[..^2] : null, words.Count > 1 && words[0] == "id" ? string.Concat(words.Skip(1)) : null };
+        var names = input.Schema.Tables.Select(t => t.Name).ToList();
+        var prefix = report.Django ? null : Naming.CommonPrefix([.. report.Tables.Where(t => t.Decision == "import").Select(t => t.Table)], 2);
+        string Stem(string name) => report.Django && name.Contains('_', StringComparison.Ordinal) ? name[(name.IndexOf('_', StringComparison.Ordinal) + 1)..] : name;
+        var targets = names.Where(t => stems.Contains(Naming.Entity(Stem(t), prefix, singular: true), StringComparer.OrdinalIgnoreCase) && possible(t)).ToList();
+        return targets.Count == 1 && !(targets[0] == table && input.Schema.Tables.Find(t => t.Name == table)!.PrimaryKey.Contains(column)) ? targets[0] : null;
+    }
+
+    private static string? ColumnPrefix(DbTable table)
+        => Naming.CommonPrefix([.. table.Columns.Where(c => !c.Name.StartsWith("eolent_", StringComparison.Ordinal)).Select(c => c.Name)], 3);
+
+    // A property of the name of one that every entity has takes "source" in front.
+    private static string PropertyName(string column, string? prefix, bool reference)
+    {
+        var property = Naming.Property(column, prefix, reference);
+        return property is "id" or "version" or "createdAt" or "updatedAt" or "deletedAt" or "deletedBy"
+            ? "source" + char.ToUpperInvariant(property[0]) + property[1..]
+            : property;
     }
 
     // The note is Eolent's own question about a record over several tables, asked while it is open.

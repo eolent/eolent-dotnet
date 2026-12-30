@@ -37,6 +37,35 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
 
     public abstract Task<DbSchema> ReadAsync(CancellationToken cancellationToken);
 
+    /// <summary>Runs what reads after <see cref="ReadAsync"/> as that did.</summary>
+    protected virtual Task ReadOnlyAsync(Func<Task> work, CancellationToken cancellationToken) => work();
+
+    /// <summary>Counts, for columns that are said to hold the key of a table without a foreign key, the rows that name no row of it.</summary>
+    public Task CountMissingTargetsAsync(DbSchema result, IReadOnlyCollection<(string Table, string Column, string Target)> references, CancellationToken cancellationToken)
+        => ReadOnlyAsync(
+            async () =>
+            {
+                foreach (var reference in references)
+                {
+                    var table = result.Tables.Single(t => t.Name == reference.Table);
+                    var target = result.Tables.Single(t => t.Name == reference.Target);
+                    var name = $"{reference.Table}.{reference.Column}";
+                    if (TooLarge(table) || TooLarge(target))
+                    {
+                        result.Unchecked.Add(new DbNote(table.Name, $"{name}: too many rows to read through, so its rows that name no row of {target.Name} were not counted"));
+                        continue;
+                    }
+
+                    var column = "r." + Quote(reference.Column);
+                    var sql = $"SELECT COUNT(*) FROM {Table(table.Name)} AS r WHERE {column} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {Table(target.Name)} AS c WHERE c.{Quote(target.PrimaryKey[0])} = {column})";
+                    if (!await TryAsync(async () => result.MissingTargets[reference] = (await QueryAsync(sql, r => Convert.ToInt64(r.GetValue(0), CultureInfo.InvariantCulture), cancellationToken).ConfigureAwait(false))[0], cancellationToken).ConfigureAwait(false))
+                    {
+                        result.Unchecked.Add(new DbNote(table.Name, $"{name}: its rows that name no row of {target.Name} could not be counted"));
+                    }
+                }
+            },
+            cancellationToken);
+
     protected abstract string Quote(string name);
 
     /// <summary>A query of at most <paramref name="rows"/> rows of <paramref name="from"/>.</summary>
@@ -92,7 +121,7 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
             var estimate = table.Rows;
             if (!await TryAsync(async () => table.Rows = (await QueryAsync("SELECT COUNT(*) FROM " + Table(table.Name), r => Convert.ToInt64(r.GetValue(0), CultureInfo.InvariantCulture), cancellationToken).ConfigureAwait(false))[0], cancellationToken).ConfigureAwait(false))
             {
-                result.Notes.Add($"{table.Name}: the rows could not be counted");
+                result.Notes.Add(new DbNote(table.Name, $"{table.Name}: the rows could not be counted"));
                 table.Rows = Math.Max(table.Rows, 0);
                 continue;
             }
@@ -138,7 +167,7 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
         List<(string Value, long Count)> values = [];
         if (!await TryAsync(async () => values = await QueryAsync(sql, r => (r.GetString(0).TrimEnd(), Convert.ToInt64(r.GetValue(1), CultureInfo.InvariantCulture)), cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false))
         {
-            result.Notes.Add($"{table.Name}.{column.Name}: its codes could not be read");
+            result.Notes.Add(new DbNote(table.Name, $"{table.Name}.{column.Name}: its codes could not be read"));
             return;
         }
 
@@ -196,7 +225,7 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
             var children = result.SharedKeys.Where(s => s.Parent == parent).Select(s => s.Child).ToList();
             if (children.Append(parent).Any(t => TooLarge(tables[t])))
             {
-                result.Unchecked.Add($"{parent}: too many rows to read through, so its rows without a row in {string.Join(", ", children)} were not counted");
+                result.Unchecked.Add(new DbNote(parent, $"{parent}: too many rows to read through, so its rows without a row in {string.Join(", ", children)} were not counted"));
                 continue;
             }
 
@@ -216,7 +245,7 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
             var coded = tables[root].Columns.Where(c => c.Codes is not null).ToList();
             if (coded.Count > 0 && (TooLarge(tables[root]) || TooLarge(tables[shared.Child])))
             {
-                result.Unchecked.Add($"{shared.Child}: too many rows to read through, so it was not looked up which values of {string.Join(", ", coded.Select(c => root + "." + c.Name))} its rows go with");
+                result.Unchecked.Add(new DbNote(shared.Child, $"{shared.Child}: too many rows to read through, so it was not looked up which values of {string.Join(", ", coded.Select(c => root + "." + c.Name))} its rows go with"));
                 continue;
             }
 
