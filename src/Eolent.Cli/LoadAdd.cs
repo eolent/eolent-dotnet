@@ -23,6 +23,9 @@ internal static partial class LoadAdd
     // What the application can create: the module, the entity, and the parameters of its Create record.
     internal sealed record AppEntity(string Module, string Name, string Namespace, IReadOnlyList<AppField> Fields)
     {
+        // The name in module.json, which is what a writer gives.
+        public required string Manifest { get; init; }
+
         public string Full => Module + "." + Name;
     }
 
@@ -208,6 +211,8 @@ internal static partial class LoadAdd
         {
             var ns = Path.GetFileName(folder)[..^".Application".Length];
             var module = ns[(ns.LastIndexOf('.') + 1)..];
+            var json = Path.Combine(Path.GetDirectoryName(folder)!, ns + ".Api", "module.json");
+            var manifest = File.Exists(json) ? (string?)JsonNode.Parse(File.ReadAllText(json))?["name"] : null;
             foreach (var file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
             {
                 var text = File.ReadAllText(file);
@@ -224,7 +229,7 @@ internal static partial class LoadAdd
                         .Select(static p => p.Split('=')[0].Split(' ', StringSplitOptions.RemoveEmptyEntries))
                         .Where(static p => p.Length >= 2)
                         .Select(static p => new AppField(p[^2], p[^1]));
-                    found.Add(new AppEntity(module, name, ns, [.. fields]));
+                    found.Add(new AppEntity(module, name, ns, [.. fields]) { Manifest = manifest ?? module.ToLowerInvariant() });
                 }
             }
         }
@@ -557,7 +562,7 @@ internal static partial class LoadAdd
         var entries = string.Concat(writers.DistinctBy(static w => w.Full).Select(static w => string.Create(CultureInfo.InvariantCulture, $$"""
                     builder.Services.AddEolentLoadWriter(new LoadWriter<{{w.Namespace}}.Application.Create{{w.Name}}>
                     {
-                        Module = "{{w.Module}}",
+                        Module = "{{w.Manifest}}",
                         Entity = "{{w.Name}}",
                         RecordType = typeof({{w.Namespace}}.Domain.{{w.Name}}),
                         Create = static async (services, request, _, cancellationToken)
