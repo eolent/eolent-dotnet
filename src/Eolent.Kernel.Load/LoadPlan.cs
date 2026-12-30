@@ -30,7 +30,7 @@ internal sealed class LoadPlan
         LoadMapping mapping, IReadOnlyList<LoadWriter> writers, IReadOnlyList<LoadTransform> transforms, IModuleCatalog catalog, IReadOnlyModel? model = null, IReadOnlyList<LoadSeriesKey>? seriesKeys = null)
     {
         var problems = new List<string>();
-        foreach (var (part, value) in new[] { ("files", mapping.Files), ("history", mapping.History), ("merge", mapping.Merge) })
+        foreach (var (part, value) in new[] { ("files", mapping.Files), ("history", mapping.History) })
         {
             if (value is not null)
             {
@@ -119,6 +119,28 @@ internal sealed class LoadPlan
             if (mapping.Checks.Count(c => c.Id == check.Id) > 1)
             {
                 problems.Add($"{where}: two checks have this name");
+            }
+        }
+
+        foreach (var merge in mapping.Merge)
+        {
+            var where = $"merge of {merge.Entity}";
+            var matched = entries.Where(e => e.Entity == merge.Entity).ToList();
+            if (matched.Count == 0)
+            {
+                problems.Add($"{where}: no entry writes it");
+            }
+            else
+            {
+                foreach (var by in merge.By.Where(b => !matched.Any(e => e.Fields.Any(f => f.Name == b.Field))))
+                {
+                    problems.Add($"{where}: no entry maps \"{by.Field}\"");
+                }
+            }
+
+            if (mapping.Merge.Count(m => m.Entity == merge.Entity) > 1)
+            {
+                problems.Add($"{where}: it has two rules");
             }
         }
 

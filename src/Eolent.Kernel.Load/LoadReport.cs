@@ -84,8 +84,11 @@ public sealed record LoadReportSource(string Name, DateTimeOffset ReadAt);
 /// <summary>The counts of one entry; <c>Read</c> is the sum of the others.</summary>
 public sealed record LoadReportCounts(string Entity, string Table, int Read, int Created, int Updated, int Unchanged, int Kept, int Merged, int Rejected, int LeftOut, int Deleted, int Erased);
 
-/// <summary>One group of one check. The numbers are decimals written as text; the difference is new minus old.</summary>
-public sealed record LoadReportSum(string Check, string? Group, string Source, string Target, string Difference, bool Accepted, string? Reason = null, string? Expected = null);
+/// <summary>
+/// One group of one check. The numbers are decimals written as text; the difference is new minus old. <c>Merged</c> is the part of the difference that comes from merged rows: the old amounts of rows that have no
+/// record of their own, with a minus.
+/// </summary>
+public sealed record LoadReportSum(string Check, string? Group, string Source, string Target, string Difference, bool Accepted, string? Reason = null, string? Expected = null, string Merged = "0");
 
 /// <summary>A row that was not loaded.</summary>
 public sealed record LoadReportRow(string Entity, string LegacyId, string? Field, string Code, bool Accepted, string? Reason = null);
