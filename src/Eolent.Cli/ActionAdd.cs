@@ -140,7 +140,7 @@ public sealed partial class CliApp
         }
 
         var endpointsText = File.ReadAllText(entityEndpoints);
-        var plural = Regex.Match(endpointsText, "RequirePermission\\(\"" + Regex.Escape(module) + "\\.(?<plural>[A-Z][A-Za-z0-9]*)\\.Read\"\\)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Groups["plural"].Value;
+        var plural = CliApp.ReadPermission(module, endpointsText).Groups["plural"].Value;
         var show = $"static {entity}Response Show({entity} entity)";
         if (plural.Length == 0 || !endpointsText.Contains(show, StringComparison.Ordinal))
         {
