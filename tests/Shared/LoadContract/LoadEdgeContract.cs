@@ -111,6 +111,25 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_number_with_too_many_places_in_a_part_of_a_part_rejects_the_row()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients(1));
+        var bills = Bills(2);
+        bills[0]["client_id"] = 1;
+        bills[0]["rate"] = 1.25m;
+        bills[1]["client_id"] = 1;
+        bills[1]["rate"] = 1.255m;
+        Write("bills", bills);
+
+        var result = await RunAsync(host, mapping: Mapping.Replace("\"issuedOn\":", "\"discountRate\": { \"column\": \"rate\" }, \"issuedOn\":", StringComparison.Ordinal));
+
+        var rejected = Assert.Single(result.Rejected);
+        Assert.Equal(("oldshop:bills:2", "Eolent.Validation.Invalid", "terms/discount/rate"), (rejected.LegacyId, rejected.Code, rejected.Field));
+        Assert.Equal([1.25m], await ReadAsync(host, TenantA, static db => db.Invoices.Select(i => i.Terms.Discount.Rate).ToListAsync()));
+    }
+
+    [Fact]
     public async Task A_series_with_a_year_is_raised_per_year()
     {
         await using var host = await HostAsync();

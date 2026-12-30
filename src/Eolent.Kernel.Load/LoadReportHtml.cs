@@ -56,8 +56,8 @@ internal static class LoadReportHtml
         ]);
         Table(page, "Rows", ["Records", "Old table", "Read", "New", "Updated", "Unchanged", "Kept", "Merged", "Not loaded", "Left out", "Deleted here", "Erased"],
             report.Counts.Select(static c => new[] { c.Entity, c.Table, N(c.Read), N(c.Created), N(c.Updated), N(c.Unchanged), N(c.Kept), N(c.Merged), N(c.Rejected), N(c.LeftOut), N(c.Deleted), N(c.Erased) }));
-        Table(page, "Totals, old against new", ["Check", "Group", "Old", "New", "Difference", "Judged"],
-            report.Sums.Select(static s => new[] { s.Check, s.Group ?? string.Empty, s.Source, s.Target, s.Difference, s.Difference == "0" ? "agrees" : s.Accepted ? "accepted: " + s.Reason : "DOES NOT AGREE" }));
+        Table(page, "Totals, old against new", ["Check", "Group", "Old", "New", "Difference", "Of it from merged rows", "Judged"],
+            report.Sums.Select(static s => new[] { s.Check, s.Group ?? string.Empty, s.Source, s.Target, s.Difference, s.Merged, s.Difference == "0" ? "agrees" : s.Accepted ? "accepted: " + s.Reason : "DOES NOT AGREE" }));
         Table(page, "Rows that were not loaded", ["Records", "Old row", "Field", "Why", "Judged"],
             report.Rejected.Select(static r => new[] { r.Entity, r.LegacyId, r.Field ?? string.Empty, Say(r.Code), r.Accepted ? "accepted: " + r.Reason : "NOT ACCEPTED" }));
         Table(page, "Changed both here and in the old system", ["Records", "Old row", "Judged"],
