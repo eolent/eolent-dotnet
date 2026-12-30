@@ -65,9 +65,10 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         eolent attachments add <Module> <Entity> [--prefix <Prefix>]
             Gives the records of an existing entity files (spec/files.md): the operations under /api/v1/<plural>/{id}/files, who may read the record lists and downloads them and who may update it adds and removes them, with their tests;
             the files go when the record is deleted. Writes new files and adds lines to the module's own; the first time it also puts the files module into the host (then: eolent migrations add AddFiles). Needs the entity's update operation.
-        eolent entity soft-delete <Module> <Entity> [--prefix <Prefix>]
+        eolent entity soft-delete <Module> <Entity> [--prefix <Prefix>] [--web <folder>]
             Makes the delete of an entity that exists keep the row (hub ADR 0039): from now on a delete hides the row, a person with <Module>.<Plural>.Restore or .Purge lists the deleted rows (filter[deleted]=true), restores or purges one, and the administrator holds both.
             It converts the delete the entity has (never adds one) in the class, the store, the service, the endpoints, the manifest, the web definition and the tests, then names the migration (eolent migrations add SoftDelete<Entity>). A change by hand that it cannot find stops it with the line to change before any file is written; a repeat changes nothing.
+            In an application with a web project (web/, or --web <folder>) the screens of the entity are changed too, with eolent-web soft-delete: the removal's question, Undo, the Deleted view and their tests.
         eolent client add <Module> <Service> [--base-address <https url>] [--auth none|key|bearer|basic] [--header <name>] [--prefix <Prefix>]
         eolent action add <Module> <Entity> <verb> [--collection [--ui [--web <folder>]]] [--request name:type[:required|:<length>],...] [--response entity|<Record>] [--prefix <Prefix>]
             Adds POST /api/v1/<plural>/{id}/actions/<verb> to an entity: its request and answer, the permission <Module>.<Plural>.<Verb> after the entity's own, the use case <Entity><Verb>Action to fill in,
