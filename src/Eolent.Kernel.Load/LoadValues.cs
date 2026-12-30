@@ -52,11 +52,13 @@ internal static class LoadValues
 
     private static bool IsWhole(Type type) => Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.UInt64 && !type.IsEnum;
 
-    public static bool Keeps(PlanEntry entry, object?[] row)
+    public static bool Keeps(PlanEntry entry, object?[] row) => Holds(entry.Mapping.Where, column => row[entry.Columns[column]]);
+
+    public static bool Holds(IEnumerable<MappingCondition> conditions, Func<string, object?> read)
     {
-        foreach (var condition in entry.Mapping.Where)
+        foreach (var condition in conditions)
         {
-            var value = row[entry.Columns[condition.Column]];
+            var value = read(condition.Column);
             if (condition.Empty is { } empty)
             {
                 if (empty != (value is null || value is string { Length: 0 }))
@@ -387,7 +389,7 @@ internal static class LoadValues
         _ => LegacyIds.Text(value) ?? throw new LoadRowException(LoadRowException.Invalid, field),
     };
 
-    private static object Scalar(JsonElement value) => value.ValueKind switch
+    internal static object Scalar(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.String => value.GetString()!,
         JsonValueKind.True => true,
