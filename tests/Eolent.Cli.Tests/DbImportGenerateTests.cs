@@ -275,6 +275,42 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public async Task Ui_writes_the_screens_of_every_entity_into_the_web_project()
+    {
+        await SaveAsync(Report());
+        var web = Path.Combine(_root, "web");
+        Directory.CreateDirectory(Path.Combine(web, "src", "modules"));
+        await File.WriteAllTextAsync(Path.Combine(web, "package.json"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(web, "src", "modules", "index.ts"), "// the web project's module registry\n");
+        await File.WriteAllTextAsync(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>9.9.9-alpha.1</EolentVersion></PropertyGroup></Project>");
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", "--ui"));
+
+        var screens = _runner.Commands.Where(static c => c.Contains("eolent-web screens", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, screens.Count);
+        Assert.Contains(screens, static c => c.Contains("Product.json", StringComparison.Ordinal));
+        Assert.Contains("npm run typecheck", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Screens_are_asked_of_generate_only()
+    {
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--ui"));
+        Assert.Contains("--generate", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ui_without_a_web_project_writes_nothing()
+    {
+        await SaveAsync(Report());
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", "--ui"));
+
+        Assert.Contains("eolent web add", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Shop")));
+    }
+
+    [Fact]
     public async Task Writing_that_cannot_be_done_is_refused_and_named()
     {
         var report = Report();
@@ -436,7 +472,9 @@ public sealed class DbImportGenerateTests : IDisposable
         {
             Commands.Add(file + " " + string.Join(' ', arguments));
             OnRun?.Invoke();
-            return Task.FromResult((0, ""));
+            // Node answers its version and @eolent/web its report, for --ui.
+            var answer = file.StartsWith("node", StringComparison.Ordinal) ? "v22.18.0\n" : file.StartsWith("npx", StringComparison.Ordinal) ? "{ \"ok\": true, \"steps\": [] }" : "";
+            return Task.FromResult((0, answer));
         }
 
         public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)
