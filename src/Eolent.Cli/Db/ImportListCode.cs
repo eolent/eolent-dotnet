@@ -139,13 +139,13 @@ internal static class ImportListCode
             _ => $"x.Root.Key {(greater ? ">" : "<")} key",
         };
         var find = keyType == "string"
-            ? $"var key = await context.Set<{root.Class}>().Where(r => r.{root.IdentifierMember} == start).Select(r => r.Key).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);\n                if (key is null)\n"
-            : $"var found = await context.Set<{root.Class}>().Where(r => r.{root.IdentifierMember} == start).Select(r => ({keyType}?)r.Key).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);\n                if (found is not {{ }} key)\n";
+            ? $"var key = await context.Set<{root.Class}>().Where(r => r.{root.IdentifierMember} == start).Select(r => r.Key).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);\n            if (key is null)\n"
+            : $"var found = await context.Set<{root.Class}>().Where(r => r.{root.IdentifierMember} == start).Select(r => ({keyType}?)r.Key).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);\n            if (found is not {{ }} key)\n";
         var byKey = $$"""
                         if (after is { Id: var start })
                         {
                             // The cursor holds the identifier; the key of the table it stands for is looked up here and never leaves the server.
-                            {{find}}                {
+                            {{find}}            {
                                 return null;
                             }
 

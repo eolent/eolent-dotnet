@@ -69,6 +69,30 @@ internal static class ImportMarkdown
         }
 
         Line();
+        Line("## Lists");
+        Line();
+        Line("What each list is sorted and filtered by besides the identifier (`entities[].sortBy` and `filterBy`: property names, `createdAt`, `updatedAt`). `q` searches the texts of a record and reads every row to do so.");
+        Line();
+        Line("| Entity | Sorted by | Filtered by |");
+        Line("|---|---|---|");
+        foreach (var entity in report.Entities)
+        {
+            Line($"| {entity.Name} | {Cell(string.Join(", ", entity.SortBy ?? []))} | {Cell(string.Join(", ", entity.FilterBy ?? []))} |");
+        }
+
+        var unindexed = Unindexed(report).ToList();
+        if (unindexed.Count > 0)
+        {
+            Line();
+            Line("No index of the database starts with these columns, so sorting or filtering by them reads the whole table. Eolent adds no index to a table of another application; add one yourself where the table is large:");
+            Line();
+            foreach (var column in unindexed)
+            {
+                Line("- " + column);
+            }
+        }
+
+        Line();
         Line("## Tables");
         foreach (var table in report.Tables)
         {
@@ -130,6 +154,19 @@ internal static class ImportMarkdown
 
         return text.ToString();
     }
+
+    // The columns behind sortBy and filterBy that no index starts with.
+    private static IEnumerable<string> Unindexed(ImportReport report)
+        => report.Entities.SelectMany(entity => (entity.SortBy ?? []).Concat(entity.FilterBy ?? [])
+                .SelectMany(name => entity.RequiredParts.Prepend(entity.Root).Concat(entity.OptionalParts.Select(static p => p.Table))
+                    .Select(report.Table)
+                    .OfType<ReportTable>()
+                    .SelectMany(table => table.Columns
+                        .Where(c => c.Property == name || (c.Timestamp is { As: var stamp } && stamp == name))
+                        .Where(c => table.Indexed?.Contains(c.Column) != true)
+                        .Select(c => $"{table.Table}.{c.Column} ({entity.Name})"))
+                    .Take(1)))
+            .Distinct(StringComparer.Ordinal);
 
     private static IEnumerable<string> Remarks(ReportColumn column)
     {

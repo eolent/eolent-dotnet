@@ -219,7 +219,7 @@ internal static class ImportGenerator
             .Append($"    /// <summary>One record, or null.</summary>\n    Task<{entity.Name}?> GetAsync(Guid id, CancellationToken cancellationToken);\n\n")
             .Append("    /// <summary>A page of the records that pass the filter, in its order, after the position <paramref name=\"after\"/>; null when there is no such record to start after.</summary>\n")
             .Append($"    Task<{entity.Name}Page?> ListAsync(int limit, {entity.Name}Position? after, {entity.Name}Filter filter, CancellationToken cancellationToken);\n\n")
-            .Append("    /// <summary>How many records the list has.</summary>\n    Task<int> CountAsync({entity.Name}Filter filter, CancellationToken cancellationToken);\n}\n");
+            .Append($"    /// <summary>How many records the list has.</summary>\n    Task<int> CountAsync({entity.Name}Filter filter, CancellationToken cancellationToken);\n}}\n");
         foreach (var property in coded)
         {
             body.Append($"\n/// <summary>The names of the codes of {property.Wire}; a stored code without a name is shown as stored.</summary>\npublic static class {entity.Name}{property.Name}Codes\n{{\n    /// <summary>The name of a stored code.</summary>\n    public static string Name(string code) => code switch\n    {{\n");

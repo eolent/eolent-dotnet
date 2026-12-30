@@ -39,7 +39,7 @@ On SQL Server the host must use it too: add the package `Eolent.Kernel.Data.SqlS
 
 ## 3. Answers
 
-Edit `import/Sales.import.json` and run the same `db import` again until it says the report is ready: names of tables and fields, the meaning of codes, which columns hold the time of create and of change, the required columns of a table you want to write, and `compatibility[].answer`. **Every entity is read-only until you switch its `writing` on.** The [table of what you can edit](../src/Eolent.Cli/README.md#the-adoption-script) lists all of them.
+Edit `import/Sales.import.json` and run the same `db import` again until it says the report is ready: names of tables and fields, the meaning of codes, which columns hold the time of create and of change, what each list is sorted and filtered by (`sortBy`, `filterBy`; the report names the columns among them that have no index, and none is added), the required columns of a table you want to write, and `compatibility[].answer`. **Every entity is read-only until you switch its `writing` on.** The [table of what you can edit](../src/Eolent.Cli/README.md#the-adoption-script) lists all of them.
 
 ## 4. The module and its screens
 
