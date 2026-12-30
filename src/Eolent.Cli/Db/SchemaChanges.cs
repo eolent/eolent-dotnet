@@ -51,7 +51,15 @@ internal static class SchemaChanges
 
             var used = Used(table.Table);
             var writing = Writing(table.Table);
-            if (old.Key?.Column != table.Key?.Column || old.Key?.DatabaseType != table.Key?.DatabaseType)
+            // A table that the report no longer imports: --tables, the owner's decision, or what it lacks now.
+            if (old.Decision == "import" && table.Decision != "import")
+            {
+                changes.Add(new(used.Length > 0, $"table {table.Table} is left out now: {table.Reason}", used.Length > 0 ? $"`--generate` removes the generated {used}" : nothing));
+                continue;
+            }
+
+            // A table that is left out need not have its key in the report.
+            if (table.Decision == "import" && (old.Key?.Column != table.Key?.Column || old.Key?.DatabaseType != table.Key?.DatabaseType))
             {
                 changes.Add(new(used.Length > 0, $"key of {table.Table} changed from {Key(old)} to {Key(table)}",
                     used.Length > 0 ? $"the generated {used} addresses its records by the old key" : nothing));

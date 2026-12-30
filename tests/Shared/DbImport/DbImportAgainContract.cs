@@ -74,6 +74,11 @@ public abstract class DbImportAgainContract
         // The code is still the old one, so the next import says it again.
         Assert.Equal(1, await folder.RunAsync(database, "--module", "Shop"));
         Assert.Contains("column customers.full_name removed", folder.Read("Shop.changes.md"), StringComparison.Ordinal);
+
+        // A table that --tables no longer names is said to be left out, not to have lost its key.
+        Assert.Equal(1, await folder.RunAsync(database, "--module", "Shop", "--tables", "products,customers"));
+        Assert.Contains("table categories is left out now: not chosen (--tables)", folder.Read("Shop.changes.md"), StringComparison.Ordinal);
+        Assert.DoesNotContain("key of ", folder.Read("Shop.changes.md"), StringComparison.Ordinal);
     }
 
     [Fact]
