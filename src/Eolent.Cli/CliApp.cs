@@ -73,6 +73,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             Reads an existing database, without changing it, and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md. It does not generate a
             module yet. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
             echo; it is never an argument. --dry-run writes nothing and lists the files. SQL Server uses the driver of the built application (one that references Eolent.Kernel.Data.SqlServer).
+        eolent load add [--source <name>] [--describe <names.json>]
+            Makes the load project of the application (src/<App>.Load) and load/mapping.json with its checks from import/*.import.json (`eolent db import`), or from the description file alone, lists every gap in load/gaps.md
+            and makes the load key (load/load-key.env, never committed). It never overwrites a file that exists.
+        eolent load plan|duplicates|run|check|close [--mapping <file>] [--tenant <id>] [--folder <folder>]; run: [--overwrite <Module.Entity>]... [--delete-gone] [--confirm-changes] [--reopen]; close: [--confirm]
+            Runs the load project (spec/load.md, docs/load.md). APP_CONNECTION, EOLENT_LOAD_SOURCE and, for run, EOLENT_LOAD_KEY come from the environment. Nothing can be asked here: what needs a yes needs its option.
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
@@ -133,6 +138,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return await DeployAsync(positional, args, json, dryRun, workingDirectory).ConfigureAwait(false);
         }
 
+        if (words.Count > 1 && words[0] == "load" && words[1] is "plan" or "duplicates" or "run" or "check" or "close")
+        {
+            return await LoadForwardAsync(words, workingDirectory).ConfigureAwait(false);
+        }
+
         var session = new Session(runner, workingDirectory, dryRun);
         var key = string.Join(' ', positional.Take(positional[0] == "new" ? 1 : 2));
         string? usage = key switch
@@ -147,6 +157,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             "action add" => await ActionAddAsync(session, args).ConfigureAwait(false),
             "web add" => await WebAddAsync(session, args).ConfigureAwait(false),
             "web sync" => await WebSyncAsync(session, args).ConfigureAwait(false),
+            "load add" => Check(args, ["source", "describe"], 2) ?? await LoadAdd.RunAsync(session, args).ConfigureAwait(false),
             "db import" => await DbImportAsync(session, args).ConfigureAwait(false),
             "migrations add" => await MigrationsAddAsync(session, args).ConfigureAwait(false),
             "migrations apply" => await MigrationsApplyAsync(session, args).ConfigureAwait(false),
@@ -776,6 +787,32 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         }
 
         return true;
+    }
+
+    // The commands of a load are those of the application's load project, which holds its modules: they are passed on as they are.
+    private async Task<int> LoadForwardAsync(IReadOnlyList<string> words, string workingDirectory)
+    {
+        var root = HostWiring.FindRoot(workingDirectory);
+        var source = root is null ? null : Path.Combine(root, "src");
+        var projects = source is not null && Directory.Exists(source) ? Directory.GetFiles(source, "*.Load.csproj", SearchOption.AllDirectories) : [];
+        if (projects.Length != 1)
+        {
+            output.WriteLine(projects.Length == 0 ? "Error: there is no load project here (src/<Application>.Load): run `eolent load add` first." : "Error: more than one load project; run it with dotnet run.");
+            return 1;
+        }
+
+        // Built first and run without building, so the answer holds nothing of the build.
+        var (built, log) = await runner.RunAsync("dotnet", ["build", projects[0], "-nologo", "-v", "q"], root!).ConfigureAwait(false);
+        if (built != 0)
+        {
+            output.WriteLine(log);
+            output.WriteLine("Error: the load project does not build.");
+            return 1;
+        }
+
+        var (exit, answer) = await runner.RunAsync("dotnet", ["run", "--no-build", "--project", projects[0], "--", .. words.Skip(1)], root!).ConfigureAwait(false);
+        output.WriteLine(answer);
+        return exit is 0 or 1 or 2 ? exit : 1;
     }
 
     private static async Task<string?> MigrationsAddAsync(Session session, Args args)

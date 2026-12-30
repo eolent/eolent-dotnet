@@ -1,0 +1,580 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using Eolent.Cli.Db;
+
+namespace Eolent.Cli;
+
+/// <summary>
+/// <c>eolent load add</c>: the load project of an application (spec/load.md) and its mapping, filled in from the description of the old database (<c>eolent db import</c>) and from the create records of the
+/// application's modules. What cannot be filled in is a gap, listed in <c>load/gaps.md</c>. A file that exists is kept as it is.
+/// </summary>
+internal static partial class LoadAdd
+{
+    // What the application can create: the module, the entity, and the parameters of its Create record.
+    internal sealed record AppEntity(string Module, string Name, string Namespace, IReadOnlyList<AppField> Fields)
+    {
+        public string Full => Module + "." + Name;
+    }
+
+    internal sealed record AppField(string Type, string Name)
+    {
+        public string Wire => JsonNamingPolicy.CamelCase.ConvertName(Name);
+
+        public bool Required => !Type.EndsWith('?');
+    }
+
+    internal sealed record Draft(string Mapping, IReadOnlyList<AppEntity> Writers, IReadOnlyList<string> Gaps);
+
+    [GeneratedRegex(@"public\s+(?:sealed\s+)?record\s+Create(?<name>[A-Z][A-Za-z0-9]*)\s*\((?<fields>[^()]*)\)")]
+    private static partial Regex CreateRecord();
+
+    public static async Task<string?> RunAsync(Session session, Args args)
+    {
+        var root = HostWiring.FindRoot(session.WorkingDirectory);
+        var host = root is null ? null : HostWiring.FindHostProject(root, out _);
+        if (root is null || host is null)
+        {
+            session.Fail("no application found here (a folder with a solution file and src/*.Host).");
+            return null;
+        }
+
+        var source = args.Get("source") ?? "old";
+        if (!SourceName().IsMatch(source))
+        {
+            return "--source is a short name of the old system: lower case letters, digits and -";
+        }
+
+        var description = args.Get("describe") is { } file ? Path.GetFullPath(file, session.WorkingDirectory) : null;
+        var folder = Path.Combine(root, "import");
+        var reports = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.import.json").Order(StringComparer.Ordinal).ToList() : [];
+        List<ImportReport> parsed;
+        ImportDescription? names = null;
+        try
+        {
+            parsed = [.. reports.Select(static path => ImportReport.Parse(File.ReadAllText(path), path))];
+            if (description is not null)
+            {
+                names = JsonSerializer.Deserialize<ImportDescription>(await File.ReadAllTextAsync(description).ConfigureAwait(false), JsonSerializerOptions.Web)
+                    ?? throw new ImportException($"{description} is empty");
+            }
+        }
+        catch (Exception exception) when (exception is ImportException or JsonException or IOException)
+        {
+            session.Fail(exception.Message);
+            return null;
+        }
+
+        if (parsed.Count == 0 && names is null)
+        {
+            session.Fail("there is no description of the old database: run `eolent db import --module <Name> --describe <names.json>` first (it writes import/<Name>.import.json), or give --describe <names.json>.");
+            return null;
+        }
+
+        var app = Path.GetFileName(host)[..^".Host.csproj".Length];
+        var entities = AppEntities(root);
+        if (entities.Count == 0)
+        {
+            session.Fail("the application's modules have no Create<Entity> record: add the entities first (`eolent module add`, `eolent entity add`).");
+            return null;
+        }
+
+        var draft = Fill(source, parsed.Count > 0 ? parsed : [FromDescription(names!)], entities, parsed.Count == 0);
+        if (draft.Writers.Count == 0)
+        {
+            session.Fail("no table of the description matches an entity of the application: name the entities in the description file (--describe). " + string.Join(" ", draft.Gaps.Take(5)));
+            return null;
+        }
+
+        var project = Path.Combine(root, "src", app + ".Load");
+        var csproj = Path.Combine(project, app + ".Load.csproj");
+        var created = !File.Exists(csproj);
+        Keep(session, csproj, ProjectFile(app));
+        Keep(session, Path.Combine(project, "Program.cs"), ProgramFile(app, File.ReadAllText(host is var path ? Path.Combine(Path.GetDirectoryName(path)!, "Program.cs") : path), draft.Writers));
+        Keep(session, Path.Combine(root, "load", "mapping.json"), draft.Mapping);
+        Keep(session, Path.Combine(root, "load", "gaps.md"), "# What `eolent load add` could not fill in\n\n" + (draft.Gaps.Count == 0 ? "Nothing.\n" : string.Concat(draft.Gaps.Select(static g => "- " + g + "\n"))));
+
+        session.Edit(host, "lets the load project use the host's database context", text => text.Contains($"InternalsVisibleTo Include=\"{app}.Load\"", StringComparison.Ordinal)
+            ? text
+            : text.Replace("</Project>", $"  <ItemGroup>\n    <InternalsVisibleTo Include=\"{app}.Load\" />\n  </ItemGroup>\n\n</Project>", StringComparison.Ordinal));
+        var packages = Path.Combine(root, "Directory.Packages.props");
+        if (File.Exists(packages))
+        {
+            session.Edit(packages, "the version of Eolent.Kernel.Load", static xml => HostWiring.AddPackageVersion(xml, "Eolent.Kernel.Load"));
+        }
+
+        var ignore = Path.Combine(root, ".gitignore");
+        if (!File.Exists(ignore))
+        {
+            Keep(session, ignore, IgnoreLines);
+        }
+        else
+        {
+            session.Edit(ignore, "keeps the files of a load that hold personal data or the key out of version control", static text
+                => text.Contains("load/load-key.env", StringComparison.Ordinal) ? text : text.TrimEnd('\n') + "\n\n" + IgnoreLines);
+        }
+
+        WriteKey(session, Path.Combine(root, "load", "load-key.env"));
+        if (created && !session.Failed)
+        {
+            var solution = Directory.EnumerateFiles(root).First(static f => f.EndsWith(".slnx", StringComparison.Ordinal) || f.EndsWith(".sln", StringComparison.Ordinal));
+            await session.RunAsync(root, "dotnet", "sln", solution, "add", csproj).ConfigureAwait(false);
+        }
+
+        session.Gaps.AddRange(draft.Gaps);
+        session.Hint($"Read load/gaps.md ({draft.Gaps.Count}) and finish load/mapping.json and its checks");
+        session.Hint("Set the variables: APP_CONNECTION (the application's database), EOLENT_LOAD_SOURCE (the old one, a user that only reads), and for a run `set -a; . load/load-key.env; set +a` (keep a copy of the key outside the repository)");
+        session.Hint("Then `eolent load plan`");
+        return null;
+    }
+
+    private const string IgnoreLines = "# A load (spec/load.md): personal data and the key of the load.\nload/users.csv\nload/merge.csv\nload/report/\nload/load-key.env\n";
+
+    [GeneratedRegex("^[a-z][a-z0-9-]{0,30}$")]
+    private static partial Regex SourceName();
+
+    // A file the person has not got yet; one that exists is theirs.
+    private static void Keep(Session session, string path, string text)
+    {
+        if (File.Exists(path))
+        {
+            session.Skip("create", path, "exists: kept as it is");
+            return;
+        }
+
+        session.WriteFile(path, text);
+    }
+
+    // The key is made once, in a file only its owner reads; it is never printed.
+    private static void WriteKey(Session session, string path)
+    {
+        if (File.Exists(path))
+        {
+            session.Skip("create", path, "exists: the load key is made once");
+            return;
+        }
+
+        if (!session.DryRun)
+        {
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using var writer = new StreamWriter(path, Encoding.UTF8, options);
+            writer.Write("EOLENT_LOAD_KEY=" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)) + "\n");
+        }
+
+        session.Record("create", path, "a new load key");
+    }
+
+    internal static List<AppEntity> AppEntities(string root)
+    {
+        var src = Path.Combine(root, "src");
+        var found = new List<AppEntity>();
+        foreach (var folder in Directory.EnumerateDirectories(src, "*.Application", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            var ns = Path.GetFileName(folder)[..^".Application".Length];
+            var module = ns[(ns.LastIndexOf('.') + 1)..];
+            foreach (var file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            {
+                var text = File.ReadAllText(file);
+                foreach (Match match in CreateRecord().Matches(text))
+                {
+                    var name = match.Groups["name"].Value;
+                    // The service of the same name is what a writer calls.
+                    if (!Directory.EnumerateFiles(folder, name + "Service.cs", SearchOption.AllDirectories).Any())
+                    {
+                        continue;
+                    }
+
+                    var fields = match.Groups["fields"].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(static p => p.Split('=')[0].Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                        .Where(static p => p.Length >= 2)
+                        .Select(static p => new AppField(p[^2], p[^1]));
+                    found.Add(new AppEntity(module, name, ns, [.. fields]));
+                }
+            }
+        }
+
+        return found;
+    }
+
+    private static string Plain(string name) => string.Concat(name.Where(char.IsLetterOrDigit)).ToUpperInvariant();
+
+    private static string Pascal(string name)
+        => string.Concat(name.Split(['_', ' ', '-', '.'], StringSplitOptions.RemoveEmptyEntries).Select(static p => char.ToUpperInvariant(p[0]) + p[1..]));
+
+    // A description file alone says names, not types or keys.
+    private static ImportReport FromDescription(ImportDescription names)
+    {
+        var report = new ImportReport();
+        foreach (var (table, described) in names.Tables.Where(static t => t.Value.PartOf is null).OrderBy(static t => t.Key, StringComparer.Ordinal))
+        {
+            report.Entities.Add(new ReportEntity { Name = described.Entity ?? Pascal(table), Root = table });
+            var columns = new ReportTable { Table = table, Key = new ReportKey { Column = "id" } };
+            foreach (var (column, about) in described.Columns)
+            {
+                columns.Columns.Add(new ReportColumn
+                {
+                    Column = column,
+                    Property = about.Property,
+                    Codes = about.Codes.Count == 0 ? null : [.. about.Codes.Select(static c => new ReportCode { Value = c.Key, Name = c.Value })],
+                });
+            }
+
+            report.Tables.Add(columns);
+        }
+
+        return report;
+    }
+
+    private sealed record Entry(AppEntity Target, ReportTable Table, string Key, List<(AppField Field, JsonObject Rule, string? RefTarget, ReportColumn Column)> Fields);
+
+    internal static Draft Fill(string source, IReadOnlyList<ImportReport> reports, IReadOnlyList<AppEntity> app, bool namesOnly)
+    {
+        var gaps = new List<string>();
+        var entries = new List<Entry>();
+        var secrets = new SortedSet<string>(StringComparer.Ordinal);
+        // Table of the old database, with its schema where that is not the default one, and the entity it becomes.
+        var targets = new Dictionary<string, AppEntity>(StringComparer.Ordinal);
+        var chosen = new List<(ImportReport Report, ReportEntity Entity, ReportTable Table, AppEntity Target)>();
+        foreach (var report in reports)
+        {
+            foreach (var entity in report.Entities)
+            {
+                if (report.Table(entity.Root) is not { } table || table.Decision != "import")
+                {
+                    continue;
+                }
+
+                var matches = app.Where(a => Plain(a.Name) == Plain(entity.Name)).ToList();
+                var target = matches.Find(a => a.Module == report.Module) ?? (matches.Count == 1 ? matches[0] : null);
+                if (target is null)
+                {
+                    gaps.Add($"table {table.Table}: {(matches.Count == 0 ? $"the application has no entity {entity.Name} with a create" : $"more than one module has an entity {entity.Name}")}; it is not loaded.");
+                    continue;
+                }
+
+                targets[table.Table] = target;
+                chosen.Add((report, entity, table, target));
+                if (entity.RequiredParts.Count > 0 || entity.OptionalParts.Count > 0)
+                {
+                    gaps.Add($"{target.Full}: the record lies over several tables; only {table.Table} is mapped. Add a \"join\" for the others.");
+                }
+            }
+
+            gaps.AddRange(report.Tables.Where(static t => t.Decision != "import").Select(static t => $"table {t.Table} is not loaded: the report skips it{(t.Reason is null ? "" : " (" + t.Reason + ")")}."));
+        }
+
+        foreach (var (report, _, table, target) in chosen)
+        {
+            var from = report.Schema is "" or "public" or "dbo" ? table.Table : report.Schema + "." + table.Table;
+            var key = table.Key?.Column;
+            if (key is null)
+            {
+                gaps.Add($"table {table.Table}: it has no key, so {target.Full} is not loaded.");
+                continue;
+            }
+
+            if (namesOnly)
+            {
+                gaps.Add($"table {from}: the description names no key; \"{key}\" is assumed.");
+            }
+
+            var fields = new List<(AppField, JsonObject, string?, ReportColumn)>();
+            var taken = new HashSet<AppField>();
+            foreach (var column in table.Columns)
+            {
+                if (column.Use == "secret")
+                {
+                    secrets.Add(from + "." + column.Column);
+                    gaps.Add($"column {from}.{column.Column} is a secret: it is never read.");
+                    continue;
+                }
+
+                if (column.Use is "skip" or "key" or "version" || column.Column == key)
+                {
+                    continue;
+                }
+
+                var names = new[] { column.Property, column.Column, column.Column + "Id", column.Column.EndsWith("_id", StringComparison.OrdinalIgnoreCase) ? column.Column[..^3] : null, column.Property + "Id" }
+                    .Where(static n => !string.IsNullOrEmpty(n)).Select(static n => Plain(n!)).ToList();
+                var field = names.Select(n => target.Fields.FirstOrDefault(f => Plain(f.Name) == n && !taken.Contains(f))).FirstOrDefault(static f => f is not null);
+                if (field is null)
+                {
+                    gaps.Add($"column {from}.{column.Column} is not loaded: {target.Full} has no field for it.");
+                    continue;
+                }
+
+                var rule = new JsonObject();
+                string? refTarget = null;
+                var referred = column.References?.Table
+                    ?? (field.Type.TrimEnd('?') == "Guid" && field.Name.EndsWith("Id", StringComparison.Ordinal)
+                        ? chosen.Where(c => Plain(c.Target.Name) == Plain(field.Name[..^2])).Select(static c => c.Table.Table).FirstOrDefault()
+                        : null);
+                if (column.References is not null || referred is not null)
+                {
+                    if (referred is null || !targets.TryGetValue(referred, out var other) || chosen.TrueForAll(c => c.Target != other || c.Table.Key is null))
+                    {
+                        gaps.Add($"column {from}.{column.Column} refers to {referred}, which is not loaded: {target.Full}.{field.Wire} is left out.");
+                        continue;
+                    }
+
+                    refTarget = other.Full;
+                    rule["ref"] = refTarget;
+                    rule["column"] = column.Column;
+                }
+                else
+                {
+                    rule["column"] = column.Column;
+                    if (column.Codes is { Count: > 0 } codes)
+                    {
+                        if (codes.TrueForAll(static c => c.Name is not null))
+                        {
+                            rule["map"] = new JsonObject(codes.Select(static c => KeyValuePair.Create(c.Value, (JsonNode?)JsonValue.Create(c.Name))));
+                        }
+                        else
+                        {
+                            gaps.Add($"column {from}.{column.Column} holds codes without names: they are loaded as they are. Add a \"map\".");
+                        }
+                    }
+                }
+
+                taken.Add(field);
+                fields.Add((field, rule, refTarget, column));
+            }
+
+            foreach (var field in target.Fields.Where(f => !taken.Contains(f)))
+            {
+                gaps.Add($"{target.Full}.{field.Wire} has no column{(field.Required ? " and the create requires it: give it a rule, or every row is rejected" : "")}.");
+            }
+
+            if (fields.Count == 0)
+            {
+                gaps.Add($"table {from}: no column matches a field, so {target.Full} is not loaded.");
+                continue;
+            }
+
+            entries.Add(new Entry(target, table.Table == from ? table : new ReportTable { Table = from, Columns = table.Columns }, key, fields));
+        }
+
+        var ordered = Order(entries, out var later);
+        var json = new JsonObject { ["mappingVersion"] = "1", ["source"] = source, ["timeZone"] = "UTC" };
+        gaps.Add("timeZone: \"UTC\" is assumed; set the zone that the old system's times without a zone are in.");
+        if (secrets.Count > 0)
+        {
+            json["secretColumns"] = new JsonArray([.. secrets.Select(static s => (JsonNode)JsonValue.Create(s))]);
+        }
+
+        json["entities"] = new JsonArray([.. ordered.Select(e =>
+        {
+            var entry = new JsonObject
+            {
+                ["target"] = e.Target.Full,
+                ["from"] = e.Table.Table,
+                ["key"] = new JsonArray(e.Key),
+                ["fields"] = new JsonObject(e.Fields.Select(static f => KeyValuePair.Create(f.Field.Wire, (JsonNode?)f.Rule))),
+            };
+            if (later.TryGetValue(e, out var names))
+            {
+                entry["later"] = new JsonArray([.. names.Select(static n => (JsonNode)JsonValue.Create(n))]);
+            }
+
+            return (JsonNode)entry;
+        })]);
+        var checks = new JsonArray();
+        foreach (var e in ordered)
+        {
+            checks.Add(new JsonObject { ["id"] = $"{e.Target.Full} count", ["kind"] = "count", ["table"] = e.Table.Table, ["target"] = new JsonObject { ["entity"] = e.Target.Full } });
+            var date = e.Fields.FirstOrDefault(static f => f.Field.Type.TrimEnd('?') is "DateOnly" or "DateTimeOffset");
+            foreach (var (field, _, _, column) in e.Fields.Where(static f => f.Field.Type.TrimEnd('?') is "decimal"))
+            {
+                checks.Add(Sum($"{e.Target.Full} {field.Wire}", e, column.Column, field.Wire));
+                if (date.Field is not null)
+                {
+                    var byMonth = Sum($"{e.Target.Full} {field.Wire} per month", e, column.Column, field.Wire);
+                    byMonth["by"] = $"month({date.Column.Column})";
+                    byMonth["target"]!["by"] = date.Field.Wire;
+                    checks.Add(byMonth);
+                }
+            }
+        }
+
+        if (checks.Count > 0)
+        {
+            json["checks"] = checks;
+        }
+
+        var text = json.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, NewLine = "\n" }) + "\n";
+        return new Draft(text, [.. ordered.Select(static e => e.Target)], gaps);
+
+        static JsonObject Sum(string id, Entry e, string column, string field) => new()
+        {
+            ["id"] = id,
+            ["kind"] = "sum",
+            ["table"] = e.Table.Table,
+            ["columns"] = new JsonArray(column),
+            ["target"] = new JsonObject { ["entity"] = e.Target.Full, ["field"] = field },
+        };
+    }
+
+    // Referred entities first. A reference that would close a circle, or to the entity itself, is set later.
+    private static List<Entry> Order(List<Entry> entries, out Dictionary<Entry, List<string>> later)
+    {
+        var deferred = new Dictionary<Entry, List<string>>();
+        var done = new List<Entry>();
+        var open = new HashSet<Entry>();
+        foreach (var entry in entries)
+        {
+            Visit(entry);
+        }
+
+        later = deferred;
+        return done;
+
+        void Visit(Entry entry)
+        {
+            if (done.Contains(entry) || !open.Add(entry))
+            {
+                return;
+            }
+
+            foreach (var (field, _, target, _) in entry.Fields.Where(static f => f.RefTarget is not null))
+            {
+                var other = entries.Find(e => e.Target.Full == target);
+                if (other is null)
+                {
+                    continue;
+                }
+
+                if (open.Contains(other) && !done.Contains(other))
+                {
+                    (deferred.TryGetValue(entry, out var names) ? names : deferred[entry] = []).Add(field.Wire);
+                }
+                else
+                {
+                    Visit(other);
+                }
+            }
+
+            open.Remove(entry);
+            done.Add(entry);
+        }
+    }
+
+    private static string ProjectFile(string app) => $"""
+        <Project Sdk="Microsoft.NET.Sdk">
+
+          <!-- The load program of this application (spec/load.md): run by a person or a build step, never by the web host. -->
+          <PropertyGroup>
+            <OutputType>Exe</OutputType>
+            <RootNamespace>{app}.Load</RootNamespace>
+            <IsPackable>false</IsPackable>
+          </PropertyGroup>
+
+          <ItemGroup>
+            <FrameworkReference Include="Microsoft.AspNetCore.App" />
+            <PackageReference Include="Eolent.Kernel.Load" />
+          </ItemGroup>
+
+          <ItemGroup>
+            <ProjectReference Include="../{app}.Host/{app}.Host.csproj" />
+          </ItemGroup>
+
+        </Project>
+
+        """;
+
+    // The statements of the host that register services, as they are, so the load writes through the same modules. Authentication, telemetry and the web pipeline are not part of a load.
+    internal static string Registrations(string program)
+    {
+        var lines = program.ReplaceLineEndings("\n").Split('\n');
+        var text = new StringBuilder();
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (!(line.StartsWith("builder.Services.Add", StringComparison.Ordinal) || line.StartsWith("builder.AddEolent", StringComparison.Ordinal))
+                || line.Contains("AddAuthentication", StringComparison.Ordinal) || line.Contains("AddOpenTelemetry", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            // A statement ends with a line that closes it, outside any block it opened.
+            var depth = 0;
+            for (; i < lines.Length; i++)
+            {
+                text.Append("        ").Append(lines[i]).Append('\n');
+                depth += lines[i].Count(static c => c is '(' or '{') - lines[i].Count(static c => c is ')' or '}');
+                if (depth <= 0 && lines[i].TrimEnd().EndsWith(';'))
+                {
+                    break;
+                }
+            }
+        }
+
+        return string.Join('\n', text.ToString().Split('\n').Select(static l => l.TrimEnd()));
+    }
+
+    private static string ProgramFile(string app, string hostProgram, IReadOnlyList<AppEntity> writers)
+    {
+        var usings = hostProgram.ReplaceLineEndings("\n").Split('\n').Where(static l => l.StartsWith("using ", StringComparison.Ordinal) && l.EndsWith(';') && !l.Contains('('))
+            .Concat([$"using {app}.Host;", "using Eolent.Kernel.Load;", "using System;", "using System.Threading.Tasks;", "using Microsoft.Extensions.DependencyInjection;", "using Microsoft.Extensions.Logging;", "using Microsoft.Extensions.Configuration;", "using Microsoft.AspNetCore.Builder;"])
+            .Distinct(StringComparer.Ordinal);
+        var registrations = Registrations(hostProgram);
+        var entries = string.Concat(writers.DistinctBy(static w => w.Full).Select(static w => string.Create(CultureInfo.InvariantCulture, $$"""
+                    builder.Services.AddEolentLoadWriter(new LoadWriter<{{w.Namespace}}.Application.Create{{w.Name}}>
+                    {
+                        Module = "{{w.Module}}",
+                        Entity = "{{w.Name}}",
+                        RecordType = typeof({{w.Namespace}}.Domain.{{w.Name}}),
+                        Create = static async (services, request, _, cancellationToken)
+                            => (await services.GetRequiredService<{{w.Namespace}}.Application.{{w.Name}}Service>().CreateAsync(request, cancellationToken)).Id,
+                    });
+
+            """)));
+        return $$"""
+            // The load program of this application (spec/load.md), written by `eolent load add`. It registers what the host registers: keep the two alike.
+            #pragma warning disable IDE0005
+            {{string.Join('\n', usings)}}
+
+            namespace {{app}}.Load;
+
+            internal static class LoadProgram
+            {
+                public static async Task<int> Main(string[] args)
+                {
+                    var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
+                    var connection = builder.Configuration["APP_CONNECTION"] ?? throw new InvalidOperationException("Set APP_CONNECTION to the database of the application.");
+                    builder.Logging.ClearProviders();
+                    if (Array.IndexOf(args, "--json") < 0)
+                    {
+                        builder.Logging.AddSimpleConsole();
+                        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+                    }
+
+            {{registrations.TrimEnd('\n')}}
+                    builder.Services.AddEolentLoad();
+
+                    // How each entity is written: its own create, so every rule of it holds.
+            {{entries.TrimEnd('\n')}}
+
+                    await using var app = builder.Build();
+                    return await LoadCommandLine.RunAsync(app.Services, args);
+                }
+            }
+
+            """;
+    }
+}
