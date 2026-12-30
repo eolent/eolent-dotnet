@@ -72,6 +72,12 @@ internal static partial class Naming
             return name[..^1] + "ies";
         }
 
+        // Quiz: Quizzes, but Waltz: Waltzes.
+        if (name.Length > 1 && name.EndsWith('z') && "aeiou".Contains(name[^2], StringComparison.Ordinal))
+        {
+            return name + "zes";
+        }
+
         return name.EndsWith('s') || name.EndsWith('x') || name.EndsWith('z') || name.EndsWith("ch", StringComparison.Ordinal) || name.EndsWith("sh", StringComparison.Ordinal) ? name + "es" : name + "s";
     }
 

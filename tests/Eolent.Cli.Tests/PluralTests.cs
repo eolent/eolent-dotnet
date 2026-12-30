@@ -38,7 +38,7 @@ public sealed class PluralTests : IDisposable
 
         Assert.Equal(written, Snapshot());
         var plurals = Entities.Select(PluralOf);
-        Assert.Equal("Categories VATClasses Days Quizes Boxs", string.Join(' ', plurals));
+        Assert.Equal("Categories VATClasses Days Quizzes Boxs", string.Join(' ', plurals));
     }
 
     private void Application()
