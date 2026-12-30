@@ -761,6 +761,20 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task An_access_endpoint_that_the_host_maps_in_another_file_is_not_mapped_again()
+    {
+        var host = MakeApplication();
+        var program = Path.Combine(host, "Program.cs");
+        File.WriteAllText(program, "builder.AddEolentOwnTokens(options => options.Issuer = \"Acme\");\nbuilder.AddEolent(modules =>\n{\n    // Your modules go here\n});\n// Your modules' operations go here\n");
+        Directory.CreateDirectory(Path.Combine(host, "Endpoints"));
+        File.WriteAllText(Path.Combine(host, "Endpoints", "SignIn.cs"), "endpoints.MapEolentAccess(\"shop\");\n");
+
+        Assert.True(await RunAsync("module", "add", "Billing", "--entity", "Invoice") == 0, _output.ToString());
+
+        Assert.DoesNotContain("MapEolentAccess", File.ReadAllText(program), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task New_with_web_also_creates_the_web_project_and_says_what_to_do_next()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--web"));

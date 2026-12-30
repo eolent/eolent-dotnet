@@ -31,7 +31,7 @@ public sealed partial class CliApp
     private static void AddOwnSignInNext(Session session, string? program)
     {
         session.Next.Add("write the login, POST /api/v1/login, in your host: your accounts and passwords, so it is yours to write (docs/agents/web-project.md, \"What the host must have\"); COMPOSE_PROFILES=web in deploy/.env serves the web project");
-        if (program is not null && File.Exists(program) && HostWiring.NeedsAccessEndpoint(File.ReadAllText(program)))
+        if (program is not null && HostWiring.NeedsAccessEndpoint(program))
         {
             session.Next.Add("the host has no access endpoint (GET /api/v1/me/access), which the web project asks after the sign-in: `eolent module add` writes it with your first module; in an application that has modules, add app.MapEolentAccess(\"<module>\") to Program.cs and the operation <module>MeAccessGet to that module's module.json");
         }

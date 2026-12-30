@@ -734,7 +734,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             session.Fail($"{program} does not exist; wire the module by hand.");
         }
 
-        if (!session.Failed && File.Exists(program) && HostWiring.NeedsAccessEndpoint(File.ReadAllText(program)))
+        if (!session.Failed && HostWiring.NeedsAccessEndpoint(program))
         {
             AddAccessEndpoint(session, root, program, projectFolder, prefix, module);
         }

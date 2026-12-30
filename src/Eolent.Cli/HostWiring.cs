@@ -96,9 +96,22 @@ internal static class HostWiring
     public static string AddEndpointMapping(string code, string module) =>
         InsertStatement(code, $"app.MapEolent{module}();", OperationsAnchor, "app.MapEolent");
 
-    /// <summary>True for a host that issues its own tokens and serves no access endpoint yet.</summary>
-    public static bool NeedsAccessEndpoint(string program) =>
-        program.Contains("AddEolentOwnTokens", StringComparison.Ordinal) && !program.Contains("MapEolentAccess", StringComparison.Ordinal) && !program.Contains("MapEolentIdentity", StringComparison.Ordinal);
+    /// <summary>True for a host that issues its own tokens and serves no access endpoint yet, in <c>Program.cs</c> or in another file of the host's project: a second mapping of the path would answer no request.</summary>
+    public static bool NeedsAccessEndpoint(string program)
+    {
+        if (!File.Exists(program))
+        {
+            return false;
+        }
+
+        var folder = Path.GetDirectoryName(program)!;
+        var sources = Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)
+            .Where(f => Path.GetRelativePath(folder, f).Split(Path.DirectorySeparatorChar)[0] is not ("bin" or "obj"))
+            .Select(File.ReadAllText)
+            .ToList();
+        bool Has(string call) => sources.Any(s => s.Contains(call, StringComparison.Ordinal));
+        return Has("AddEolentOwnTokens") && !Has("MapEolentAccess") && !Has("MapEolentIdentity");
+    }
 
     /// <summary>The module name of a manifest that lists the access endpoint; null for one that does not, or cannot be read.</summary>
     public static string? AccessKey(string manifest)
