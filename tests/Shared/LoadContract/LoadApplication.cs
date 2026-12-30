@@ -173,6 +173,9 @@ public sealed class Switches
 
     public int Rebuilt { get; set; }
 
+    // Called when the module rebuilds, outside any row.
+    public Action? Rebuilding { get; set; }
+
     public bool AssignNumber { get; set; }
 
     public bool OwnId { get; set; }
@@ -267,6 +270,7 @@ internal static class SalesWriters
             Delete = DeleteCustomerAsync,
             Rebuild = (provider, _) =>
             {
+                provider.GetRequiredService<Switches>().Rebuilding?.Invoke();
                 provider.GetRequiredService<Switches>().Rebuilt++;
                 return Task.CompletedTask;
             },

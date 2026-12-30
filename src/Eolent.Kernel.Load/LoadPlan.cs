@@ -30,7 +30,7 @@ internal sealed class LoadPlan
         LoadMapping mapping, IReadOnlyList<LoadWriter> writers, IReadOnlyList<LoadTransform> transforms, IModuleCatalog catalog, IReadOnlyModel? model = null, IReadOnlyList<LoadSeriesKey>? seriesKeys = null)
     {
         var problems = new List<string>();
-        foreach (var (part, value) in new[] { ("files", mapping.Files), ("history", mapping.History), ("merge", mapping.Merge), ("checks", mapping.Checks) })
+        foreach (var (part, value) in new[] { ("files", mapping.Files), ("history", mapping.History), ("merge", mapping.Merge) })
         {
             if (value is not null)
             {
@@ -90,6 +90,35 @@ internal sealed class LoadPlan
             if (model is not null)
             {
                 entry.Check(model, problems);
+            }
+        }
+
+        foreach (var check in mapping.Checks)
+        {
+            var where = $"check \"{check.Id}\"";
+            var matched = entries.Where(e => e.Entity == check.Target.Entity && e.Mapping.From == check.Table).ToList();
+            if (matched.Count == 0)
+            {
+                problems.Add($"{where}: no entry writes {check.Target.Entity} from {check.Table}");
+                continue;
+            }
+
+            foreach (var property in new[] { check.Target.Field, check.Target.By }.OfType<string>())
+            {
+                if (matched[0].Writer.RecordType.GetProperty(PlanSeries.PropertyName(property)) is null)
+                {
+                    problems.Add($"{where}: {matched[0].Writer.RecordType.Name} has no property for \"{property}\"");
+                }
+            }
+
+            if ((check.By is null) != (check.Target.By is null))
+            {
+                problems.Add($"{where}: the groups are named on both sides, with \"by\" and \"target.by\", or on neither");
+            }
+
+            if (mapping.Checks.Count(c => c.Id == check.Id) > 1)
+            {
+                problems.Add($"{where}: two checks have this name");
             }
         }
 

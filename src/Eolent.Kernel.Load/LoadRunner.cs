@@ -57,6 +57,9 @@ public sealed class LoadRequest
     /// confirmation is refused. A command line asks the person here, and never answers for them.
     /// </summary>
     public Func<LoadConfirmation, CancellationToken, Task<bool>>? Confirm { get; init; }
+
+    /// <summary>A run on a closed load is refused without it (spec/load.md section 9.5); with it the load is open again.</summary>
+    public bool Reopen { get; init; }
 }
 
 /// <summary>What <c>--overwrite</c> and <c>--delete-gone</c> would do (spec/load.md section 9.2).</summary>
@@ -82,6 +85,29 @@ public static partial class LoadRunner
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfLessThan(request.BatchSize, 1, nameof(request));
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Eolent.Kernel.Load");
+        return await InTenantAsync(
+            services,
+            () => Plan(services, request),
+            request.TenantId,
+            async plan =>
+            {
+                await CheckKeyAsync(services, request.Key, cancellationToken).ConfigureAwait(false);
+                var state = await StateAsync(services, request.Mapping.Source, cancellationToken).ConfigureAwait(false);
+                if (state is { Closed: true } && !request.Reopen)
+                {
+                    throw new LoadRefusedException("This load is closed; a run needs to say that it reopens it.");
+                }
+
+                return await new Run(services, request, plan, logger).ExecuteAsync(cancellationToken).ConfigureAwait(false);
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    // What every command does around its work: the tenant, the system as the actor, one command at a time, and no exception that can repeat a value.
+    private static async Task<TResult> InTenantAsync<TPlan, TResult>(
+        IServiceProvider services, Func<TPlan> prepare, Guid tenantId, Func<TPlan, Task<TResult>> work, CancellationToken cancellationToken)
+    {
         if (services.GetService<LoadProgramMarker>() is null)
         {
             throw new InvalidOperationException("The services are not those of a load program: call AddEolentLoad.");
@@ -92,14 +118,13 @@ public static partial class LoadRunner
             throw new InvalidOperationException("A load does not run for a caller: it is not part of a request (spec/load.md section 2).");
         }
 
-        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Eolent.Kernel.Load");
         try
         {
-            var plan = Plan(services, request);
-            await CheckTenantAsync(services, request.TenantId, cancellationToken).ConfigureAwait(false);
-            using var tenant = AmbientTenantContext.Use(request.TenantId);
+            var prepared = prepare();
+            await CheckTenantAsync(services, tenantId, cancellationToken).ConfigureAwait(false);
+            using var tenant = AmbientTenantContext.Use(tenantId);
             using var records = AmbientRecordScope.UseSystem();
-            using var actor = AmbientEventContext.Use(new EventContext(request.TenantId, ActorType.System, null)
+            using var actor = AmbientEventContext.Use(new EventContext(tenantId, ActorType.System, null)
             {
                 ActorExtensions = new Dictionary<string, string>(StringComparer.Ordinal) { ["x-component"] = "load" },
             });
@@ -107,11 +132,10 @@ public static partial class LoadRunner
             var lockScope = services.CreateAsyncScope();
             await using (lockScope.ConfigureAwait(false))
             {
-                var held = await LoadLock.TakeAsync(lockScope.ServiceProvider.GetRequiredService<EolentDbContext>(), request.TenantId, cancellationToken).ConfigureAwait(false);
+                var held = await LoadLock.TakeAsync(lockScope.ServiceProvider.GetRequiredService<EolentDbContext>(), tenantId, cancellationToken).ConfigureAwait(false);
                 await using (held.ConfigureAwait(false))
                 {
-                    await CheckKeyAsync(services, request.Key, cancellationToken).ConfigureAwait(false);
-                    return await new Run(services, request, plan, logger).ExecuteAsync(cancellationToken).ConfigureAwait(false);
+                    return await work(prepared).ConfigureAwait(false);
                 }
             }
         }
@@ -119,6 +143,15 @@ public static partial class LoadRunner
         {
             // Neither the message nor the exception goes on: either can repeat a value. Its type and where it was thrown say what happened.
             throw new LoadFailedException($"The run stopped: {exception.GetType().Name}{((exception.InnerException ?? exception) is DbException { SqlState: { } state } ? " " + state : string.Empty)}.\n{exception.StackTrace}");
+        }
+    }
+
+    private static async Task<LoadStateRow?> StateAsync(IServiceProvider services, string source, CancellationToken cancellationToken)
+    {
+        var scope = services.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            return await scope.ServiceProvider.GetRequiredService<EolentDbContext>().Set<LoadStateRow>().AsNoTracking().SingleOrDefaultAsync(s => s.Source == source, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -218,6 +251,8 @@ public static partial class LoadRunner
                 await ConfirmAsync(snapshot, cancellationToken).ConfigureAwait(false);
                 // Before the first record: from here on nobody types a number that a row still to come holds, also when the run stops half way. A series raised too early only leaves a gap.
                 await LoadSeriesNumbers.RaiseAsync(services, highest, cancellationToken).ConfigureAwait(false);
+                // From here on the database is written: an earlier check no longer says anything about it.
+                await BeginAsync(cancellationToken).ConfigureAwait(false);
                 for (var i = 0; i < plan.Entries.Count; i++)
                 {
                     var entry = plan.Entries[i];
@@ -249,7 +284,7 @@ public static partial class LoadRunner
                 {
                     await RebuildAsync(module, cancellationToken).ConfigureAwait(false);
                 }
-                return new LoadResult
+                var done = new LoadResult
                 {
                     ReadAt = snapshot.ReadAt,
                     SourceUserCanWrite = canWrite,
@@ -260,6 +295,8 @@ public static partial class LoadRunner
                     DeletedGone = _deletedGone,
                     ChangedValues = [.. _changes.Select(static c => new LoadChangedValue(c.Key.Entity, c.Key.Field, c.Key.Rule, c.Value.Count, c.Value.Difference))],
                 };
+                await FinishAsync(done, highest, cancellationToken).ConfigureAwait(false);
+                return done;
             }
         }
 

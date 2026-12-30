@@ -117,20 +117,7 @@ internal static class LoadUsers
             text.AppendJoin(',', row.Select(Quote)).Append('\n');
         }
 
-        var temporary = path + ".new";
-        File.Delete(temporary);
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-        if (!OperatingSystem.IsWindows())
-        {
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        }
-
-        using (var writer = new StreamWriter(temporary, new UTF8Encoding(false), options))
-        {
-            writer.Write(text);
-        }
-
-        File.Move(temporary, path, overwrite: true);
+        LoadFiles.Write(path, text.ToString());
     }
 
     // A value that a spreadsheet would run as a formula is held back by an apostrophe, except in the columns that are read back.
