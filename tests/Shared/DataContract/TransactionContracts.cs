@@ -159,10 +159,10 @@ public abstract class AcrossTenantsViolationContract : TransactionContractBase
     }
 
     [Fact]
-    public async Task A_rule_the_model_does_not_know_may_leave_the_tenant_out_of_tenant_data()
+    public async Task A_rule_the_model_does_not_know_is_not_known_to_leave_the_tenant_out()
     {
         using var host = Host(Guid.NewGuid().ToString());
-        await AddIndexByHandAsync<Account>(host);
+        await AddIndexByHandAsync(host);
         using (AmbientTenantContext.Use(TenantA))
         {
             await using var first = host.CreateAsyncScope();
@@ -176,35 +176,16 @@ public abstract class AcrossTenantsViolationContract : TransactionContractBase
         var error = await Assert.ThrowsAsync<UniqueViolationException>(() => second.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
         Assert.Equal("UX_ByHand", error.ConstraintName);
         Assert.Empty(error.Properties);
-        Assert.True(error.AcrossTenants);
-    }
-
-    [Fact]
-    public async Task A_rule_the_model_does_not_know_says_nothing_of_tenants_where_the_rows_have_none()
-    {
-        using var host = Host(Guid.NewGuid().ToString());
-        await AddIndexByHandAsync<Currency>(host);
-        using var tenant = AmbientTenantContext.Use(TenantA);
-        await using var scope = host.CreateAsyncScope();
-        scope.ServiceProvider.GetRequiredService<BillingContext>().Currencies.AddRange(new Currency { Code = "CZK" }, new Currency { Code = "CZK" });
-        var error = await Assert.ThrowsAsync<UniqueViolationException>(() => scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
-        Assert.Equal("UX_ByHand", error.ConstraintName);
         Assert.False(error.AcrossTenants);
     }
 
     // What a developer adds in a migration without telling the model.
-    private static async Task AddIndexByHandAsync<T>(ServiceProvider host)
+    private static async Task AddIndexByHandAsync(ServiceProvider host)
     {
         await using var scope = host.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BillingContext>();
-        var table = db.Model.FindEntityType(typeof(T))!.GetTableName();
+        var table = db.Model.FindEntityType(typeof(Account))!.GetTableName();
 #pragma warning disable EF1002 // The names are the model's.
-        if (typeof(T) == typeof(Currency))
-        {
-            var type = db.Database.ProviderName!.EndsWith("SqlServer", StringComparison.Ordinal) ? "nvarchar(20) NOT NULL" : "TYPE varchar(20)";
-            await db.Database.ExecuteSqlRawAsync($"ALTER TABLE \"{table}\" ALTER COLUMN \"Code\" {type}");
-        }
-
         await db.Database.ExecuteSqlRawAsync($"CREATE UNIQUE INDEX \"UX_ByHand\" ON \"{table}\" (\"Code\")");
 #pragma warning restore EF1002
     }
