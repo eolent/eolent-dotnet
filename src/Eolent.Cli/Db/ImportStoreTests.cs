@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+
+namespace Eolent.Cli.Db;
+
+#pragma warning disable CA1305 // What is interpolated into the generated code is text and names, never a number or a date of a culture.
+
+/// <summary>
+/// The store tests of a generated module: on a real database, over tables made as the report describes them (the columns the module maps, what the adoption adds, no constraints of the other
+/// application but the keys), with three rows in each. They hold what only the database can show: paging by the key, search, a record over several tables, its version, and the bound tenant.
+/// </summary>
+internal static class ImportStoreTests
+{
+    private const int Rows = 3;
+
+    public static GenFile File(string prefix, string p, GenModule module, IReadOnlyList<GenModule> others, IReadOnlyList<string> installed)
+    {
+        var sqlServer = module.Report.Database == "sqlserver";
+        var provider = sqlServer ? "SqlServer" : "PostgreSql";
+        var modules = others.Append(module).ToList();
+        var schema = Schema(modules, sqlServer);
+        var body = new StringBuilder();
+        foreach (var entity in module.Entities)
+        {
+            body.Append(EntityTests(entity, sqlServer));
+        }
+
+        var text = $$"""
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Eolent.Kernel.Data;
+            using Eolent.Kernel.Data.{{provider}};
+            using Eolent.Kernel.Modules;
+            using Eolent.Kernel.Tenants;
+            using Eolent.Kernel.Testing.Data.{{provider}};{{string.Concat(installed.Select(m => $"\nusing {prefix}.{m}.Api;"))}}
+            using {{p}}.Api;
+            using {{p}}.Application;
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.Extensions.Configuration;
+            using Microsoft.Extensions.DependencyInjection;
+
+            namespace {{p}}.Tests;
+
+            /// <summary>The stores on a real database, over tables as the report of the import describes them. Docker must be running.</summary>
+            [Trait("Category", "Database")]
+            public sealed class StoreTests(StoreTests.Database database) : IClassFixture<StoreTests.Database>
+            {
+                private static readonly Guid Bound = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
+                private static readonly Guid Other = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
+
+                private async Task InTenantAsync(Guid tenant, Func<IServiceProvider, Task> work)
+                {
+                    using var ambient = AmbientTenantContext.Use(tenant);
+                    await using var scope = database.Services.CreateAsyncScope();
+                    await work(scope.ServiceProvider);
+                }
+            {{body}}
+                /// <summary>One server and one database for the tests of this class.</summary>
+                public sealed class Database : IAsyncLifetime, IAsyncDisposable
+                {
+                    private static readonly string[] Schema =
+                    [
+            {{string.Join("\n", schema.Select(s => $"            {Literal(s)},"))}}
+                    ];
+
+                    private readonly {{provider}}TestServer _server = new();
+                    private ServiceProvider? _services;
+
+                    /// <summary>The application over the database.</summary>
+                    public ServiceProvider Services => _services!;
+
+                    public async Task InitializeAsync()
+                    {
+                        await _server.StartAsync();
+                        var connection = _server.Database(Guid.NewGuid().ToString("N"), static created =>
+                        {
+                            using var context = new DbContext(new DbContextOptionsBuilder().UseEolent{{provider}}(created).Options);
+                            foreach (var statement in Schema)
+                            {
+                                context.Database.ExecuteSqlRaw(statement);
+                            }
+                        });
+                        var services = new ServiceCollection();
+                        services.AddLogging();
+                        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                        {
+            {{string.Join("\n", modules.Select(m => $"                [\"Eolent:BoundTenants:{m.Key}\"] = Bound.ToString(),"))}}
+                        }).Build());
+                        services.AddEolent(static b => b{{string.Concat(installed.Select(m => $".AddModule(new {m}Module())"))}}.AddModule(new {{module.Name}}Module()));
+                        services.AddEolentTenancy();
+                        services.AddEolentData<TestContext>((_, o) => o.UseEolent{{provider}}(connection));
+                        _services = services.BuildServiceProvider();
+                    }
+
+                    public async Task DisposeAsync()
+                    {
+                        if (_services is not null)
+                        {
+                            await _services.DisposeAsync();
+                        }
+
+                        await _server.DisposeAsync();
+                    }
+
+                    async ValueTask IAsyncDisposable.DisposeAsync() => await DisposeAsync();
+                }
+
+                private sealed class TestContext(DbContextOptions<TestContext> options, ITenantContext tenant, IModuleCatalog catalog, IEnumerable<IModuleModel> models)
+                    : EolentDbContext(options, tenant, catalog, models);
+            }
+
+            """;
+        return new GenFile("StoreTests.cs", CSharpUsings.Sort(text), Test: true);
+    }
+
+    private static string Literal(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+
+    private static string Quote(string name, bool sqlServer) => sqlServer ? $"[{name.Replace("]", "]]", StringComparison.Ordinal)}]" : $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
+    private static string TableName(GenModule module, GenTable table, bool sqlServer) => Quote(module.Report.Schema, sqlServer) + "." + Quote(table.Source.Table, sqlServer);
+
+    // The statements that make the tables and their rows. A table that two modules map is made once.
+    private static List<string> Schema(List<GenModule> modules, bool sqlServer)
+    {
+        var statements = new List<string>();
+        foreach (var schema in modules.Select(m => m.Report.Schema).Distinct(StringComparer.Ordinal))
+        {
+            statements.Add(sqlServer
+                ? $"IF SCHEMA_ID('{schema}') IS NULL EXEC('CREATE SCHEMA {Quote(schema, true)}')"
+                : $"CREATE SCHEMA IF NOT EXISTS {Quote(schema, false)}");
+        }
+
+        var made = new HashSet<string>(StringComparer.Ordinal);
+        var number = 0;
+        foreach (var module in modules)
+        {
+            foreach (var table in module.Tables.Where(t => made.Add(TableName(module, t, sqlServer))))
+            {
+                number++;
+                var key = table.Source.Columns.First(c => c.Use == "key");
+                var columns = new List<string> { $"{Quote(table.KeyColumn, sqlServer)} {key.DatabaseType} PRIMARY KEY" };
+                var names = new List<string> { Quote(table.KeyColumn, sqlServer) };
+                if (table.IdentifierMember == "Id")
+                {
+                    columns.Add($"{Quote("eolent_id", sqlServer)} {(sqlServer ? "uniqueidentifier" : "uuid")} NOT NULL UNIQUE");
+                    names.Add(Quote("eolent_id", sqlServer));
+                }
+
+                if (sqlServer && table.VersionColumn == "eolent_version")
+                {
+                    columns.Add($"{Quote("eolent_version", true)} rowversion NOT NULL");
+                }
+
+                // A column the database fills itself is made and not written.
+                var written = table.Columns.Where(c => c.Source.DatabaseType is not ("timestamp" or "rowversion") || !sqlServer).ToList();
+                columns.AddRange(table.Columns.Select(c => $"{Quote(c.Source.Column, sqlServer)} {(sqlServer && c.Source.DatabaseType == "timestamp" ? "rowversion" : c.Source.DatabaseType)}{(c.Source.Nullable ? "" : " NOT NULL")}"));
+                names.AddRange(written.Select(c => Quote(c.Source.Column, sqlServer)));
+                var name = TableName(module, table, sqlServer);
+                statements.Add($"CREATE TABLE {name} ({string.Join(", ", columns)})");
+                var rows = Enumerable.Range(1, Rows).Select(row =>
+                {
+                    var values = new List<string> { Value(key, row, sqlServer) };
+                    if (table.IdentifierMember == "Id")
+                    {
+                        values.Add($"'00000000-0000-4000-9000-{(number * 16) + row:x12}'");
+                    }
+
+                    values.AddRange(written.Select(c => Value(c.Source, row, sqlServer)));
+                    return $"({string.Join(", ", values)})";
+                });
+                statements.Add($"INSERT INTO {name} ({string.Join(", ", names)}) VALUES {string.Join(", ", rows)}");
+            }
+        }
+
+        return statements;
+    }
+
+    // A value of the column's type for a row: the rows of a table differ, and the row with the same number is the one a reference names.
+    private static string Value(ReportColumn column, int row, bool sqlServer)
+    {
+        var type = column.DatabaseType.Split('(', ' ')[0];
+        var number = row.ToString(CultureInfo.InvariantCulture);
+        var numeric = type is "int" or "integer" or "int2" or "int4" or "int8" or "bigint" or "smallint" or "tinyint" or "numeric" or "decimal" or "money" or "smallmoney";
+        if (column.Codes is { Count: > 0 } codes)
+        {
+            var code = codes[(row - 1) % codes.Count].Value;
+            return numeric ? code : $"'{code.Replace("'", "''", StringComparison.Ordinal)}'";
+        }
+
+        if (numeric)
+        {
+            // A decimal without digits before the point holds no whole number.
+            return column.Precision is { } precision && column.Scale is { } scale && precision <= scale ? "0" : number;
+        }
+
+        return type switch
+        {
+            "bool" or "boolean" or "bit" => sqlServer ? (row % 2).ToString(CultureInfo.InvariantCulture) : row % 2 == 1 ? "true" : "false",
+            "uuid" or "uniqueidentifier" => $"'00000000-0000-4000-8000-{row:x12}'",
+            "date" => $"'2024-01-0{number}'",
+            "timestamp" or "timestamptz" or "datetime" or "datetime2" or "smalldatetime" or "datetimeoffset" => $"'2024-01-0{number} 10:00:00'",
+            _ => $"'{Text(column, row)}'",
+        };
+    }
+
+    private static string Text(ReportColumn column, int row)
+    {
+        var number = row.ToString(CultureInfo.InvariantCulture);
+        return column.Length is 1 ? number : "v" + number;
+    }
+
+    private static string EntityTests(GenEntity entity, bool sqlServer)
+    {
+        var name = entity.Name;
+        var search = entity.Display is { } display
+            ? $$"""
+
+
+                        var found = (await store.ListAsync(10, null, null, {{Literal(Text(display.Column.Source, 2))}}, CancellationToken.None))!;
+                        Assert.Single(found.Items);
+                """
+            : "";
+        var parts = entity.Parts.Count > 1
+            ? string.Concat(entity.Properties.Where(x => x.Part.Alias != "root" && x.Nullable).Select(x => $"\n        Assert.NotNull(record.{x.Name});"))
+            : "";
+        var version = new StringBuilder();
+        if (entity.Versioned)
+        {
+            version.Append($$"""
+
+
+                    [Fact]
+                    public Task {{name}}_version_changes_when_any_of_its_rows_changes() => InTenantAsync(Bound, async services =>
+                    {
+                        var store = services.GetRequiredService<I{{name}}Store>();
+                        var database = services.GetRequiredService<TestContext>().Database;
+                        var record = (await store.ListAsync(1, null, null, null, CancellationToken.None))!.Items[0];
+                """);
+            var seen = "record.Version";
+            var step = 0;
+            foreach (var part in entity.Parts)
+            {
+                var table = part.Table;
+                var key = table.Source.Columns.First(c => c.Use == "key");
+                var set = table.Columns.FirstOrDefault(c => c.Source.Column == table.VersionColumn) is { } reused
+                    ? $"{Quote(reused.Source.Column, sqlServer)} = {Value(reused.Source, 9, sqlServer)}"
+                    : $"{Quote(table.KeyColumn, sqlServer)} = {Quote(table.KeyColumn, sqlServer)}";
+                var statement = $"UPDATE {Quote(entity.Schema, sqlServer)}.{Quote(table.Source.Table, sqlServer)} SET {set} WHERE {Quote(table.KeyColumn, sqlServer)} = {Value(key, 1, sqlServer)}";
+                step++;
+                version.Append($"\n        await database.ExecuteSqlRawAsync({Literal(statement)});\n        var after{step} = (await store.GetAsync(record.Id, CancellationToken.None))!.Version;\n        Assert.NotEqual({seen}, after{step});");
+                seen = "after" + step.ToString(CultureInfo.InvariantCulture);
+            }
+
+            version.Append("\n    });");
+        }
+
+        return $$"""
+
+
+                [Fact]
+                public Task {{name}}_list_pages_by_a_cursor_in_the_order_of_the_key() => InTenantAsync(Bound, async services =>
+                {
+                    var store = services.GetRequiredService<I{{name}}Store>();
+                    var first = (await store.ListAsync(2, null, null, null, CancellationToken.None))!;
+                    Assert.Equal(2, first.Items.Count);
+                    Assert.True(first.HasMore);
+                    var second = (await store.ListAsync(2, first.Items[^1].Id, null, null, CancellationToken.None))!;
+                    Assert.False(second.HasMore);
+                    Assert.Equal({{Rows}}, first.Items.Concat(second.Items).Select(static r => r.Id).Distinct().Count());
+                    var record = (await store.GetAsync(first.Items[0].Id, CancellationToken.None))!;
+                    Assert.Equal(first.Items[0].Id, record.Id);{{parts}}{{search}}
+                });{{version}}
+
+                [Fact]
+                public async Task {{name}}_is_not_seen_in_another_tenant()
+                {
+                    var id = Guid.Empty;
+                    await InTenantAsync(Bound, async services => id = (await services.GetRequiredService<I{{name}}Store>().ListAsync(1, null, null, null, CancellationToken.None))!.Items[0].Id);
+
+                    await InTenantAsync(Other, async services =>
+                    {
+                        var store = services.GetRequiredService<I{{name}}Store>();
+                        Assert.Empty((await store.ListAsync(10, null, null, null, CancellationToken.None))!.Items);
+                        Assert.Null(await store.GetAsync(id, CancellationToken.None));
+                        Assert.Equal(0, await store.CountAsync(null, null, CancellationToken.None));
+                    });
+                }
+            """;
+    }
+}

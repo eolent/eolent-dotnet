@@ -71,6 +71,9 @@ eolent db import --module Shop --generate                # the module, from the 
 - The tables are excluded from the migrations. The records belong to the bound tenant: set `Eolent:BoundTenants:<module>` unless the deployment is single-tenant. A time without a zone is read as UTC unless `<Module>:TimeZone` names a zone.
 - **Changes the other application makes are not in the history.** The operation descriptions and the module's `AGENTS.md` say so; the screen definitions have no place for that notice yet.
 - A reference to the records of another imported module makes that module a dependency: generate the referred module first.
+- The test project gets `StoreTests`: paging, search, a record over several tables, its version and another tenant, on a real database in a container (Docker; category `Database`). The tables are made from the report, with three rows each and no constraints but the keys.
+- A reference to a table without an entity has no property: the report and the command name each one.
+- In a multi-tenant application the command names the bound tenant setting that is missing, with the line to add.
 - The command does not build or test what it generated: run `dotnet test`.
 
 ### The adoption script

@@ -112,6 +112,10 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.DoesNotContain("Key", product, StringComparison.Ordinal);
         Assert.Contains("EolentImported()", Read("Acme.Shop.Api/ProductEndpoints.cs"), StringComparison.Ordinal);
         Assert.Contains("\"create\": false", Read("entities/Product.json"), StringComparison.Ordinal);
+        var stores = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Shop.Tests", "StoreTests.cs"));
+        Assert.Contains("Product_list_pages_by_a_cursor", stores, StringComparison.Ordinal);
+        Assert.Contains("Product_version_changes", stores, StringComparison.Ordinal);
+        Assert.Contains("Product_is_not_seen_in_another_tenant", stores, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -144,7 +148,7 @@ public sealed class DbImportGenerateTests : IDisposable
         // The template would have written the test project.
         var tests = Path.Combine(_root, "tests", "Acme.Shop.Tests");
         Directory.CreateDirectory(tests);
-        await File.WriteAllTextAsync(Path.Combine(tests, "Acme.Shop.Tests.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n");
+        await File.WriteAllTextAsync(Path.Combine(tests, "Acme.Shop.Tests.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Eolent.Kernel.Testing\" />\n  </ItemGroup>\n</Project>\n");
         var infrastructure = Path.Combine(_root, "src", "Acme.Shop", "Acme.Shop.Infrastructure");
         _runner.OnRun = () =>
         {
@@ -158,7 +162,44 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Contains("\"name\": \"catalog\"", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Api", "module.json")), StringComparison.Ordinal);
         Assert.Contains("ICategoryLookup", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Infrastructure", "ProductStore.cs")), StringComparison.Ordinal);
         Assert.Contains("Acme.Catalog.Contracts.csproj", await File.ReadAllTextAsync(Path.Combine(infrastructure, "Acme.Shop.Infrastructure.csproj")), StringComparison.Ordinal);
+        Assert.Contains("Eolent.Kernel.Testing.Data.PostgreSql", await File.ReadAllTextAsync(Path.Combine(tests, "Acme.Shop.Tests.csproj")), StringComparison.Ordinal);
+        // The other module has no report here, so its tables are not known and there are no store tests.
+        Assert.False(File.Exists(Path.Combine(tests, "StoreTests.cs")));
         Assert.Contains("new CatalogModule()", await File.ReadAllTextAsync(Path.Combine(tests, "ManifestOperationsTests.cs")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_reference_to_a_table_without_an_entity_is_named_by_the_report_and_by_the_command()
+    {
+        var report = Report();
+        report.Entities.RemoveAt(0);
+        await SaveAsync(report);
+
+        Assert.Contains("products.category_id refers to the table categories, which has no entity", ImportMarkdown.Render(report), StringComparison.Ordinal);
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+        Assert.Contains("products.category_id", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("has no entity", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("""{ "Eolent": { "Tenancy": { "Mode": "Single" } } }""", false)]
+    [InlineData("""{ /* set */ "Eolent": { "BoundTenants": { "shop": "aaaaaaaa-0000-4000-8000-000000000001" } } }""", false)]
+    public async Task A_multi_tenant_application_is_told_the_bound_tenant_setting_it_still_lacks(string? settings, bool told)
+    {
+        await SaveAsync(Report());
+        var host = Path.Combine(_root, "src", "Acme.Host");
+        Directory.CreateDirectory(host);
+        await File.WriteAllTextAsync(Path.Combine(host, "Acme.Host.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk.Web\">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n");
+        await File.WriteAllTextAsync(Path.Combine(host, "Program.cs"), "using System;\n\n// Your modules go here\n// Your modules' operations go here\n");
+        if (settings is not null)
+        {
+            await File.WriteAllTextAsync(Path.Combine(host, "appsettings.json"), settings);
+        }
+
+        await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme");
+
+        Assert.Equal(told, _output.ToString().Contains("Eolent__BoundTenants__shop", StringComparison.Ordinal));
     }
 
     private sealed class Runner : IProcessRunner

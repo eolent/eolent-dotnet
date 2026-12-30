@@ -94,6 +94,7 @@ public sealed partial class CliApp
             var report = ImportPlanner.Plan(new PlanInput(module, schema, chosen, previous, description, Earlier(folder, module, schema)));
             WriteOutput(session, file, report.ToJson());
             WriteOutput(session, Path.Combine(folder, module + ".import.md"), ImportMarkdown.Render(report));
+            NameUnreachable(session, report);
             var scripts = AdoptionScripts.Generate(report, schema);
             string Script(string kindOfScript) => Path.Combine(folder, $"{module}.{kindOfScript}.{provider}.sql");
             WriteOutput(session, Script("adopt"), scripts.Adopt);

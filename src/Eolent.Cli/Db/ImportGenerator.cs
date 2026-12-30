@@ -20,7 +20,7 @@ internal static class ImportGenerator
 {
     private const string Notice = "Changes that the other application makes are not shown in the history of the record.";
 
-    public static IReadOnlyList<GenFile> Files(string prefix, GenModule module, string version, Func<string, string, ReferenceTarget?> external, IReadOnlyList<string> installed)
+    public static IReadOnlyList<GenFile> Files(string prefix, GenModule module, string version, Func<string, string, ReferenceTarget?> external, IReadOnlyList<string> installed, IReadOnlyList<GenModule>? others)
     {
         var p = prefix + "." + module.Name;
         var files = new List<GenFile>();
@@ -45,6 +45,11 @@ internal static class ImportGenerator
         files.Add(Manifest(p, module, version));
         files.Add(Notes(p, module));
         files.Add(OperationsTest(prefix, p, module, installed));
+        if (others is not null)
+        {
+            files.Add(ImportStoreTests.File(prefix, p, module, others, installed));
+        }
+
         return files;
     }
 

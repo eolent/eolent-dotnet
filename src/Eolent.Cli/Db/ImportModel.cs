@@ -34,6 +34,9 @@ internal sealed record GenReference(GenProperty Property, string Alias, GenTable
 
 internal sealed record GenEntity(ReportEntity Source, IReadOnlyList<GenPart> Parts, IReadOnlyList<GenProperty> Properties, IReadOnlyList<GenReference> References, GenProperty? Created, GenProperty? Updated, GenProperty? Display)
 {
+    /// <summary>The schema of the entity's tables.</summary>
+    public required string Schema { get; init; }
+
     public string Name => Source.Name;
 
     public string Plural => Source.Plural;
@@ -91,8 +94,18 @@ internal static class ImportModel
             tables[name] = Table(report.Table(name)!, report.Database);
         }
 
-        var built = entities.Select(e => Entity(e, entities, tables)).ToList();
+        var built = entities.Select(e => Entity(e, entities, tables, report.Schema)).ToList();
         return new GenModule(report, [.. tables.Values.OrderBy(t => t.Class, StringComparer.Ordinal)], built);
+    }
+
+    /// <summary>References to a table that no entity covers: the module has no property for them, so the import and the command name each one.</summary>
+    public static IReadOnlyList<(string Column, string Table)> Unreachable(ImportReport report)
+    {
+        var covered = report.Entities.SelectMany(static e => e.AllTables()).ToHashSet(StringComparer.Ordinal);
+        return report.Tables.Where(t => covered.Contains(t.Table))
+            .SelectMany(static t => t.Columns.Where(static c => c.Use == "reference" && c.References is { Module: null }).Select(c => (Column: t.Table + "." + c.Column, c.References!.Table)))
+            .Where(r => !covered.Contains(r.Table))
+            .ToList();
     }
 
     private static GenTable Table(ReportTable table, string database)
@@ -131,7 +144,7 @@ internal static class ImportModel
         return new GenTable(table, Naming.Pascal(Naming.Words(table.Table)) + "Row", key.Column, keyClr, identifier, columns, versionMember, versionClr, versionColumn);
     }
 
-    private static GenEntity Entity(ReportEntity entity, List<ReportEntity> all, Dictionary<string, GenTable> tables)
+    private static GenEntity Entity(ReportEntity entity, List<ReportEntity> all, Dictionary<string, GenTable> tables, string schema)
     {
         var parts = new List<GenPart> { new(tables[entity.Root], "root", false) };
         parts.AddRange(entity.RequiredParts.Select((t, i) => new GenPart(tables[t], "p" + (i + 1).ToString(CultureInfo.InvariantCulture), false)));
@@ -199,7 +212,7 @@ internal static class ImportModel
         }
 
         var display = properties.FirstOrDefault(p => p.Column.Source.Property == entity.DisplayField && p.Type == "string" && !p.Part.Optional && p.Column.Source.Codes is null);
-        return new GenEntity(entity, parts, properties, references, created, updated, display);
+        return new GenEntity(entity, parts, properties, references, created, updated, display) { Schema = schema };
     }
 
     /// <summary>The class of a column as the row holds it: narrow integers stay narrow, a time without a zone is a <c>DateTime</c>.</summary>

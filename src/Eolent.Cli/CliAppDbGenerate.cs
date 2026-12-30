@@ -50,6 +50,7 @@ public sealed partial class CliApp
             }
 
             model = ImportModel.Build(report);
+            NameUnreachable(session, report);
         }
         catch (ImportException exception)
         {
@@ -101,7 +102,8 @@ public sealed partial class CliApp
 
         var tests = Path.Combine(root, "tests", prefix + "." + module + ".Tests");
         var installed = Installed(root, prefix, model.OtherModules);
-        WriteModule(session, projectFolder, tests, prefix, model, first.Name, installed);
+        var others = Models(session, Path.Combine(session.WorkingDirectory, "import"), installed);
+        WriteModule(session, projectFolder, tests, prefix, model, first.Name, installed, others);
         SortUsings(session, [projectFolder, tests]);
         foreach (var other in model.OtherModules)
         {
@@ -113,6 +115,22 @@ public sealed partial class CliApp
         foreach (var other in installed)
         {
             AddReference(session, testProject, "reference " + other + " in the tests", $"..\\..\\src\\{prefix}.{other}\\{prefix}.{other}\\{prefix}.{other}.csproj");
+        }
+
+        var provider = model.Report.Database == "sqlserver" ? "SqlServer" : "PostgreSql";
+        var testing = "Eolent.Kernel.Testing.Data." + provider;
+        if (external)
+        {
+            AddPackage(session, testProject, testing);
+            var versions = Path.Combine(root, "Directory.Packages.props");
+            if (File.Exists(versions) && File.ReadAllText(versions).Contains("<PackageVersion Include=\"Eolent.", StringComparison.Ordinal))
+            {
+                session.Edit(versions, "the version of " + testing, xml => HostWiring.AddPackageVersion(xml, testing));
+            }
+        }
+        else
+        {
+            AddReference(session, testProject, "reference " + testing, $"..\\..\\src\\{testing}\\{testing}.csproj");
         }
 
         if (host is null)
@@ -137,14 +155,18 @@ public sealed partial class CliApp
         if (!session.Failed)
         {
             session.Next.Add($"run import/{module}.adopt.{model.Report.Database}.sql on the database (and adopt-window, when there is one, in a maintenance window); import/{module}.rollback.{model.Report.Database}.sql takes it back");
-            session.Next.Add($"set Eolent:BoundTenants:{model.Key} to the id of the tenant the records belong to (a single-tenant deployment needs no setting)");
-            session.Next.Add($"dotnet test tests/{prefix}.{module}.Tests   (this command did not build or test what it generated)");
+            if (BoundTenantStep(host, model.Key) is { } setting)
+            {
+                session.Next.Add(setting);
+            }
+
+            session.Next.Add($"dotnet test tests/{prefix}.{module}.Tests   (needs Docker; this command did not build or test what it generated)");
         }
 
         return null;
     }
 
-    private static void WriteModule(Session session, string projectFolder, string tests, string prefix, GenModule model, string placeholder, IReadOnlyList<string> installed)
+    private static void WriteModule(Session session, string projectFolder, string tests, string prefix, GenModule model, string placeholder, IReadOnlyList<string> installed, IReadOnlyList<GenModule>? others)
     {
         var p = prefix + "." + model.Name;
         foreach (var path in new[] { $"Domain/{placeholder}.cs", $"Application/{placeholder}Service.cs", $"Application/{placeholder}Store.cs", $"Application/{placeholder}Rules.cs", $"Contracts/{placeholder}Lookup.cs", $"Infrastructure/{placeholder}Store.cs", $"Api/{placeholder}Endpoints.cs" })
@@ -155,12 +177,83 @@ public sealed partial class CliApp
         Remove(session, Path.Combine(tests, placeholder + "ServiceTests.cs"));
         Remove(session, Path.Combine(tests, placeholder + "StoreTests.cs"));
         foreach (var file in ImportGenerator.Files(prefix, model, ModuleVersion(Path.Combine(projectFolder, p + ".Api", "module.json")),
-            (other, entity) => WebDefinition.Target(Path.Combine(Path.GetDirectoryName(projectFolder)!, prefix + "." + other), entity), installed))
+            (other, entity) => WebDefinition.Target(Path.Combine(Path.GetDirectoryName(projectFolder)!, prefix + "." + other), entity), installed, others))
         {
             // The template wrote some of these a moment ago, for this run alone (a module that was there before is refused): they are replaced.
             var path = Path.GetFullPath(Path.Combine(file.Test ? tests : projectFolder, file.Path));
             Remove(session, path);
             session.WriteFile(path, file.Text);
+        }
+    }
+
+    // The models of the modules it needs, from their reports: the store tests make their tables too. Null when one has no report here.
+    private static List<GenModule>? Models(Session session, string folder, IReadOnlyList<string> modules)
+    {
+        var models = new List<GenModule>();
+        foreach (var name in modules)
+        {
+            var file = Path.Combine(folder, name + ".import.json");
+            if (!File.Exists(file))
+            {
+                session.Skip("create", "StoreTests.cs", $"there is no {file}, so the tables of the module {name} are not known: write the store tests by hand");
+                return null;
+            }
+
+            models.Add(ImportModel.Build(ImportReport.Parse(File.ReadAllText(file), file)));
+        }
+
+        return models;
+    }
+
+    private static void AddPackage(Session session, string project, string package)
+    {
+        if (!File.Exists(project))
+        {
+            session.Skip("edit", project, "the template creates this file; reference " + package);
+            return;
+        }
+
+        session.Edit(project, "reference " + package, xml => HostWiring.AddPackageReference(xml, package));
+    }
+
+    // What a multi-tenant application still has to say: whose the records are. A single-tenant application has its built-in tenant.
+    private static string? BoundTenantStep(string? host, string module)
+    {
+        var settings = host is null ? [] : Directory.GetFiles(Path.GetDirectoryName(host)!, "appsettings*.json");
+        var single = false;
+        foreach (var file in settings)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("Eolent", out var eolent))
+                {
+                    continue;
+                }
+
+                if (eolent.TryGetProperty("BoundTenants", out var bound) && bound.TryGetProperty(module, out var tenant) && !string.IsNullOrEmpty(tenant.GetString()))
+                {
+                    return null;
+                }
+
+                single |= eolent.TryGetProperty("Tenancy", out var tenancy) && tenancy.TryGetProperty("Mode", out var mode)
+                    && (mode.GetString()?.StartsWith("Single", StringComparison.OrdinalIgnoreCase) ?? false);
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+            {
+                // A settings file that cannot be read says nothing; the line to add is then shown.
+            }
+        }
+
+        var line = $"\"Eolent\": {{ \"BoundTenants\": {{ \"{module}\": \"<id of the tenant the records belong to>\" }} }}";
+        return single ? null : $"the bound tenant of {module} is not set, and a multi-tenant application does not start without it: add to the host's appsettings.json {line}, or set the environment variable Eolent__BoundTenants__{module}";
+    }
+
+    private static void NameUnreachable(Session session, ImportReport report)
+    {
+        foreach (var (column, table) in ImportModel.Unreachable(report))
+        {
+            session.Skip("reference", column, $"the table {table} has no entity, so the module has no property for this column");
         }
     }
 
