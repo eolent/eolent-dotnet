@@ -205,6 +205,24 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_module_with_a_loading_operation_is_written_through_it_and_the_mapping_may_name_what_only_it_takes()
+    {
+        Write("import/Sales.import.json", Report);
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderRules.cs", "public sealed record CreateOrder(string Number);\n");
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderService.cs", "public sealed class OrderService\n{\n    public void LoadAsync(LoadOrder request) { }\n    public void ReloadAsync(LoadOrder request) { }\n}\n");
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderLoad.cs", "public sealed record LoadOrder(string Number, DateOnly? PlacedOn = null);\npublic static class OrderBusinessRules;\n");
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        var program = Read("src/Acme.Load/Program.cs");
+        Assert.Contains("new LoadWriter<Acme.Sales.Application.LoadOrder>", program, StringComparison.Ordinal);
+        Assert.Contains("MayMark = Acme.Sales.Application.OrderBusinessRules.LoadMayMark,", program, StringComparison.Ordinal);
+        Assert.Contains("LoadAsync(request, record.LegacyId, record.Mark, cancellationToken)", program, StringComparison.Ordinal);
+        Assert.Contains("ReloadAsync(record.Id, request, record.Mark, cancellationToken)", program, StringComparison.Ordinal);
+        Assert.Contains("\"placedOn\"", Read("load/mapping.json"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Without_a_description_it_says_how_to_make_one()
     {
         Assert.Equal(1, await RunAsync("load", "add"));
