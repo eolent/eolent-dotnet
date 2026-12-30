@@ -28,6 +28,9 @@ public sealed class LoadScope
     // The record of the item being created; null between items.
     internal Guid? RecordId { get; private set; }
 
+    // Whether the record of the item is of an owned entity and has neither an owner nor a department.
+    internal bool Unowned { get; set; }
+
     // The version the record had after the last save that wrote it, for the load map.
     internal string? RecordVersion { get; set; }
 
@@ -57,6 +60,7 @@ public sealed class LoadScope
     {
         RecordId = recordId;
         RecordVersion = null;
+        Unowned = false;
         Changed.Clear();
         _further = further;
         _used = 0;

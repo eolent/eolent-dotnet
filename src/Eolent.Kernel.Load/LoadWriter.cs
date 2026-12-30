@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -14,6 +15,29 @@ namespace Eolent.Kernel.Load;
 /// <param name="LegacyId">The legacy identifier of the old row, for a create that stores it (ADR 0009).</param>
 public sealed record LoadRecord(Guid Id, string LegacyId)
 {
+    private readonly List<(string Rule, string Field)> _marks = [];
+
+    internal IReadOnlySet<string> MayMark { get; init; } = new HashSet<string>();
+
+    internal IReadOnlyList<(string Rule, string Field)> Marks => _marks;
+
+    /// <summary>
+    /// Says that the record breaks <paramref name="rule"/> and is written all the same (spec/load.md section 5.2). Only a rule that the writer names in <see cref="LoadWriter.MayMark"/> can be passed: for any other
+    /// one the row is rejected with that code.
+    /// </summary>
+    /// <param name="rule">The code a create would report.</param>
+    /// <param name="field">The field, when the rule is of one.</param>
+    public void Mark(string rule, string? field = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(rule);
+        if (!MayMark.Contains(rule))
+        {
+            throw new LoadRowException(rule, field);
+        }
+
+        _marks.Add((rule, field ?? string.Empty));
+    }
+
     /// <summary>Names the record by its new id only: the legacy identifier can hold personal data.</summary>
     public override string ToString() => Id.ToString();
 }
@@ -30,6 +54,15 @@ public abstract class LoadWriter
 
     /// <summary>The manifest entity (<c>Customer</c>).</summary>
     public required string Entity { get; init; }
+
+    /// <summary>The class of the entity in the application's data model, such as <c>typeof(Customer)</c>: the load reads the records it wrote by it.</summary>
+    public required Type RecordType { get; init; }
+
+    /// <summary>
+    /// The codes of the business rules that this writer lets a load pass, marking the record (<see cref="LoadRecord.Mark"/>). Empty for an ordinary create, which refuses every row that breaks a rule. A writer that
+    /// names rules is the module's loading operation: its create leaves out exactly those checks.
+    /// </summary>
+    public IReadOnlyList<string> MayMark { get; init; } = [];
 
     /// <summary>For a module that fills a read model from its events: builds it, after the module's entities are loaded (spec/load.md section 6).</summary>
     public Func<IServiceProvider, CancellationToken, Task>? Rebuild { get; init; }
@@ -81,6 +114,8 @@ public sealed class LoadWriter<TRequest> : LoadWriter
     }
 }
 
+internal sealed record LoadSeriesKey(string Entity, string Field, Func<int?, string> Key);
+
 internal sealed record LoadTransform(string Name, Func<object?, object?> Apply);
 
 /// <summary>Registers what a load program writes with.</summary>
@@ -91,6 +126,18 @@ public static class LoadWriterServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(writer);
         return services.AddSingleton(writer);
+    }
+
+    /// <summary>
+    /// Says which gap-free series the numbers of a field belong to, for a field that a series of a mapping names (spec/load.md section 9.5). <paramref name="key"/> is given the year of the number, or null when the
+    /// shape has none, and returns the key the module uses for that series. Fields that share a series give the same key.
+    /// </summary>
+    public static IServiceCollection AddEolentLoadSeries(this IServiceCollection services, string entity, string field, Func<int?, string> key)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(entity);
+        ArgumentException.ThrowIfNullOrEmpty(field);
+        ArgumentNullException.ThrowIfNull(key);
+        return services.AddSingleton(new LoadSeriesKey(entity, field, key));
     }
 
     /// <summary>Registers a function that a field of a mapping names with <c>transform</c>, for what no rule of the mapping says. It is given the old value, and must give the same answer for it in every run.</summary>

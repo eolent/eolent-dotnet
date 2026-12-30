@@ -38,6 +38,12 @@ public sealed class LoadRequest
 
     /// <summary>The rows of one transaction.</summary>
     public int BatchSize { get; init; } = 500;
+
+    /// <summary>
+    /// The users file (spec/load.md section 11.1), needed when the mapping has <c>users</c>. It is written by the run, a person completes it, and the next run keeps what they wrote. It holds personal data: keep it
+    /// out of version control.
+    /// </summary>
+    public string? UsersFile { get; init; }
 }
 
 /// <summary>
@@ -67,7 +73,7 @@ public static partial class LoadRunner
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Eolent.Kernel.Load");
         try
         {
-            var plan = LoadPlan.Build(request.Mapping, [.. services.GetServices<LoadWriter>()], [.. services.GetServices<LoadTransform>()], services.GetRequiredService<IModuleCatalog>());
+            var plan = Plan(services, request);
             await CheckTenantAsync(services, request.TenantId, cancellationToken).ConfigureAwait(false);
             using var tenant = AmbientTenantContext.Use(request.TenantId);
             using var records = AmbientRecordScope.UseSystem();
@@ -92,6 +98,19 @@ public static partial class LoadRunner
             // Neither the message nor the exception goes on: either can repeat a value. Its type and where it was thrown say what happened.
             throw new LoadFailedException($"The run stopped: {exception.GetType().Name}{((exception.InnerException ?? exception) is DbException { SqlState: { } state } ? " " + state : string.Empty)}.\n{exception.StackTrace}");
         }
+    }
+
+    private static LoadPlan Plan(IServiceProvider services, LoadRequest request)
+    {
+        using var scope = services.CreateScope();
+        if (request.Mapping.Users is not null && (request.UsersFile is null || scope.ServiceProvider.GetService<ILoadUserDirectory>() is null))
+        {
+            throw new LoadRefusedException("The mapping has \"users\": the run needs a users file, and the load program an ILoadUserDirectory.");
+        }
+
+        return LoadPlan.Build(
+            request.Mapping, [.. services.GetServices<LoadWriter>()], [.. services.GetServices<LoadTransform>()], services.GetRequiredService<IModuleCatalog>(),
+            scope.ServiceProvider.GetRequiredService<EolentDbContext>().Model, [.. services.GetServices<LoadSeriesKey>()]);
     }
 
     private static async Task CheckTenantAsync(IServiceProvider services, Guid tenantId, CancellationToken cancellationToken)
@@ -140,7 +159,11 @@ public static partial class LoadRunner
     private sealed class Run(IServiceProvider services, LoadRequest request, LoadPlan plan, ILogger logger)
     {
         private readonly List<LoadRejection> _rejected = [];
-        private readonly List<LoadListed> _notUpdatable = [];
+        private readonly List<LoadListed> _listed = [];
+        private readonly List<LoadMarked> _marked = [];
+        private readonly Dictionary<(string Entity, string Field, string Rule), (int Count, decimal Difference)> _changes = [];
+        private readonly HashSet<string> _unmatched = new(StringComparer.Ordinal);
+        private Dictionary<string, Guid?>? _users;
 
         public async Task<LoadResult> ExecuteAsync(CancellationToken cancellationToken)
         {
@@ -149,6 +172,15 @@ public static partial class LoadRunner
             {
                 var canWrite = await snapshot.CanWriteAsync([.. plan.Entries.SelectMany(static e => e.Mapping.Join.Select(static j => j.Table).Prepend(e.Mapping.From)).Distinct(StringComparer.Ordinal)], cancellationToken).ConfigureAwait(false);
                 var results = new List<LoadEntryResult>();
+                if (request.Mapping.Users is { } users)
+                {
+                    _users = await LoadUsers.ResolveAsync(snapshot, users, request.Mapping.SecretColumns, request.UsersFile!, services, cancellationToken).ConfigureAwait(false);
+                }
+
+                // Read before anything is written: a number that would exist twice refuses the whole run.
+                var highest = await LoadSeriesNumbers.CheckAsync(snapshot, plan, request, services, _users, _listed, cancellationToken).ConfigureAwait(false);
+                // Before the first record: from here on nobody types a number that a row still to come holds, also when the run stops half way. A series raised too early only leaves a gap.
+                await LoadSeriesNumbers.RaiseAsync(services, highest, cancellationToken).ConfigureAwait(false);
                 for (var i = 0; i < plan.Entries.Count; i++)
                 {
                     var entry = plan.Entries[i];
@@ -168,7 +200,16 @@ public static partial class LoadRunner
                     }
                 }
 
-                return new LoadResult { ReadAt = snapshot.ReadAt, SourceUserCanWrite = canWrite, Entries = results, Rejected = _rejected, NotUpdatable = _notUpdatable };
+                return new LoadResult
+                {
+                    ReadAt = snapshot.ReadAt,
+                    SourceUserCanWrite = canWrite,
+                    Entries = results,
+                    Rejected = _rejected,
+                    Listed = _listed,
+                    Marked = _marked,
+                    ChangedValues = [.. _changes.Select(static c => new LoadChangedValue(c.Key.Entity, c.Key.Field, c.Key.Rule, c.Value.Count, c.Value.Difference))],
+                };
             }
         }
 
@@ -219,7 +260,7 @@ public static partial class LoadRunner
                     continue;
                 }
 
-                var prepared = LoadValues.Prepare(plan, request.Mapping.Source, entry, row);
+                var prepared = LoadValues.Prepare(plan, request.Mapping.Source, entry, row, _users);
                 if (previous?.LegacyId is not null && previous.LegacyId == prepared.LegacyId)
                 {
                     repeated++;
@@ -227,6 +268,7 @@ public static partial class LoadRunner
                 }
 
                 await TakeAsync().ConfigureAwait(false);
+                Notice(entry, prepared);
                 previous = prepared;
             }
 
@@ -265,7 +307,7 @@ public static partial class LoadRunner
                     else
                     {
                         result.Kept++;
-                        _notUpdatable.Add(new LoadListed(entry.Entity, row.LegacyId!));
+                        _listed.Add(new LoadListed(entry.Entity, row.LegacyId!, "not-updatable"));
                     }
                 }
 
@@ -278,10 +320,45 @@ public static partial class LoadRunner
                     {
                         Reject(entry, result, row, rejection);
                     }
+
+                    foreach (var row in ready.Except(rejected.Select(static r => r.Item1)))
+                    {
+                        Report(entry, row);
+                    }
                 }
             }
 
             LogBatch(logger, entry.Entity, result.Read, result.Created, result.Rejected, result.Unchanged);
+        }
+
+        // What is said of a row that was written.
+        private void Report(PlanEntry entry, PreparedRow row)
+        {
+            var id = request.Key.IdOf(request.TenantId, entry.Entity, row.LegacyId!);
+            _marked.AddRange(row.Marks.Distinct().Select(m => new LoadMarked(entry.Entity, row.LegacyId!, id, m.Field, m.Code)));
+            foreach (var (field, rule, difference) in row.Changes)
+            {
+                var so = _changes.GetValueOrDefault((entry.Entity, field, rule));
+                _changes[(entry.Entity, field, rule)] = (so.Count + 1, so.Difference + difference);
+            }
+        }
+
+        // What is said of every old row that is read, written or not.
+        private void Notice(PlanEntry entry, PreparedRow row)
+        {
+            if (row.InexactTime)
+            {
+                _listed.Add(new LoadListed(entry.Entity, row.LegacyId!, "inexact-time"));
+            }
+
+            foreach (var user in row.UnmatchedUsers)
+            {
+                var users = request.Mapping.Users!.From;
+                if (_unmatched.Add(user))
+                {
+                    _listed.Add(new LoadListed(users, LegacyIds.Of(request.Mapping.Source, users, [user]).LegacyId, "unmatched-user"));
+                }
+            }
         }
 
         private static async Task<Dictionary<string, LoadMapRow>> MapAsync(EolentDbContext db, string entity, IEnumerable<string> keys, CancellationToken cancellationToken)
@@ -297,9 +374,16 @@ public static partial class LoadRunner
             var ids = new Dictionary<(string Entity, string LegacyKey), Guid>();
             foreach (var target in rows.SelectMany(static r => r.References).GroupBy(static r => r.Field.Target!.Entity, static r => LegacyIds.Sha256(r.LegacyId)))
             {
-                foreach (var (key, row) in await MapAsync(db, target.Key, target, cancellationToken).ConfigureAwait(false))
+                var found = await MapAsync(db, target.Key, target, cancellationToken).ConfigureAwait(false);
+                var type = plan.Entries.First(e => e.Entity == target.Key).Writer.RecordType;
+                var records = await LoadRecords.ReadAsync(db, type, [.. found.Values.Select(static r => r.NewId)], cancellationToken).ConfigureAwait(false);
+                foreach (var (key, row) in found)
                 {
-                    ids[(target.Key, key)] = row.NewId;
+                    // A reference to a record that is deleted has nothing to point to (spec/load.md section 5.1).
+                    if (records.TryGetValue(row.NewId, out var record) && !record.Deleted)
+                    {
+                        ids[(target.Key, key)] = row.NewId;
+                    }
                 }
             }
 
@@ -384,24 +468,27 @@ public static partial class LoadRunner
 
                     var changed = new Dictionary<Guid, (string From, string To)>();
                     var map = new List<LoadMapRow>(rows.Count);
+                    var marks = new List<LoadMarkRow>();
                     foreach (var row in rows)
                     {
                         try
                         {
-                            LoadMapRow? written = null;
+                            (LoadMapRow Map, List<LoadMarkRow> Marks) written = (null!, null!);
                             await batch.RunAsync(
                                 async item =>
                                 {
                                     written = await CreateOneAsync(scope, db, unit, load, entry, row, item).ConfigureAwait(false);
-                                    // Alone, the map row belongs to the savepoint of its record.
+                                    // Alone, the map row and the marks belong to the savepoint of their record.
                                     if (alone)
                                     {
-                                        db.Set<LoadMapRow>().Add(written);
+                                        db.Set<LoadMapRow>().Add(written.Map);
+                                        db.Set<LoadMarkRow>().AddRange(written.Marks);
                                         await unit.CommitAsync(item).ConfigureAwait(false);
                                     }
                                 },
                                 token).ConfigureAwait(false);
-                            map.Add(written!);
+                            map.Add(written.Map!);
+                            marks.AddRange(written.Marks!);
                             // Only of an item that is kept.
                             foreach (var (id, (from, to)) in load.Changed)
                             {
@@ -423,6 +510,7 @@ public static partial class LoadRunner
                     if (!alone)
                     {
                         db.Set<LoadMapRow>().AddRange(map);
+                        db.Set<LoadMarkRow>().AddRange(marks);
                         await unit.CommitAsync(token).ConfigureAwait(false);
                     }
 
@@ -452,13 +540,14 @@ public static partial class LoadRunner
             await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        private async Task<LoadMapRow> CreateOneAsync(IServiceProvider scope, EolentDbContext db, IUnitOfWork unit, LoadScope load, PlanEntry entry, PreparedRow row, CancellationToken cancellationToken)
+        private async Task<(LoadMapRow Map, List<LoadMarkRow> Marks)> CreateOneAsync(IServiceProvider scope, EolentDbContext db, IUnitOfWork unit, LoadScope load, PlanEntry entry, PreparedRow row, CancellationToken cancellationToken)
         {
             var legacyId = row.LegacyId!;
             var id = request.Key.IdOf(request.TenantId, entry.Entity, legacyId);
             var body = Bind(entry, row);
             using var item = load.Item(id, further => request.Key.IdOf(request.TenantId, entry.Entity, legacyId, further));
-            var created = await entry.Writer.CreateAsync(scope, body, new LoadRecord(id, legacyId), cancellationToken).ConfigureAwait(false);
+            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal) };
+            var created = await entry.Writer.CreateAsync(scope, body, record, cancellationToken).ConfigureAwait(false);
             if (created != id)
             {
                 throw new LoadRefusedException($"The create of {entry.Entity} does not take the id of its record from the load: it must take it from IIdGenerator before any other, or set the id it is given.");
@@ -470,7 +559,16 @@ public static partial class LoadRunner
                 await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            return new LoadMapRow
+            // The marks of the values, of the module's rules and of a missing owner; the report of the row holds the same ones. A second attempt at the row starts from the values' own.
+            row.Marks.RemoveAll(static m => m.Code != "defaulted");
+            row.Marks.AddRange(record.Marks.Select(static m => (m.Rule, m.Field)));
+            if (load.Unowned)
+            {
+                row.Marks.Add(("no-owner", string.Empty));
+            }
+
+            var marks = row.Marks.Distinct().Select(m => new LoadMarkRow { Entity = entry.Entity, RecordId = id, Code = m.Code, Field = m.Field }).ToList();
+            return (new LoadMapRow
             {
                 Entity = entry.Entity,
                 LegacyKey = row.LegacyKey!,
@@ -480,7 +578,7 @@ public static partial class LoadRunner
                 Hash = row.Hash,
                 Version = load.RecordVersion,
                 State = "created",
-            };
+            }, marks);
         }
 
         private static object Bind(PlanEntry entry, PreparedRow row)

@@ -152,7 +152,9 @@ CI generates a module in this repository from the template and builds and tests 
 - A batch is first written without a savepoint per row; when anything in it fails it is rolled back and written again row by row. So a create runs again for the rows of such a batch: what it does outside the database is undone through `OnBatchRollback`.
 - The load map (`eolent_load_map`) and the fingerprint of the key (`eolent_load_key`) are in the application's database (`AddEolentLoadMap()`, a migration). The key and the connection strings are never stored, logged or put into a message; no value of an old record goes to a log.
 - Tests: `tests/Eolent.Kernel.Load.Tests` (the hub's vectors and mapping examples, copied) and `tests/Shared/LoadContract` on PostgreSQL and SQL Server.
-- Not built: marks, merges, `later`, `default`, `round`, number series, users, files, history, checks, the report, the command line. A mapping that asks for `users`, `files`, `history`, `later`, `default`, `round` or a user reference is refused.
+- A writer that lets the load pass a business rule names it (`LoadWriter.MayMark`) and its create calls `record.Mark(code, field)` where the ordinary create refuses; any other rule rejects the row. Marks (`eolent_load_mark`) go with a purge of the record.
+- A number series of the mapping needs `AddEolentLoadSeries(entity, field, year => sequenceKey)`; a run raises each series (`ISequenceAdmin.RaiseAsync`, never lowered) and is refused before it writes when a number would exist twice. `users` needs an `ILoadUserDirectory` over the identity module and `LoadRequest.UsersFile`; nothing creates an account.
+- Not built: merges, `later`, files, history, checks, the report, the command line. A mapping that asks for `merge`, `checks`, `files`, `history` or `later` is refused.
 
 ### Data layer (D6)
 

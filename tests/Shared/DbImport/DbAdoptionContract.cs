@@ -508,8 +508,11 @@ public abstract class DbAdoptionContract(ITestOutputHelper output)
         command.CommandTimeout = 300;
         using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var fill = command.ExecuteNonQueryAsync(stop.Token);
-        var count = "SELECT COUNT(*) FROM shop.big" + (Postgres(database) ? "" : " WITH (NOLOCK)") + " WHERE eolent_id IS NOT NULL AND label <> 'new'";
-        while (!fill.IsCompleted && (await database.ColumnAsync(count))[0] == "0")
+        // The first filled row is enough: counting them all takes longer than the rest of the fill on a quick server.
+        var filled = Postgres(database)
+            ? "SELECT COUNT(*) FROM (SELECT 1 AS one FROM shop.big WHERE eolent_id IS NOT NULL AND label <> 'new' LIMIT 1) f"
+            : "SELECT COUNT(*) FROM (SELECT TOP (1) 1 AS one FROM shop.big WITH (NOLOCK) WHERE eolent_id IS NOT NULL AND label <> 'new') f";
+        while (!fill.IsCompleted && (await database.ColumnAsync(filled))[0] == "0")
         {
             await Task.Delay(10);
         }
