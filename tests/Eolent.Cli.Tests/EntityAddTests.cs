@@ -78,7 +78,8 @@ public sealed class EntityAddTests : IDisposable
     [Fact]
     public async Task Soft_delete_converts_a_hard_entity_to_what_a_new_soft_entity_gets_and_a_repeat_changes_nothing()
     {
-        string[] fields = ["--field", "name:string:required", "--field", "rank:int"];
+        // A long text too: the converted lists keep their item without it, with the deleted values.
+        string[] fields = ["--field", "name:string:required", "--field", "rank:int", "--field", "notes:text"];
         Assert.Equal(0, await RunAsync(["entity", "add", "Customer", "--module", "Billing", "--delete", "--hard-delete", .. fields]));
 
         Assert.Equal(0, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
@@ -86,7 +87,7 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("eolent migrations add SoftDeleteCustomer", _output.ToString(), StringComparison.Ordinal);
 
         // Every file is what the generator writes for a new entity with a soft delete.
-        var (parsed, problem) = EntityDefinition.ParseFields(["name:string:required", "rank:int"]);
+        var (parsed, problem) = EntityDefinition.ParseFields(["name:string:required", "rank:int", "notes:text"]);
         Assert.Null(problem);
         var expected = EntityGenerator.Files("Acme", "Billing", new EntityDefinition("Customer", "Customers", parsed, Delete: true, SoftDelete: true));
         var module = Path.Combine(_root, "src", "Acme.Billing");
@@ -106,6 +107,30 @@ public sealed class EntityAddTests : IDisposable
 
         // The migration is named again by a repeat: a first run whose tests failed would have hidden it.
         Assert.Equal(2, _output.ToString().Split("eolent migrations add SoftDeleteCustomer").Length - 1);
+    }
+
+    [Fact]
+    public void A_list_of_an_entity_with_long_text_answers_items_without_it_and_the_read_answers_it()
+    {
+        var (parsed, problem) = EntityDefinition.ParseFields(["name:string:required", "notes:text"]);
+        Assert.Null(problem);
+        var endpoints = EntityGenerator.Files("Acme", "Billing", new EntityDefinition("Customer", "Customers", parsed)).Single(static f => f.Path.EndsWith("CustomerEndpoints.cs", StringComparison.Ordinal)).Text;
+
+        Assert.Contains("public sealed record CustomerListItem(Guid Id, string Name, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);", endpoints, StringComparison.Ordinal);
+        Assert.Contains("public sealed record CustomerListResponse(IReadOnlyList<CustomerListItem> Items", endpoints, StringComparison.Ordinal);
+        Assert.Contains("[.. page.Items.Select(Item)]", endpoints, StringComparison.Ordinal);
+        Assert.Contains("string? Notes", endpoints.Split("record CustomerResponse(")[1].Split(';')[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_entity_whose_only_text_is_long_is_named_as_one_without_a_text_field()
+    {
+        var (parsed, problem) = EntityDefinition.ParseFields(["body:text:required"]);
+        Assert.Null(problem);
+        var written = WebDefinition.Text("Billing", new EntityDefinition("Memo", "Memos", parsed), new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal));
+
+        // @eolent/web refuses a long text as the name of a row, and needs this to name one without.
+        Assert.Contains("\"display\": \"id\"", written, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -212,13 +237,13 @@ public sealed class EntityAddTests : IDisposable
     [InlineData("len=100000")]
     [InlineData("4001")]
     [InlineData("0")]
-    public async Task A_length_outside_the_range_says_the_range_and_that_there_is_no_unbounded_text_type_yet(string option)
+    public async Task A_length_outside_the_range_says_the_range_and_the_type_for_longer_text(string option)
     {
         var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "body:string:" + option);
         Assert.Equal(2, code);
         var text = _output.ToString();
         Assert.Contains("from 1 to 4000", text, StringComparison.Ordinal);
-        Assert.Contains("no unbounded text type yet", text, StringComparison.Ordinal);
+        Assert.Contains("Body:text", text, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -270,6 +295,34 @@ public sealed class EntityAddTests : IDisposable
         Assert.Equal("Title", EntityDefinition.DisplayOf(first)!.Name);
     }
 
+    [Fact]
+    public async Task A_list_is_sorted_and_filtered_by_the_fields_asked_for()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "limit:decimal:required", "--field", "since:date:filterable", "--field", "code:string", "--sortable", "limit", "--filterable", "code"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        Assert.Contains("Sortable = [\"createdAt\", \"name\", \"limit\"],", endpoints, StringComparison.Ordinal);
+        Assert.Contains("new ListFilterSpec(\"since\", ListFilterType.Date, Range: true), new ListFilterSpec(\"code\", ListFilterType.Text)]", endpoints, StringComparison.Ordinal);
+        Assert.Contains("request.ValuesOf<DateOnly>(\"since\"), request.TextsOf(\"code\"), request.Search, sort.Property, !sort.Descending);", endpoints, StringComparison.Ordinal);
+        var store = File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "CustomerStore.cs"));
+        Assert.Contains("entity.HasIndex(static e => new { e.TenantId, e.Limit, e.Id });", store, StringComparison.Ordinal);
+        Assert.Contains("entity.HasIndex(static e => new { e.TenantId, e.Since });", store, StringComparison.Ordinal);
+        Assert.Contains("items = items.WhereValue(static e => e.Since, filter.Since);", store, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--sortable", "note", "cannot be sortable: a list is not sorted by a secret or by long text")]
+    [InlineData("--sortable", "apiToken", "cannot be sortable: a list is not sorted by a secret or by long text")]
+    [InlineData("--sortable", "done", "cannot be sortable: a yes-or-no or an id gives no order")]
+    [InlineData("--sortable", "due", "add :required")]
+    [InlineData("--filterable", "note", "cannot be filterable")]
+    [InlineData("--filterable", "nothing", "names no field of the entity")]
+    public async Task A_sort_or_filter_that_cannot_work_is_refused(string option, string field, string reason)
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "note:text", "--field", "apiToken:secret", "--field", "done:bool:required", "--field", "due:date", option, field));
+        Assert.Contains(reason, _output.ToString(), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("status:int:values=Open|Closed", "values=A|B|C is for a string field")]
     [InlineData("status:string:values=open|Closed", "values=A|B|C is for a string field")]
@@ -278,11 +331,45 @@ public sealed class EntityAddTests : IDisposable
     [InlineData("status:string:default=Open", "is not one of its values")]
     [InlineData("status:string:values=Open|Closed:default=Pending", "is not one of its values")]
     [InlineData("status:string:5:values=Open|InProgress", "is longer than the field")]
-    [InlineData("status:string:values=Open:values=Closed", "is not required, server, a length")]
+    [InlineData("status:string:values=Open:values=Closed", "is not required, server, sortable, filterable, a length")]
     public void Values_that_cannot_work_are_refused_with_the_reason(string text, string reason)
     {
         var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
         Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Long_text_is_a_string_with_limits_of_its_own_that_names_no_row()
+    {
+        var (fields, problem) = EntityDefinition.ParseFields(["body:text:required", "summary:text:500", "title:string"]);
+
+        Assert.Null(problem);
+        Assert.Equal((FieldType.String, true, 20_000), (fields[0].Type, fields[0].Long, fields[0].Length));
+        Assert.Equal(500, fields[1].Length);
+        Assert.Equal("Title", EntityDefinition.DisplayOf(fields)!.Name);
+        Assert.Null(EntityDefinition.DisplayOf([fields[0]]));
+    }
+
+    [Theory]
+    [InlineData("body:text:40001", "from 1 to 40000")]
+    [InlineData("body:text:values=Open|Closed", "values=A|B|C is for a string field")]
+    [InlineData("body:text:ref=Customer", "ref=Entity is for a guid field")]
+    public void Long_text_that_cannot_work_is_refused_with_the_reason(string text, string reason)
+    {
+        var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
+        Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Long_text_has_a_column_of_its_length_a_validator_that_enforces_it_and_is_no_key()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "notes:text"));
+
+        var all = string.Concat(Directory.EnumerateFiles(Path.Combine(_root, "src", "Acme.Billing"), "*.cs", SearchOption.AllDirectories).Select(File.ReadAllText));
+        Assert.Contains("public const int NotesLength = 20000;", all, StringComparison.Ordinal);
+        Assert.Contains("RuleFor(static e => e.Notes).MaximumLength(NotesLength);", all, StringComparison.Ordinal);
+        Assert.Contains(".HasMaxLength(CreateCustomerValidator.NotesLength)", all, StringComparison.Ordinal);
+        Assert.Equal(2, await RunAsync("entity", "add", "Contact", "--module", "Billing", "--field", "body:text:required", "--key", "body"));
     }
 
     [Theory]
@@ -372,7 +459,7 @@ public sealed class EntityAddTests : IDisposable
         var module = Path.Combine(_root, "src", "Acme.Billing");
         var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "OrderEndpoints.cs"));
         Assert.Contains("Filterable = [new ListFilterSpec(\"id\", ListFilterType.Uuid), new ListFilterSpec(\"customerId\", ListFilterType.Uuid), new ListFilterSpec(\"payerId\", ListFilterType.Uuid)],", endpoints, StringComparison.Ordinal);
-        Assert.Contains("var filter = new OrderFilter(Ids(request, \"id\"), Ids(request, \"customerId\"), Ids(request, \"payerId\"));", endpoints, StringComparison.Ordinal);
+        Assert.Contains("var filter = new OrderFilter(Ids(request, \"id\"), Ids(request, \"customerId\"), Ids(request, \"payerId\"), request.Search, sort.Property, !sort.Descending);", endpoints, StringComparison.Ordinal);
         var service = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "OrderService.cs"));
         Assert.Contains("ICustomerLookup customerLookup)", service, StringComparison.Ordinal);
         Assert.Contains("if (request.CustomerId is { } customerId && await _customerLookup.GetAsync(customerId, cancellationToken).ConfigureAwait(false) is null)", service, StringComparison.Ordinal);
@@ -428,8 +515,8 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("services.AddEolentTenantSeed<PrioritySeed>();", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
         Assert.Contains("using Eolent.Kernel.Tenants;", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
         var endpoints = File.ReadAllText(Api("PriorityEndpoints.cs"));
-        Assert.Contains("Sortable = [\"createdAt\", \"sortOrder\"],", endpoints, StringComparison.Ordinal);
-        Assert.Contains("return await ListInOrderAsync(context, service, codec, request).ConfigureAwait(false);", endpoints, StringComparison.Ordinal);
+        Assert.Contains("Sortable = [\"createdAt\", \"name\", \"sortOrder\"],", endpoints, StringComparison.Ordinal);
+        Assert.Contains(".By(\"sortOrder\", static e => e.SortOrder);", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "PriorityStore.cs")), StringComparison.Ordinal);
         Assert.Contains("entity.HasIndex(static e => new { e.TenantId, e.Code }).IsUnique();", File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "PriorityStore.cs")), StringComparison.Ordinal);
         var serviceTests = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "PriorityServiceTests.cs"));
         Assert.Contains("The_starting_rows_are_added_once_in_their_order", serviceTests, StringComparison.Ordinal);

@@ -69,6 +69,42 @@ internal static partial class WebTool
     /// <summary>The first @eolent/web that writes a web project behind a proxy (<c>add --auth proxy</c>).</summary>
     internal const string FirstProxyWebVersion = "0.2.0-alpha.7";
 
+    /// <summary>The first @eolent/web whose screens know <c>softDelete</c>; an older one reads the definition and silently writes the screens of a delete that is for good.</summary>
+    internal const string FirstSoftDeleteWebVersion = "0.2.0-alpha.18";
+
+    /// <summary>The first @eolent/web with <c>soft-delete</c>, which brings written screens to the soft delete.</summary>
+    internal const string FirstSoftDeleteScreensRelease = "0.2.0-alpha.21";
+
+    /// <summary>The first @eolent/web that keeps a long text out of the list and shows it in a textarea.</summary>
+    internal const string FirstLongTextWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Why the screens of the long text <paramref name="field"/> cannot be written with @eolent/web of <paramref name="version"/> (no <c>EOLENT_WEB_PACKAGE</c>); null when they can.</summary>
+    internal static string? LongTextProblem(string field, string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstLongTextWebVersion)
+            ? $"{field} is a long text, and the screens of this application's @eolent/web ({version}) would give the list a column of it: they need {FirstLongTextWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
+            : null;
+
+    /// <summary>The first @eolent/web that shows the groups of a definition.</summary>
+    internal const string FirstFieldGroupsWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Why the screens with groups of fields cannot be written with @eolent/web of <paramref name="version"/> (no <c>EOLENT_WEB_PACKAGE</c>); null when they can.</summary>
+    internal static string? GroupsProblem(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstFieldGroupsWebVersion)
+            ? $"group= puts fields into sections of the form, which the screens of this application's @eolent/web ({version}) do not do: they need {FirstFieldGroupsWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out group= or --ui"
+            : null;
+
+    /// <summary>
+    /// Why the screens of a soft-deleted entity cannot be written with @eolent/web of <paramref name="version"/>: one older than <see cref="FirstSoftDeleteWebVersion"/>, with no <c>EOLENT_WEB_PACKAGE</c>; null when it can.
+    /// </summary>
+    internal static string? SoftDeleteProblem(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstSoftDeleteWebVersion)
+            ? $"this entity is soft-deleted, and the screens of this application's @eolent/web ({version}) would say that a removed record is gone for good: they need {FirstSoftDeleteWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or give --hard-delete, or leave out --ui"
+            : null;
+
+    /// <summary>Whether @eolent/web of <paramref name="version"/> (or the package of <c>EOLENT_WEB_PACKAGE</c>) has <c>soft-delete</c>.</summary>
+    internal static bool CanConvertScreens(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is { Length: > 0 } || !IsOlder(version, FirstSoftDeleteScreensRelease);
+
     /// <summary>
     /// What stops a web command before anything is written: an application older than <see cref="FirstWebVersion"/> (no <c>@eolent/web</c> of its version exists) unless
     /// <c>EOLENT_WEB_PACKAGE</c> names a package, then a missing or old Node.js. Null when it can run.
@@ -194,13 +230,20 @@ internal static partial class WebTool
         {
             null => $"eolent-web {command} did not answer (exit code {exit}): {Tail(output)}",
             { Ok: false } => report.Error ?? $"eolent-web {command} failed",
-            _ when exit != 0 => $"eolent-web {command} reported success but exited with code {exit}: {Tail(output)}",
+            // 3: done, and some files were left for a hand merge; their steps say which.
+            _ when exit is not (0 or 3) => $"eolent-web {command} reported success but exited with code {exit}: {Tail(output)}",
             _ => null,
         };
         session.Record(new ReportStep("run", target, error is null ? "done" : "failed", error));
         foreach (var step in report?.Steps ?? [])
         {
             session.Record(step);
+        }
+
+        // Of the tool's next steps only the words it could not translate are passed on: the others this command says itself.
+        foreach (var next in (report?.Next ?? []).Where(static next => next.Contains("toTranslate", StringComparison.Ordinal)))
+        {
+            session.Next.Add(next);
         }
 
         if (error is not null)
@@ -211,7 +254,7 @@ internal static partial class WebTool
         return error is null;
     }
 
-    private sealed record ToolReport(bool Ok, string? Error, IReadOnlyList<ReportStep> Steps);
+    private sealed record ToolReport(bool Ok, string? Error, IReadOnlyList<ReportStep> Steps, IReadOnlyList<string> Next);
 
     // The JSON report is the first value on stdout; the runner gives stdout and then stderr as one text, so the value is read from its first brace and whatever follows it is ignored.
     private static ToolReport? Report(string output)
@@ -243,7 +286,10 @@ internal static partial class WebTool
                     Text(s, "status") ?? "done",
                     Text(s, "detail"))).ToList()
                 : [];
-            return new ToolReport(ok.GetBoolean(), Text(root, "error"), steps);
+            var next = root.TryGetProperty("next", out var lines) && lines.ValueKind == JsonValueKind.Array
+                ? lines.EnumerateArray().Where(static l => l.ValueKind == JsonValueKind.String).Select(static l => l.GetString()!).ToList()
+                : [];
+            return new ToolReport(ok.GetBoolean(), Text(root, "error"), steps, next);
         }
     }
 

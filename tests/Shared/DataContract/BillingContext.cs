@@ -12,6 +12,8 @@ public sealed class BillingContext(DbContextOptions<BillingContext> options, ITe
 {
     public DbSet<Invoice> Invoices => Set<Invoice>();
 
+    public DbSet<Listed> Listed => Set<Listed>();
+
     public DbSet<Account> Accounts => Set<Account>();
 
     public DbSet<Currency> Currencies => Set<Currency>();
@@ -30,6 +32,7 @@ public sealed class BillingContext(DbContextOptions<BillingContext> options, ITe
         modelBuilder.Entity<Currency>();
         modelBuilder.Entity<Memo>().HasIndex(static n => new { n.TenantId, n.Code }).IsUnique();
         modelBuilder.Entity<Account>().HasIndex(static a => new { a.TenantId, a.Code }).IsUnique();
+        modelBuilder.Entity<Badge>().HasIndex(static b => b.Code).IsUnique();
         modelBuilder.Entity<Charge>(charge => charge.OwnsMoney(static c => c.Price).OwnsMoney(static c => c.Tax));
         modelBuilder.Entity<LateEntity>(); // after the base call, on purpose
     }

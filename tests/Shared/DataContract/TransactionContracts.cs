@@ -128,7 +128,34 @@ public abstract class UniqueViolationContract : TransactionContractBase
         second.ServiceProvider.GetRequiredService<BillingContext>().Accounts.Add(new Account { Code = "A-1" });
         var error = await Assert.ThrowsAsync<UniqueViolationException>(() => second.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
         Assert.Contains("Code", error.ConstraintName, StringComparison.Ordinal);
+        Assert.Equal(["Code"], error.Properties);
+        Assert.False(error.AcrossTenants);
         Assert.IsAssignableFrom<DbUpdateException>(error.InnerException);
+    }
+}
+
+/// <summary>A unique rule of tenant data without the tenant: another tenant's value is taken, and the error says that the rule reaches across tenants.</summary>
+public abstract class AcrossTenantsViolationContract : TransactionContractBase
+{
+    private static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
+
+    [Fact]
+    public async Task A_value_of_another_tenant_raises_the_typed_error_that_says_so()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var first = host.CreateAsyncScope();
+            first.ServiceProvider.GetRequiredService<BillingContext>().Set<Badge>().Add(new Badge { Code = "B-1" });
+            await first.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+        }
+
+        using var tenant = AmbientTenantContext.Use(TenantB);
+        await using var second = host.CreateAsyncScope();
+        second.ServiceProvider.GetRequiredService<BillingContext>().Set<Badge>().Add(new Badge { Code = "B-1" });
+        var error = await Assert.ThrowsAsync<UniqueViolationException>(() => second.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
+        Assert.Equal(["Code"], error.Properties);
+        Assert.True(error.AcrossTenants);
     }
 }
 

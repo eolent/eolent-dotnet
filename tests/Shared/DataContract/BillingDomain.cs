@@ -24,6 +24,24 @@ public sealed class Currency
     public string Code { get; set; } = string.Empty;
 }
 
+/// <summary>A row with a value of each type a list sorts and filters by: the contract of the list order.</summary>
+public sealed class Listed : ITenantScoped
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid TenantId { get; set; }
+
+    public string Title { get; set; } = string.Empty;
+
+    public decimal Amount { get; set; }
+
+    public DateOnly Day { get; set; }
+
+    public DateTimeOffset At { get; set; }
+
+    public int? Rank { get; set; }
+}
+
 /// <summary>Holds amounts of money: the contract of the money mapping.</summary>
 public sealed class Charge : ITenantScoped
 {
@@ -74,6 +92,16 @@ public sealed class LateEntity : ITenantScoped
 
 /// <summary>Has a code that is unique per tenant: the contract of the typed unique violation.</summary>
 public sealed class Account : ITenantScoped
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid TenantId { get; set; }
+
+    public string Code { get; set; } = string.Empty;
+}
+
+/// <summary>Tenant data with a unique rule that leaves the tenant out, which is a fault of a module: the contract of the typed unique violation says so.</summary>
+public sealed class Badge : ITenantScoped
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
 

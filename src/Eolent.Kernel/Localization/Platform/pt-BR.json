@@ -22,6 +22,8 @@
   "Eolent.Internal.Title": "Algo deu errado",
   "Eolent.Unavailable.Title": "O serviço está temporariamente indisponível",
   "Eolent.ExternallyManaged.Title": "As funções e concessões são gerenciadas fora deste aplicativo",
+  "Eolent.Duplicate.Title": "Este valor já está em uso",
+  "Eolent.Duplicate.Detail": "Outro registro tem o mesmo valor de {properties}.",
   "Eolent.Validation.Required.Detail": "É necessário um valor.",
   "Eolent.Validation.Invalid.Detail": "O valor não é válido.",
   "Eolent.Validation.OutOfRange.Detail": "O valor está fora do intervalo.",

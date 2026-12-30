@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -92,6 +93,12 @@ public sealed class ProblemDetailsPipelineTests
                 app.UseEndpoints(endpoints =>
                 {
                     endpoints.MapGet("/api/v1/orders/empty", (HttpContext _) => throw EolentException.Of("Shop.Orders.Empty", 409, ("orderId", "o-1")));
+                    endpoints.MapGet("/api/v1/orders/taken", (Func<HttpContext, IResult>)((HttpContext context) => throw new UniqueViolationException("A unique index rejected the save.", new TimeoutException("duplicate key value (number)=(N-7)"))
+                    {
+                        ConstraintName = "IX_orders_number",
+                        Properties = context.Request.Query["of"].ToString() is { Length: > 0 } of ? of.Split(',') : [],
+                        AcrossTenants = context.Request.Query.ContainsKey("across"),
+                    })).Produces<TakenOrder>(StatusCodes.Status200OK);
                     endpoints.MapGet("/api/v1/orders/boom", (HttpContext _) => throw new InvalidOperationException("secret connection string xyz"));
                     endpoints.MapGet("/api/v1/orders/message-only", (HttpContext _) => throw new EolentValidationException("the order number is wrong"));
                     endpoints.MapGet("/api/v1/orders/binding", (HttpContext _) => throw new BadHttpRequestException("Failed to read parameter \"int n\" from the query string"));
@@ -152,6 +159,36 @@ public sealed class ProblemDetailsPipelineTests
         Assert.False(string.IsNullOrEmpty(body.GetProperty("title").GetString()));
         Assert.False(string.IsNullOrEmpty(body.GetProperty("traceId").GetString()));
         Assert.Contains("no-store", response.Headers.CacheControl?.ToString(), StringComparison.Ordinal);
+    }
+
+    private sealed record TakenOrder(Guid Id, string Number, string CustomerCode);
+
+    [Theory]
+    [InlineData("?of=Number", "en", "Another record has the same number.", "number")]
+    [InlineData("?of=CustomerCode,Number", "cs", "Jiný záznam má stejnou hodnotu: customerCode, number.", "customerCode|number")]
+    [InlineData("", "en", null, null)]
+    [InlineData("?of=Number,SecretHash", "en", null, null)]
+    public async Task A_unique_violation_that_nobody_answered_is_a_409_that_names_only_what_the_answer_shows(string query, string culture, string? detail, string? properties)
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/taken" + query, r => r.Headers.Add("Accept-Language", culture));
+
+        AssertProblem(response, body, 409, "Eolent.Duplicate");
+        Assert.DoesNotContain("IX_orders", body.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("N-7", body.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(detail, body.TryGetProperty("detail", out var said) ? said.GetString() : null);
+        Assert.Equal(properties, body.TryGetProperty("properties", out var names) ? string.Join('|', names.EnumerateArray().Select(static n => n.GetString())) : null);
+    }
+
+    [Fact]
+    public async Task A_rule_that_leaves_out_the_tenant_is_not_answered_as_a_taken_value()
+    {
+        using var host = await StartAsync();
+
+        var (response, body) = await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/taken?of=Number&across=1");
+
+        AssertProblem(response, body, 500, "Eolent.Internal");
     }
 
     [Fact]

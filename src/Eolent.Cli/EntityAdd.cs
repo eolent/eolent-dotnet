@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "sortable", "filterable", "attachments", "owned", "import", "no-import"], 3);
         if (problem is not null)
         {
             return problem;
@@ -95,6 +95,12 @@ public sealed partial class CliApp
         }
 
         (fields, fieldProblem) = EntityDefinition.MarkServer(fields, args.GetAll("server"));
+        if (fieldProblem is not null)
+        {
+            return fieldProblem;
+        }
+
+        (fields, fieldProblem) = EntityDefinition.MarkQueried(fields, args.GetAll("sortable"), args.GetAll("filterable"));
         if (fieldProblem is not null)
         {
             return fieldProblem;
@@ -226,6 +232,23 @@ public sealed partial class CliApp
         if (web is not null && fields.FirstOrDefault(static f => f.Values is not null) is { } coded && WebDefinition.VersionFor(WebTool.ApplicationVersion(root)) < 2)
         {
             return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
+        }
+
+        // An older @eolent/web ignores "long" and would give the list a column of the whole text.
+        if (web is not null && fields.Any(static f => f.Group is not null) && WebTool.GroupsProblem(WebTool.ApplicationVersion(root)) is { } groupsProblem)
+        {
+            return groupsProblem;
+        }
+
+        if (web is not null && fields.FirstOrDefault(static f => f.Long) is { } longText && WebTool.LongTextProblem(longText.Name, WebTool.ApplicationVersion(root)) is { } longProblem)
+        {
+            return longProblem;
+        }
+
+        // An @eolent/web that does not know softDelete would ignore it, and its screens would say that a removed record is gone for good.
+        if (web is not null && entity.SoftDelete && WebTool.SoftDeleteProblem(WebTool.ApplicationVersion(root)) is { } softProblem)
+        {
+            return softProblem;
         }
 
         // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
@@ -482,7 +505,10 @@ public sealed partial class CliApp
         // The module's folder is src/<Prefix>.<Module> under the application's root.
         var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(moduleFolder))) ?? moduleFolder;
         // A repeat without --attachments keeps what an earlier run said: the files are still there.
-        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path));
+        // A list that is there from before has no search beside its filters and pages, so its definition does not say it has.
+        var endpoints = Path.Combine(moduleFolder, Path.GetFileName(moduleFolder) + ".Api", entity.Name + "Endpoints.cs");
+        var search = !File.Exists(endpoints) || File.ReadAllText(endpoints).Contains(entity.Name + "Order.Properties", StringComparison.Ordinal);
+        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path), search);
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");
