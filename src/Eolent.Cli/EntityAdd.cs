@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace Eolent.Cli;
@@ -17,7 +18,7 @@ public sealed partial class CliApp
         }
 
         var name = args.Positional[2];
-        var plural = args.Get("plural") ?? name + "s";
+        var plural = args.Get("plural") ?? Db.Naming.Plural(name);
         if (!PascalName().IsMatch(name) || !PascalName().IsMatch(plural))
         {
             return "give the entity name and --plural as one word starting with a capital letter (letters and digits only)";
@@ -157,6 +158,12 @@ public sealed partial class CliApp
         if (EntityNames.Problem(name, prefix, module) is { } unbuildable)
         {
             return unbuildable;
+        }
+
+        // The default is for a new entity: one that is there keeps the plural it was written with.
+        if (args.Get("plural") is null && RecordedPlural(moduleFolder, name) is { } recorded)
+        {
+            plural = recorded;
         }
 
         var ns = prefix + "." + module;
@@ -493,6 +500,26 @@ public sealed partial class CliApp
     /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
     /// definition now exists) replaces it; the entity's own files are what is checked for another definition.
     /// </summary>
+    // The plural of the entity's definition, where the entity has one.
+    private static string? RecordedPlural(string moduleFolder, string entity)
+    {
+        var path = WebDefinition.PathOf(moduleFolder, entity);
+        if (!PascalName().IsMatch(entity) || !File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var definition = JsonDocument.Parse(File.ReadAllText(path));
+            return definition.RootElement.TryGetProperty("plural", out var plural) && plural.GetString() is { } said && PascalName().IsMatch(said) ? said : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false)
     {
         var path = WebDefinition.PathOf(moduleFolder, entity.Name);

@@ -72,7 +72,7 @@ internal static partial class Naming
             return name[..^1] + "ies";
         }
 
-        return name.EndsWith('s') || name.EndsWith('x') || name.EndsWith("ch", StringComparison.Ordinal) || name.EndsWith("sh", StringComparison.Ordinal) ? name + "es" : name + "s";
+        return name.EndsWith('s') || name.EndsWith('x') || name.EndsWith('z') || name.EndsWith("ch", StringComparison.Ordinal) || name.EndsWith("sh", StringComparison.Ordinal) ? name + "es" : name + "s";
     }
 
     /// <summary>The entity name of a table: without a common prefix, and singular.</summary>
