@@ -78,6 +78,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             <Module>.Jobs.Run (<Module>.HostJobs.Run for a host job) that lets a person start it, unless --no-run-permission. <Name> is PascalCase segments, the module prefix added (Cnb.Load gives <Module>.Cnb.Load).
             Without --cron the job runs only when started. Calendars: workingDays, workingDays:CZ, workingDays:US or one the application registers. The host needs the jobs module (the command says so).
             --queue makes it a queued job (spec/jobs.md section 9): code adds entries with IJobEntries.Add(job, key) and each entry is one run. It takes no schedule, its tenancy is perTenant or boundTenant, and it has the run permission, which runs a failed entry again.
+        eolent add kafka
+            Adds the optional Kafka module (spec/kafka.md) to the host, with the jobs module it needs: the Eolent.Kafka package and its licence row, a development broker in compose.dev.yaml, Eolent:Kafka in
+            appsettings.Development.json (the events of the application's modules go to the topic "events") and, in the template's Dockerfile, the SASL library the client needs. Reading a topic is configured by hand.
         eolent db import --module <Name> [--provider postgresql|sqlserver] [--schema <schema>] [--connection <ENV_VARIABLE>] [--tables a,b,c] [--describe <names.json>] [--driver <Host.dll>]
             Reads an existing database, without changing it, and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md and the adoption and rollback
             scripts, which a person reviews and runs. It does not generate a module yet. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
@@ -152,6 +155,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             "entity soft-delete" => await EntitySoftDeleteAsync(session, args).ConfigureAwait(false),
             "client add" => ClientAdd(session, args),
             "job add" => JobAdd(session, args),
+            "add kafka" => KafkaAdd(session, args),
             "import add" => await ImportAddAsync(session, args).ConfigureAwait(false),
             "attachments add" => await AttachmentsAddAsync(session, args).ConfigureAwait(false),
             "action add" => await ActionAddAsync(session, args).ConfigureAwait(false),

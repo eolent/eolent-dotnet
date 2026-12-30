@@ -14,4 +14,4 @@ Native parts found in the binaries of `librdkafka.redist` 2.16.0 (read from the 
 | libcurl | 8.21.0 (Windows); not readable from the Linux and macOS binaries | curl licence | compiled in; on Windows `libcurl.dll` | <https://curl.se/docs/copyright.html> |
 | Microsoft Visual C++ runtime | as in the package | Microsoft Software License Terms | Windows: `vcruntime140.dll`, `msvcp140.dll` | <https://visualstudio.microsoft.com/license-terms/> |
 
-The Linux binaries also use the system's Cyrus SASL library when it is there; it is not part of the package. After an update of the client, read the binaries again and correct this file.
+The Linux and macOS binaries use the system's Cyrus SASL library (BSD with attribution), which is not part of the package: an Alpine image installs it (`libsasl`), and whoever distributes that image distributes it too. After an update of the client, read the binaries again and correct this file.
