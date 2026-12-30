@@ -189,6 +189,11 @@ internal static class ImportMarkdown
         {
             foreach (var column in table.Columns)
             {
+                if (column.Timestamp is { Confirmed: null } time)
+                {
+                    yield return $"{table.Table}.{column.Column}: is it the time of {(time.As == "createdAt" ? "create" : "change")} (timestamp.confirmed: true or false)?";
+                }
+
                 if (column.Required is { Needed: true, Answer: null } && column.Use != "key")
                 {
                     yield return $"{table.Table}.{column.Column}: where does its value come from on create (request, fixed, timeOfCreate, timeOfChange)? Needed to switch writing on.";
