@@ -940,7 +940,8 @@ internal static class ImportPlanner
         string Quote(string name) => postgres ? "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : "[" + name.Replace("]", "]]", StringComparison.Ordinal) + "]";
         var grants = new List<string>
         {
-            "CREATE SCHEMA eolent AUTHORIZATION eolent_app;",
+            // A second module of the same database lists the same statements: they must run again.
+            postgres ? "CREATE SCHEMA IF NOT EXISTS eolent AUTHORIZATION eolent_app;" : "IF SCHEMA_ID('eolent') IS NULL EXEC('CREATE SCHEMA eolent AUTHORIZATION eolent_app');",
             // The application's own tables are named without a schema: without this its first migration goes into the default one, where its user may create nothing.
             postgres ? "ALTER ROLE eolent_app SET search_path = eolent;" : "ALTER USER eolent_app WITH DEFAULT_SCHEMA = eolent;",
         };
