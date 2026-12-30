@@ -89,7 +89,7 @@ public static partial class LoadRunner
                 var report = await CompareAsync(services, request, prepared.Plan, prepared.Accepted, cancellationToken).ConfigureAwait(false);
                 if (request.ReportFolder is { } folder)
                 {
-                    Directory.CreateDirectory(folder);
+                    LoadFiles.MakeFolder(folder);
                     LoadFiles.Write(Path.Combine(folder, "report.json"), report.ToJson());
                     LoadFiles.Write(Path.Combine(folder, "report.html"), LoadReportHtml.Write(report));
                 }
