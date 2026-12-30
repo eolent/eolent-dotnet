@@ -228,7 +228,7 @@ public sealed partial class CliApp
         }
         catch (ImportException exception)
         {
-            session.Fail(Scrub(exception.Message, connectionString));
+            session.Fail(Scrub(exception.Message, connectionString, keepDatabase: true));
         }
         catch (Exception exception) when (exception is DbException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException or TimeoutException or System.Net.Sockets.SocketException or FormatException or NotSupportedException or KeyNotFoundException)
         {

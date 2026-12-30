@@ -77,4 +77,13 @@ public sealed class DbImportTextTests
     [InlineData("approver")]
     public void A_column_that_says_who_did_something_is_not_read_for_codes(string column)
         => Assert.True(Sensitive.LooksPersonalOrSecret(column));
+
+    [Fact]
+    public void The_commands_own_words_keep_the_name_of_the_database_unless_it_is_also_a_password()
+    {
+        Assert.Equal(
+            "import/Shop.changes.md of shop at *** with ***",
+            CliApp.Scrub("import/Shop.changes.md of shop at db.example.com with longer-secret", "Host=db.example.com;Database=shop;Username=al;Password=longer-secret", keepDatabase: true));
+        Assert.Equal("refused: ***", CliApp.Scrub("refused: longer-secret", "Server=db.example.com;Initial Catalog=longer-secret;User Id=al;Password=longer-secret", keepDatabase: true));
+    }
 }

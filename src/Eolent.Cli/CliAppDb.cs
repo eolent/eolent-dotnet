@@ -136,7 +136,7 @@ public sealed partial class CliApp
         }
         catch (ImportException exception)
         {
-            session.Fail(Scrub(exception.Message, connectionString));
+            session.Fail(Scrub(exception.Message, connectionString, keepDatabase: true));
         }
         catch (Exception exception) when (exception is DbException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException or TimeoutException or System.Net.Sockets.SocketException or FormatException or NotSupportedException or KeyNotFoundException)
         {
@@ -187,9 +187,13 @@ public sealed partial class CliApp
         return (read, ImportPlanner.Plan(input(read)));
     }
 
-    /// <summary>Removes every value of the connection string from a message, and a password of any length.</summary>
-    internal static string Scrub(string message, string? connectionString)
+    /// <summary>
+    /// Removes every value of the connection string from a message, and a password of any length. With <paramref name="keepDatabase"/>, for a message in the command's own words, the name of the database stays unless it is
+    /// also a password: it is no secret, and a message about a module of the same name says nothing without it.
+    /// </summary>
+    internal static string Scrub(string message, string? connectionString, bool keepDatabase = false)
     {
+        var databases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var values = new List<string>();
         var secrets = new HashSet<string>(StringComparer.Ordinal);
         var parsed = true;
@@ -201,6 +205,11 @@ public sealed partial class CliApp
             {
                 var value = Convert.ToString(parts[key], CultureInfo.InvariantCulture) ?? "";
                 var secret = PasswordKey().IsMatch(key);
+                if (keepDatabase && (key.Equals("database", StringComparison.OrdinalIgnoreCase) || key.Equals("initial catalog", StringComparison.OrdinalIgnoreCase)))
+                {
+                    databases.Add(value);
+                }
+
                 values.AddRange(value.Split(',').Append(value));
                 if (secret)
                 {
@@ -231,7 +240,7 @@ public sealed partial class CliApp
             secrets.Add(password);
         }
 
-        return values.Where(value => value.Length > 0).Distinct().OrderByDescending(value => value.Length).Aggregate(message, (text, value) =>
+        return values.Where(value => value.Length > 0 && (!databases.Contains(value) || secrets.Contains(value, StringComparer.OrdinalIgnoreCase))).Distinct().OrderByDescending(value => value.Length).Aggregate(message, (text, value) =>
             // A short value that is no password is removed where it stands as a whole word, so that it does not take letters out of the other words.
             value.Length >= 3 || secrets.Contains(value)
                 ? text.Replace(value, "***", StringComparison.OrdinalIgnoreCase)
