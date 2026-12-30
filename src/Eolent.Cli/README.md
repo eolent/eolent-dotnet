@@ -61,7 +61,7 @@ eolent db import --module Shop --generate                # the module, from the 
 - **SQL Server** needs the driver of a built application that references `Eolent.Kernel.Data.SqlServer` (found below the current folder, or `--driver`); the tool itself does not carry it.
 - **Files:** `import/Shop.import.json` is the report a person edits; `import/Shop.import.md` shows the same and lists what is still to answer. A repeated import keeps your answers, and on an unchanged database changes nothing. A table that is left out keeps them for when it is imported again. The key cannot be left out, and a column the database computes or generates cannot be a `field`: the import stops and names it.
 - **Not imported:** views, tables without a primary key, composite primary keys, partitioned, temporal and foreign tables, Django's and migration tools' own tables. Columns of other types than text, whole numbers, decimal, boolean, date, date and time and UUID are left out, and so are columns that look secret. Tables whose primary keys refer to each other get no entity, and the report says so.
-- **Row-level security (PostgreSQL):** where it applies to the user that reads, the counts and codes are of the rows that user sees. The report says so for each such table; read with a user that sees every row. SQL Server's security policies are not detected.
+- **Row-level security (PostgreSQL):** where it applies to the user that reads, the codes and counted values are of the rows that user sees, and the number of rows is the database's own estimate of all rows when that is larger. The report says so for each such table; read with a user that sees every row. SQL Server's security policies are not detected.
 
 ### The generated module
 

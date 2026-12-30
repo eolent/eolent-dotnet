@@ -15,7 +15,7 @@ internal static class ReferenceEnforcement
             {
                 if (column.References is { } reference)
                 {
-                    reference.Enforced = read?.ForeignKeys.Exists(f => f.Enforced && f.Columns.Count == 1 && f.Columns[0] == column.Column) == true ? true : null;
+                    reference.Enforced = read?.ForeignKeys.Exists(f => f.Enforced && f.Table == reference.Table && f.Columns.Count == 1 && f.Columns[0] == column.Column) == true ? true : null;
                 }
             }
         }
