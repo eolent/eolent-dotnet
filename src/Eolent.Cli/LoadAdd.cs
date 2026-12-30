@@ -160,10 +160,15 @@ internal static partial class LoadAdd
         }
 
         session.Gaps.AddRange(draft.Gaps);
-        session.Next.Add($"Read load/gaps.md ({draft.Gaps.Count}) and finish load/mapping.json and its checks");
-        session.Next.Add("`eolent migrations add AddLoadMap`, then apply it to the database of the application");
-        session.Next.Add("Set the variables: APP_CONNECTION (the application's database), EOLENT_LOAD_SOURCE (the old one, a user that only reads), and for a run `set -a; . load/load-key.env; set +a` (keep a copy of the key outside the repository)");
-        session.Next.Add("Then `eolent load plan`");
+        // After a step that failed there is nothing to apply or to plan yet.
+        if (!session.Failed)
+        {
+            session.Next.Add($"Read load/gaps.md ({draft.Gaps.Count}) and finish load/mapping.json and its checks");
+            session.Next.Add("`eolent migrations add AddLoadMap`, then apply it to the database of the application");
+            session.Next.Add("Set the variables: APP_CONNECTION (the application's database), EOLENT_LOAD_SOURCE (the old one, a user that only reads), and for a run `set -a; . load/load-key.env; set +a` (keep a copy of the key outside the repository)");
+            session.Next.Add("Then `eolent load plan`");
+        }
+
         return null;
     }
 
