@@ -105,6 +105,8 @@ jobs:
             project: tests/Eolent.Kernel.Data.SqlServer.Tests
           - database: s3 (files store)
             project: tests/Eolent.Files.Tests
+          - database: mongodb
+            project: tests/Eolent.MongoDb.Tests
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
