@@ -59,13 +59,21 @@ public sealed class EfSequenceAdmin<TContext> : ISequenceAdmin
     {
         ArgumentOutOfRangeException.ThrowIfNegative(last);
         ArgumentOutOfRangeException.ThrowIfEqual(last, long.MaxValue);
-        await EnsureAsync(key, last + 1, cancellationToken).ConfigureAwait(false);
         var provider = _context.Database.ProviderName ?? string.Empty;
-        if (provider.Contains("InMemory", StringComparison.Ordinal))
+        var inMemory = provider.Contains("InMemory", StringComparison.Ordinal);
+        if (!inMemory && !provider.Contains("Npgsql", StringComparison.Ordinal) && !provider.Contains("SqlServer", StringComparison.Ordinal))
         {
+            throw new NotSupportedException($"A series cannot be raised with the database provider {provider}.");
+        }
+
+        await EnsureAsync(key, last + 1, cancellationToken).ConfigureAwait(false);
+        if (inMemory)
+        {
+            // The databases write at once, so this does too.
             var row = _context.ChangeTracker.Entries<SequenceRow>().Select(static e => e.Entity).FirstOrDefault(r => r.Key == key)
                 ?? await _context.Set<SequenceRow>().SingleAsync(r => r.Key == key, cancellationToken).ConfigureAwait(false);
             row.Current = Math.Max(row.Current, last);
+            await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             return;
         }
 
