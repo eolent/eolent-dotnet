@@ -73,6 +73,16 @@ public sealed class EntityAddTests : IDisposable
         Assert.True(number.GetProperty("readOnly").GetBoolean());
     }
 
+    [Fact]
+    public async Task The_tests_of_an_entity_that_refers_to_a_numbered_one_give_its_rows_a_number_of_their_own()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "note:string", "--number", "Number"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Line", "--module", "Billing", "--field", "name:string", "--field", "orderId:guid:ref=Order"));
+
+        var tests = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "LineApiTests.cs"));
+        Assert.Contains("new Order { Id = id, Number = Guid.CreateVersion7().ToString(\"N\"), CreatedAt", tests, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("--number", "Note", "remove the --field Note")]
     [InlineData("--number", "Id", "Id")]

@@ -210,14 +210,14 @@ internal static class ApiTestGenerator
         ArgumentNullException.ThrowIfNull(entity);
         var references = entity.Fields.Where(static f => f.Reference is not null).ToList();
         var targets = references.Select(static f => f.Reference!).Distinct(StringComparer.Ordinal).ToList();
-        var adders = string.Concat(targets.Select(static t => $$"""
+        var adders = string.Concat(targets.Select(t => $$"""
 
                 // A {{t}} of the tenant, added through the data layer: a row the @Entity@ can refer to.
                 private static async Task<Guid> Add{{t}}Async(@Module@ApiHost host, Guid tenant)
                 {
                     var id = Guid.CreateVersion7();
                     var now = DateTimeOffset.UtcNow;
-                    await host.InTenantAsync(tenant, context => context.Set<{{t}}>().Add(new {{t}} { Id = id, CreatedAt = now, UpdatedAt = now }));
+                    await host.InTenantAsync(tenant, context => context.Set<{{t}}>().Add(new {{t}} { Id = id, {{EntityDefinition.NumberAssignment(t == entity.Name ? entity.NumberField?.Name : entity.ReferredNumbers.GetValueOrDefault(t))}}CreatedAt = now, UpdatedAt = now }));
                     return id;
                 }
 

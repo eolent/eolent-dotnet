@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -331,6 +332,25 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
 
     /// <summary>The field numbered from a series (<c>--number</c>), or null.</summary>
     public EntityField? NumberField => Fields.FirstOrDefault(static f => f.Numbered);
+
+    /// <summary>The number property of each numbered entity this one refers to, by the entity's name: the generated tests set it on the rows they add.</summary>
+    public IReadOnlyDictionary<string, string> ReferredNumbers { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The number property of an entity of the module that is there, when it is numbered from a series; else null.</summary>
+    public static string? NumberPropertyOf(string moduleFolder, string ns, string entity)
+    {
+        var file = Path.Combine(moduleFolder, ns + ".Domain", entity + ".cs");
+        var match = File.Exists(file) ? NumberKeyProperty().Match(File.ReadAllText(file)) : System.Text.RegularExpressions.Match.Empty;
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    /// <summary>
+    /// What a row that a test adds straight through the data layer sets for its number: a value of its own, so that the row waits for no series (which only a create of the module makes). Empty without a number.
+    /// </summary>
+    public static string NumberAssignment(string? property) => property is null ? string.Empty : property + " = Guid.CreateVersion7().ToString(\"N\"), ";
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"public string\? NumberSequenceKey => (\w+)\.Length == 0")]
+    private static partial System.Text.RegularExpressions.Regex NumberKeyProperty();
 
     /// <summary>The longest number of a series.</summary>
     public const int NumberLength = 32;

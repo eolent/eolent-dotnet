@@ -199,7 +199,12 @@ public sealed partial class CliApp
 
         var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null, key, keyWithin, owned, args.Flag("delete") && !args.Flag("hard-delete"));
         // An entity that is there keeps its path: a repeat must write the same files.
-        entity = entity with { Existing = ApiRoute.Of(api, name, plural) };
+        entity = entity with
+        {
+            Existing = ApiRoute.Of(api, name, plural),
+            ReferredNumbers = fields.Where(static f => f.Reference is not null).Select(f => (f.Reference, Number: EntityDefinition.NumberPropertyOf(moduleFolder, ns, f.Reference!)))
+                .Where(static t => t.Number is not null).DistinctBy(static t => t.Reference).ToDictionary(static t => t.Reference!, static t => t.Number!, StringComparer.Ordinal),
+        };
         // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
         IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
         if (fields.Any(static f => f.Reference is not null))
@@ -313,7 +318,7 @@ public sealed partial class CliApp
         AddSecrets(session, moduleClass, manifest, entity);
         AddMirrorNote(session, moduleFolder, entity);
         var owner = new FilesOwner(prefix, module, name, plural, entity.Route, entity.Delete, entity.SoftDelete);
-        owner = owner with { RowKey = entity.KeyField is { } rowKey && !entity.Lookup ? $"{rowKey.Name} = {EntityGenerator.DistinctValue(rowKey.Type, rowKey.Length)}, " : string.Empty };
+        owner = owner with { RowKey = EntityDefinition.NumberAssignment(entity.NumberField?.Name) + (entity.KeyField is { } rowKey && !entity.Lookup ? $"{rowKey.Name} = {EntityGenerator.DistinctValue(rowKey.Type, rowKey.Length)}, " : string.Empty) };
         var wiredFiles = attachments && !session.Failed && AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
         {
