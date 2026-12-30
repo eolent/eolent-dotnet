@@ -157,6 +157,16 @@ CI generates a module in this repository from the template and builds and tests 
 - **The generator** (`history add`, `entity add --history`, `src/Eolent.Cli/HistoryAdd.cs`): `<Entity>HistoryEndpoints.cs` and `<Entity>HistoryTests.cs` as new files, one endpoint call, the permission, `history` and the `audit` dependency in `module.json`, and the audit log in the module's test host and manifest test. The names of the records that fields refer to come from the entity's definition, those of its lines included; `entity add --lines-of` adds them when the history file is as written. The definition for the web project gets `"history": true` only from `WebTool.FirstHistoryWebVersion`.
 - The sample: orders, quotes and visits have a history (conformance category "History").
 
+### Warnings that a person may confirm (hub ADR 0052, spec/warnings.md)
+
+- A rule that a person may confirm is declared in the manifest `errors` with `"status": 400, "warning": true` and, optionally, `permission` (a tenant permission of the module). Validation of the form, uniqueness, record access and permissions are never warnings.
+- **The rule** asks `IWarnings.AddAsync(problems, WarningRecord.New(id) or .Existing(id), code, facts, bodyPath)` and then throws `EolentValidationException(problems)` as for any rule. It adds nothing when the caller sent the key; the key is made of the code, the facts and, for a record that exists, its id. Facts are what the rule looked at (values and ids, never a time); lines need facts that tell them apart.
+- **Run the rules inside the transaction** (`IUnitOfWork.ExecuteSerializableAsync` when the rule reads other rows), on every attempt, then commit. Mark the operation `.Warns()` so that the OpenAPI description has `Eolent-Confirm`.
+- The keys are the ambient `AmbientConfirmation`, set by `UseEolentAuthorization` from `Eolent-Confirm`. A job, a load, a batch (import) and an incoming webhook or e-mail cannot confirm: there a warning is an error. A module that calls another in the same process passes keys with `AmbientConfirmation.Use(keys)`.
+- The audit entry of the record lists the passed codes (`confirmed`); nothing to write in the module. A `preview` does not ask warnings.
+- An agent tool of an operation that warns returns the warnings and takes the keys; its description says never to confirm without asking the user.
+- The sample: `Deals.cs`, `modules/deals.module.json` (conformance category "Warnings").
+
 ### Loading old data (hub ADR 0045, spec/load.md)
 
 `src/Eolent.Kernel.Load` is for a load program only; no project of the web host references it, and `UseEolentTenancy`/`UseEolentAuthorization` refuse a host that registered `AddEolentLoad()`. The program registers, after `AddEolent`, the data layer, `AddEolentAudit` and the outbox: `AddEolentLoad()`, and one `LoadWriter<TRequest>` per entity of the mapping (the application's ordinary create). `LoadRunner.RunAsync` loads into one tenant.
