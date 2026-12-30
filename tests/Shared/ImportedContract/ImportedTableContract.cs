@@ -172,6 +172,23 @@ namespace Eolent.Kernel.Data.Contract
         }
 
         [Fact]
+        public async Task The_other_applications_tables_do_not_stop_the_first_migration_and_the_applications_own_do()
+        {
+            var connection = await CreateAsync();
+            await using (var services = Services(connection))
+            {
+                // Nothing of the application's is there yet (this context has no migration, so there is nothing to apply either).
+                await EolentDatabase.MigrateAsync<ShopContextAccess>(services);
+            }
+
+            await RunAsync(connection, ["DROP TABLE IF EXISTS \"__EFMigrationsHistory\"", "CREATE TABLE eolent_outbox (id int)"]);
+
+            await using var again = Services(connection);
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => EolentDatabase.MigrateAsync<ShopContextAccess>(again));
+            Assert.Contains("no migration history", failure.Message, StringComparison.Ordinal);
+        }
+
+        [Fact]
         public async Task A_rule_of_the_other_database_refuses_a_save_and_nothing_is_written()
         {
             var connection = await CreateAsync();

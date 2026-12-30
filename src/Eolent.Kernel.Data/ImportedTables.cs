@@ -81,6 +81,40 @@ internal static class ImportedTables
         }
     }
 
+    /// <summary>
+    /// Whether a database that has tables holds one of the application's own, so one that migrations create. A model without tables of another application answers yes without looking: whatever is there was
+    /// not expected. Otherwise the tables of that application are there before the first migration, and only the application's own count.
+    /// </summary>
+    public static async Task<bool> HoldsOwnTablesAsync(DbContext context, CancellationToken cancellationToken)
+    {
+        var tables = context.GetService<IDesignTimeModel>().Model.GetRelationalModel().Tables.ToList();
+        if (!tables.Exists(static t => t.IsExcludedFromMigrations))
+        {
+            return true;
+        }
+
+        var schema = context.Database.ProviderName?.Contains("SqlServer", StringComparison.Ordinal) == true ? "SCHEMA_NAME()" : "current_schema()";
+        await context.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            foreach (var table in tables.Where(static t => !t.IsExcludedFromMigrations))
+            {
+                var found = await ReadAsync(context, "SELECT table_name FROM information_schema.tables WHERE table_schema = COALESCE(@schema, " + schema + ") AND table_name = @table", table.Schema, table.Name, cancellationToken)
+                    .ConfigureAwait(false);
+                if (found.Count > 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            await context.Database.CloseConnectionAsync().ConfigureAwait(false);
+        }
+    }
+
     private static async Task<List<string>> ReadAsync(DbContext context, string statement, string? schema, string table, CancellationToken cancellationToken)
     {
         var command = context.Database.GetDbConnection().CreateCommand();
