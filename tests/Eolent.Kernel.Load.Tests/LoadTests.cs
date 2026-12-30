@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
@@ -50,6 +51,29 @@ public sealed class LoadTests
         Assert.Contains("EOLENT_LOAD_KEY", refused.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("SECRET", refused.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("U0VD", refused.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("plain", "plain")]
+    [InlineData("'quoted", "'quoted")]
+    [InlineData("=1+1", "'=1+1")]
+    [InlineData("'=1+1", "''=1+1")]
+    [InlineData("'", "'")]
+    public void A_cell_held_back_from_a_spreadsheet_is_read_back_as_it_was(string value, string written)
+    {
+        Assert.Equal(written, LoadCsv.Guard(value));
+        Assert.Equal(value, LoadCsv.Unguard(written));
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("""[{ "field": "name", "compare": "lowercase" }]""")]
+    public void A_merge_rule_that_compares_nothing_or_in_an_unknown_way_is_refused(string by)
+    {
+        var mapping = System.Text.Json.Nodes.JsonNode.Parse(Resource("valid-invoices"))!;
+        mapping["merge"]![0]!["by"] = System.Text.Json.Nodes.JsonNode.Parse(by);
+
+        Assert.Contains("/merge/0/by", Assert.Throws<LoadRefusedException>(() => LoadMapping.Parse(mapping.ToJsonString())).Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -178,6 +202,32 @@ public sealed class LoadTests
     }
 
     public sealed record Item(string Name, int? Count = null);
+
+    [Fact]
+    public async Task A_folder_gives_rows_with_the_same_key_one_after_another_also_when_the_key_is_in_a_joined_table()
+    {
+        var folder = System.IO.Directory.CreateTempSubdirectory("eolent-load-").FullName;
+        try
+        {
+            var none = System.Threading.CancellationToken.None;
+            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(folder, "item.json"), """[{"id":1,"code_id":10},{"id":2,"code_id":20},{"id":3,"code_id":11}]""", none);
+            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(folder, "code.json"), """[{"id":10,"text":"B"},{"id":20,"text":"A"},{"id":11,"text":"B"}]""", none);
+            await using var snapshot = await new FolderLoadSource(folder).OpenAsync(none);
+            var read = new LoadRead { From = "item", Joins = [new LoadJoin("code", "id", "code_id")], Columns = [new LoadColumn(0, "text"), new LoadColumn(null, "id")], KeyLength = 1, IsSecret = static _ => false };
+
+            var rows = new System.Collections.Generic.List<string>();
+            await foreach (var row in snapshot.ReadAsync(read, none))
+            {
+                rows.Add($"{row[0]}{row[1]}");
+            }
+
+            Assert.Equal(["A2", "B1", "B3"], rows);
+        }
+        finally
+        {
+            System.IO.Directory.Delete(folder, true);
+        }
+    }
 
     private sealed class ShopModule : IEolentModule
     {

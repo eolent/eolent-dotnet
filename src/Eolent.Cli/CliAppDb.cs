@@ -25,7 +25,7 @@ public sealed partial class CliApp
 
     private async Task<string?> DbImportAsync(Session session, Args args)
     {
-        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver"], 2);
+        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver", "generate", "prefix", "external", "host", "ui", "web"], 2);
         if (problem is not null)
         {
             return problem;
@@ -35,6 +35,21 @@ public sealed partial class CliApp
         if (module is null || !PascalName().IsMatch(module))
         {
             return "give --module, starting with a capital letter (letters and digits only)";
+        }
+
+        if (!args.Flag("generate") && (args.Get("ui") ?? args.Get("web")) is not null)
+        {
+            return "--ui and --web write the screens of a generated module: use them with --generate";
+        }
+
+        if (args.Flag("generate"))
+        {
+            return await DbGenerateAsync(session, args, module).ConfigureAwait(false);
+        }
+
+        if (args.Get("prefix") is not null || args.Get("external") is not null || args.Get("host") is not null)
+        {
+            return "--prefix, --external and --host are of --generate";
         }
 
         var provider = args.Get("provider") ?? "postgresql";
@@ -57,9 +72,10 @@ public sealed partial class CliApp
         {
             var folder = Path.Combine(session.WorkingDirectory, "import");
             var file = Path.Combine(folder, module + ".import.json");
-            var previous = File.Exists(file) ? ImportReport.Parse(await File.ReadAllTextAsync(file).ConfigureAwait(false), file) : null;
+            var previous = File.Exists(file) ? await File.ReadAllTextAsync(file).ConfigureAwait(false) : null;
+            var earlierReport = previous is null ? null : ImportReport.Parse(previous, file);
             var description = args.Get("describe") is { } describe ? ReadDescription(Path.GetFullPath(describe, session.WorkingDirectory)) : null;
-            var schemaName = args.Get("schema") ?? previous?.Schema ?? (kind == DbKind.PostgreSql ? "public" : "dbo");
+            var schemaName = args.Get("schema") ?? earlierReport?.Schema ?? (kind == DbKind.PostgreSql ? "public" : "dbo");
             var chosen = args.Get("tables")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
             DbProviderFactory? driver = null;
@@ -80,10 +96,13 @@ public sealed partial class CliApp
                 throw new ImportException($"set the environment variable {variable} to the connection string");
             }
 
-            var schema = await ReadSchemaAsync(kind, driver, connectionString, schemaName).ConfigureAwait(false);
-            var report = ImportPlanner.Plan(new PlanInput(module, schema, chosen, previous, description, Earlier(folder, module, schema)));
+            // The merge changes the earlier report it is given, so each plan reads it anew.
+            PlanInput Input(DbSchema read) => new(module, read, chosen, previous is null ? null : ImportReport.Parse(previous, file), description, Earlier(folder, module, read));
+            var (schema, report) = await ReadAndPlanAsync(kind, driver, connectionString, schemaName, Input).ConfigureAwait(false);
+            ReferenceEnforcement.Mark(report, schema);
             WriteOutput(session, file, report.ToJson());
             WriteOutput(session, Path.Combine(folder, module + ".import.md"), ImportMarkdown.Render(report));
+            NameUnreachable(session, report);
             var scripts = AdoptionScripts.Generate(report, schema);
             string Script(string kindOfScript) => Path.Combine(folder, $"{module}.{kindOfScript}.{provider}.sql");
             WriteOutput(session, Script("adopt"), scripts.Adopt);
@@ -106,7 +125,9 @@ public sealed partial class CliApp
 
             session.Next.Add(session.DryRun
                 ? "run the command without --dry-run to write these files"
-                : $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again");
+                : ImportModel.Open(report).Count > 0
+                    ? $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again"
+                    : $"`eolent db import --module {module} --generate` writes the module; what is left to answer in import/{module}.import.md is needed only to switch writing on or to name codes");
         }
         catch (ImportException exception)
         {
@@ -123,18 +144,24 @@ public sealed partial class CliApp
         return null;
     }
 
-    private static async Task<DbSchema> ReadSchemaAsync(DbKind kind, DbProviderFactory? driver, string connectionString, string schema)
+    private static async Task<(DbSchema Schema, ImportReport Report)> ReadAndPlanAsync(DbKind kind, DbProviderFactory? driver, string connectionString, string schema, Func<DbSchema, PlanInput> input)
     {
         await using DbConnection connection = kind == DbKind.PostgreSql ? new NpgsqlConnection() : driver!.CreateConnection()!;
         connection.ConnectionString = connectionString;
         await connection.OpenAsync().ConfigureAwait(false);
-        return await SchemaReader.Create(kind, connection, schema).ReadAsync(CancellationToken.None).ConfigureAwait(false);
+        var reader = SchemaReader.Create(kind, connection, schema);
+        var read = await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+        // A first plan says which columns are asked about or declared; their rows without a target are then counted.
+        await reader.CountMissingTargetsAsync(read, ImportPlanner.ReferencesToCount(ImportPlanner.Plan(input(read))), CancellationToken.None).ConfigureAwait(false);
+        return (read, ImportPlanner.Plan(input(read)));
     }
 
     /// <summary>Removes every value of the connection string from a message, and a password of any length.</summary>
     internal static string Scrub(string message, string? connectionString)
     {
         var values = new List<string>();
+        var secrets = new HashSet<string>(StringComparer.Ordinal);
+        var parsed = true;
         try
         {
             // Read as the drivers read it: a quoted value may hold ';', '=' and quotes.
@@ -142,24 +169,55 @@ public sealed partial class CliApp
             foreach (string key in parts.Keys)
             {
                 var value = Convert.ToString(parts[key], CultureInfo.InvariantCulture) ?? "";
-                values.AddRange(value.Split(',').Append(value).Where(v => v.Length >= (IsSecret(key) ? 1 : 3)));
+                var secret = PasswordKey().IsMatch(key);
+                values.AddRange(value.Split(',').Append(value));
+                if (secret)
+                {
+                    // Whole: a comma separates hosts, and means nothing in a password.
+                    secrets.Add(value);
+                }
             }
         }
         catch (ArgumentException)
         {
             // Not a connection string: its pieces are removed below.
+            parsed = false;
         }
 
-        foreach (var part in (connectionString ?? "").Split(';'))
+        values.AddRange((connectionString ?? "").Split(';')
+            .Select(part => part[(part.IndexOf('=', StringComparison.Ordinal) + 1)..].Trim().Trim('"', '\''))
+            .SelectMany(value => value.Split(',').Append(value)));
+        // A password that the reading above does not see as one: in a string that does not parse, before another key without a ';', or in the address of a URL.
+        var passwords = BarePassword().Matches(connectionString ?? "").Concat(UrlPassword().Matches(connectionString ?? ""));
+        if (!parsed)
         {
-            var equals = part.IndexOf('=', StringComparison.Ordinal);
-            var value = part[(equals + 1)..].Trim().Trim('"', '\'');
-            values.AddRange(value.Split(',').Append(value).Where(v => v.Length >= (equals >= 0 && IsSecret(part[..equals]) ? 1 : 3)));
+            passwords = passwords.Concat(QuotedPassword().Matches(connectionString ?? ""));
         }
 
-        static bool IsSecret(string key) => key.Contains("password", StringComparison.OrdinalIgnoreCase) || key.Contains("pwd", StringComparison.OrdinalIgnoreCase);
-        return values.Distinct().OrderByDescending(value => value.Length).Aggregate(message, (text, value) => text.Replace(value, "***", StringComparison.OrdinalIgnoreCase));
+        foreach (var password in passwords.Select(match => match.Groups[1].Value).Where(password => password.Length > 0))
+        {
+            values.Add(password);
+            secrets.Add(password);
+        }
+
+        return values.Where(value => value.Length > 0).Distinct().OrderByDescending(value => value.Length).Aggregate(message, (text, value) =>
+            // A short value that is no password is removed where it stands as a whole word, so that it does not take letters out of the other words.
+            value.Length >= 3 || secrets.Contains(value)
+                ? text.Replace(value, "***", StringComparison.OrdinalIgnoreCase)
+                : Regex.Replace(text, @"(?<![\p{L}\p{N}_])" + Regex.Escape(value) + @"(?![\p{L}\p{N}_])", "***", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)));
     }
+
+    [GeneratedRegex("password|pwd|psw", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PasswordKey();
+
+    [GeneratedRegex(@"(?:password|pwd|psw)\s*=\s*([^;&""'\s]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BarePassword();
+
+    [GeneratedRegex(@"(?:password|pwd|psw)\s*=\s*[""']([^""';]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex QuotedPassword();
+
+    [GeneratedRegex(@"//[^/:;\s@]*:([^/;\s]+)@")]
+    private static partial Regex UrlPassword();
 
     private static ImportDescription ReadDescription(string path)
     {
@@ -198,12 +256,13 @@ public sealed partial class CliApp
 
             foreach (var table in report.Tables.Where(t => t.Decision == "import"))
             {
-                var entity = report.Entities.Find(e => !e.RootOnly && (e.RequiredParts.Count == 0 ? e.Root : e.RequiredParts[^1]) == table.Table)
-                    ?? report.Entities.Find(e => e.Root == table.Table);
-                if (entity is not null)
-                {
-                    tables.TryAdd(report.Schema == schema.Schema ? table.Table : report.Schema + "." + table.Table, new EarlierTable(report.Module, entity.Name));
-                }
+                // The entity whose rows are exactly this table's: the one that ends there, or, for a root, the one over it
+                // alone or without a required part. A table without one is imported all the same, and cannot be referred to.
+                var entities = report.Usable().ToList();
+                var entity = entities.Find(e => e.RequiredParts.Count > 0 && e.RequiredParts[^1] == table.Table)
+                    ?? entities.Find(e => e.Root == table.Table && e.RootOnly)
+                    ?? entities.Find(e => e.Root == table.Table && e.RequiredParts.Count == 0);
+                tables.TryAdd(report.Schema == schema.Schema ? table.Table : report.Schema + "." + table.Table, new EarlierTable(report.Module, entity?.Name, table.Key?.Column, entities.Exists(e => e.AllTables().Contains(table.Table))));
             }
         }
 

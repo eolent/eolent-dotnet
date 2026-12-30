@@ -39,12 +39,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             EOLENT_WEB_PACKAGE names a packed @eolent/web to run instead.
         eolent web sync [--host <Host.csproj>]
             Has the host write its OpenAPI description (the host runs with --openapi and exits), then @eolent/web copies it to web/openapi/v1.json and generates the typed client from it. Needs npm install in web/.
-        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--no-create] [--no-update] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui] [--import|--no-import]
+        eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--no-create] [--no-update] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui] [--import|--no-import]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project. --no-create / --no-update make its first entity without the native create or update, as for `entity add` (a mirror that a sync writes).
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--attachments] [--owned person|department] [--import|--no-import]
-            Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
-            (default: name:string:required). A row is named in lookups by the first required string field, else the first optional one, else the --key when it is a number, else a short id (the last 8 hex digits of its id). Does not create a migration.
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--attachments] [--owned person|department] [--import|--no-import]
+            Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, text (long text, up to 40000 characters, default 20000), int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
+            (default: name:string:required). group=Title puts a field into a section of that title on the form and the record page (group=Billing address, quoted in a shell; fields of one title are one group, the rest come first). A row is named in lookups by the first required string field, else the first optional one, else the --key when it is a number, else a short id (the last 8 hex digits of its id). Does not create a migration.
             values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is a lookup: --lookup makes an entity with the fields name, code and sortOrder, a list that sorts by sortOrder and starting rows (--row Low --row 'Urgent=Very urgent', sortOrder 10, 20, ...) that the module adds to every tenant, and a ref= to it is a select of all its rows.
             Every entity gets its definition for the web project, src/<Prefix>.<Module>/entities/<Entity>.json. --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>)
             from that definition, with @eolent/web, and registers them; it needs the web project (eolent web add) and writes files only: run `eolent web sync` and the web project's tests afterwards.
@@ -65,9 +65,10 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         eolent attachments add <Module> <Entity> [--prefix <Prefix>]
             Gives the records of an existing entity files (spec/files.md): the operations under /api/v1/<plural>/{id}/files, who may read the record lists and downloads them and who may update it adds and removes them, with their tests;
             the files go when the record is deleted. Writes new files and adds lines to the module's own; the first time it also puts the files module into the host (then: eolent migrations add AddFiles). Needs the entity's update operation.
-        eolent entity soft-delete <Module> <Entity> [--prefix <Prefix>]
+        eolent entity soft-delete <Module> <Entity> [--prefix <Prefix>] [--web <folder>]
             Makes the delete of an entity that exists keep the row (hub ADR 0039): from now on a delete hides the row, a person with <Module>.<Plural>.Restore or .Purge lists the deleted rows (filter[deleted]=true), restores or purges one, and the administrator holds both.
             It converts the delete the entity has (never adds one) in the class, the store, the service, the endpoints, the manifest, the web definition and the tests, then names the migration (eolent migrations add SoftDelete<Entity>). A change by hand that it cannot find stops it with the line to change before any file is written; a repeat changes nothing.
+            In an application with a web project (web/, or --web <folder>) the screens of the entity are changed too, with eolent-web soft-delete: the removal's question, Undo, the Deleted view and their tests.
         eolent client add <Module> <Service> [--base-address <https url>] [--auth none|key|bearer|basic] [--header <name>] [--prefix <Prefix>]
         eolent action add <Module> <Entity> <verb> [--collection [--ui [--web <folder>]]] [--request name:type[:required|:<length>],...] [--response entity|<Record>] [--prefix <Prefix>]
             Adds POST /api/v1/<plural>/{id}/actions/<verb> to an entity: its request and answer, the permission <Module>.<Plural>.<Verb> after the entity's own, the use case <Entity><Verb>Action to fill in,
@@ -78,13 +79,16 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             Without --cron the job runs only when started. Calendars: workingDays, workingDays:CZ, workingDays:US or one the application registers. The host needs the jobs module (the command says so).
         eolent db import --module <Name> [--provider postgresql|sqlserver] [--schema <schema>] [--connection <ENV_VARIABLE>] [--tables a,b,c] [--describe <names.json>] [--driver <Host.dll>]
             Reads an existing database, without changing it, and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md and the adoption and rollback
-            scripts, which a person reviews and runs. It does not generate a module yet. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
+            scripts, which a person reviews and runs. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
             echo; it is never an argument. --dry-run writes nothing and lists the files. SQL Server uses the driver of the built application (one that references Eolent.Kernel.Data.SqlServer).
         eolent load add [--source <name>] [--describe <names.json>]
             Makes the load project of the application (src/<App>.Load) and load/mapping.json with its checks from import/*.import.json (`eolent db import`), or from the description file alone, lists every gap in load/gaps.md
             and makes the load key (load/load-key.env, never committed). It never overwrites a file that exists.
         eolent load plan|duplicates|run|check|close [--mapping <file>] [--tenant <id>] [--folder <folder>]; run: [--overwrite <Module.Entity>]... [--delete-gone] [--confirm-changes] [--reopen]; close: [--confirm]
             Runs the load project (spec/load.md, docs/load.md). APP_CONNECTION, EOLENT_LOAD_SOURCE and, for run, EOLENT_LOAD_KEY come from the environment. Nothing can be asked here: what needs a yes needs its option.
+        eolent db import --module <Name> --generate [--prefix <Prefix>] [--external] [--host <Host.csproj>] [--ui] [--web <folder>]
+            Generates, from the answered report alone, the module over the tables: entities with their lists, lookups and screen definitions, read-only unless the report switches writing on. Nothing is
+            generated while the report has open questions, and a module that exists is never rewritten. --ui also writes the screens of the entities into the web project (web/, or --web <folder>).
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
@@ -415,7 +419,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             session.Next.Add("eolent web sync");
             if (auth == "own")
             {
-                session.Next.Add("write the login (POST /api/v1/login) and the access endpoint (app.MapEolentAccess) of your host; COMPOSE_PROFILES=web in deploy/.env serves the web project");
+                AddOwnSignInNext(session, Path.Combine(folder, "src", name + ".Host", "Program.cs"));
             }
         }
 
@@ -469,7 +473,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return "give a module name and --entity, both starting with a capital letter (letters and digits only)";
         }
 
-        var plural = args.Get("plural") ?? entity + "s";
+        var plural = args.Get("plural") ?? Db.Naming.Plural(entity);
         if (!PascalName().IsMatch(plural))
         {
             return "--plural starts with a capital letter (letters and digits only)";
@@ -574,6 +578,16 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
         }
 
+        if (web is not null && fields.Any(static f => f.Group is not null) && WebTool.GroupsProblem(WebTool.ApplicationVersion(root)) is { } groupsProblem)
+        {
+            return groupsProblem;
+        }
+
+        if (web is not null && fields.FirstOrDefault(static f => f.Long) is { } longText && WebTool.LongTextProblem(longText.Name, WebTool.ApplicationVersion(root)) is { } longProblem)
+        {
+            return longProblem;
+        }
+
         var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
         var external = args.Get("external") is { } e ? args.Flag("external") : !inRepository;
         var prefix = args.Get("prefix") ?? (host is not null ? Path.GetFileNameWithoutExtension(host).Replace(".Host", string.Empty, StringComparison.Ordinal) : inRepository ? "Eolent" : null);
@@ -588,6 +602,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         }
 
         var projectFolder = Path.Combine(root, "src", prefix + "." + module);
+        first = first with { Existing = ApiRoute.Of(Path.Combine(projectFolder, prefix + "." + module + ".Api"), entity, plural) };
         var created = !Directory.Exists(projectFolder);
         ImportShape? shape = null;
         // A module that exists is given no entity here unless fields are given: there is then nothing new to import.
@@ -730,6 +745,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             session.Fail($"{program} does not exist; wire the module by hand.");
         }
 
+        if (!session.Failed && HostWiring.NeedsAccessEndpoint(program))
+        {
+            AddAccessEndpoint(session, root, program, projectFolder, prefix, module);
+        }
+
         if (web is not null && !session.Failed)
         {
             // The module's first entity has the fields given, or one required text field, Name (the template's placeholder entity).
@@ -745,7 +765,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
                     WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
                 }
 
-                await AddWebScreensAsync(session, root, web, projectFolder, first).ConfigureAwait(false);
+                await AddWebScreensAsync(session, root, web, projectFolder, first.Name).ConfigureAwait(false);
             }
         }
 
@@ -770,6 +790,35 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
                     session.Edit(file, "the usings in the order of dotnet format", CSharpUsings.Sort);
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// A host that issues its own tokens has no identity module, which would serve <c>GET /api/v1/me/access</c>: without it the web project cannot sign anyone in. The first module of such a host maps it, and lists it in its manifest and its manifest test.
+    /// </summary>
+    private static void AddAccessEndpoint(Session session, string root, string program, string projectFolder, string prefix, string module)
+    {
+        var key = module.ToLowerInvariant();
+        var manifest = Path.Combine(projectFolder, prefix + "." + module + ".Api", "module.json");
+        if (File.Exists(manifest))
+        {
+            session.Edit(manifest, "the operation of the access endpoint", json => ModuleWiring.AddAccessOperation(json, key));
+        }
+        else if (session.DryRun)
+        {
+            session.Record(new ReportStep("edit", manifest, "planned", "the operation of the access endpoint"));
+        }
+        else
+        {
+            session.Skip("edit", manifest, $"no module.json: map app.MapEolentAccess(\"{key}\") in the host and list it in the manifest by hand");
+            return;
+        }
+
+        session.Edit(program, "map the access endpoint, GET /api/v1/me/access", code => HostWiring.AddAccessEndpoint(code, key));
+        var test = Path.Combine(root, "tests", prefix + "." + module + ".Tests", "ManifestOperationsTests.cs");
+        if (File.Exists(test))
+        {
+            session.Edit(test, "map the access endpoint in the manifest test", code => HostWiring.AddAccessEndpointToTest(code, module, key));
         }
     }
 
