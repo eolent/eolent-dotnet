@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
@@ -89,6 +91,30 @@ public sealed class OpenApiChecksTests
         Assert.Contains(problems, static p => p.Contains("userAdminBothList", StringComparison.Ordinal) && p.Contains("several", StringComparison.Ordinal));
         Assert.DoesNotContain(problems, static p => p.Contains("/health", StringComparison.Ordinal));
         Assert.DoesNotContain(problems, static p => p.Contains("userAdminUsersList", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_public_endpoint_that_the_host_mapped_is_left_alone_and_any_other_is_still_reported()
+    {
+        // The handler of the host's is in an assembly without a module (the class library stands for the host); this assembly holds modules.
+        var ofTheHost = typeof(Uri).GetMethod(nameof(Uri.ToString), Type.EmptyTypes)!;
+        var ofAModule = ((Func<string>)(static () => "secret")).Method;
+
+        var problems = OpenApiChecks.Check(
+            [
+                new DefaultEndpointDataSource(
+                    WithHandler("/api/v1/login", ofTheHost, new AllowAnonymousAttribute()),
+                    WithHandler("/api/v1/closed", ofTheHost),
+                    WithHandler("/api/v1/secret", ofAModule, new AllowAnonymousAttribute())),
+            ],
+            Catalog());
+
+        Assert.Equal(2, problems.Count);
+        Assert.Contains("\"/api/v1/closed\"", problems[0], StringComparison.Ordinal);
+        Assert.Contains("\"/api/v1/secret\"", problems[1], StringComparison.Ordinal);
+
+        static RouteEndpoint WithHandler(string path, MethodInfo handler, params object[] metadata)
+            => new(_ => Task.CompletedTask, RoutePatternFactory.Parse(path), 0, new EndpointMetadataCollection([handler, new HttpMethodMetadata(["POST"]), .. metadata]), null);
     }
 
     // The check is about /api/v1/ only. An application may map ordinary endpoints beside it (another API with its own contract,
