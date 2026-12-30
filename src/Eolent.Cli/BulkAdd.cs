@@ -57,6 +57,10 @@ public sealed partial class CliApp
         if (!session.Failed)
         {
             BulkNext(session, module, shape);
+            if (Directory.Exists(Path.Combine(root, "web")) && File.Exists(WebDefinition.PathOf(moduleFolder, entity)))
+            {
+                session.Next.Add($"screens of {entity} written before stay as they were (screens are never overwritten): for rows to be chosen, delete them and run `eolent entity add {entity} ... --ui` again, or copy the bulk parts from new ones");
+            }
         }
 
         return null;
@@ -117,8 +121,19 @@ public sealed partial class CliApp
             EditImport(session, manifest, "the operations over many " + shape.Plural + " and their permissions", json => AddBulkToManifest(json, module, shape));
         }
 
+        MarkBulkDefinition(session, files.Folder, shape);
         AddBulkTests(session, root, ns, module, shape);
         return session.Steps.Skip(before).Any(static s => s.Status is "done" or "planned");
+    }
+
+    /// <summary>The definition for the web project says <c>bulk</c>, so that the screens written from it choose rows (a definition that does not exist is left alone).</summary>
+    private static void MarkBulkDefinition(Session session, string moduleFolder, BulkShape shape)
+    {
+        var path = WebDefinition.PathOf(moduleFolder, shape.Entity);
+        if (File.Exists(path))
+        {
+            EditImport(session, path, "bulk in the definition of " + shape.Entity + " for the web project", json => WebDefinition.AddBulk(json, shape));
+        }
     }
 
     private static string BulkCode(string ns, string module, BulkShape shape)

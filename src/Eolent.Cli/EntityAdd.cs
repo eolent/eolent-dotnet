@@ -306,7 +306,7 @@ public sealed partial class CliApp
         }
 
         // The definition for the web project once the entity is wired in, so a failed edit leaves none without the backend it describes.
-        WriteDefinition(session, moduleFolder, module, entity, targets, attachments);
+        WriteDefinition(session, moduleFolder, module, entity, targets, attachments, bulk);
         if (shape is not null)
         {
             // The files written above are what the dry run of the import reads.
@@ -356,6 +356,10 @@ public sealed partial class CliApp
         if (bulk is not null && !session.Failed)
         {
             BulkNext(session, module, bulk);
+            if (web is not null && !WebTool.ShowsBulk(WebTool.ApplicationVersion(root)))
+            {
+                session.Next.Add($"the list of {entity.Name} chooses no rows: the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) do not do that, they need {WebTool.FirstBulkWebVersion} or later");
+            }
         }
 
         if (web is not null && !session.Failed)
@@ -524,13 +528,14 @@ public sealed partial class CliApp
     /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
     /// definition now exists) replaces it; the entity's own files are what is checked for another definition.
     /// </summary>
-    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false)
+    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false, BulkShape? bulk = null)
     {
         var path = WebDefinition.PathOf(moduleFolder, entity.Name);
         // The module's folder is src/<Prefix>.<Module> under the application's root.
         var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(moduleFolder))) ?? moduleFolder;
         // A repeat without --attachments keeps what an earlier run said: the files are still there.
-        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path));
+        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path),
+            bulk is null ? WebDefinition.BulkOf(path) : WebDefinition.BulkFields(bulk, entity.ClientFields.Select(static f => f.Wire)));
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");

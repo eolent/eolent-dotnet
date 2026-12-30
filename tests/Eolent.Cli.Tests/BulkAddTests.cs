@@ -74,8 +74,15 @@ public sealed class BulkAddTests : IDisposable
         Assert.Contains("Shop.Orders.ChangeMany", manifest, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(root, "tests", "Octo.Shop.Tests", "OrderBulkTests.cs")));
 
+        Assert.Equal(["note", "amount"], WebDefinition.BulkOf(Path.Combine(root, "src", "Octo.Shop", "entities", "Order.json")));
+
+        // A repeat of either command changes nothing, and one without --bulk keeps what the definition says.
         var before = Snapshot(root);
         Assert.Equal(0, await RunAsync(root, "bulk", "add", "Shop", "Order"));
+        Assert.Equal(before, Snapshot(root));
+        Assert.Equal(0, await RunAsync(root, Order));
+        Assert.Equal(before, Snapshot(root));
+        Assert.Equal(0, await RunAsync(root, Order[..^1]));
         Assert.Equal(before, Snapshot(root));
     }
 
@@ -88,6 +95,7 @@ public sealed class BulkAddTests : IDisposable
         var bulk = Read(root, "Octo.Shop.Api/PartnerBulk.cs");
         Assert.Contains("Change = new BulkChange", bulk, StringComparison.Ordinal);
         Assert.DoesNotContain("BulkDelete", bulk, StringComparison.Ordinal);
+        Assert.Equal(["name"], WebDefinition.BulkOf(Path.Combine(root, "src", "Octo.Shop", "entities", "Partner.json")));
         Assert.DoesNotContain("DeleteMany", Read(root, "Octo.Shop.Api/module.json"), StringComparison.Ordinal);
         Assert.Contains("/actions/change-many", Read(root, "../../tests/Octo.Shop.Tests/PartnerBulkTests.cs"), StringComparison.Ordinal);
     }
