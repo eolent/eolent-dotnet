@@ -107,6 +107,7 @@ public static partial class LoadRunner
         var entries = new List<LoadPlanEntry>();
         var problems = new List<string>();
         // The rows that would have a record, per entity: those of this plan and those the database has.
+        var waiting = new List<(string Entity, string Field, string Target, string LegacyId)>();
         var there = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var unmatched = new HashSet<string>(StringComparer.Ordinal);
 
@@ -163,7 +164,7 @@ public static partial class LoadRunner
                             row.Rejection = new LoadRowException(LoadRowException.Duplicate);
                         }
 
-                        var unresolved = new List<string>();
+                        var later = new List<(string Field, string Entity, string LegacyId)>();
                         foreach (var (field, target) in row.References)
                         {
                             var entity = field.Target!.Entity;
@@ -171,7 +172,8 @@ public static partial class LoadRunner
                             {
                                 if (entry.Mapping.Later.Contains(field.Name, StringComparer.Ordinal))
                                 {
-                                    unresolved.Add(field.Name);
+                                    // The run fills it after every record is written, so a row further down is found too: it is counted when all rows are read.
+                                    later.Add((field.Name, entity, into.GetValueOrDefault((entity, target), target)));
                                 }
                                 else
                                 {
@@ -189,7 +191,8 @@ public static partial class LoadRunner
                         }
 
                         added.Add(row.LegacyId!);
-                        foreach (var (code, field) in row.Marks.Concat(unresolved.Select(static f => (Code: "unresolved", Field: f))))
+                        waiting.AddRange(later.Select(l => (entry.Entity, l.Field, l.Entity, l.LegacyId)));
+                        foreach (var (code, field) in row.Marks)
                         {
                             marks[(entry.Entity, field, code)] = marks.GetValueOrDefault((entry.Entity, field, code)) + 1;
                         }
@@ -208,6 +211,14 @@ public static partial class LoadRunner
 
                     there[entry.Entity].UnionWith(added);
                     entries.Add(new LoadPlanEntry(entry.Entity, entry.Mapping.Name, counts.Read, counts.LeftOut, merged, refused));
+                }
+
+                foreach (var (entity, field, target, legacyId) in waiting)
+                {
+                    if (!there[target].Contains(legacyId))
+                    {
+                        marks[(entity, field, "unresolved")] = marks.GetValueOrDefault((entity, field, "unresolved")) + 1;
+                    }
                 }
 
                 var catalog = services.GetRequiredService<IModuleCatalog>();
