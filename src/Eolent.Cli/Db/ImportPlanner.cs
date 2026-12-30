@@ -500,7 +500,7 @@ internal static class ImportPlanner
             // A code (a few values to choose from, or three letters) tells one record from another badly.
             .Where(c => c.Codes is null && c.Length is null or > 3).ToList();
         return (columns.Find(c => c.Property == "name") ?? columns.Find(c => c.Property == "title") ?? columns.Find(c => c.Property == "code")
-            ?? columns.Find(c => c.Property!.EndsWith("Name", StringComparison.Ordinal)) ?? columns.Find(c => !c.Nullable) ?? columns.FirstOrDefault())?.Property;
+            ?? columns.Find(c => c.Property!.EndsWith("Name", StringComparison.Ordinal)) ?? columns.Find(c => !c.Nullable))?.Property;
     }
 
     private static void Describe(ImportReport report, ImportDescription description)
