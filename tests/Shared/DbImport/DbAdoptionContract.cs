@@ -35,7 +35,7 @@ public abstract class DbAdoptionContract(ITestOutputHelper output)
         return File.Exists(path) ? AdoptionScripts.Parse(File.ReadAllText(path)) : [];
     }
 
-    private static async Task RunAsync(DbConnection connection, IEnumerable<ScriptStep> steps, Action<ScriptStep, TimeSpan>? took = null)
+    internal static async Task RunAsync(DbConnection connection, IEnumerable<ScriptStep> steps, Action<ScriptStep, TimeSpan>? took = null)
     {
         foreach (var step in steps)
         {

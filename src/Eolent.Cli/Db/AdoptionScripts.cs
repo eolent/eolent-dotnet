@@ -80,10 +80,6 @@ internal static partial class AdoptionScripts
             foreach (var target in targets.Where(t => t.Identifier))
             {
                 online.AddRange(SqlServerAdopt(schema, target.Table, report.Module));
-                if (!schema.OnlineIndexes)
-                {
-                    window.Add(SqlServerIndex(schema, target.Table.Table));
-                }
             }
 
             foreach (var target in targets.Where(t => t.Version))
@@ -94,6 +90,11 @@ internal static partial class AdoptionScripts
             foreach (var target in targets.Where(t => t.Identifier))
             {
                 window.Add(SqlServerNotNull(schema.Schema, target.Table.Table));
+                if (!schema.OnlineIndexes)
+                {
+                    // After the required column, whose step builds the index itself: this one works only when that step is left out or was not needed, so the index is not built twice.
+                    window.Add(SqlServerIndex(schema, target.Table.Table));
+                }
             }
 
             var identifiers = Removed(schema, targets.Where(t => t.Identifier), t => AdoptionMarks.AddedIdentifier(schema.Kind, t, report.Module));
@@ -210,7 +211,7 @@ internal static partial class AdoptionScripts
 
         yield return "--";
         yield return "-- eolent_version (rowversion) is filled for every existing row while the table is locked. Without it a table has no ETag: decline it with \"version\": \"absent\" in the report.";
-        yield return "-- NOT NULL on eolent_id is optional: the application treats a missing identifier as an error either way.";
+        yield return "-- NOT NULL on eolent_id is optional: the application treats a missing identifier as an error either way. It builds the unique index again while the table is locked, on every edition.";
         foreach (var row in rows)
         {
             yield return row;
