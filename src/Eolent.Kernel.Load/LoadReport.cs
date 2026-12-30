@@ -17,6 +17,11 @@ public sealed class LoadReport
     /// <summary><c>passed</c> or <c>failed</c>.</summary>
     public required string Verdict { get; init; }
 
+    /// <summary>
+    /// What the verdict rests on that the check cannot see: the new data is read in many statements, so it is one state only when nothing was written meanwhile. Every report says it.
+    /// </summary>
+    public string HoldsIf { get; init; } = "The new data was read in many statements: this result holds only if nobody wrote in the application while the check ran.";
+
     /// <summary>Always true: the report names old rows and shows values of records.</summary>
     public bool PersonalData { get; init; } = true;
 
