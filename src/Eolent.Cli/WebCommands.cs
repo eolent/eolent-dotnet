@@ -27,6 +27,16 @@ public sealed partial class CliApp
     private static Task<bool> AddWebProjectAsync(Session session, string folder, string name, string version, string auth)
         => WebTool.RunAsync(session, folder, version, "add", "--name", name, "--eolent-version", version, "--api-url", DevelopmentApiUrl, "--auth", auth);
 
+    /// <summary>What the sign-in of a host with its own tokens still needs: the login, which is the application's own, and the access endpoint where the host has none.</summary>
+    private static void AddOwnSignInNext(Session session, string? program)
+    {
+        session.Next.Add("write the login, POST /api/v1/login, in your host: your accounts and passwords, so it is yours to write (docs/agents/web-project.md, \"What the host must have\"); COMPOSE_PROFILES=web in deploy/.env serves the web project");
+        if (program is not null && File.Exists(program) && HostWiring.NeedsAccessEndpoint(File.ReadAllText(program)))
+        {
+            session.Next.Add("the host has no access endpoint (GET /api/v1/me/access), which the web project asks after the sign-in: `eolent module add` writes it with your first module; in an application that has modules, add app.MapEolentAccess(\"<module>\") to Program.cs and the operation <module>MeAccessGet to that module's module.json");
+        }
+    }
+
     // A host made with --auth own (or changed as the guide says) wires AddEolentOwnTokens: its web project signs in with a password form, not at an identity provider, which that host does not have.
     private static bool HostIssuesOwnTokens(string root)
         => Directory.Exists(Path.Combine(root, "src")) && Directory.EnumerateFiles(Path.Combine(root, "src"), "Program.cs", SearchOption.AllDirectories).Any(static p => IssuesOwnTokens(File.ReadAllText(p)));
@@ -105,7 +115,8 @@ public sealed partial class CliApp
         session.Next.Add("eolent web sync");
         if (own)
         {
-            session.Next.Add("write the login (POST /api/v1/login) and the access endpoint (app.MapEolentAccess) of your host; COMPOSE_PROFILES=web in deploy/.env serves the web project");
+            var host = HostWiring.FindHostProject(root, out _);
+            AddOwnSignInNext(session, host is null ? null : Path.Combine(Path.GetDirectoryName(host)!, "Program.cs"));
         }
         else if (auth == "proxy")
         {

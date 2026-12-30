@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
@@ -517,7 +518,17 @@ public sealed record DeclaredOperation(string Module, string OperationId, string
 public static class OpenApiChecks
 {
     /// <summary>
-    /// The problems of the endpoints themselves: an endpoint under <c>/api/v1/</c> that is not declared with <c>EolentOperation</c> would be missing from the description, and an operation
+    /// An endpoint that the application itself mapped, such as its login: its handler is a delegate of an assembly that holds no module and is not this one (the kernel's helpers that map for a module count as the module's). It is no operation of a module, so no manifest
+    /// lists it and the description leaves it out. An endpoint that cannot be told apart (no handler method) counts as a module's.
+    /// </summary>
+    private static bool IsOfTheHost(RouteEndpoint endpoint)
+        // A minimal API handler is in the metadata; a plain RequestDelegate is the endpoint's own delegate.
+        => (endpoint.Metadata.GetMetadata<MethodInfo>() ?? endpoint.RequestDelegate?.Method)?.DeclaringType?.Assembly is { } assembly
+            && assembly != typeof(OpenApiChecks).Assembly
+            && !assembly.GetTypes().Any(static type => !type.IsAbstract && typeof(IEolentModule).IsAssignableFrom(type));
+
+    /// <summary>
+    /// The problems of the endpoints themselves: an endpoint of a module under <c>/api/v1/</c> that is not declared with <c>EolentOperation</c> would be missing from the description (one that the host mapped is left out of it), and an operation
     /// mapped for more than one method would be described as one, so both are refused; then the problems of the declared operations.
     /// </summary>
     public static IReadOnlyList<string> Check(IEnumerable<EndpointDataSource> sources, IModuleCatalog catalog)
@@ -528,7 +539,7 @@ public static class OpenApiChecks
         {
             var path = endpoint.RoutePattern.RawText ?? string.Empty;
             var declared = endpoint.Metadata.GetMetadata<EolentOperationAttribute>();
-            if (declared is null && path.StartsWith("/api/v1/", StringComparison.Ordinal))
+            if (declared is null && path.StartsWith("/api/v1/", StringComparison.Ordinal) && !IsOfTheHost(endpoint))
             {
                 problems.Add($"the endpoint \"{path}\" is under /api/v1/ but is not declared with EolentOperation, so it would be missing from the description and the manifest");
             }
