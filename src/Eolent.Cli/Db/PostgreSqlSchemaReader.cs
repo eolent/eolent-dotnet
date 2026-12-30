@@ -191,17 +191,31 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
         // Unique rules, constraints and plain unique indexes alike; an index over an expression or a part of the rows says nothing about the column itself.
         const string Indexes = """
             SELECT c.relname, x.relname, i.indisvalid,
-              ARRAY(SELECT a.attname::text FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS u(n, o) JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = u.n WHERE u.o <= i.indnkeyatts ORDER BY u.o)
+              ARRAY(SELECT a.attname::text FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS u(n, o) JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = u.n WHERE u.o <= i.indnkeyatts ORDER BY u.o),
+              i.indisunique, i.indisprimary
             FROM pg_catalog.pg_index i
             JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
             JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
             """;
-        foreach (var (table, unique) in await QueryAsync(
-            Indexes + " " + InSchema + " AND i.indisunique AND NOT i.indisprimary AND i.indpred IS NULL AND i.indexprs IS NULL ORDER BY c.relname, x.relname",
-            r => (r.GetString(0), new DbUnique(r.GetString(1), r.GetFieldValue<string[]>(3), r.GetBoolean(2))),
+        foreach (var (table, index, unique, primary) in await QueryAsync(
+            Indexes + " " + InSchema + " AND i.indpred IS NULL AND i.indexprs IS NULL ORDER BY c.relname, x.relname",
+            r => (r.GetString(0), new DbUnique(r.GetString(1), r.GetFieldValue<string[]>(3), r.GetBoolean(2)), r.GetBoolean(4), r.GetBoolean(5)),
             cancellationToken).ConfigureAwait(false))
         {
-            tables.GetValueOrDefault(table)?.Uniques.Add(unique);
+            if (!tables.TryGetValue(table, out var found))
+            {
+                continue;
+            }
+
+            if (index.Valid && index.Columns.Count > 0)
+            {
+                found.LeadingColumns.Add(index.Columns[0]);
+            }
+
+            if (unique && !primary)
+            {
+                found.Uniques.Add(index);
+            }
         }
     }
 }

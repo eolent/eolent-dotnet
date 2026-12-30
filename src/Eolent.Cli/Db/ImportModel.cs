@@ -38,8 +38,17 @@ internal sealed record GenProperty(string Name, string Wire, string Type, bool N
 /// <summary>A reference to a record: its API identifier is read with the record (same module) or asked of the other module's contracts (an earlier one).</summary>
 internal sealed record GenReference(GenProperty Property, string Alias, GenTable? Target, string? Module, string? Entity);
 
+/// <summary>A property a list is sorted or filtered by: <c>createdAt</c> and <c>updatedAt</c> among them.</summary>
+internal sealed record GenListed(string Wire, string Name, GenProperty Property, GenReference? Reference);
+
 internal sealed record GenEntity(ReportEntity Source, IReadOnlyList<GenPart> Parts, IReadOnlyList<GenProperty> Properties, IReadOnlyList<GenReference> References, GenProperty? Created, GenProperty? Updated, GenProperty? Display)
 {
+    /// <summary>The properties the list is sorted by besides <c>id</c>.</summary>
+    public IReadOnlyList<GenListed> Sorts { get; init; } = [];
+
+    /// <summary>The properties the list is filtered by besides <c>id</c>.</summary>
+    public IReadOnlyList<GenListed> Filters { get; init; } = [];
+
     /// <summary>The schema of the entity's tables.</summary>
     public required string Schema { get; init; }
 
@@ -295,7 +304,34 @@ internal static class ImportModel
         }
 
         var display = properties.FirstOrDefault(p => p.Column.Source.Property == entity.DisplayField && p.Type == "string" && !p.Part.Optional && p.Column.Source.Codes is null);
-        return new GenEntity(entity, parts, properties, references, created, updated, display) { Schema = schema, Writable = writable };
+        GenListed Listed(string name, string list)
+        {
+            var listed = name == "createdAt" ? created : name == "updatedAt" ? updated : properties.FirstOrDefault(p => p.Column.Source.Property == name);
+            if (listed is null)
+            {
+                throw new ImportException($"{entity.Name}: {list} names {name}, which is not a property of it: correct the report");
+            }
+
+            return name is "createdAt" or "updatedAt"
+                ? new GenListed(name, char.ToUpperInvariant(name[0]) + name[1..], listed, null)
+                : new GenListed(listed.Wire, listed.Name, listed, references.FirstOrDefault(r => r.Property == listed));
+        }
+
+        var sorts = (entity.SortBy ?? []).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "sortBy")).ToList();
+        if (sorts.Find(static s => s.Reference is not null || s.Property.Nullable || s.Property.Part.Optional || s.Property.Column.Source.Codes is not null
+            || s.Property.Type is not ("string" or "int" or "long" or "decimal" or "DateOnly" or "DateTimeOffset")) is { } unsortable)
+        {
+            throw new ImportException($"{entity.Name}: sortBy names {unsortable.Wire}, which cannot be sorted by: a list is sorted by a text, a number, a date or a time that every record has, not by a code or a reference");
+        }
+
+        var filters = (entity.FilterBy ?? []).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "filterBy")).ToList();
+        if (filters.Find(static f => f.Name is "SearchText" or "SortBy" or "Ascending" or "Id"
+            || (f.Reference is null && f.Property.Column.Source.Codes is not null && f.Property.Column.Clr is not ("string" or "int" or "long" or "short" or "byte"))) is { } unfiltered)
+        {
+            throw new ImportException($"{entity.Name}: filterBy names {unfiltered.Wire}, which cannot be filtered by: take it out, or give the column another property name");
+        }
+
+        return new GenEntity(entity, parts, properties, references, created, updated, display) { Schema = schema, Writable = writable, Sorts = sorts, Filters = filters };
     }
 
     /// <summary>The class of a column as the row holds it: narrow integers stay narrow, a time without a zone is a <c>DateTime</c>.</summary>

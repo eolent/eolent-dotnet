@@ -128,7 +128,7 @@ internal static class ImportWriteTests
                 var reference = entity.References.First(r => r.Property == field.Property);
                 var store = (reference.Module is null ? "" : $"global::{prefix}.{reference.Module}.Application.") + $"I{reference.Entity}Store";
                 var variable = "to" + field.Name;
-                references.Add($"var {variable} = (await services.GetRequiredService<{store}>().ListAsync(1, null, null, null, CancellationToken.None))!.Items[0].Id;");
+                references.Add($"var {variable} = (await services.GetRequiredService<{store}>().ListAsync(1, null, new(), CancellationToken.None))!.Items[0].Id;");
                 value = variable;
             }
             else if (field == chooser)

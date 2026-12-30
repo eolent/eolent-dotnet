@@ -65,7 +65,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -169,8 +169,11 @@ internal static class WebDefinition
             if (imported)
             {
                 json.WriteBoolean("externalChanges", true);
-                // The list of an imported entity takes no filters, so the screens put no section of its records under a record they refer to.
-                json.WriteBoolean("listFilters", false);
+                // A list that does not filter by a reference has no section under the record it refers to.
+                if (!listFilters)
+                {
+                    json.WriteBoolean("listFilters", false);
+                }
             }
 
             if (!createdAt)

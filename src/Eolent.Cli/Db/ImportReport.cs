@@ -119,6 +119,14 @@ internal sealed class ReportEntity
 
     public string? DisplayField { get; set; }
 
+    /// <summary>The properties the list can be sorted by besides the order of the key (<c>id</c>), and <c>createdAt</c> and <c>updatedAt</c>: the owner's to change.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? SortBy { get; set; }
+
+    /// <summary>The properties the list can be filtered by besides <c>id</c>: the owner's to change.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? FilterBy { get; set; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Note { get; set; }
 
@@ -194,6 +202,10 @@ internal sealed class ReportTable
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<List<string>>? Unique { get; set; }
+
+    /// <summary>The columns that lead an index.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Indexed { get; set; }
 
     public List<ReportColumn> Columns { get; set; } = [];
 }

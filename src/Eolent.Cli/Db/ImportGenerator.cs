@@ -179,7 +179,10 @@ internal static class ImportGenerator
             {
                 private readonly TimeZoneInfo _zone = TimeZoneInfo.FindSystemTimeZoneById(configuration[{{Quote(module.Name + ":TimeZone")}}] is { Length: > 0 } zone ? zone : "UTC");
 
-                {{(module.Writes ? "/// <summary>The time of the database of an instant.</summary>\n    public DateTime Local(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, _zone).DateTime;\n\n    " : "")}}/// <summary>The instant of a time of the database.</summary>
+                /// <summary>The time of the database of an instant.</summary>
+                public DateTime Local(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, _zone).DateTime;
+
+                /// <summary>The instant of a time of the database.</summary>
                 public DateTimeOffset At(DateTime local)
                 {
                     var time = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
@@ -211,12 +214,12 @@ internal static class ImportGenerator
         var coded = entity.Properties.Where(x => x.Column.Source.Codes is { } codes && (entity.Writable || codes.Exists(c => c.Name is not null))).ToList();
         var body = new StringBuilder($"/// <summary>{(entity.Source.RootOnly ? "Every row of the table, whatever its parts" : "A record of " + entity.Root.Source.Table)}, as the API shows it.{(entity.Writable ? "" : " Read-only.")}</summary>\npublic sealed class {entity.Name}{(entity.Versioned ? " : IVersioned" : "")}\n{{\n")
             .Append(string.Join('\n', members)).Append("}\n\n")
-            .Append($"/// <summary>A page of the list.</summary>\n/// <param name=\"Items\">The records.</param>\n/// <param name=\"HasMore\">Whether more follow.</param>\npublic sealed record {entity.Name}Page(IReadOnlyList<{entity.Name}> Items, bool HasMore);\n\n")
+            .Append(ImportListCode.Types(entity))
             .Append($"/// <summary>Reads the records; the infrastructure layer implements it.</summary>\npublic interface I{entity.Name}Store\n{{\n")
             .Append($"    /// <summary>One record, or null.</summary>\n    Task<{entity.Name}?> GetAsync(Guid id, CancellationToken cancellationToken);\n\n")
-            .Append("    /// <summary>A page of the list in the order of the table's key, after the record <paramref name=\"after\"/>; null when there is no such record to start after.</summary>\n")
-            .Append($"    Task<{entity.Name}Page?> ListAsync(int limit, Guid? after, IReadOnlyCollection<Guid>? ids, string? search, CancellationToken cancellationToken);\n\n")
-            .Append("    /// <summary>How many records the list has.</summary>\n    Task<int> CountAsync(IReadOnlyCollection<Guid>? ids, string? search, CancellationToken cancellationToken);\n}\n");
+            .Append("    /// <summary>A page of the records that pass the filter, in its order, after the position <paramref name=\"after\"/>; null when there is no such record to start after.</summary>\n")
+            .Append($"    Task<{entity.Name}Page?> ListAsync(int limit, {entity.Name}Position? after, {entity.Name}Filter filter, CancellationToken cancellationToken);\n\n")
+            .Append("    /// <summary>How many records the list has.</summary>\n    Task<int> CountAsync({entity.Name}Filter filter, CancellationToken cancellationToken);\n}\n");
         foreach (var property in coded)
         {
             body.Append($"\n/// <summary>The names of the codes of {property.Wire}; a stored code without a name is shown as stored.</summary>\npublic static class {entity.Name}{property.Name}Codes\n{{\n    /// <summary>The name of a stored code.</summary>\n    public static string Name(string code) => code switch\n    {{\n");
@@ -251,6 +254,7 @@ internal static class ImportGenerator
             usings.Add("System.Text.Json.Serialization");
         }
 
+        usings.AddRange(ImportListCode.RecordUsings(entity));
         return Code(p, "Application", "", entity.Name, usings, body.ToString());
     }
 
@@ -372,30 +376,7 @@ internal static class ImportGenerator
         var search = entity.Display is { } display ? $"x.{(display.Part.Alias == "root" ? "Root" : ImportModel.Pascal(display.Part.Alias))}.{display.Column.Member}" : null;
         var nameOf = entity.Display is { } shown ? $"x.{shown.Name}" + (shown.Nullable ? " ?? string.Empty" : "") : "x.Id.ToString()";
         var keyType = root.KeyClr;
-        var greater = keyType switch { "string" => "string.Compare(x.Root.Key, key) > 0", "Guid" => "x.Root.Key.CompareTo(key) > 0", _ => "x.Root.Key > key" };
-        var after = keyType == "string"
-            ? "            var key = await context.Set<" + root.Class + ">().Where(r => r." + root.IdentifierMember + " == start).Select(r => r.Key).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);\n            if (key is null)\n"
-            : "            var found = await context.Set<" + root.Class + ">().Where(r => r." + root.IdentifierMember + " == start).Select(r => (" + keyType + "?)r.Key).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);\n            if (found is not { } key)\n";
-
-        // Without a text, a record is named by the end of its id (as a record of `entity add` is), and searched by it: a picker asks with q.
-        var condition = search is null ? $$"""
-
-                    if (!string.IsNullOrEmpty(search))
-                    {
-                        // No text names a record: q is its short id, the last eight hexadecimal digits of the id, or a part of it of at least four characters. No index holds it: the rows are scanned.
-                        var needle = search.Trim().ToLowerInvariant();
-                        if (needle.Length < 4)
-                        {
-                            return rows.Where(static x => false);
-                        }
-
-                        // EF Core translates neither a culture nor a range: ToString() and ToLower() become the text of the id in lower case on both databases.
-            #pragma warning disable CA1304, CA1305, CA1311, CA1862, IDE0057
-                        rows = rows.Where(x => {{id}}.ToString().ToLower().Substring(28).Contains(needle));
-            #pragma warning restore CA1304, CA1305, CA1311, CA1862, IDE0057
-                    }
-
-            """ : $"\n        if (!string.IsNullOrEmpty(search))\n        {{\n            rows = rows.Where(x => {search}{(entity.Display!.Nullable ? "!" : "")}.Contains(search));\n        }}\n";
+        var lists = ImportListCode.Store(entity, search);
 
         var body = $$"""
             /// <summary>
@@ -404,10 +385,10 @@ internal static class ImportGenerator
             public sealed class Ef{{name}}Store({{string.Join(", ", ctor)}}) : I{{name}}Store, I{{name}}Lookup
             {
             {{source}}
-                private IQueryable<Source> Query() =>
+            {{lists.Order}}    private IQueryable<Source> Query() =>
             {{query}}
 
-                private IQueryable<Source> Filtered(IReadOnlyCollection<Guid>? ids, string? search)
+                private IQueryable<Source> Filtered(IReadOnlyCollection<Guid>? ids)
                 {
                     var rows = Query();
                     if (ids is not null)
@@ -415,10 +396,11 @@ internal static class ImportGenerator
                         var wanted = ids.ToList();
                         rows = rows.Where(x => wanted.Contains({{id}}));
                     }
-            {{condition}}
+
                     return rows;
                 }
 
+            {{lists.Filtered}}
                 /// <inheritdoc />
                 public async Task<{{name}}?> GetAsync(Guid id, CancellationToken cancellationToken)
                 {
@@ -426,31 +408,11 @@ internal static class ImportGenerator
                     return (await ShowAsync(rows, cancellationToken).ConfigureAwait(false)).SingleOrDefault();
                 }
 
-                /// <inheritdoc />
-                public async Task<{{name}}Page?> ListAsync(int limit, Guid? after, IReadOnlyCollection<Guid>? ids, string? search, CancellationToken cancellationToken)
-                {
-                    var rows = Filtered(ids, search);
-                    if (after is { } start)
-                    {
-                        // The cursor holds the identifier; the key of the table it stands for is looked up here and never leaves the server.
-            {{after}}            {
-                            return null;
-                        }
-
-                        rows = rows.Where(x => {{greater}});
-                    }
-
-                    var page = await rows.OrderBy(static x => x.Root.Key).Take(limit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
-                    return new {{name}}Page(await ShowAsync([.. page.Take(limit)], cancellationToken).ConfigureAwait(false), page.Count > limit);
-                }
-
-                /// <inheritdoc />
-                public Task<int> CountAsync(IReadOnlyCollection<Guid>? ids, string? search, CancellationToken cancellationToken) => Filtered(ids, search).CountAsync(cancellationToken);
-
+            {{lists.List}}
                 /// <inheritdoc />
                 public async Task<IReadOnlyList<{{name}}Info>> GetManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
                 {
-                    var rows = await Filtered(ids, null).ToListAsync(cancellationToken).ConfigureAwait(false);
+                    var rows = await Filtered(ids).ToListAsync(cancellationToken).ConfigureAwait(false);
                     return [.. (await ShowAsync(rows, cancellationToken).ConfigureAwait(false)).Select(static x => new {{name}}Info(x.Id, {{nameOf}}))];
                 }
 
@@ -476,6 +438,7 @@ internal static class ImportGenerator
             """;
         var usings = new List<string> { "System", "System.Collections.Generic", "System.Linq", "System.Threading", "System.Threading.Tasks", "Eolent.Kernel.Data", p + ".Application", p + ".Contracts", p + ".Domain", "Microsoft.EntityFrameworkCore" };
         usings.AddRange(lookups.Select(l => $"{prefix}.{l.Module}.Contracts"));
+        usings.AddRange(ImportListCode.StoreUsings(entity));
         return Code(p, "Infrastructure", "", name + "Store", usings, body);
     }
 
@@ -541,8 +504,8 @@ internal static class ImportGenerator
 
                 private static readonly ListQuerySpec Spec = new()
                 {
-                    Sortable = ["id"],
-                    Filterable = [new ListFilterSpec("id", ListFilterType.Uuid)],
+                    Sortable = [{{ImportListCode.Sortable(entity)}}],
+                    Filterable = [{{ImportListCode.Filterable(entity)}}],
                     // The order of the key of the table: stable and indexed; the key itself is never shown.
                     DefaultSort = new ListSort("id", Descending: false),
                     Searchable = true,
@@ -580,24 +543,28 @@ internal static class ImportGenerator
                 {{(entity.Writable ? ImportWriteGenerator.Handlers(entity, path, id) : "")}}private static async Task<IResult> ListAsync(HttpContext context, I{{name}}Store store, ListCursorCodec codec)
                 {
                     var request = ListQueryParser.Parse(context.Request, Spec);
-                    if (request.Sort.Count > 1 || request.Sort[0] is not { Property: "id", Descending: false })
+                    if (request.Sort.Count > 1)
                     {
+                        // One property at a time.
                         throw new EolentValidationException([ValidationItem.InvalidParameter("sort")]);
                     }
 
-                    Guid? after = null;
+                    var filter = new {{name}}Filter({{ImportListCode.Arguments(entity)}});
+                    {{name}}Position? after = null;
                     if (request.Cursor is not null)
                     {
                         var position = codec.Decode(CursorPurpose, request, request.Cursor);
-                        after = position is { Count: 1 } && Guid.TryParse(position[0], out var last) ? last : throw InvalidCursor();
+                        after = position is { Count: 2 } && Guid.TryParse(position[1], out var last) ? new {{name}}Position(position[0], last) : throw InvalidCursor();
                     }
 
-                    Guid[]? ids = request.Equal.TryGetValue("id", out var values) ? [.. values.Cast<Guid>()] : null;
-                    int? total = request.IncludeTotal ? await store.CountAsync(ids, request.Search, context.RequestAborted).ConfigureAwait(false) : null;
-                    var page = await store.ListAsync(request.Limit, after, ids, request.Search, context.RequestAborted).ConfigureAwait(false) ?? throw InvalidCursor();
-                    var next = page.HasMore ? codec.Encode(CursorPurpose, request, [page.Items[^1].Id.ToString()]) : null;
+                    int? total = request.IncludeTotal ? await store.CountAsync(filter, context.RequestAborted).ConfigureAwait(false) : null;
+                    var page = await store.ListAsync(request.Limit, after, filter, context.RequestAborted).ConfigureAwait(false) ?? throw InvalidCursor();
+                    var next = page.Next is { } position2 ? codec.Encode(CursorPurpose, request, [position2.Value, position2.Id.ToString()]) : null;
                     return Results.Json(new {{name}}ListResponse(page.Items, next, total));
                 }
+
+                private static Guid[]? Ids(ListRequest request, string name)
+                    => request.Equal.TryGetValue(name, out var values) ? [.. values.Cast<Guid>()] : null;
 
                 private static EolentValidationException InvalidCursor() => new([ValidationItem.InvalidParameter("cursor")]);
             }
@@ -700,7 +667,9 @@ internal static class ImportGenerator
         }
 
         var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Create: entity.Writable, Update: entity.Writable);
-        return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets, imported: true, createdAt: entity.Created is not null));
+        return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets, imported: true, createdAt: entity.Created is not null,
+            // The screens put a section of these records under a record they refer to, which filters the list by that reference.
+            listFilters: entity.References.All(r => entity.Filters.Any(f => f.Reference == r))));
     }
 
     // The texts of the refusals that the module's own code gives.

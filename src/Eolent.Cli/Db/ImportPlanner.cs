@@ -113,6 +113,7 @@ internal static class ImportPlanner
                 Triggers = table.Triggers.Count > 0 ? [.. table.Triggers] : null,
                 Checks = table.Checks.Count > 0 ? [.. table.Checks.Select(c => c.Definition)] : null,
                 // The index of the adoption is not the other application's rule, so an adopted table reads as before.
+                Indexed = table.LeadingColumns.Count > 0 ? [.. table.LeadingColumns.Order(StringComparer.Ordinal)] : null,
                 Unique = table.Uniques.Exists(u => !u.Columns.Contains(IdentifierColumn)) ? [.. table.Uniques.Where(u => !u.Columns.Contains(IdentifierColumn)).Select(u => u.Columns.ToList())] : null,
             };
             report.Tables.Add(entry);
@@ -159,6 +160,7 @@ internal static class ImportPlanner
         foreach (var entity in report.Entities)
         {
             entity.DisplayField = DisplayField(report, entity);
+            (entity.SortBy, entity.FilterBy) = Lists(report, entity);
         }
 
         return report;
@@ -551,6 +553,7 @@ internal static class ImportPlanner
         foreach (var entity in report.Entities)
         {
             entity.DisplayField = DisplayField(report, entity);
+            (entity.SortBy, entity.FilterBy) = Lists(report, entity);
         }
     }
 
@@ -605,6 +608,24 @@ internal static class ImportPlanner
 
     /// <summary>The owner's value when they changed it (it differs from what Eolent proposed), else the value of now.</summary>
     private static T Pick<T>(T previous, T auto, T now) => EqualityComparer<T>.Default.Equals(previous, auto) ? now : previous;
+
+    private static List<string>? PickList(List<string>? previous, List<string>? auto, List<string>? now)
+        => previous is null || (auto is not null && previous.SequenceEqual(auto, StringComparer.Ordinal)) ? now : previous;
+
+    // What the lists sort and filter by until the owner says otherwise: what a row is named by and when it was made; the references and the codes.
+    private static (List<string> SortBy, List<string> FilterBy) Lists(ImportReport report, ReportEntity entity)
+    {
+        var required = entity.RequiredParts.Prepend(entity.Root).SelectMany(t => report.Table(t)?.Columns ?? []).ToList();
+        var all = required.Concat(entity.OptionalParts.SelectMany(p => report.Table(p.Table)?.Columns ?? [])).ToList();
+        List<string> sort = [.. required.Where(c => !c.Nullable && c.Use is "field" or "readOnly" && c.Property == entity.DisplayField && c.Codes is null).Select(static c => c.Property!)];
+        if (required.Exists(c => !c.Nullable && c.Timestamp is { As: "createdAt" }))
+        {
+            sort.Add("createdAt");
+        }
+
+        List<string> filter = [.. all.Where(c => c.Property is not null && (c.Use == "reference" || (c.Codes is not null && c.Use is "field" or "readOnly"))).Select(static c => c.Property!)];
+        return (sort, filter);
+    }
 
     private static ImportReport Merge(ImportReport previous, ImportReport auto, ImportReport now, IReadOnlyCollection<string>? chosen)
     {
@@ -736,6 +757,8 @@ internal static class ImportPlanner
                 entity.Name = Pick(entity.Name, proposed.Name, described.Name);
                 entity.Plural = Pick(entity.Plural, proposed.Plural, described.Plural);
                 entity.DisplayField = Pick(entity.DisplayField, proposed.DisplayField, described.DisplayField);
+                entity.SortBy = PickList(entity.SortBy, proposed.SortBy, described.SortBy);
+                entity.FilterBy = PickList(entity.FilterBy, proposed.FilterBy, described.FilterBy);
                 foreach (var part in entity.OptionalParts)
                 {
                     var before = described.OptionalParts.Find(p => p.Table == part.Table);
