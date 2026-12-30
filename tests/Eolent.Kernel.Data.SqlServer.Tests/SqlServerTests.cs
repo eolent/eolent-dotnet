@@ -259,3 +259,13 @@ public sealed class SqlServerBatchTests(SqlServerFixture fixture) : BatchContrac
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
+
+/// <summary>The load of old data (spec/load.md) on a real SqlServer.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerLoadTests(SqlServerFixture fixture) : Eolent.Kernel.Data.LoadContract.LoadContract
+{
+    protected override string NewDatabase() => fixture.EmptyConnectionString(System.Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentSqlServer(connectionString);
+}
