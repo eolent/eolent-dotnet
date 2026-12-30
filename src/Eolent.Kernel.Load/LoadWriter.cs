@@ -67,6 +67,15 @@ public abstract class LoadWriter
     /// <summary>For a module that fills a read model from its events: builds it, after the module's entities are loaded (spec/load.md section 6).</summary>
     public Func<IServiceProvider, CancellationToken, Task>? Rebuild { get; init; }
 
+    /// <summary>
+    /// The entity's ordinary delete, used for a record whose old row is gone, only with <see cref="LoadRequest.DeleteGone"/>. Without it, or when it refuses, the record is kept and listed.
+    /// </summary>
+    public Func<IServiceProvider, Guid, CancellationToken, Task>? Delete { get; init; }
+
+    internal abstract bool CanUpdate { get; }
+
+    internal abstract Task UpdateAsync(IServiceProvider services, object request, LoadRecord record, CancellationToken cancellationToken);
+
     // The fields of the request, by the names they have in the API.
     internal abstract JsonTypeInfo Request { get; }
 
@@ -85,12 +94,26 @@ public sealed class LoadWriter<TRequest> : LoadWriter
     /// <summary>The ordinary create use case; returns the id of the new record.</summary>
     public required Func<IServiceProvider, TRequest, LoadRecord, CancellationToken, Task<Guid>> Create { get; init; }
 
+    /// <summary>
+    /// The module's change of a loaded record, for a second run whose old row changed (spec/load.md section 9.2), and for a field of <c>later</c>. It sets the record <see cref="LoadRecord.Id"/> to what the request says,
+    /// and marks like the create. Without it a changed row is listed as <c>not-updatable</c>.
+    /// </summary>
+    public Func<IServiceProvider, TRequest, LoadRecord, CancellationToken, Task>? Update { get; init; }
+
+    internal override bool CanUpdate => Update is not null;
+
     /// <summary>The validation of the create request, when the use case does not do it itself.</summary>
     public Action<TRequest>? Validate { get; init; }
 
     internal override JsonTypeInfo Request => Options.GetTypeInfo(typeof(TRequest));
 
     internal override object Bind(JsonObject values) => values.Deserialize<TRequest>(Options)!;
+
+    internal override Task UpdateAsync(IServiceProvider services, object request, LoadRecord record, CancellationToken cancellationToken)
+    {
+        Validate?.Invoke((TRequest)request);
+        return Update!(services, (TRequest)request, record, cancellationToken);
+    }
 
     internal override Task<Guid> CreateAsync(IServiceProvider services, object request, LoadRecord record, CancellationToken cancellationToken)
     {

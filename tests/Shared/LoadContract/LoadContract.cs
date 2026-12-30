@@ -78,7 +78,7 @@ public abstract partial class LoadContract : IDisposable
         public ValueTask DisposeAsync() => Services.DisposeAsync();
     }
 
-    protected async Task<Host> HostAsync(string? connectionString = null, Logs? logs = null, Action<IServiceCollection>? configure = null)
+    protected async Task<Host> HostAsync(string? connectionString = null, Logs? logs = null, bool updates = true, Action<IServiceCollection>? configure = null)
     {
         var connection = connectionString ?? NewDatabase();
         var services = new ServiceCollection();
@@ -104,7 +104,7 @@ public abstract partial class LoadContract : IDisposable
         services.AddEolentAudit();
         services.AddEolentOutbox();
         services.AddEolentLoad();
-        services.AddSalesWriters();
+        services.AddSalesWriters(updates);
         services.AddSingleton<Switches>();
         configure?.Invoke(services);
         var host = new Host(services.BuildServiceProvider(validateScopes: true), connection);
@@ -146,8 +146,9 @@ public abstract partial class LoadContract : IDisposable
         Write("bills", Bills());
     }
 
-    protected Task<LoadResult> RunAsync(Host host, Guid? tenant = null, LoadKey? key = null, string mapping = Mapping, int batchSize = 10, ILoadSource? source = null, string? usersFile = null, CancellationToken cancellationToken = default)
-        => LoadRunner.RunAsync(host.Services, new LoadRequest { Mapping = LoadMapping.Parse(mapping), Source = source ?? new FolderLoadSource(_folder), TenantId = tenant ?? TenantA, Key = key ?? Key, BatchSize = batchSize, UsersFile = usersFile }, cancellationToken);
+    protected Task<LoadResult> RunAsync(Host host, Guid? tenant = null, LoadKey? key = null, string mapping = Mapping, int batchSize = 10, ILoadSource? source = null, string? usersFile = null,
+        string[]? overwrite = null, bool deleteGone = false, Func<LoadConfirmation, CancellationToken, Task<bool>>? confirm = null, CancellationToken cancellationToken = default)
+        => LoadRunner.RunAsync(host.Services, new LoadRequest { Mapping = LoadMapping.Parse(mapping), Source = source ?? new FolderLoadSource(_folder), TenantId = tenant ?? TenantA, Key = key ?? Key, BatchSize = batchSize, UsersFile = usersFile, Overwrite = overwrite ?? [], DeleteGone = deleteGone, Confirm = confirm }, cancellationToken);
 
     protected static async Task<T> ReadAsync<T>(Host host, Guid tenantId, Func<LoadContext, Task<T>> read)
     {
@@ -311,7 +312,7 @@ public abstract partial class LoadContract : IDisposable
     [Fact]
     public async Task A_second_run_writes_nothing_and_lists_a_changed_row()
     {
-        await using var host = await HostAsync();
+        await using var host = await HostAsync(updates: false);
         WriteSample();
         await RunAsync(host);
         var first = await StateAsync(host);

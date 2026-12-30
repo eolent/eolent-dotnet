@@ -410,8 +410,14 @@ public abstract class EolentDbContext : DbContext
             return;
         }
 
+        var audited = LoadScope.Current!.Audited;
         foreach (var entry in ChangeTracker.Entries<IOutboundRow>().Where(static e => e.State == EntityState.Added).ToList())
         {
+            if (audited && entry.Entity is OutboxRow { Type: Eolent.Kernel.Audit.AuditEntryFactory.EntryEvent })
+            {
+                continue;
+            }
+
             entry.State = EntityState.Detached;
         }
     }
@@ -430,6 +436,15 @@ public abstract class EolentDbContext : DbContext
             throw new InvalidOperationException("The create assigns a number from a series. A loaded record keeps its old number, so such an entity is not loaded by its normal create (spec/load.md section 5.3).");
         }
 
+        // A record that is removed for good: its version before, so a delete over a change that was made meanwhile is seen.
+        foreach (var entry in ChangeTracker.Entries<Eolent.Kernel.Domain.IVersioned>().Where(static e => e.State == EntityState.Deleted))
+        {
+            if (load.RecordId is { } removed && entry.Metadata.FindPrimaryKey() is { Properties: [var key] } && entry.Property(key.Name).CurrentValue is Guid value && value == removed)
+            {
+                load.RecordBefore ??= entry.Property(nameof(Eolent.Kernel.Domain.IVersioned.Version)).OriginalValue as string;
+            }
+        }
+
         foreach (var entry in ChangeTracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified))
         {
             CheckDecimals("", entry.Properties, entry.ComplexProperties);
@@ -444,6 +459,11 @@ public abstract class EolentDbContext : DbContext
             {
                 if (own == load.RecordId)
                 {
+                    if (entry.State == EntityState.Modified)
+                    {
+                        load.RecordBefore ??= entry.Property(nameof(Eolent.Kernel.Domain.IVersioned.Version)).OriginalValue as string;
+                    }
+
                     load.RecordVersion = versioned.Version;
                 }
                 else if (entry.State == EntityState.Modified && entry.Property(nameof(Eolent.Kernel.Domain.IVersioned.Version)).OriginalValue is string before)

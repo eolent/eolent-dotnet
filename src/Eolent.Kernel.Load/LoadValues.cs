@@ -35,6 +35,9 @@ internal sealed class PreparedRow
     public List<string> UnmatchedUsers { get; } = [];
 
     public bool InexactTime { get; set; }
+
+    // Fields of "later" wait for the second pass.
+    public bool Pending { get; set; }
 }
 
 // The rules of section 3 and the values of section 12.1.

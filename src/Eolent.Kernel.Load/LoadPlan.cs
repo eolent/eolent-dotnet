@@ -71,9 +71,9 @@ internal sealed class LoadPlan
                 problems.Add($"{where}: \"{mapping.Source}:{entry.Name}:\" is longer than {LegacyIds.MaxPrefixLength} characters; give the entry a shorter alias");
             }
 
-            if (entry.Later.Count > 0)
+            if (entry.Later.Count > 0 && !writer.CanUpdate)
             {
-                problems.Add($"{where}: \"later\" is not built in this version of the load library");
+                problems.Add($"{where}: \"later\" fills fields after the record is written, so the writer needs an update");
             }
 
             entries.Add(new PlanEntry(entry, writer, ManifestNaming.PascalModule(writer.Module) + "." + writer.Entity));
@@ -298,7 +298,11 @@ internal sealed class PlanEntry(MappingEntry mapping, LoadWriter writer, string 
                 else
                 {
                     target = found;
-                    DependsOn.Add(found);
+                    if (!Mapping.Later.Contains(name, StringComparer.Ordinal))
+                    {
+                        DependsOn.Add(found);
+                    }
+
                     if (found.Mapping.Key.Count != of.Count)
                     {
                         problems.Add($"{field}: the key of {referenced} from {found.Mapping.Name} has {found.Mapping.Key.Count} columns, the reference {of.Count}");
@@ -318,6 +322,15 @@ internal sealed class PlanEntry(MappingEntry mapping, LoadWriter writer, string 
             else
             {
                 problems.Add($"{where}: the create request needs the field \"{property.Name}\", which no rule fills");
+            }
+        }
+
+        foreach (var name in Mapping.Later)
+        {
+            var field = Fields.FirstOrDefault(f => f.Name == name);
+            if (field is null || !(field.Property.IsSetNullable || (field.Property.AssociatedParameter?.IsNullable ?? false)))
+            {
+                problems.Add($"{where}: \"later\" names \"{name}\", which must be a field that a rule fills and that the record can be stored without");
             }
         }
 

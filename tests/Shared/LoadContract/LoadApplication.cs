@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Jobs.Infrastructure;
 using Eolent.Kernel.Domain;
+using Eolent.Kernel.Errors;
 using Eolent.Kernel.Identifiers;
 using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Load;
@@ -18,6 +19,7 @@ using Eolent.Kernel.Persistence;
 using Eolent.Kernel.RecordAccess;
 using Eolent.Kernel.Tenants;
 using Eolent.Mail.Infrastructure;
+using Eolent.Sales.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -25,29 +27,6 @@ using Microsoft.Extensions.Logging;
 namespace Eolent.Kernel.Data.LoadContract;
 
 // A small application of invented shops: customers and their invoices, with creates that publish, send and queue, as a real module does.
-public sealed class Customer : ITenantScoped, IVersioned, ISoftDeletable
-{
-    public bool IsDeleted { get; set; }
-
-    public DateTimeOffset? DeletedAt { get; set; }
-
-    public Guid? DeletedBy { get; set; }
-
-    public Guid Id { get; set; }
-
-    public Guid TenantId { get; set; }
-
-    public string Code { get; set; } = string.Empty;
-
-    public string Name { get; set; } = string.Empty;
-
-    public string? Note { get; set; }
-
-    public decimal InvoiceTotal { get; set; }
-
-    public string Version { get; set; } = string.Empty;
-}
-
 public sealed record InvoiceAdded(Guid CustomerId, decimal Total) : IDomainEvent;
 
 public sealed class Invoice : AggregateRoot, ITenantScoped
@@ -86,6 +65,32 @@ public sealed class Deal : ITenantScoped, IOwnedByPerson
     public string Title { get; set; } = string.Empty;
 }
 
+// Versioned, owned by a person, removed for good, and something else points to it.
+public sealed class Project : ITenantScoped, IVersioned, IOwnedByPerson
+{
+    public Guid Id { get; set; }
+
+    public Guid TenantId { get; set; }
+
+    public Guid? OwnerUserId { get; set; }
+
+    public string Title { get; set; } = string.Empty;
+
+    public string Version { get; set; } = string.Empty;
+}
+
+// Typed into the application: what keeps a project from being deleted.
+public sealed class ProjectNote : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public Guid TenantId { get; set; }
+
+    public Guid ProjectId { get; set; }
+}
+
+public sealed record CreateProject(string Title);
+
 public sealed class LineNumber : ITenantScoped, IRequiresNumber
 {
     public Guid Id { get; set; }
@@ -105,7 +110,7 @@ public sealed class LineNumber : ITenantScoped, IRequiresNumber
     }
 }
 
-public sealed record CreateCustomer(string Code, string Name, string? Note = null);
+public sealed record CreateCustomer(string Code, string Name, string? Note = null, Guid? ReferredById = null, Guid? SellerId = null);
 
 public sealed record CreateInvoice(Guid CustomerId, string Number, decimal Total, DateOnly IssuedOn, DateTimeOffset? PaidAt = null, Guid? SellerId = null);
 
@@ -132,6 +137,10 @@ public sealed class LoadContext(DbContextOptions<LoadContext> options, ITenantCo
 
     public DbSet<Deal> Deals => Set<Deal>();
 
+    public DbSet<Project> Projects => Set<Project>();
+
+    public DbSet<ProjectNote> ProjectNotes => Set<ProjectNote>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -151,6 +160,8 @@ public sealed class LoadContext(DbContextOptions<LoadContext> options, ITenantCo
         });
         modelBuilder.Entity<LineNumber>().Property(l => l.Id).ValueGeneratedNever();
         modelBuilder.Entity<Deal>().Property(d => d.Id).ValueGeneratedNever();
+        modelBuilder.Entity<Project>().Property(p => p.Id).ValueGeneratedNever();
+        modelBuilder.Entity<ProjectNote>().HasOne<Project>().WithMany().HasForeignKey(n => n.ProjectId).OnDelete(DeleteBehavior.Restrict);
     }
 }
 
@@ -172,6 +183,10 @@ public sealed class Switches
     public string? FailedSaveFor { get; set; }
 
     public int Creates { get; set; }
+
+    public Func<IServiceProvider, Guid, Task>? BeforeUpdate { get; set; }
+
+    public Func<IServiceProvider, Guid, Task>? BeforeDelete { get; set; }
 }
 
 // The users of the tenants, as the identity module of an application knows them.
@@ -220,10 +235,13 @@ internal sealed class SalesModule : IEolentModule
         { "manifestVersion": "0.2", "name": "sales", "version": "0.1.0",
           "permissions": [
             { "name": "Sales.Deals.ReadAll", "description": "Read all deals." },
-            { "name": "Sales.Deals.WriteAll", "description": "Change all deals." }
+            { "name": "Sales.Deals.WriteAll", "description": "Change all deals." },
+            { "name": "Sales.Projects.ReadAll", "description": "Read all projects." },
+            { "name": "Sales.Projects.WriteAll", "description": "Change all projects." }
           ],
           "entities": [{ "name": "Customer", "softDelete": true }, { "name": "Invoice" },
-            { "name": "Deal", "recordAccess": { "rule": "person", "readAll": "Sales.Deals.ReadAll", "writeAll": "Sales.Deals.WriteAll" } }],
+            { "name": "Deal", "recordAccess": { "rule": "person", "readAll": "Sales.Deals.ReadAll", "writeAll": "Sales.Deals.WriteAll" } },
+            { "name": "Project", "recordAccess": { "rule": "person", "readAll": "Sales.Projects.ReadAll", "writeAll": "Sales.Projects.WriteAll" } }],
           "events": [{ "name": "sales.customer.created", "direction": "publishes", "entity": "Customer" }] }
         """;
 
@@ -237,7 +255,7 @@ internal sealed class SalesModule : IEolentModule
 
 internal static class SalesWriters
 {
-    public static void AddSalesWriters(this IServiceCollection services)
+    public static void AddSalesWriters(this IServiceCollection services, bool updates = true)
     {
         services.AddEolentLoadWriter(new LoadWriter<CreateCustomer>
         {
@@ -245,6 +263,8 @@ internal static class SalesWriters
             Entity = "Customer",
             RecordType = typeof(Customer),
             Create = CreateCustomerAsync,
+            Update = updates ? UpdateCustomerAsync : null,
+            Delete = DeleteCustomerAsync,
             Rebuild = (provider, _) =>
             {
                 provider.GetRequiredService<Switches>().Rebuilt++;
@@ -252,8 +272,17 @@ internal static class SalesWriters
             },
         });
         services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal"], Create = CreateInvoiceAsync });
-        services.AddEolentLoadWriter(new LoadWriter<CreateDeal> { Module = "sales", Entity = "Deal", RecordType = typeof(Deal), Create = CreateDealAsync });
-        services.AddEolentLoadSeries("Sales.Invoice", "number", static _ => "sales.line");
+        services.AddEolentLoadWriter(new LoadWriter<CreateDeal> { Module = "sales", Entity = "Deal", RecordType = typeof(Deal), Create = CreateDealAsync, Delete = DeleteDealAsync });
+        services.AddEolentLoadWriter(new LoadWriter<CreateProject>
+        {
+            Module = "sales",
+            Entity = "Project",
+            RecordType = typeof(Project),
+            Create = CreateProjectAsync,
+            Update = UpdateProjectAsync,
+            Delete = DeleteProjectAsync,
+        });
+        services.AddEolentLoadSeries("Sales.Invoice", "number", static year => year is { } y ? FormattableString.Invariant($"sales.line:{y}") : "sales.line");
         services.AddSingleton<Users>();
         services.AddScoped<ILoadUserDirectory, UserDirectory>();
     }
@@ -270,7 +299,7 @@ internal static class SalesWriters
         switches.Creates++;
         var db = services.GetRequiredService<LoadContext>();
         var ids = services.GetRequiredService<IIdGenerator>();
-        var customer = new Customer { Id = switches.OwnId ? Guid.CreateVersion7() : ids.NewId(), Code = request.Code, Name = request.Name, Note = request.Note };
+        var customer = new Customer { Id = switches.OwnId ? Guid.CreateVersion7() : ids.NewId(), Code = request.Code, Name = request.Name, Note = request.Note, ReferredById = request.ReferredById, SellerId = request.SellerId };
         db.Customers.Add(customer);
         if (switches.AssignNumber)
         {
@@ -311,6 +340,70 @@ internal static class SalesWriters
         services.GetRequiredService<ILoggerFactory>().CreateLogger("Sales").Log(LogLevel.Error, default, request.Name, null, static (s, _) => "created " + s);
         await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
         return customer.Id;
+    }
+
+    public static async Task UpdateCustomerAsync(IServiceProvider services, CreateCustomer request, LoadRecord record, CancellationToken cancellationToken)
+    {
+        if (services.GetRequiredService<Switches>().BeforeUpdate is { } before)
+        {
+            await before(services, record.Id);
+        }
+
+        var db = services.GetRequiredService<LoadContext>();
+        var customer = await db.Customers.SingleAsync(c => c.Id == record.Id, cancellationToken);
+        (customer.Code, customer.Name, customer.Note, customer.ReferredById, customer.SellerId) = (request.Code, request.Name, request.Note, request.ReferredById, request.SellerId);
+        await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+    }
+
+    public static async Task DeleteCustomerAsync(IServiceProvider services, Guid id, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<LoadContext>();
+        if (services.GetRequiredService<Switches>().BeforeDelete is { } before)
+        {
+            await before(services, id);
+        }
+
+        db.Customers.Remove(await db.Customers.SingleAsync(c => c.Id == id, cancellationToken));
+        await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+    }
+
+    public static async Task DeleteDealAsync(IServiceProvider services, Guid id, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<LoadContext>();
+        db.Deals.Remove(await db.Deals.SingleAsync(d => d.Id == id, cancellationToken));
+        await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+    }
+
+    public static async Task<Guid> CreateProjectAsync(IServiceProvider services, CreateProject request, LoadRecord record, CancellationToken cancellationToken)
+    {
+        services.GetRequiredService<LoadContext>().Projects.Add(new Project { Id = record.Id, Title = request.Title });
+        await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+        return record.Id;
+    }
+
+    public static async Task UpdateProjectAsync(IServiceProvider services, CreateProject request, LoadRecord record, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<LoadContext>();
+        (await db.Projects.SingleAsync(p => p.Id == record.Id, cancellationToken)).Title = request.Title;
+        await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+    }
+
+    public static async Task DeleteProjectAsync(IServiceProvider services, Guid id, CancellationToken cancellationToken)
+    {
+        if (services.GetRequiredService<Switches>().BeforeDelete is { } before)
+        {
+            await before(services, id);
+        }
+
+        var db = services.GetRequiredService<LoadContext>();
+        var project = await db.Projects.SingleAsync(p => p.Id == id, cancellationToken);
+        if (project.Title == "locked")
+        {
+            throw EolentException.Of("Sales.Projects.Locked", 409);
+        }
+
+        db.Projects.Remove(project);
+        await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
     }
 
     public static async Task<Guid> CreateDealAsync(IServiceProvider services, CreateDeal request, LoadRecord record, CancellationToken cancellationToken)
