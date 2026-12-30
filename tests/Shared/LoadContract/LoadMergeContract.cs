@@ -189,6 +189,11 @@ public abstract partial class LoadContract
 
         // The file had no names; it has them now.
         Assert.Equal(["entity,group,legacyId,survivor,confirmed,name", $"Sales.Customer,'=1,{First},no,yes,Acme s.r.o.", $"Sales.Customer,'=1,{Second},yes,Yes,\"ACME, sro\""], await File.ReadAllLinesAsync(MergeFile));
+        // A name that a person corrected stays.
+        await File.WriteAllTextAsync(MergeFile, (await File.ReadAllTextAsync(MergeFile)).Replace("Acme s.r.o.", "The old Acme", StringComparison.Ordinal));
+        var corrected = await File.ReadAllLinesAsync(MergeFile);
+        await DuplicatesAsync(host);
+        Assert.Equal(corrected, await File.ReadAllLinesAsync(MergeFile));
         await MergingRunAsync(host);
         Assert.Equal(["C2 INV-1+INV-2", "C3"], await CompaniesAsync(host));
 

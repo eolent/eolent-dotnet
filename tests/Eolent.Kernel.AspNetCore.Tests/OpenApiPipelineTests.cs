@@ -95,7 +95,7 @@ public sealed class OpenApiPipelineTests
                     endpoints.MapPut("/api/v1/things/{id}", (string id) => Results.NoContent()).Produces(204).EolentOperation("shop", "shopThingsUpdate", Tenancy.None).RetriesOnConflict();
                     endpoints.MapPut("/api/v1/guarded/{id}", (string id) => Results.NoContent()).Produces(204).EolentOperation("shop", "shopGuardedUpdate", Tenancy.None).RequiresIfMatch();
                     endpoints.MapPatch("/api/v1/patched/{id}", (string id) => Results.NoContent()).Accepts<PatchBody>("application/merge-patch+json", "application/json").Produces(204).EolentOperation("shop", "shopPatchedUpdate", Tenancy.None);
-                    endpoints.MapGet("/api/v1/links/{token}", (string token) => Results.Ok()).EolentOperation("shop", "shopLinksOpen", Tenancy.None, null, "Open a link once; a used or unknown link is 410.").ProducesProblem(StatusCodes.Status410Gone);
+                    endpoints.MapGet("/api/v1/links/{token}", (string token) => Results.Ok()).EolentOperation("shop", "shopLinksOpen", Tenancy.None, null, "Open a link once; a used or unknown link is 410.").ProducesProblem(StatusCodes.Status410Gone).EolentImported();
                     endpoints.MapGet("/api/v1/holds/{id}", (string id) => Results.Ok()).EolentOperation("shop", "shopHoldsGet", Tenancy.None, null, "A hold; a released hold answers 409 with the hold that replaced it.").Produces<HoldConflict>(StatusCodes.Status409Conflict);
                     endpoints.MapPost("/api/v1/delegations", () => Results.Created("/x", null)).Produces(201).EolentOperation("shop", "shopDelegationsCreate", Tenancy.None, null, "Create a delegation; answers 422 when the delegation is not valid.").ProducesProblem(StatusCodes.Status422UnprocessableEntity).Idempotent();
                     endpoints.MapPost("/api/v1/holds", () => Results.Created("/x", null)).Produces(201).EolentOperation("shop", "shopHoldsCreate", Tenancy.None, null, "Create a hold; a hold that cannot be created answers 422 with the reason.").Produces<HoldConflict>(StatusCodes.Status422UnprocessableEntity).Idempotent();
@@ -136,6 +136,15 @@ public sealed class OpenApiPipelineTests
             Assert.False(schema.TryGetProperty("required", out _), type);
             Assert.True(schema.GetProperty("properties").TryGetProperty("name", out _), type);
         }
+    }
+
+    [Fact]
+    public async Task Only_a_read_of_imported_records_says_that_they_are_imported()
+    {
+        var paths = (await DescribeUpdatesAsync()).GetProperty("paths");
+
+        Assert.True(paths.GetProperty("/api/v1/links/{token}").GetProperty("get").GetProperty("x-eolent-imported").GetBoolean());
+        Assert.False(paths.GetProperty("/api/v1/holds/{id}").GetProperty("get").TryGetProperty("x-eolent-imported", out _));
     }
 
     [Fact]

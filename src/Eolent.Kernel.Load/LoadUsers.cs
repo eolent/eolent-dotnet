@@ -102,7 +102,7 @@ internal static class LoadUsers
             throw new LoadRefusedException($"The users file does not begin with \"{string.Join(',', Header)}\"; it is left as it is.");
         }
 
-        foreach (var record in records.Skip(1))
+        foreach (var record in records.Skip(1).Select(static r => r.Select(LoadCsv.Unguard).ToArray()))
         {
             if (record.Length != Header.Length || !lines.TryAdd(record[0], record))
             {
@@ -118,8 +118,7 @@ internal static class LoadUsers
         var text = new StringBuilder(LoadCsv.Line(Header));
         foreach (var row in rows)
         {
-            // The id and the user are read back, so they stay as they are.
-            text.Append(LoadCsv.Line(row.Select(static (value, column) => column is 1 or 2 ? LoadCsv.Guard(value) : value)));
+            text.Append(LoadCsv.Line(row.Select(LoadCsv.Guard)));
         }
 
         LoadFiles.Write(path, text.ToString());

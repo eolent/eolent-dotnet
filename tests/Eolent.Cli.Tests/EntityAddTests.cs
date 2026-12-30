@@ -78,7 +78,8 @@ public sealed class EntityAddTests : IDisposable
     [Fact]
     public async Task Soft_delete_converts_a_hard_entity_to_what_a_new_soft_entity_gets_and_a_repeat_changes_nothing()
     {
-        string[] fields = ["--field", "name:string:required", "--field", "rank:int"];
+        // A long text too: the converted lists keep their item without it, with the deleted values.
+        string[] fields = ["--field", "name:string:required", "--field", "rank:int", "--field", "notes:text"];
         Assert.Equal(0, await RunAsync(["entity", "add", "Customer", "--module", "Billing", "--delete", "--hard-delete", .. fields]));
 
         Assert.Equal(0, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
@@ -86,7 +87,7 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("eolent migrations add SoftDeleteCustomer", _output.ToString(), StringComparison.Ordinal);
 
         // Every file is what the generator writes for a new entity with a soft delete.
-        var (parsed, problem) = EntityDefinition.ParseFields(["name:string:required", "rank:int"]);
+        var (parsed, problem) = EntityDefinition.ParseFields(["name:string:required", "rank:int", "notes:text"]);
         Assert.Null(problem);
         var expected = EntityGenerator.Files("Acme", "Billing", new EntityDefinition("Customer", "Customers", parsed, Delete: true, SoftDelete: true));
         var module = Path.Combine(_root, "src", "Acme.Billing");
@@ -106,6 +107,30 @@ public sealed class EntityAddTests : IDisposable
 
         // The migration is named again by a repeat: a first run whose tests failed would have hidden it.
         Assert.Equal(2, _output.ToString().Split("eolent migrations add SoftDeleteCustomer").Length - 1);
+    }
+
+    [Fact]
+    public void A_list_of_an_entity_with_long_text_answers_items_without_it_and_the_read_answers_it()
+    {
+        var (parsed, problem) = EntityDefinition.ParseFields(["name:string:required", "notes:text"]);
+        Assert.Null(problem);
+        var endpoints = EntityGenerator.Files("Acme", "Billing", new EntityDefinition("Customer", "Customers", parsed)).Single(static f => f.Path.EndsWith("CustomerEndpoints.cs", StringComparison.Ordinal)).Text;
+
+        Assert.Contains("public sealed record CustomerListItem(Guid Id, string Name, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);", endpoints, StringComparison.Ordinal);
+        Assert.Contains("public sealed record CustomerListResponse(IReadOnlyList<CustomerListItem> Items", endpoints, StringComparison.Ordinal);
+        Assert.Contains("[.. page.Items.Select(Item)]", endpoints, StringComparison.Ordinal);
+        Assert.Contains("string? Notes", endpoints.Split("record CustomerResponse(")[1].Split(';')[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_entity_whose_only_text_is_long_is_named_as_one_without_a_text_field()
+    {
+        var (parsed, problem) = EntityDefinition.ParseFields(["body:text:required"]);
+        Assert.Null(problem);
+        var written = WebDefinition.Text("Billing", new EntityDefinition("Memo", "Memos", parsed), new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal));
+
+        // @eolent/web refuses a long text as the name of a row, and needs this to name one without.
+        Assert.Contains("\"display\": \"id\"", written, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -212,13 +237,13 @@ public sealed class EntityAddTests : IDisposable
     [InlineData("len=100000")]
     [InlineData("4001")]
     [InlineData("0")]
-    public async Task A_length_outside_the_range_says_the_range_and_that_there_is_no_unbounded_text_type_yet(string option)
+    public async Task A_length_outside_the_range_says_the_range_and_the_type_for_longer_text(string option)
     {
         var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "body:string:" + option);
         Assert.Equal(2, code);
         var text = _output.ToString();
         Assert.Contains("from 1 to 4000", text, StringComparison.Ordinal);
-        Assert.Contains("no unbounded text type yet", text, StringComparison.Ordinal);
+        Assert.Contains("Body:text", text, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -283,6 +308,40 @@ public sealed class EntityAddTests : IDisposable
     {
         var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
         Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Long_text_is_a_string_with_limits_of_its_own_that_names_no_row()
+    {
+        var (fields, problem) = EntityDefinition.ParseFields(["body:text:required", "summary:text:500", "title:string"]);
+
+        Assert.Null(problem);
+        Assert.Equal((FieldType.String, true, 20_000), (fields[0].Type, fields[0].Long, fields[0].Length));
+        Assert.Equal(500, fields[1].Length);
+        Assert.Equal("Title", EntityDefinition.DisplayOf(fields)!.Name);
+        Assert.Null(EntityDefinition.DisplayOf([fields[0]]));
+    }
+
+    [Theory]
+    [InlineData("body:text:40001", "from 1 to 40000")]
+    [InlineData("body:text:values=Open|Closed", "values=A|B|C is for a string field")]
+    [InlineData("body:text:ref=Customer", "ref=Entity is for a guid field")]
+    public void Long_text_that_cannot_work_is_refused_with_the_reason(string text, string reason)
+    {
+        var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
+        Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Long_text_has_a_column_of_its_length_a_validator_that_enforces_it_and_is_no_key()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "notes:text"));
+
+        var all = string.Concat(Directory.EnumerateFiles(Path.Combine(_root, "src", "Acme.Billing"), "*.cs", SearchOption.AllDirectories).Select(File.ReadAllText));
+        Assert.Contains("public const int NotesLength = 20000;", all, StringComparison.Ordinal);
+        Assert.Contains("RuleFor(static e => e.Notes).MaximumLength(NotesLength);", all, StringComparison.Ordinal);
+        Assert.Contains(".HasMaxLength(CreateCustomerValidator.NotesLength)", all, StringComparison.Ordinal);
+        Assert.Equal(2, await RunAsync("entity", "add", "Contact", "--module", "Billing", "--field", "body:text:required", "--key", "body"));
     }
 
     [Theory]

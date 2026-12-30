@@ -33,6 +33,20 @@ public interface IUnitOfWork
     }
 
     /// <summary>
+    /// Runs a whole use case in one transaction of the database's default strength (read committed): for a use case that locks the rows it compares and must then see what others have committed, or that
+    /// saves in steps (the first gives the key the second needs), all or nothing. A transient failure (a deadlock) repeats <paramref name="work"/> from the start with a clean change tracker, as in
+    /// <see cref="ExecuteSerializableAsync{T}"/>. A store with no transactions just runs <paramref name="work"/>.
+    /// </summary>
+    /// <typeparam name="T">What the use case answers.</typeparam>
+    /// <param name="work">The use case; it may commit more than once.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return work(cancellationToken);
+    }
+
+    /// <summary>
     /// Runs many items of work, each of them an ordinary use case with its own <see cref="CommitAsync"/>, in one outer unit of work that keeps all of them or none (spec/import.md). Inside it a commit saves but
     /// commits nothing, and the outbox is not woken. When <paramref name="keep"/> answers <c>true</c> for what <paramref name="work"/> returned, everything is committed; otherwise everything is rolled back: no record,
     /// outbox message, audit entry or number of a gap-free series is left or used up. A transient failure of the database runs <paramref name="work"/> again from the start, so it must be repeatable.
@@ -64,7 +78,7 @@ public interface IUnitOfWorkBatch
 
 /// <summary>
 /// A unique index rejected a save: another request got there first. The data layer raises it for PostgreSQL (23505) and SQL Server (2601, 2627). An application that has a good message for the rule catches it
-/// where its own check runs first and answers with that message; uncaught, it is an unexpected error.
+/// where its own check runs first and answers with that message; uncaught, the request is answered <c>409 Eolent.Duplicate</c> (spec/error-format.md section 4a).
 /// </summary>
 public sealed class UniqueViolationException : Exception
 {
@@ -88,6 +102,18 @@ public sealed class UniqueViolationException : Exception
 
     /// <summary>The unique index or constraint that rejected the save; null when the database did not say.</summary>
     public string? ConstraintName { get; init; }
+
+    /// <summary>
+    /// The properties of that index or constraint, by their names in the model and without the tenant, so that an application can say which value is taken; empty when the database did not name it or the model
+    /// has no index or key of that name (one added by hand in a migration). The names only, never a value.
+    /// </summary>
+    public IReadOnlyList<string> Properties { get; init; } = [];
+
+    /// <summary>
+    /// Whether the rule is one of tenant data that does not include the tenant, so that the value may be another tenant's: a fault of the module, which in a deployment with several tenants is answered as an
+    /// unexpected error. False when the model does not know the rule.
+    /// </summary>
+    public bool AcrossTenants { get; init; }
 }
 
 /// <summary>
@@ -162,6 +188,13 @@ public abstract class UnitOfWorkBase : IUnitOfWork
 
     /// <inheritdoc />
     public virtual Task<T> ExecuteSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return work(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public virtual Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(work);
         return work(cancellationToken);
