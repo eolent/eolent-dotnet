@@ -216,6 +216,8 @@ public static partial class LoadRunner
                 // Read before anything is written: a number that would exist twice refuses the whole run.
                 var highest = await LoadSeriesNumbers.CheckAsync(snapshot, plan, request, services, _users, _listed, cancellationToken).ConfigureAwait(false);
                 await ConfirmAsync(snapshot, cancellationToken).ConfigureAwait(false);
+                // Before the first record: from here on nobody types a number that a row still to come holds, also when the run stops half way. A series raised too early only leaves a gap.
+                await LoadSeriesNumbers.RaiseAsync(services, highest, cancellationToken).ConfigureAwait(false);
                 for (var i = 0; i < plan.Entries.Count; i++)
                 {
                     var entry = plan.Entries[i];
@@ -247,8 +249,6 @@ public static partial class LoadRunner
                 {
                     await RebuildAsync(module, cancellationToken).ConfigureAwait(false);
                 }
-
-                await LoadSeriesNumbers.RaiseAsync(services, highest, cancellationToken).ConfigureAwait(false);
                 return new LoadResult
                 {
                     ReadAt = snapshot.ReadAt,
