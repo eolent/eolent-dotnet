@@ -13,7 +13,7 @@ using Npgsql;
 
 namespace Eolent.Cli;
 
-/// <summary><c>eolent db import</c>: reads an existing database and writes the import report. It never changes the database.</summary>
+/// <summary><c>eolent db import</c>: reads an existing database and writes the report and the scripts. It never changes the database.</summary>
 public sealed partial class CliApp
 {
     private const string DefaultConnectionVariable = "EOLENT_DB_CONNECTION";
@@ -84,6 +84,26 @@ public sealed partial class CliApp
             var report = ImportPlanner.Plan(new PlanInput(module, schema, chosen, previous, description, Earlier(folder, module, schema)));
             WriteOutput(session, file, report.ToJson());
             WriteOutput(session, Path.Combine(folder, module + ".import.md"), ImportMarkdown.Render(report));
+            var scripts = AdoptionScripts.Generate(report, schema);
+            string Script(string kindOfScript) => Path.Combine(folder, $"{module}.{kindOfScript}.{provider}.sql");
+            WriteOutput(session, Script("adopt"), scripts.Adopt);
+            var window = Script("adopt-window");
+            if (scripts.Window is not null || File.Exists(window))
+            {
+                // A window script of an earlier run is not left behind with steps that are no longer wanted.
+                WriteOutput(session, window, scripts.Window ?? "-- No step needs a maintenance window.\n");
+            }
+
+            var rollback = Script("rollback");
+            if (AdoptionScripts.Parse(scripts.Rollback).Count == 0 && File.Exists(rollback) && AdoptionScripts.Parse(File.ReadAllText(rollback)).Count > 0)
+            {
+                session.Skip("replace", rollback, "kept: it removes what an earlier adoption added, and the new one would remove nothing");
+            }
+            else
+            {
+                WriteOutput(session, rollback, scripts.Rollback);
+            }
+
             session.Next.Add(session.DryRun
                 ? "run the command without --dry-run to write these files"
                 : $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again");
@@ -187,7 +207,7 @@ public sealed partial class CliApp
         return tables;
     }
 
-    // The report is what the command is for and is made anew from the database and the answers, so it is written over.
+    // The report and the scripts are what the command is for and are made anew from the database and the answers, so they are written over.
     private static void WriteOutput(Session session, string path, string text)
     {
         var existing = File.Exists(path) ? File.ReadAllText(path) : null;

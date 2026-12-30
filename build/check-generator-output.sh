@@ -90,6 +90,7 @@ for name in Allocation Stock; do grep -q '"display": "id"' "src/Octo.Supply/enti
 # The import (spec/import.md), added to entities that exist and written with a new one that names its parent; its tests run on a real database.
 run import add --entity Order --module Supply
 run import add --entity Dossier --module Supply
+grep -q 'ImportReferences.Department("supply.Dossier")' src/Octo.Supply/Octo.Supply.Api/DossierImport.cs || { echo "A row of Dossier cannot name its department."; exit 1; }
 run entity add Shipment --module Supply --plural Shipments --field number:int:required --field orderId:guid:required:ref=Order --field parentId:guid:ref=Shipment --key number --import
 # An entity without a text field, with an import that names a linked record by its number key.
 run entity add Transfer --module Supply --plural Transfers --field quantity:int:required --field movementId:guid:required:ref=Movement --import

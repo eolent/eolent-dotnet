@@ -28,7 +28,7 @@ A natural key and server fields (for a mirror of an outside service): `--key <fi
 
 A new entity has an import by default when it has a create and screens (`--ui`); the MCP argument `import` of `add_entity` and `add_module` is left out for that. `--no-import` (`import: false`) leaves it out, `--import` (`import: true`) asks for it also without `--ui`. Where the default cannot be met, the report has one line that says why the import was left out and the command goes on; `--import` refuses instead. An entity that exists is not given the default by a repeat.
 
-- A row has the properties of the create request. A reference to another entity of the module may be given as a text (`partnerId` as `partner`), matched trimmed and without case against the linked entity's key, else the field that names it, or the code or name of a lookup. A key that is unique only within a parent can be ambiguous; an entity named by its short id (no key, no text field) cannot be looked up, so a row gives the id. A department (`departmentId` of an `--owned department` entity) is given by its id only: a row cannot name it by its name.
+- A row has the properties of the create request. A reference to another entity of the module may be given as a text (`partnerId` as `partner`), matched trimmed and without case against the linked entity's key, else the field that names it, or the code or name of a lookup. A key that is unique only within a parent can be ambiguous; an entity named by its short id (no key, no text field) cannot be looked up, so a row gives the id. The department of an `--owned department` entity may be given as `department`, its name, among the departments the caller may name (the caller's own, or all with the entity's `WriteAll`); any other name, also that of a department that exists, is `Eolent.Validation.UnknownValue` (`ImportReferences.Department` of the kernel, answered by the identity module through `IDepartmentNames`).
 - A field that refers to the entity itself (`parentId:guid:ref=Category`, allowed with `--import`, not required, without `--ui`) may name an earlier row.
 - A row whose key a record already has is skipped. A taken key is the module's own error (`<Module>.<Plural>.<Key>Taken`, 409), in the import and in the ordinary create.
 - It writes `<Entity>Import` (Api), `<Entity>ImportQueries` (Infrastructure) and `<Entity>ImportTests`, which run on a real database (one server per module, `<Module>ImportServer`) and need Docker (`[Trait("Category", "Database")]`); the command's own test run leaves them out. Where Docker is not reachable, `dotnet test` skips them with the reason (`[DockerFact]`, in `<Module>ImportServer.cs`), except when the variable `CI` is set: then they run and fail. In code changed by hand it inserts at the places it knows and says what to add where one is not found; a second run changes nothing.
@@ -53,7 +53,7 @@ Exit codes: 0 done, 1 a step failed, 2 the command line is wrong.
 ```bash
 export EOLENT_DB_CONNECTION='Host=localhost;Database=shop;Username=reader;Password=...'
 eolent db import --module Shop --schema shop --dry-run   # reads, writes nothing, lists the files
-eolent db import --module Shop --schema shop             # the report
+eolent db import --module Shop --schema shop             # the report and the scripts
 eolent db import --module Shop --provider sqlserver --driver src/Shop.Host/bin/Debug/net10.0/Shop.Host.dll
 ```
 
@@ -62,6 +62,17 @@ eolent db import --module Shop --provider sqlserver --driver src/Shop.Host/bin/D
 - **SQL Server** needs the driver of a built application that references `Eolent.Kernel.Data.SqlServer` (found below the current folder, or `--driver`); the tool itself does not carry it.
 - **Files:** `import/Shop.import.json` is the report a person edits; `import/Shop.import.md` shows the same and lists what is still to answer. A repeated import keeps your answers, and on an unchanged database changes nothing.
 - **Not imported:** views, tables without a primary key, composite primary keys, partitioned, temporal and foreign tables, Django's and migration tools' own tables. Columns of other types than text, whole numbers, decimal, boolean, date, date and time and UUID are left out, and so are columns that look secret.
+
+### The adoption script
+
+`import/Shop.adopt.<database>.sql` adds what the API needs to the root tables: `eolent_id` with a default, filled in batches, then required and unique (and on SQL Server `eolent_version`, a `rowversion`). `eolent` writes it and **never runs it**; `Shop.rollback.<database>.sql` undoes it.
+
+- Back up first and try it on a copy of the database with the other application's own tests. The header lists the tables with their rows, the disk space the fill needs and the questions about the other application that are not answered.
+- Run it as the owner of the tables, statement by statement, **outside a transaction**: `psql -v ON_ERROR_STOP=1 -f Shop.adopt.postgresql.sql`, or `sqlcmd -I -b -i Shop.adopt.sqlserver.sql`. It can be run again after a stop at any statement.
+- A statement that changes a table waits half a second for its lock and tries again, so that the other application never queues behind it. It does wait for long transactions, which the script lists first.
+- On SQL Server, `Shop.adopt-window.sqlserver.sql` holds what **blocks** the table while it runs (the `rowversion` column, the optional `NOT NULL`, which builds the unique index again on every edition, and that index itself on editions that cannot build one online): for a maintenance window.
+- The fill writes every row: update triggers fire and every row gets a new version.
+- A column the script adds is marked as added by it (a column comment on PostgreSQL, the extended property `eolent_adoption` on SQL Server). So an import without its earlier report still writes a rollback that removes it. A column `eolent_id` or `eolent_version` without the mark is somebody else's: the report says so and no rollback touches it. A rollback script with steps is never replaced by one without.
 
 What you edit in the JSON report:
 

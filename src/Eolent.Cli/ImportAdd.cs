@@ -469,7 +469,11 @@ public sealed partial class CliApp
         {
             try
             {
-                AddHostAudit(AddHostDatabase(File.ReadAllText(host), module), module);
+                var code = AddHostAudit(AddHostDatabase(File.ReadAllText(host), module), module);
+                if (shape?.Department is not null)
+                {
+                    AddHostDepartmentName(code);
+                }
             }
             catch (InvalidOperationException e)
             {
@@ -511,7 +515,8 @@ public sealed partial class CliApp
         // The host comes first: without its database the tests would not compile, so none is written when it cannot be changed.
         if (File.Exists(host))
         {
-            if (!session.Edit(host, "a real database and the audit trail for the import tests", code => AddHostAudit(AddHostDatabase(code, module), module)))
+            if (!session.Edit(host, "a real database and the audit trail for the import tests", code => AddHostAudit(AddHostDatabase(code, module), module))
+                || (shape.Department is not null && !session.Edit(host, "a named department for the import tests", AddHostDepartmentName)))
             {
                 return;
             }
@@ -519,6 +524,10 @@ public sealed partial class CliApp
         else if (session.DryRun)
         {
             session.Record(new ReportStep("edit", host, "planned", "a real database for the import tests"));
+            if (shape.Department is not null)
+            {
+                session.Record(new ReportStep("edit", host, "planned", "a named department for the import tests"));
+            }
         }
         else
         {
@@ -569,6 +578,38 @@ public sealed partial class CliApp
 
         var start = csproj.LastIndexOf('\n', at) + 1;
         return csproj.Insert(start, csproj[start..at] + $"<PackageReference Include=\"{package}\" />\n");
+    }
+
+    /// <summary>Gives the sample department of the module's test host the name alpha, so that a row can name it; a host that names departments is left alone.</summary>
+    internal static string AddHostDepartmentName(string code)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        var plain = code.Replace("\r\n", "\n", StringComparison.Ordinal);
+        if (plain.Contains("IDepartmentNames", StringComparison.Ordinal))
+        {
+            return code;
+        }
+
+        const string Declared = "class Departments : IDepartmentMembership\n    {\n";
+        const string Registered = "        builder.Services.AddSingleton<IDepartmentMembership, Departments>();\n";
+        if (!plain.Contains(Declared, StringComparison.Ordinal) || !plain.Contains(Registered, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("the test host is not as eolent wrote it; register by hand an IDepartmentNames that knows the sample department as alpha, and run this command again");
+        }
+
+        plain = plain.Replace(Declared, """
+            class Departments : IDepartmentMembership, IDepartmentNames
+                {
+                    public Task<IReadOnlyList<NamedDepartment>> FindActiveAsync(IReadOnlyList<string> names, IReadOnlyCollection<Guid?>? among, CancellationToken cancellationToken)
+                    {
+                        Guid? sample = Guid.Parse("11111111-1111-4111-8111-111111111111");
+                        return Task.FromResult<IReadOnlyList<NamedDepartment>>(names.Contains("alpha") && (among is null || among.Contains(sample)) ? [new(sample.Value, "alpha")] : []);
+                    }
+
+
+            """.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal)
+            .Replace(Registered, Registered + "        builder.Services.AddSingleton<IDepartmentNames, Departments>();\n", StringComparison.Ordinal);
+        return code.Contains("\r\n", StringComparison.Ordinal) ? plain.Replace("\n", "\r\n", StringComparison.Ordinal) : plain;
     }
 
     /// <summary>
@@ -622,6 +663,11 @@ public sealed partial class CliApp
             var name = link.Name!;
             var by = name.Kind == ImportNameKind.Lookup ? "code or name" : (name.Kind == ImportNameKind.Key ? "key, " : string.Empty) + char.ToLowerInvariant(name.Property[0]) + name.Property[1..];
             session.Next.Add($"a row names the {link.Target} of {char.ToLowerInvariant(link.Property[0]) + link.Property[1..]} by \"{link.Text}\": its {by}");
+        }
+
+        if (shape.Department is not null)
+        {
+            session.Next.Add("a row names the department of departmentId by \"department\": its name, among the departments the caller may name");
         }
 
         foreach (var note in shape.Notes)
