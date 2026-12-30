@@ -1,0 +1,376 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Data;
+using Eolent.Kernel.Monetary;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Eolent.Kernel.Load;
+
+/// <summary>What one check compares.</summary>
+public sealed class LoadCheckRequest
+{
+    /// <summary>The mapping; its <c>checks</c> say what is compared.</summary>
+    public required LoadMapping Mapping { get; init; }
+
+    /// <summary>The old system.</summary>
+    public required ILoadSource Source { get; init; }
+
+    /// <summary>The tenant that was loaded into.</summary>
+    public required Guid TenantId { get; init; }
+
+    /// <summary>The text of <c>load/accepted.json</c>: the differences a person has accepted, each with its reason. Null when there is no such file.</summary>
+    public string? Accepted { get; init; }
+
+    /// <summary>The folder that gets <c>report.html</c> and <c>report.json</c>; null writes no file. The files hold personal data.</summary>
+    public string? ReportFolder { get; init; }
+
+    /// <summary>The version of the application, for the report; the version of the load program when not given.</summary>
+    public string? ApplicationVersion { get; init; }
+}
+
+/// <summary>One group of a check in code: the old value and the new one. A difference is judged like that of any check.</summary>
+public sealed record LoadCheckSum(string? Group, decimal Source, decimal Target);
+
+internal sealed record LoadSpecialCheck(string Id, Func<IServiceProvider, ILoadSnapshot, CancellationToken, Task<IReadOnlyList<LoadCheckSum>>> Run);
+
+/// <summary>Registers checks that a mapping cannot say.</summary>
+public static class LoadCheckServiceCollectionExtensions
+{
+    /// <summary>
+    /// Adds a check in code, such as a stored balance of the old system against a computed one (spec/load.md section 12.2). It gets services of the tenant that was loaded and the old system; it reads both and writes nothing.
+    /// </summary>
+    public static IServiceCollection AddEolentLoadCheck(this IServiceCollection services, string id, Func<IServiceProvider, ILoadSnapshot, CancellationToken, Task<IReadOnlyList<LoadCheckSum>>> check)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(id);
+        ArgumentNullException.ThrowIfNull(check);
+        return services.AddSingleton(new LoadSpecialCheck(id, check));
+    }
+}
+
+public static partial class LoadRunner
+{
+    private const int Samples = 20;
+
+    /// <summary>
+    /// Compares the old data with the new (spec/load.md section 12) and gives the report. There is no tolerance: the check passes only when every difference of every check, every rejected row and every conflict of the
+    /// last run is zero or has its line among the accepted ones. It writes no record.
+    /// </summary>
+    /// <exception cref="LoadRefusedException">The mapping does not fit, no run has finished, or the accepted differences cannot be read.</exception>
+    /// <exception cref="LoadFailedException">The check stopped.</exception>
+    public static async Task<LoadReport> CheckAsync(IServiceProvider services, LoadCheckRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(request);
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Eolent.Kernel.Load");
+        return await InTenantAsync(
+            services,
+            () =>
+            {
+                using var scope = services.CreateScope();
+                var plan = LoadPlan.Build(
+                    request.Mapping, [.. services.GetServices<LoadWriter>()], [.. services.GetServices<LoadTransform>()], services.GetRequiredService<Modules.IModuleCatalog>(),
+                    scope.ServiceProvider.GetRequiredService<EolentDbContext>().Model, [.. services.GetServices<LoadSeriesKey>()]);
+                return (Plan: plan, Accepted: LoadAccepted.Parse(request.Accepted));
+            },
+            request.TenantId,
+            async prepared =>
+            {
+                var report = await CompareAsync(services, request, prepared.Plan, prepared.Accepted, cancellationToken).ConfigureAwait(false);
+                if (request.ReportFolder is { } folder)
+                {
+                    Directory.CreateDirectory(folder);
+                    LoadFiles.Write(Path.Combine(folder, "report.json"), report.ToJson());
+                    LoadFiles.Write(Path.Combine(folder, "report.html"), LoadReportHtml.Write(report));
+                }
+
+                LogChecked(logger, report.Verdict);
+                return report;
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Check of the load: {Verdict}")]
+    private static partial void LogChecked(ILogger logger, string verdict);
+
+    private static async Task<LoadReport> CompareAsync(IServiceProvider services, LoadCheckRequest request, LoadPlan plan, LoadAccepted accepted, CancellationToken cancellationToken)
+    {
+        var source = request.Mapping.Source;
+        var scope = services.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            var db = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
+            var state = await db.Set<LoadStateRow>().SingleOrDefaultAsync(s => s.Source == source, cancellationToken).ConfigureAwait(false);
+            if (state is not { Finished: true, Outcome: { } stored })
+            {
+                throw new LoadRefusedException($"There is nothing to check: no run of the source \"{source}\" has finished in this tenant.");
+            }
+
+            var outcome = LoadOutcome.Parse(stored);
+            var lines = await db.Set<LoadLineRow>().AsNoTracking().Where(l => l.Source == source).OrderBy(static l => l.Number).ToListAsync(cancellationToken).ConfigureAwait(false);
+            var entities = plan.Entries.Select(static e => e.Entity).Distinct(StringComparer.Ordinal).ToList();
+            var map = new Dictionary<string, List<LoadMapRow>>(StringComparer.Ordinal);
+            foreach (var entity in entities)
+            {
+                map[entity] = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).ToListAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            var snapshot = await request.Source.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using (snapshot.ConfigureAwait(false))
+            {
+                var sums = new List<LoadReportSum>();
+                var unloaded = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var check in request.Mapping.Checks)
+                {
+                    var (groups, others) = await SumAsync(snapshot, db, plan, request.Mapping, check, map[check.Target.Entity], cancellationToken).ConfigureAwait(false);
+                    unloaded[check.Target.Entity] = others;
+                    sums.AddRange(groups.Select(g => accepted.Judge(check.Id, check.By is null ? null : g.Group, g.Source, g.Target, check.Expected)));
+                }
+
+                foreach (var special in services.GetServices<LoadSpecialCheck>())
+                {
+                    var own = services.CreateAsyncScope();
+                    await using (own.ConfigureAwait(false))
+                    {
+                        sums.AddRange((await special.Run(own.ServiceProvider, snapshot, cancellationToken).ConfigureAwait(false)).Select(g => accepted.Judge(special.Id, g.Group, g.Source, g.Target, null)));
+                    }
+                }
+
+                var rejected = lines.Where(static l => l.Kind == "rejected").Select(l => accepted.Judge(l.Entity, l.LegacyId, l.Field.Length == 0 ? null : l.Field, l.Code)).ToList();
+                var conflicts = lines.Where(static l => l.Kind == "conflict").Select(l => accepted.Judge(l.Entity, l.LegacyId)).ToList();
+                var prefix = source + ":";
+                var mine = map.Values.SelectMany(static r => r).Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+                var byRecord = mine.Where(static r => r.State != "merged").GroupBy(static r => (r.Entity, r.NewId)).ToDictionary(static g => g.Key, static g => g.Min(r => r.LegacyId)!);
+                var marks = await db.Set<LoadMarkRow>().AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
+                var passed = sums.All(static s => s.Accepted || s.Difference == "0") && rejected.All(static r => r.Accepted) && conflicts.All(static c => c.Accepted);
+
+                var report = new LoadReport
+                {
+                    Verdict = passed ? "passed" : "failed",
+                    TenantId = request.TenantId,
+                    ApplicationVersion = request.ApplicationVersion ?? Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "unknown",
+                    MappingFingerprint = outcome.Mapping,
+                    CheckedMappingFingerprint = outcome.Mapping == request.Mapping.Fingerprint ? null : request.Mapping.Fingerprint,
+                    Source = new LoadReportSource(source, outcome.ReadAt),
+                    SourceUserCanWrite = outcome.SourceUserCanWrite,
+                    Counts = [.. outcome.Counts.Select(static c => new LoadReportCounts(c.Entity, c.Table, c.Read, c.Created, c.Updated, c.Unchanged, c.Kept, 0, c.Rejected, c.LeftOut, c.Deleted, c.Erased))],
+                    Sums = sums,
+                    Rejected = rejected,
+                    Marked = [.. marks.Where(m => byRecord.ContainsKey((m.Entity, m.RecordId))).Select(m => new LoadReportMark(m.Entity, byRecord[(m.Entity, m.RecordId)], m.RecordId, m.Field, m.Code))
+                        .OrderBy(static m => m.LegacyId, StringComparer.Ordinal).ThenBy(static m => m.Code, StringComparer.Ordinal).ThenBy(static m => m.Field, StringComparer.Ordinal)],
+                    Merged = [.. mine.Where(static r => r.State == "merged").OrderBy(static r => r.LegacyId, StringComparer.Ordinal)
+                        .Select(r => new LoadReportMerged(r.Entity, r.LegacyId, byRecord.GetValueOrDefault((r.Entity, r.NewId), string.Empty)))],
+                    Conflicts = conflicts,
+                    Listed = [.. lines.Where(static l => l.Kind == "listed").Select(static l => new LoadReportListed(l.Entity, l.LegacyId, l.Code)).Concat(accepted.Unused())],
+                    ChangedValues = outcome.ChangedValues,
+                    Unloaded = [.. unloaded.Where(static u => u.Value > 0).Select(static u => new LoadReportUnloaded(u.Key, u.Value))],
+                    Samples = await SampleAsync(snapshot, db, plan, request.Mapping, mine, cancellationToken).ConfigureAwait(false),
+                };
+
+                state.CheckedRun = state.Run;
+                state.CheckedMapping = request.Mapping.Fingerprint;
+                state.Passed = passed;
+                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                return report;
+            }
+        }
+    }
+
+    // One check: the old side by its own query of the table, the new side from the records the map holds for it, group by group.
+    private static async Task<(List<LoadCheckSum> Groups, int Unloaded)> SumAsync(
+        ILoadSnapshot snapshot, EolentDbContext db, LoadPlan plan, LoadMapping mapping, MappingCheck check, List<LoadMapRow> map, CancellationToken cancellationToken)
+    {
+        var entries = plan.Entries.Where(e => e.Entity == check.Target.Entity && e.Mapping.From == check.Table).ToList();
+        var property = check.Target.By is { } by ? entries[0].Writer.RecordType.GetProperty(PlanSeries.PropertyName(by)) : null;
+        var comparer = property is not null && (Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType).IsEnum ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var old = new SortedDictionary<string, decimal>(comparer);
+        var now = new SortedDictionary<string, decimal>(comparer);
+        var month = check.By is { } grouped && grouped.StartsWith("month(", StringComparison.Ordinal) && grouped.EndsWith(')');
+        var column = month ? check.By![6..^1] : check.By;
+
+        // The key only orders the rows; what is added and grouped is what the check names.
+        var key = entries[0].Read.Columns.Take(entries[0].Read.KeyLength).Select(static c => c.Name).ToList();
+        List<string> names = [.. key, .. check.Columns.Concat(new[] { column, check.Only?.Column }.OfType<string>()).Select(n => n.StartsWith(check.Table + ".", StringComparison.Ordinal) ? n[(check.Table.Length + 1)..] : n)];
+        bool Secret(string name) => LoadPlan.IsSecretName(name) || mapping.SecretColumns.Contains(check.Table + "." + name, StringComparer.Ordinal);
+        if (names.Any(Secret))
+        {
+            throw new LoadRefusedException($"The check \"{check.Id}\" names a secret column, which is never read.");
+        }
+
+        var read = new LoadRead { From = check.Table, Columns = [.. names.Select(static n => new LoadColumn(null, n))], KeyLength = key.Count, IsSecret = Secret };
+        await foreach (var row in snapshot.ReadAsync(read, cancellationToken).ConfigureAwait(false))
+        {
+            object? Old(string name) => row[names.IndexOf(name.StartsWith(check.Table + ".", StringComparison.Ordinal) ? name[(check.Table.Length + 1)..] : name, key.Count)];
+            if (check.Only is { } only && !LoadValues.Holds([only], Old))
+            {
+                continue;
+            }
+
+            var group = column is null ? string.Empty : month ? Month(plan.TimeZone, Old(column)) : GroupText(Old(column));
+            if (check.Map is { } translate && translate.TryGetValue(group, out var translated))
+            {
+                group = GroupText(LoadValues.Scalar(translated));
+            }
+
+            var amount = 1m;
+            if (check.Kind == "sum")
+            {
+                amount = 0;
+                foreach (var name in check.Columns)
+                {
+                    if (Amount(Old(name)) is { } part)
+                    {
+                        amount += part;
+                    }
+                    else
+                    {
+                        // Counted apart, so that it is seen and judged.
+                        old["(unreadable values)"] = old.GetValueOrDefault("(unreadable values)") + 1;
+                    }
+                }
+            }
+
+            old[group] = old.GetValueOrDefault(group) + amount;
+        }
+
+        var prefixes = entries.Select(e => mapping.Source + ":" + e.Mapping.Name + ":").ToList();
+        // A count counts the old rows the records stand for, so merged rows count too; a sum counts each record once.
+        var loaded = map.Where(r => prefixes.Any(p => r.LegacyId.StartsWith(p, StringComparison.Ordinal))).GroupBy(static r => r.NewId).ToDictionary(static g => g.Key, static g => g.Count());
+        var made = map.Select(static r => r.NewId).ToHashSet();
+        var field = check.Target.Field is { } named ? entries[0].Writer.RecordType.GetProperty(PlanSeries.PropertyName(named)) : null;
+        var others = 0;
+        await foreach (var (id, record) in LoadRecords.ReadAllAsync(db, entries[0].Writer.RecordType).WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            if (!loaded.TryGetValue(id, out var rows))
+            {
+                others += made.Contains(id) ? 0 : 1;
+                continue;
+            }
+
+            var value = property?.GetValue(record);
+            var group = property is null ? string.Empty : month ? Month(plan.TimeZone, value) : GroupText(value);
+            now[group] = now.GetValueOrDefault(group) + (check.Kind == "sum" ? Amount(field!.GetValue(record)) ?? 0 : rows);
+        }
+
+        var groups = old.Keys.Union(now.Keys, comparer).Order(StringComparer.Ordinal).ToList();
+        if (groups.Count == 0 && column is null)
+        {
+            groups.Add(string.Empty);
+        }
+
+        return ([.. groups.Select(g => new LoadCheckSum(g, old.GetValueOrDefault(g), now.GetValueOrDefault(g)))], others);
+    }
+
+    private static decimal? Amount(object? value) => value switch
+    {
+        null => 0,
+        string text when text.Trim().Length == 0 => 0,
+        string text => decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : null,
+        Money money => money.Amount,
+        decimal number => number,
+        sbyte or byte or short or ushort or int or uint or long or ulong => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+        double or float => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+        _ => null,
+    };
+
+    private static string GroupText(object? value) => value switch
+    {
+        null => string.Empty,
+        Enum member => member.ToString(),
+        _ => LegacyIds.Text(value) ?? Convert.ToString(value, CultureInfo.InvariantCulture)!.Trim(),
+    };
+
+    // The month of a date or a moment, in the zone of the mapping.
+    private static string Month(TimeZoneInfo zone, object? value)
+    {
+        const string format = "yyyy-MM";
+        return value switch
+        {
+            DateOnly date => date.ToString(format, CultureInfo.InvariantCulture),
+            DateTimeOffset moment => TimeZoneInfo.ConvertTime(moment, zone).ToString(format, CultureInfo.InvariantCulture),
+            DateTime moment => (moment.Kind == DateTimeKind.Utc ? TimeZoneInfo.ConvertTimeFromUtc(moment, zone) : moment).ToString(format, CultureInfo.InvariantCulture),
+            string text when text.Length > 10 && (text.EndsWith('Z') || text.LastIndexOfAny(['+', '-']) > 10) && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var moment)
+                => TimeZoneInfo.ConvertTime(moment, zone).ToString(format, CultureInfo.InvariantCulture),
+            string text when DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var moment) => moment.ToString(format, CultureInfo.InvariantCulture),
+            _ => string.Empty,
+        };
+    }
+
+    // The records with the smallest ids of each entity, so that two checks show the same ones, each with its old row.
+    private static async Task<IReadOnlyList<LoadReportSample>> SampleAsync(
+        ILoadSnapshot snapshot, EolentDbContext db, LoadPlan plan, LoadMapping mapping, List<LoadMapRow> mine, CancellationToken cancellationToken)
+    {
+        var samples = new List<LoadReportSample>();
+        foreach (var group in plan.Entries.GroupBy(static e => e.Entity))
+        {
+            var loaded = mine.Where(r => r.Entity == group.Key && r.State != "merged").ToDictionary(static r => r.LegacyId, static r => r.NewId, StringComparer.Ordinal);
+            var ids = loaded.Values.ToHashSet();
+            var records = new SortedDictionary<string, (Guid Id, object Record)>(StringComparer.Ordinal);
+            await foreach (var (id, record) in LoadRecords.ReadAllAsync(db, group.First().Writer.RecordType).WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                if (ids.Contains(id))
+                {
+                    records[id.ToString("D")] = (id, record);
+                    if (records.Count > Samples)
+                    {
+                        records.Remove(records.Keys.Last());
+                    }
+                }
+            }
+
+            var chosen = records.Values.ToDictionary(static r => r.Id, static r => r.Record);
+            var found = new List<LoadReportSample>();
+            foreach (var entry in group)
+            {
+                await foreach (var row in snapshot.ReadAsync(entry.Read, cancellationToken).ConfigureAwait(false))
+                {
+                    if (LegacyIdOf(mapping, entry, row) is not { } legacyId || !loaded.TryGetValue(legacyId, out var sample) || !chosen.ContainsKey(sample))
+                    {
+                        continue;
+                    }
+
+                    found.Add(new LoadReportSample(
+                        entry.Entity,
+                        legacyId,
+                        sample,
+                        entry.Columns.ToDictionary(static c => c.Key, c => row[c.Value] is { } value ? GroupText(value) : null, StringComparer.Ordinal),
+                        entry.Fields.ToDictionary(
+                            static f => f.Name,
+                            f => chosen[sample].GetType().GetProperty(PlanSeries.PropertyName(f.Name))?.GetValue(chosen[sample]) is { } value ? Shown(value) : null,
+                            StringComparer.Ordinal)));
+                }
+            }
+
+            samples.AddRange(found.DistinctBy(static s => s.Id).OrderBy(static s => s.Id.ToString("D"), StringComparer.Ordinal));
+        }
+
+        return samples;
+    }
+
+    // Null for a row without a usable key, which the run rejected.
+    private static string? LegacyIdOf(LoadMapping mapping, PlanEntry entry, object?[] row)
+    {
+        try
+        {
+            return LoadValues.Key(row.Take(entry.Read.KeyLength)) is { } key ? LegacyIds.Of(mapping.Source, entry.Mapping.Name, key).LegacyId : null;
+        }
+        catch (LoadRowException)
+        {
+            return null;
+        }
+    }
+
+    private static string Shown(object value) => value switch
+    {
+        DateTimeOffset moment => moment.ToString("yyyy-MM-dd'T'HH:mm:ssK", CultureInfo.InvariantCulture),
+        Money money => money.Amount.ToString(CultureInfo.InvariantCulture) + " " + money.Currency.Code,
+        _ => GroupText(value),
+    };
+}

@@ -111,7 +111,6 @@ public sealed class LoadTests
     // What a mapping asks for is done or refused, never left out without a word.
     [Theory]
     [InlineData("merge", "[]")]
-    [InlineData("checks", "[]")]
     public void A_part_that_is_not_built_yet_is_refused(string part, string value)
         => Assert.Contains($"\"{part}\" is not built", Assert.Throws<LoadRefusedException>(() => Plan(Name, rest: $", \"{part}\": {value}")).Message, StringComparison.Ordinal);
 
