@@ -123,6 +123,10 @@ internal sealed class ReportEntity
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? Columns { get; set; }
 
+    /// <summary>The owner's texts that <c>q</c> searches besides what names the record: property names; absent, the codes and numbers that the list shows.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? SearchBy { get; set; }
+
     /// <summary>The properties the list can be sorted by besides the order of the key (<c>id</c>), and <c>createdAt</c> and <c>updatedAt</c>: the owner's to change.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? SortBy { get; set; }

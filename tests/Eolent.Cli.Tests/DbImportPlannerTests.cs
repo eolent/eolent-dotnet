@@ -63,6 +63,24 @@ public sealed class DbImportPlannerTests
         Assert.Contains(again.Problems, p => p.Contains("filterBy names customerId, which refers to a table without an entity", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void A_search_takes_the_codes_and_numbers_of_the_list_and_never_a_number_of_a_person()
+    {
+        var people = Table("people", ("id", "int4", false, null), ("name", "varchar", false, 100), ("codigo_interno", "varchar", false, 20), ("tax_number", "varchar", false, 20), ("sigla", "varchar", false, 10), ("city", "varchar", false, 50), ("cpf", "varchar", false, 14));
+        people.Uniques.Add(new DbUnique("people_sigla", ["sigla"], true));
+        people.Uniques.Add(new DbUnique("people_cpf", ["cpf"], true));
+        var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
+        schema.Tables.Add(people);
+        var report = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, null, new Dictionary<string, EarlierTable>(StringComparer.Ordinal)));
+        var person = Assert.Single(report.Entities);
+        person.Columns = ["codigoInterno", "taxNumber", "sigla", "city", "cpf"];
+
+        Assert.Equal(["codigoInterno", "sigla"], ImportPlanner.SearchColumns(report, person));
+
+        person.SearchBy = ["city", "name"];
+        Assert.Equal(["city"], ImportPlanner.SearchColumns(report, person));
+    }
+
     private static DbTable Table(string name, params (string Name, string Type, bool Nullable, int? Length)[] columns)
     {
         var table = new DbTable { Name = name };

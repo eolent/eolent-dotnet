@@ -71,13 +71,25 @@ internal static class ImportMarkdown
         Line();
         Line("## Lists");
         Line();
-        Line("The columns of each list after the one that names the record (chosen for you: a code of the record, then references with a name, codes and states, amounts and dates; to change them write `entities[].columns`, a list of property names and `createdAt` in your order), and what the list is sorted and filtered by besides the identifier (`entities[].sortBy` and `filterBy`: property names, `createdAt`, `updatedAt`). The screens filter only by columns that they show. `q` searches the text that names a record, or its number, and reads every row to search a text.");
+        Line("The columns of each list after the one that names the record (chosen for you: a code of the record, then references with a name, codes and states, amounts and dates; to change them write `entities[].columns`, a list of property names and `createdAt` in your order), and what the list is sorted and filtered by besides the identifier (`entities[].sortBy` and `filterBy`: property names, `createdAt`, `updatedAt`). The screens filter only by columns that they show. `q` searches the text that names a record, or its number, and the codes and numbers under Searched (chosen for you: columns of the list that are a code or a number by their name or unique alone, never a number of a person; to change them write `entities[].searchBy`, a list of property names). A search for a part of a text reads every row, also with an ordinary index. What is typed goes into the address of the request, which servers log.");
         Line();
-        Line("| Entity | Columns | Sorted by | Filtered by |");
-        Line("|---|---|---|---|");
+        Line("| Entity | Columns | Sorted by | Filtered by | Searched |");
+        Line("|---|---|---|---|---|");
         foreach (var entity in report.Entities)
         {
-            Line($"| {entity.Name} | {Cell(string.Join(", ", entity.Columns ?? ImportPlanner.ListColumns(report, entity)))} | {Cell(string.Join(", ", entity.SortBy ?? []))} | {Cell(string.Join(", ", entity.FilterBy ?? []))} |");
+            Line($"| {entity.Name} | {Cell(string.Join(", ", entity.Columns ?? ImportPlanner.ListColumns(report, entity)))} | {Cell(string.Join(", ", entity.SortBy ?? []))} | {Cell(string.Join(", ", entity.FilterBy ?? []))} | {Cell(string.Join(", ", new[] { entity.DisplayField ?? (report.Table(entity.Root)?.Key?.Shown is { Answer: "yes" } key ? key.Property : null) }.OfType<string>().Concat(ImportPlanner.SearchColumns(report, entity)).Distinct(StringComparer.Ordinal)))} |");
+        }
+
+        var scanned = SearchedInFull(report).ToList();
+        if (scanned.Count > 0)
+        {
+            Line();
+            Line("These searched columns are in large tables and no index starts with them, so every search reads all of their table. Take a column out with `searchBy`, or add an index that serves a search for a part of a text:");
+            Line();
+            foreach (var column in scanned)
+            {
+                Line("- " + column);
+            }
         }
 
         var unindexed = Unindexed(report).ToList();
@@ -166,6 +178,15 @@ internal static class ImportMarkdown
                         .Where(c => table.Indexed?.Contains(c.Column) != true)
                         .Select(c => $"{table.Table}.{c.Column} ({entity.Name})"))
                     .Take(1)))
+            .Distinct(StringComparer.Ordinal);
+
+    private static IEnumerable<string> SearchedInFull(ImportReport report)
+        => report.Entities.SelectMany(entity => ImportPlanner.SearchColumns(report, entity).Append(entity.DisplayField)
+                .SelectMany(name => entity.AllTables().Select(report.Table).OfType<ReportTable>()
+                    .Where(static table => table.Rows >= ImportPlanner.LargeToSearch)
+                    .SelectMany(table => table.Columns
+                        .Where(c => c.Property is not null && c.Property == name && table.Indexed?.Contains(c.Column) != true)
+                        .Select(c => $"{table.Table}.{c.Column} ({entity.Name}, {(table.RowsExact ? "" : "about ")}{table.Rows} rows)"))))
             .Distinct(StringComparer.Ordinal);
 
     private static IEnumerable<string> Remarks(ReportColumn column)

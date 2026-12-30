@@ -316,6 +316,11 @@ internal static class ImportStoreTests
                         Assert.Single(found.Items);
                 """
             : "";
+        search += string.Concat(entity.Searched.Where(static x => !x.Part.Optional).Select(x => $$"""
+
+
+                        Assert.Contains((await store.ListAsync(10, null, new {{name}}Filter(SearchText: {{Literal(Text(x.Column.Source, 2))}}), CancellationToken.None))!.Items, static r => r.{{x.Name}} == {{Literal(Text(x.Column.Source, 2))}});
+                """));
         var parts = entity.Parts.Count > 1
             ? string.Concat(entity.Properties.Where(x => x.Part.Alias != "root" && x.Nullable).Select(x => $"\n        Assert.NotNull(record.{x.Name});"))
             : "";

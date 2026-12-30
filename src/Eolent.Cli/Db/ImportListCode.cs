@@ -242,11 +242,15 @@ internal static class ImportListCode
 
     private static string Search(GenEntity entity, string? searched)
     {
+        // The texts q looks into: the one that names a record, and the codes and numbers of the report.
+        List<string> texts = [.. searched is null ? Array.Empty<string>() : [searched + (entity.Display!.Nullable ? "!" : "")],
+            .. entity.Searched.Select(p => Column(p) + (Nullable(p) ? "!" : ""))];
+        var any = string.Join(" || ", texts.Select(static t => $"{t}.ToLower().Contains(needle)"));
         if (entity.Number is { } number)
         {
             var clr = number.Column.Clr;
-            var text = searched is null ? "" : $" || {searched}{(entity.Display!.Nullable ? "!" : "")}.ToLower().Contains(needle)";
-            var lower = searched is null ? "" : "            var needle = filter.SearchText.ToLowerInvariant();\n";
+            var text = texts.Count == 0 ? "" : $" || {any}";
+            var lower = texts.Count == 0 ? "" : "            var needle = filter.SearchText.ToLowerInvariant();\n";
             return $$"""
 
                         if (!string.IsNullOrEmpty(filter.SearchText))
@@ -270,28 +274,40 @@ internal static class ImportListCode
                             var needle = filter.SearchText.ToLowerInvariant();
                             // EF Core translates neither a culture nor a comparison: ToLower() becomes the lower case of the database.
                 #pragma warning disable CA1304, CA1311, CA1862
-                            rows = rows.Where(x => {{searched}}{{(entity.Display!.Nullable ? "!" : "")}}.ToLower().Contains(needle));
+                            rows = rows.Where(x => {{any}});
                 #pragma warning restore CA1304, CA1311, CA1862
                         }
 
                 """;
         }
 
+        var shortId = $"x.Root.{entity.Root.IdentifierMember}.ToString().ToLower().Substring(28).Contains(needle)";
+        var where = texts.Count == 0
+            ? $$"""
+                            if (needle.Length < 4)
+                            {
+                                rows = rows.Where(static x => false);
+                            }
+
+                            // EF Core translates neither a culture nor a range: ToString() and ToLower() become the text of the id in lower case on both databases.
+                #pragma warning disable CA1304, CA1305, CA1311, CA1862, IDE0057
+                            rows = rows.Where(x => {{shortId}});
+                #pragma warning restore CA1304, CA1305, CA1311, CA1862, IDE0057
+                """
+            : $$"""
+                            var whole = needle.Length >= 4;
+                            // EF Core translates neither a culture nor a range: ToString() and ToLower() become the text of the id in lower case on both databases.
+                #pragma warning disable CA1304, CA1305, CA1311, CA1862, IDE0057
+                            rows = rows.Where(x => (whole && {{shortId}}) || {{any}});
+                #pragma warning restore CA1304, CA1305, CA1311, CA1862, IDE0057
+                """;
         return $$"""
 
                     if (!string.IsNullOrEmpty(filter.SearchText))
                     {
                         // No text names a record: q is its short id, the last eight hexadecimal digits of the id, or a part of it of at least four characters. No index holds it: the rows are scanned.
                         var needle = filter.SearchText.Trim().ToLowerInvariant();
-                        if (needle.Length < 4)
-                        {
-                            rows = rows.Where(static x => false);
-                        }
-
-                        // EF Core translates neither a culture nor a range: ToString() and ToLower() become the text of the id in lower case on both databases.
-            #pragma warning disable CA1304, CA1305, CA1311, CA1862, IDE0057
-                        rows = rows.Where(x => x.Root.{{entity.Root.IdentifierMember}}.ToString().ToLower().Substring(28).Contains(needle));
-            #pragma warning restore CA1304, CA1305, CA1311, CA1862, IDE0057
+            {{where}}
                     }
 
             """;

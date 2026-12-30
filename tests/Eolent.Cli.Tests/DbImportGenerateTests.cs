@@ -464,6 +464,35 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_code_of_the_list_is_searched_with_what_names_the_record()
+    {
+        var report = Report();
+        report.Tables[1].Columns.Add(Column("product_code", "field", "productCode", "string", "text"));
+        report.Entities[1].Columns = ["productCode"];
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var store = await File.ReadAllTextAsync(Path.Combine(_root, "src", "Acme.Shop", "Acme.Shop.Infrastructure", "ProductStore.cs"));
+        Assert.Contains("x.Root.Name.ToLower().Contains(needle) || x.Root.ProductCode.ToLower().Contains(needle)", store, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("kind")]
+    [InlineData("colour")]
+    public async Task A_search_by_what_is_no_text_is_refused(string name)
+    {
+        var report = Report();
+        report.Entities[1].SearchBy = [name];
+        await SaveAsync(report);
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains($"searchBy names {name}, which is not a text of it", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
     public async Task An_existing_module_is_never_rewritten_and_the_database_options_are_refused()
     {
         await SaveAsync(Report());

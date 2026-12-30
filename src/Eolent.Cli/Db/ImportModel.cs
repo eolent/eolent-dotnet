@@ -58,6 +58,9 @@ internal sealed record GenEntity(ReportEntity Source, IReadOnlyList<GenPart> Par
     /// <summary>The columns of the list after the one that names the record, as the screens name them.</summary>
     public IReadOnlyList<string> Columns { get; init; } = [];
 
+    /// <summary>The texts that <c>q</c> searches besides what names the record.</summary>
+    public IReadOnlyList<GenProperty> Searched { get; init; } = [];
+
     /// <summary>The schema of the entity's tables.</summary>
     public required string Schema { get; init; }
 
@@ -375,7 +378,18 @@ internal static class ImportModel
         var columns = (entity.Columns ?? ImportPlanner.ListColumns(report, entity)).Distinct(StringComparer.Ordinal)
             .Select(n => n == "createdAt" ? (created is null ? null : "createdAt") : properties.Find(p => p.Column.Source.Property == n)?.Wire)
             .OfType<string>().Where(n => n != display?.Wire).ToList();
-        return new GenEntity(entity, parts, properties, references, created, updated, display) { Schema = report.Schema, Writable = writable, Sorts = sorts, Filters = filters, Columns = columns };
+        var searched = new List<GenProperty>();
+        foreach (var name in ImportPlanner.SearchColumns(report, entity))
+        {
+            var property = properties.Find(p => p.Column.Source.Property == name && p.Type == "string" && p.Column.Clr == "string" && p.Column.Source.Codes is null)
+                ?? throw new ImportException($"{entity.Name}: searchBy names {name}, which is not a text of it: q searches texts that are no codes");
+            if (property != display)
+            {
+                searched.Add(property);
+            }
+        }
+
+        return new GenEntity(entity, parts, properties, references, created, updated, display) { Searched = searched, Schema = report.Schema, Writable = writable, Sorts = sorts, Filters = filters, Columns = columns };
     }
 
     /// <summary>The class of a column as the row holds it: narrow integers stay narrow, a time without a zone is a <c>DateTime</c>.</summary>

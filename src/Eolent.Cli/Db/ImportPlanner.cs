@@ -755,6 +755,52 @@ internal static class ImportPlanner
         return chosen;
     }
 
+    /// <summary>A table of this many rows is large enough to say that a search reads all of it.</summary>
+    public const long LargeToSearch = 100_000;
+
+    /// <summary>The texts that <c>q</c> searches besides what names the record: the report's own, else the columns shown in the list that are a code or a number by their name, or unique alone.</summary>
+    public static List<string> SearchColumns(ImportReport report, ReportEntity entity)
+    {
+        if (entity.SearchBy is { } chosen)
+        {
+            return [.. chosen.Distinct(StringComparer.Ordinal).Where(n => n != entity.DisplayField)];
+        }
+
+        var shown = entity.Columns ?? ListColumns(report, entity);
+        return entity.AllTables().Select(report.Table).OfType<ReportTable>()
+            .SelectMany(table => table.Columns
+                .Where(c => c.Property is not null && c.Property != entity.DisplayField && shown.Contains(c.Property) && c.Use is "field" or "readOnly" && c.Type == "string" && c.Codes is null)
+                .Where(c => !IsPersonal(c.Property!) && !IsPersonal(c.Column)
+                    && (IsReferenceNumber(c.Property!) || table.Unique?.Exists(u => u.Count == 1 && u[0] == c.Column) == true)))
+            .Select(static c => c.Property!).Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    // The words of a property or column name, in lower case: codigo_barras and codigoBarras are codigo and barras.
+    private static IEnumerable<string> Words(string name)
+    {
+        var start = 0;
+        for (var i = 1; i <= name.Length; i++)
+        {
+            if (i == name.Length || name[i] == '_' || (char.IsUpper(name[i]) && !char.IsUpper(name[i - 1])) || (char.IsDigit(name[i]) && !char.IsDigit(name[i - 1])))
+            {
+                if (name[start..i].Trim('_') is { Length: > 0 } word)
+                {
+                    yield return word.ToUpperInvariant();
+                }
+
+                start = i;
+            }
+        }
+    }
+
+    private static bool IsReferenceNumber(string name) => Words(name).Any(static w => w is "CODE" or "CODIGO" or "NUMBER" or "NUMERO" or "SKU" or "BARCODE" or "EAN" or "REFERENCE" or "REFERENCIA");
+
+    // A number of a person, of their money or one that lets somebody in is never searched unless the owner says so.
+    private static bool IsPersonal(string name) => Words(name).Any(static w => w is "CPF" or "CNPJ" or "SSN" or "SIN" or "NIF" or "NIN" or "PESEL" or "RG" or "CNH" or "IBAN" or "PIN" or "OTP"
+        or "PASSPORT" or "PASSAPORTE" or "CARD" or "CARTAO" or "ACCOUNT" or "CONTA" or "BANK" or "BANCO" or "CREDIT" or "SOCIAL" or "SECURITY" or "INSURANCE" or "NATIONAL" or "PERSONAL" or "BIRTH"
+        or "TAX" or "VAT" or "IDENTITY" or "IDENTIDADE" or "ID" or "DOCUMENT" or "DOCUMENTO" or "LICENSE" or "LICENCE" or "PHONE" or "TELEFONE" or "CELULAR" or "MOBILE"
+        or "ACCESS" or "VERIFICATION" or "PASSWORD" or "SENHA" or "SECRET" or "TOKEN" or "RECOVERY" or "INVITE");
+
     private static bool IsState(string property) => property.Contains("status", StringComparison.OrdinalIgnoreCase) || property.Contains("state", StringComparison.OrdinalIgnoreCase)
         || property.Contains("situacao", StringComparison.OrdinalIgnoreCase) || property.Equals("estado", StringComparison.OrdinalIgnoreCase);
 
