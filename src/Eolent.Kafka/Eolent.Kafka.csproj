@@ -12,7 +12,6 @@
     <ProjectReference Include="..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
     <!-- The Kafka client. Its native library carries licences outside the allowed list: hub ADR 0005 accepts them for this package only, so nothing else here references either. -->
     <PackageReference Include="Confluent.Kafka" />
-    <PackageReference Include="librdkafka.redist" />
   </ItemGroup>
 
   <ItemGroup>
