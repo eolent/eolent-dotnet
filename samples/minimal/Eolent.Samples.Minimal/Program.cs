@@ -53,6 +53,7 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new RegistersModule());
     modules.AddModule(new NotesModule());
     modules.AddModule(new ContractsModule());
+    modules.AddModule(new DealsModule());
     modules.AddModule(new SalesModule());
     if (bench)
     {
@@ -122,6 +123,7 @@ app.MapEolentWidgets();
 app.MapEolentRegisters();
 app.MapEolentNotes();
 app.MapEolentContracts();
+app.MapEolentDeals();
 app.MapEolentSales();
 SoftDeleteConformance.Map(app, app.Environment);
 if (bench)

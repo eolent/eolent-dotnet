@@ -69,6 +69,8 @@ namespace Eolent.Samples.Minimal
 
         public DbSet<Eolent.Contracts.Domain.Partner> Partners => Set<Eolent.Contracts.Domain.Partner>();
 
+        public DbSet<Eolent.Deals.Domain.Deal> Deals => Set<Eolent.Deals.Domain.Deal>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -142,6 +144,17 @@ namespace Eolent.Samples.Minimal
                 partner.Property(static p => p.Id).ValueGeneratedNever();
                 partner.Property(static p => p.Name).HasMaxLength(200).IsRequired();
                 partner.HasIndex(static p => new { p.TenantId, p.Name });
+            });
+            modelBuilder.Entity<Eolent.Deals.Domain.Deal>(deal =>
+            {
+                deal.ToTable("deals");
+                deal.HasKey(static d => d.Id);
+                deal.Property(static d => d.Id).ValueGeneratedNever();
+                deal.Property(static d => d.Name).HasMaxLength(200).IsRequired();
+                deal.Property(static d => d.Amount).HasPrecision(18, 2);
+                deal.Property(static d => d.Discount).HasPrecision(5, 2);
+                deal.Property(static d => d.State).HasMaxLength(10).IsRequired();
+                deal.HasIndex(static d => new { d.TenantId, d.Name });
             });
             if (!_bench)
             {

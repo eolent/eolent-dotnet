@@ -310,9 +310,21 @@
       "softDelete",
       "import",
       "lines",
-      "history"
+      "history",
+      "warnings"
     ],
     "culture": "cs"
+  },
+  "warnings": {
+    "collectionPath": "/api/v1/deals",
+    "record": { "amount": 10, "state": "open" },
+    "nameProperty": "name",
+    "namesake": { "code": "Deals.Deal.NameExists", "pointer": "/name" },
+    "second": { "code": "Deals.Deal.LargeAmount", "pointer": "/amount", "values": { "amount": 5000 } },
+    "error": { "code": "Deals.Deal.DiscountTooHigh", "pointer": "/discount", "values": { "discount": 90 } },
+    "onDelete": { "code": "Deals.Deal.AlreadyWon", "values": { "state": "won" } },
+    "principals": { "noConfirm": { "tokenEnv": "EOLENT_TOKEN_WR_NOCONFIRM" } },
+    "import": true
   },
   "recordAccess": {
     "person": { "collectionPath": "/api/v1/tickets", "createBody": { "title": "conformance ticket" } },
