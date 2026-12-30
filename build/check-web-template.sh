@@ -4,9 +4,10 @@
 # The kit (@eolent/*) is not on npm yet (GL3), so the packages are the tarballs that `pnpm check:packages` of eolent-react writes (artifacts/*.tgz).
 # With --browser it goes on (GL1d): the application runs against a PostgreSQL and the reference identity provider, and a browser (Playwright) signs in, creates a record and checks a read-only user (build/web-browser).
 # With CHECK_AUTH=own the application is generated with `eolent new --auth own --web`: a host with its own tokens and a web project that signs in with a password form (no identity screens; no --browser).
-# Usage: [CHECK_AUTH=own] build/check-web-template.sh <folder with the kit tarballs> [--browser]   (run from the repository root, after `dotnet build Eolent.sln -c Release`; needs node 22 or later, npm and network for the other npm packages;
+# Usage: [CHECK_AUTH=own] build/check-web-template.sh <folder with the kit tarballs> [--browser]   (run from the repository root; it builds Release first; needs node 22 or later, npm and network for the other npm packages;
 #        --browser also needs Docker and a reference identity provider that is up and bootstrapped: deploy/reference-idp/up.sh, bootstrap.sh)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 tarballs="$(cd "${1:?usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]}" && pwd)"
