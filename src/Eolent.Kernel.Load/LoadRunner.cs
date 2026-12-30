@@ -540,10 +540,10 @@ public static partial class LoadRunner
                 // Without versions nobody can tell whether a person changed the record, so it is never written again.
                 var versioned = record.Version is not null && known.Version is not null;
                 var changedRow = known.Hash != row.Hash;
-                var changedRecord = versioned && record.Version != known.Version;
+                var changedRecord = ChangedSinceLoad(record, known);
                 if (changedRecord)
                 {
-                    if (entry.Writer.CanUpdate && request.Overwrite.Contains(entry.Entity) && _overwritten < _confirmed.Overwritten)
+                    if (MayOverwrite(entry) && _overwritten < _confirmed.Overwritten)
                     {
                         _overwritten++;
                         work.Add(new Work(row, known, record.Version, true));

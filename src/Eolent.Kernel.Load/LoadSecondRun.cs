@@ -29,7 +29,7 @@ public static partial class LoadRunner
             var deleted = 0;
             foreach (var entry in plan.Entries)
             {
-                var overwrite = entry.Writer.CanUpdate && request.Overwrite.Contains(entry.Entity);
+                var overwrite = MayOverwrite(entry);
                 var delete = request.DeleteGone && entry.Writer.Delete is not null;
                 // An entry of which nothing is counted is not read for it.
                 if (!overwrite && !delete)
@@ -47,7 +47,7 @@ public static partial class LoadRunner
                         var db = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
                         var loaded = await MapAsync(db, entry.Entity, batch.Select(static r => r.LegacyKey!), cancellationToken).ConfigureAwait(false);
                         var records = await LoadRecords.ReadAsync(db, entry.Writer.RecordType, [.. loaded.Values.Select(static r => r.NewId)], cancellationToken).ConfigureAwait(false);
-                        overwritten += loaded.Values.Count(m => m.Version is not null && records.TryGetValue(m.NewId, out var r) && !r.Deleted && r.Version is not null && r.Version != m.Version);
+                        overwritten += loaded.Values.Count(m => records.TryGetValue(m.NewId, out var r) && !r.Deleted && ChangedSinceLoad(r, m));
                     }
 
                     batch.Clear();
@@ -101,6 +101,12 @@ public static partial class LoadRunner
 
             _confirmed = counts;
         }
+
+        // Whether a run may write over a change that a person made to records of the entry. The count that a person confirms and the run itself ask this and ChangedSinceLoad.
+        private bool MayOverwrite(PlanEntry entry) => entry.Writer.CanUpdate && request.Overwrite.Contains(entry.Entity);
+
+        // A record that somebody changed since the load wrote it. Without versions nobody can tell, so it is not.
+        private static bool ChangedSinceLoad(RecordState record, LoadMapRow known) => record.Version is not null && known.Version is not null && record.Version != known.Version;
 
         private static bool Untouched(Dictionary<Guid, RecordState> records, LoadMapRow row)
             => row.Version is not null && records.TryGetValue(row.NewId, out var record) && !record.Deleted && record.Version == row.Version;

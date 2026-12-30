@@ -205,6 +205,8 @@ public sealed class Switches
     public Func<IServiceProvider, Guid, Task>? BeforeUpdate { get; set; }
 
     public Func<IServiceProvider, Guid, Task>? BeforeDelete { get; set; }
+
+    public Func<IServiceProvider, Guid, Task>? AfterDelete { get; set; }
 }
 
 // The users of the tenants, as the identity module of an application knows them.
@@ -423,6 +425,10 @@ internal static class SalesWriters
 
         db.Projects.Remove(project);
         await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+        if (services.GetRequiredService<Switches>().AfterDelete is { } after)
+        {
+            await after(services, id);
+        }
     }
 
     public static async Task<Guid> CreateDealAsync(IServiceProvider services, CreateDeal request, LoadRecord record, CancellationToken cancellationToken)
