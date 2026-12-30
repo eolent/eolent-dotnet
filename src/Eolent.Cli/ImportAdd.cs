@@ -244,7 +244,9 @@ public sealed partial class CliApp
         }
 
         const string Commit = "        _store.Add(entity);\n        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);\n";
-        var method = Regex.Match(code, $@"\bCreateAsync\(\s*Create{entity}\s+(?<request>\w+)\s*,", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        // An entity with a loading operation commits in AddAsync, which its CreateAsync calls.
+        var method = Regex.Match(code, $@"\bAddAsync\(\s*Create{entity}\s+(?<request>\w+)\s*,", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        method = method.Success ? method : Regex.Match(code, $@"\bCreateAsync\(\s*Create{entity}\s+(?<request>\w+)\s*,", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         var at = method.Success ? code.IndexOf(Commit, method.Index, StringComparison.Ordinal) : -1;
         var next = method.Success ? code.IndexOf("\n    }\n", method.Index, StringComparison.Ordinal) : -1;
 

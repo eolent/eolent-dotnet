@@ -10,7 +10,7 @@ namespace Eolent.Cli;
 /// The files of one entity of a module, as text. The shape is that of the <c>eolent-module</c> template (the CI job <c>template</c> adds an entity to a generated module, builds it and runs its tests,
 /// so the two cannot drift apart); what the template cannot do, a list of fields, is done here.
 /// </summary>
-internal static class EntityGenerator
+internal static partial class EntityGenerator
 {
     /// <summary>The files, as paths relative to the module's folder (<c>src/Prefix.Module</c>) or, for tests, to the solution (<c>tests/...</c>), with their text.</summary>
     public static IReadOnlyList<(string Path, string Text)> Files(string prefix, string module, EntityDefinition entity)
@@ -24,6 +24,7 @@ internal static class EntityGenerator
             ($"{ns}.Application/{entity.Name}Rules.cs", Fill(RulesFile(entity))),
             ($"{ns}.Application/{entity.Name}Store.cs", Fill(StoreInterfaceFile(entity))),
             ($"{ns}.Application/{entity.Name}Service.cs", Fill(ServiceFile(entity))),
+            .. (Loads(entity) ? [($"{ns}.Application/{entity.Name}Load.cs", Fill(LoadFile(entity)))] : Array.Empty<(string, string)>()),
             .. (entity.Secrets.Count > 0 ? [($"{ns}.Application/{entity.Name}Secrets.cs", Fill(SecretsFile(entity)))] : Array.Empty<(string, string)>()),
             .. (entity.Lookup ? [($"{ns}.Application/{entity.Name}Seed.cs", Fill(SeedFile(entity)))] : Array.Empty<(string, string)>()),
             ($"{ns}.Contracts/{entity.Name}Lookup.cs", Fill(LookupFile)),
@@ -177,6 +178,7 @@ internal static class EntityGenerator
 
             {{props.ToString().TrimEnd('\n')}}
 
+            {{(Loads(entity) ? LegacyIdProperty : string.Empty)}}
                 /// <summary>When the row was created.</summary>
                 public DateTimeOffset CreatedAt { get; set; }
             {{(entity.SoftDelete ? "\n    /// <summary>Whether the row is deleted: a delete keeps it, hidden, until it is restored or purged (hub ADR 0039). The data layer sets it.</summary>\n    public bool IsDeleted { get; set; }\n\n    /// <summary>When the row was deleted; the data layer sets it.</summary>\n    public DateTimeOffset? DeletedAt { get; set; }\n\n    /// <summary>Who deleted the row (null when the system did); the data layer sets it.</summary>\n    public Guid? DeletedBy { get; set; }\n" : string.Empty)}}
@@ -605,18 +607,31 @@ internal static class EntityGenerator
 
         """;
 
+    private static string PlainCreate(EntityDefinition entity, string commit, string assign) => $$"""
+                /// <summary>Creates a @Entity@.</summary>
+                public async Task<@Entity@> CreateAsync(Create@Entity@ request, CancellationToken cancellationToken)
+                {
+                    ArgumentNullException.ThrowIfNull(request);
+                    new Create@Entity@Validator().Validate(request).ThrowIfInvalid();
+            {{ReferenceChecks(entity, "request")}}
+            @LookupBegin@
+                    await RefuseTakenCodeAsync(request.Code, null, cancellationToken).ConfigureAwait(false);
+            @LookupEnd@
+            {{(entity.Owned == "department" ? "        var departmentId = await RecordOwnership.ChooseDepartmentAsync(_departments, \"@modulekey@.@Entity@\", request.DepartmentId, cancellationToken).ConfigureAwait(false);\n" : string.Empty)}}
+                    var now = _time.GetUtcNow();
+            {{(entity.Secrets.Count > 0 ? "        var id = _ids.NewId();\n" : string.Empty)}}        var entity = new @Entity@ { Id = {{(entity.Secrets.Count > 0 ? "id" : "_ids.NewId()")}}, {{assign}}, CreatedAt = now, UpdatedAt = now };
+                    _store.Add(entity);
+                    await {{commit}}(cancellationToken).ConfigureAwait(false);
+                    return entity;
+                }
+            """;
+
     private static string ServiceFile(EntityDefinition entity)
     {
         // A server field starts at its default (values=...:default=...) or at the type's; the module writes it afterwards.
         var assign = string.Join(", ", entity.Fields.Where(static f => f.Client || f.Default is not null).Select(static f => f.Server
             ? $"{f.Name} = Create@Entity@Validator.{f.Name}Default"
-            : f.Default is not null
-            ? $"{f.Name} = request.{f.Name} ?? Create@Entity@Validator.{f.Name}Default"
-            : f.IsSecret
-                ? f.Required
-                    ? $"{f.Name} = _secrets.Protect(@Entity@Secrets.{f.Name}, id, request.{f.Name})"
-                    : $"{f.Name} = request.{f.Name} is {{ }} new{f.Name} ? _secrets.Protect(@Entity@Secrets.{f.Name}, id, new{f.Name}) : null"
-                : $"{f.Name} = request.{f.Name}{(f.Required && f.IsValue ? "!.Value" : string.Empty)}"));
+            : $"{f.Name} = {Given(f, "id")}"));
         if (entity.Owned == "department")
         {
             assign = assign.Replace("DepartmentId = request.DepartmentId", "DepartmentId = departmentId", StringComparison.Ordinal);
@@ -646,7 +661,7 @@ internal static class EntityGenerator
             using System.Threading.Tasks;
             using Eolent.Kernel.Errors;
             using Eolent.Kernel.Identifiers;
-            using Eolent.Kernel.Persistence;
+            {{(Loads(entity) ? "using Eolent.Kernel.Loading;\n" : string.Empty)}}using Eolent.Kernel.Persistence;
             {{(entity.Owned == "department" ? "using Eolent.Kernel.RecordAccess;\n" : string.Empty)}}{{(entity.Secrets.Count > 0 ? "using Eolent.Kernel.Settings;\n" : string.Empty)}}using Eolent.Kernel.Validation;
             using @Ns@.Contracts;
             using @Ns@.Domain;
@@ -675,22 +690,7 @@ internal static class EntityGenerator
             {{(entity.Secrets.Count > 0 ? "        ArgumentNullException.ThrowIfNull(secrets);\n        _secrets = secrets;\n" : string.Empty)}}{{(entity.Owned == "department" ? "        ArgumentNullException.ThrowIfNull(departments);\n        _departments = departments;\n" : string.Empty)}}{{LookupAssigns(entity)}}
                 }
 
-                /// <summary>Creates a @Entity@.</summary>
-                public async Task<@Entity@> CreateAsync(Create@Entity@ request, CancellationToken cancellationToken)
-                {
-                    ArgumentNullException.ThrowIfNull(request);
-                    new Create@Entity@Validator().Validate(request).ThrowIfInvalid();
-            {{ReferenceChecks(entity, "request")}}
-            @LookupBegin@
-                    await RefuseTakenCodeAsync(request.Code, null, cancellationToken).ConfigureAwait(false);
-            @LookupEnd@
-            {{(entity.Owned == "department" ? "        var departmentId = await RecordOwnership.ChooseDepartmentAsync(_departments, \"@modulekey@.@Entity@\", request.DepartmentId, cancellationToken).ConfigureAwait(false);\n" : string.Empty)}}
-                    var now = _time.GetUtcNow();
-            {{(entity.Secrets.Count > 0 ? "        var id = _ids.NewId();\n" : string.Empty)}}        var entity = new @Entity@ { Id = {{(entity.Secrets.Count > 0 ? "id" : "_ids.NewId()")}}, {{assign}}, CreatedAt = now, UpdatedAt = now };
-                    _store.Add(entity);
-                    await {{commit}}(cancellationToken).ConfigureAwait(false);
-                    return entity;
-                }
+            {{(Loads(entity) ? LoadMethods(entity, assign, commit) : PlainCreate(entity, commit, assign))}}
 
                 /// <summary>One @Entity@ of the current tenant; <see cref="EolentException.NotFound"/> when there is none (an id of another tenant is the same 404).</summary>
                 public async Task<@Entity@> GetRequiredAsync(Guid id, CancellationToken cancellationToken)
@@ -717,7 +717,7 @@ internal static class EntityGenerator
 
                     if (changed)
                     {
-                        entity.UpdatedAt = _time.GetUtcNow();
+            {{(Loads(entity) ? "            Judge(entity, null);\n" : string.Empty)}}            entity.UpdatedAt = _time.GetUtcNow();
                     }
 
                     await {{commit}}(cancellationToken).ConfigureAwait(false);
@@ -858,6 +858,11 @@ internal static class EntityGenerator
             }
 
             props.Append(";\n");
+        }
+
+        if (Loads(entity))
+        {
+            props.Append(LegacyIdModel);
         }
 
         var search = SearchMethod(entity);
@@ -1365,6 +1370,7 @@ internal static class EntityGenerator
             extra.Append("\n    }\n");
         }
 
+        extra.Append(LoadTest(entity, sample));
         var invalid = display is { Required: true }
             ? "    [Theory]\n    [InlineData(\"\")]\n    [InlineData(\"   \")]\n    public async Task A_@Display@_that_is_empty_is_refused_and_nothing_is_stored(string text)\n    {\n        var (service, store, unit) = Create();\n        await Assert.ThrowsAsync<EolentValidationException>(() => service.CreateAsync(Valid() with { @Display@ = text }, CancellationToken.None));\n        Assert.Empty(store.Rows);\n        Assert.Equal(0, unit.Commits);\n    }\n"
             : string.Empty;
