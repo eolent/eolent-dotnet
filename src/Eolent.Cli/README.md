@@ -56,6 +56,7 @@ Exit codes: 0 done, 1 a step failed, 2 the command line is wrong.
 export EOLENT_DB_CONNECTION='Host=localhost;Database=shop;Username=reader;Password=...'
 eolent db import --module Shop --schema shop --dry-run   # reads, writes nothing, lists the files
 eolent db import --module Shop --schema shop             # the report and the scripts
+eolent db import --module Shop --schema shop --for-load  # the report alone, for a load into your own tables (docs/load.md)
 eolent db import --module Shop --provider sqlserver --driver src/Shop.Host/bin/Debug/net10.0/Shop.Host.dll
 ```
 

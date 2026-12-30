@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Eolent.Cli.Db;
 
 namespace Eolent.Cli.Tests;
 
@@ -342,6 +343,62 @@ public sealed class LoadAddTests : IDisposable
         Assert.Equal(mapping, Read("load/mapping.json"));
         Assert.Contains("load/mapping.json has no entry for Sales.AuditNote", Read("load/gaps.md"), StringComparison.Ordinal);
         Assert.Contains("Eolent.Parties.Load", Read("src/Acme.Load/Acme.Load.csproj"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Foreign_table_names_give_a_names_file_to_fill_in_and_not_an_error()
+    {
+        Write("import/Sales.import.json", """
+            { "formatVersion": 1, "module": "Sales", "schema": "public", "entities": [ { "name": "Bestellung", "plural": "Bestellungen", "root": "bestellung" } ],
+              "tables": [ { "table": "bestellung", "key": { "column": "id" }, "columns": [
+                { "column": "id", "use": "key" },
+                { "column": "nummer", "property": "Nummer" },
+                { "column": "kennwort", "use": "secret" } ] } ] }
+            """);
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        Assert.False(File.Exists(Path.Combine(_root, "load/mapping.json")));
+        var proposed = Read("load/names.json");
+        using (var json = JsonDocument.Parse(proposed))
+        {
+            var table = json.RootElement.GetProperty("tables").GetProperty("bestellung");
+            Assert.Equal(("?", "Bestellung"), (table.GetProperty("entity").GetString(), table.GetProperty("readAs").GetString()));
+            Assert.Equal(["nummer"], table.GetProperty("columns").EnumerateObject().Select(static c => c.Name));
+            Assert.Equal("?", table.GetProperty("columns").GetProperty("nummer").GetProperty("property").GetString());
+        }
+
+        Write("load/names.json", proposed.Replace("\"entity\": \"?\"", "\"entity\": \"Order\"", StringComparison.Ordinal).Replace("\"property\": \"?\"", "\"property\": \"Number\"", StringComparison.Ordinal));
+        Assert.Equal(0, await RunAsync("load", "add", "--describe", "load/names.json"));
+
+        using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
+        var entry = mapping.RootElement.GetProperty("entities")[0];
+        Assert.Equal(("Sales.Order", "nummer"), (entry.GetProperty("target").GetString(), entry.GetProperty("fields").GetProperty("number").GetProperty("column").GetString()));
+    }
+
+    [Fact]
+    public void A_report_for_a_load_asks_nothing_that_only_an_adoption_needs()
+    {
+        var report = ImportReport.Parse("""
+            { "formatVersion": 1, "module": "Sales", "database": "postgresql", "schema": "public",
+              "compatibility": [ { "id": "newColumns", "question": "Does the other application accept new columns?" } ],
+              "entities": [ { "name": "Order", "plural": "Orders", "root": "orders" } ],
+              "tables": [ { "table": "orders", "key": { "column": "id" }, "adoption": { "identifier": "new", "version": "xmin" }, "columns": [
+                { "column": "state", "codes": [ { "value": "1", "name": null } ] },
+                { "column": "placed_on", "required": { "needed": true } } ] } ],
+              "grants": [ "GRANT SELECT ON orders TO eolent_app;" ], "risks": [ "A risk." ] }
+            """, "Sales.import.json");
+
+        var adoption = ImportMarkdown.Render(report);
+        var load = ImportMarkdown.Render(report, forLoad: true);
+
+        foreach (var only in new[] { "compatibility.newColumns", "switch writing on", "## Grants", "## Risks", "## Space", "Identifier:", "required without a default" })
+        {
+            Assert.Contains(only, adoption, StringComparison.Ordinal);
+            Assert.DoesNotContain(only, load, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("orders.state: name the codes 1", load, StringComparison.Ordinal);
     }
 
     [Fact]

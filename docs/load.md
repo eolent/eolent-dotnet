@@ -6,8 +6,8 @@ The load is a program of its own, `src/<App>.Load`, that registers what the host
 
 ## Start
 
-1. Describe the old database: `eolent db import --module <Name> [--describe names.json]` writes `import/<Name>.import.json` from a PostgreSQL or SQL Server database, read-only. Edit it where it asks.
-2. `eolent load add [--source <name>]` makes the load project and `load/mapping.json`, and makes the load key in `load/load-key.env`. Without a report it reads `--describe <names.json>` alone, which names tables and columns and no more.
+1. Describe the old database: `eolent db import --module <Name> --for-load [--describe names.json]` writes `import/<Name>.import.json` from a PostgreSQL or SQL Server database, read-only. Edit it where it asks. `--for-load` leaves out the adoption and rollback scripts and the questions that only an adoption of the database needs.
+2. `eolent load add [--source <name>]` makes the load project and `load/mapping.json`, and makes the load key in `load/load-key.env`. Without a report it reads `--describe <names.json>` alone, which names tables and columns and no more. With a report, a names file says which entity and field a table or column is, before what the report reads. When no table has the name of an entity of the application, `load add` writes nothing but a proposal, `load/names.json`: the names as the tool reads them and `"?"` where you decide. Fill it in and run `load add --describe load/names.json`; what stays `"?"` is not loaded.
 3. Read `load/gaps.md`: every table, column and required field the command could not fill in. Finish the mapping by hand; add the writers that are missing to `Program.cs`.
 4. `eolent migrations add AddLoadMap` and apply it: the application owns the tables of the load.
 

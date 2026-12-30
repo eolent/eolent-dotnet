@@ -108,7 +108,25 @@ internal static partial class LoadAdd
             return null;
         }
 
+        if (names is not null)
+        {
+            Undecided(names);
+            Apply(names, parsed);
+        }
+
         var draft = Fill(source, parsed.Count > 0 ? parsed : [FromDescription(names!)], entities, unreadable, parsed.Count == 0, addOns);
+        // Tables whose names say no entity of the application: a person says which is which, in a file that is proposed to them.
+        var proposal = Path.Combine(root, "load", "names.json");
+        var propose = names is null && parsed.Count > 0 && Proposal(parsed, entities, addOns) is not null;
+        if (propose && draft.Writers.Count == 0 && addOns.Count == 0)
+        {
+            Keep(session, proposal, Proposal(parsed, entities, addOns)!);
+            session.Gaps.AddRange(draft.Gaps);
+            session.Hint("No table has the name of an entity of the application, so nothing else is written: in load/names.json fill each \"?\" with your entity and its field (what stays \"?\" is not loaded)");
+            session.Hint("Then `eolent load add --describe load/names.json`");
+            return null;
+        }
+
         if (draft.Writers.Count == 0 && addOns.Count == 0)
         {
             session.Fail("no table of the description matches an entity of the application: name the entities in the description file (--describe). " + string.Join(" ", draft.Gaps.Take(5)));
@@ -153,6 +171,12 @@ internal static partial class LoadAdd
         else
         {
             session.WriteFile(program, ProgramFile(app, hostProgram, writers, addOns));
+        }
+
+        if (propose)
+        {
+            Keep(session, proposal, Proposal(parsed, entities, addOns)!);
+            session.Hint("Some tables have names of no entity: fill each \"?\" in load/names.json, delete load/mapping.json if you have not changed it, and run `eolent load add --describe load/names.json`");
         }
 
         Keep(session, mapping, draft.Mapping);
@@ -228,6 +252,99 @@ internal static partial class LoadAdd
 
         lines.Insert(at + 1, "// The tables of a load from an old system (spec/load.md): in this application's migrations.\nbuilder.Services.AddEolentLoadMap();");
         return string.Join('\n', lines);
+    }
+
+    private const string Unknown = "?";
+
+    // What the names file leaves as "?" is not said.
+    private static void Undecided(ImportDescription names)
+    {
+        foreach (var table in names.Tables.Values)
+        {
+            table.Entity = table.Entity == Unknown ? null : table.Entity;
+            foreach (var column in table.Columns.Values)
+            {
+                column.Property = column.Property == Unknown ? null : column.Property;
+            }
+        }
+    }
+
+    // A names file over reports: what it says of a table or a column goes before what the report reads.
+    private static void Apply(ImportDescription names, List<ImportReport> reports)
+    {
+        foreach (var report in reports)
+        {
+            foreach (var (table, described) in names.Tables)
+            {
+                if (report.Table(table) is not { } read)
+                {
+                    continue;
+                }
+
+                if (described.Entity is { } entity)
+                {
+                    var known = report.Entities.Find(e => e.Root == table);
+                    if (known is null)
+                    {
+                        report.Entities.Add(new ReportEntity { Name = entity, Root = table });
+                    }
+                    else
+                    {
+                        known.Name = entity;
+                    }
+                }
+
+                foreach (var (column, about) in described.Columns)
+                {
+                    if (read.Columns.Find(c => c.Column == column) is { } target)
+                    {
+                        target.Property = about.Property ?? target.Property;
+                        target.Codes = about.Codes.Count == 0 ? target.Codes : [.. about.Codes.Select(static c => new ReportCode { Value = c.Key, Name = c.Value })];
+                    }
+                }
+            }
+        }
+    }
+
+    // The names file to fill in, in the form that --describe reads: the names as the tool reads them, and "?" where a person decides. Null when every table has its entity.
+    private static string? Proposal(IReadOnlyList<ImportReport> reports, IReadOnlyList<AppEntity> entities, IReadOnlyList<LoadAddOns.AddOn> addOns)
+    {
+        var tables = new JsonObject();
+        var open = false;
+        foreach (var report in reports)
+        {
+            foreach (var entity in report.Entities)
+            {
+                if (report.Table(entity.Root) is not { } table || table.Decision != "import" || tables.ContainsKey(table.Table))
+                {
+                    continue;
+                }
+
+                var target = entities.FirstOrDefault(e => Plain(e.Name) == Plain(entity.Name));
+                var ofAddOn = addOns.Any(a => a.Entities.Any(e => Plain(e) == Plain(entity.Name)));
+                open |= target is null && !ofAddOn;
+                var columns = new JsonObject();
+                foreach (var column in table.Columns.Where(c => c.Use is not ("secret" or "skip" or "key" or "version") && c.Column != table.Key?.Column))
+                {
+                    var field = target?.Fields.FirstOrDefault(f => Plain(f.Name) == Plain(column.Property ?? column.Column) || Plain(f.Name) == Plain(column.Column));
+                    columns[column.Column] = new JsonObject { ["property"] = field?.Wire ?? Unknown, ["readAs"] = column.Property ?? column.Column };
+                }
+
+                tables[table.Table] = new JsonObject { ["entity"] = target?.Name ?? (ofAddOn ? entity.Name : Unknown), ["readAs"] = entity.Name, ["columns"] = columns };
+            }
+        }
+
+        if (!open)
+        {
+            return null;
+        }
+
+        var json = new JsonObject
+        {
+            ["entitiesOfTheApplication"] = new JsonObject(entities.DistinctBy(static e => e.Full).Select(static e => KeyValuePair.Create(e.Full, (JsonNode?)new JsonArray([.. e.Fields.Select(static f => (JsonNode)JsonValue.Create(f.Wire))])))),
+            ["tables"] = tables,
+        };
+        return json.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, NewLine = "\n" }) + "\n";
     }
 
     // The entities a mapping names, or none when it cannot be read: the load says why.

@@ -25,7 +25,7 @@ public sealed partial class CliApp
 
     private async Task<string?> DbImportAsync(Session session, Args args)
     {
-        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver"], 2);
+        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver", "for-load"], 2);
         if (problem is not null)
         {
             return problem;
@@ -85,7 +85,17 @@ public sealed partial class CliApp
             PlanInput Input(DbSchema read) => new(module, read, chosen, previous is null ? null : ImportReport.Parse(previous, file), description, Earlier(folder, module, read));
             var (schema, report) = await ReadAndPlanAsync(kind, driver, connectionString, schemaName, Input).ConfigureAwait(false);
             WriteOutput(session, file, report.ToJson());
-            WriteOutput(session, Path.Combine(folder, module + ".import.md"), ImportMarkdown.Render(report));
+            var forLoad = args.Flag("for-load");
+            WriteOutput(session, Path.Combine(folder, module + ".import.md"), ImportMarkdown.Render(report, forLoad));
+            if (forLoad)
+            {
+                // A load writes into the application's own tables: nothing is adopted, so there is no script and no question about the other application.
+                session.Next.Add(session.DryRun
+                    ? "run the command without --dry-run to write these files"
+                    : $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then `eolent load add`");
+                return null;
+            }
+
             var scripts = AdoptionScripts.Generate(report, schema);
             string Script(string kindOfScript) => Path.Combine(folder, $"{module}.{kindOfScript}.{provider}.sql");
             WriteOutput(session, Script("adopt"), scripts.Adopt);
