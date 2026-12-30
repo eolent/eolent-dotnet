@@ -398,6 +398,21 @@ public abstract class DbImportContract
     }
 
     [Fact]
+    public async Task An_index_of_the_adoptions_name_on_another_column_does_not_make_eolent_id_the_adoptions()
+    {
+        var database = await ShopAsync();
+        var type = database.Provider == "postgresql" ? "uuid" : "uniqueidentifier";
+        var index = AdoptionMarks.IndexName(database.Provider == "postgresql" ? DbKind.PostgreSql : DbKind.SqlServer, "categories");
+        await database.ExecuteAsync($"ALTER TABLE {database.Schema}.categories ADD eolent_id {type} NULL");
+        await database.ExecuteAsync($"CREATE UNIQUE INDEX {index} ON {database.Schema}.categories (name)");
+        using var folder = new ImportFolder();
+
+        Assert.Equal(1, await folder.RunAsync(database, "--module", "Shop"));
+
+        Assert.Contains("no mark of this adoption", folder.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_dry_run_writes_nothing_and_says_what_it_would_write()
     {
         var database = await ShopAsync();
