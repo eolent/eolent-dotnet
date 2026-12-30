@@ -72,9 +72,10 @@ public sealed partial class CliApp
         {
             var folder = Path.Combine(session.WorkingDirectory, "import");
             var file = Path.Combine(folder, module + ".import.json");
-            var previous = File.Exists(file) ? ImportReport.Parse(await File.ReadAllTextAsync(file).ConfigureAwait(false), file) : null;
+            var previous = File.Exists(file) ? await File.ReadAllTextAsync(file).ConfigureAwait(false) : null;
+            var earlierReport = previous is null ? null : ImportReport.Parse(previous, file);
             var description = args.Get("describe") is { } describe ? ReadDescription(Path.GetFullPath(describe, session.WorkingDirectory)) : null;
-            var schemaName = args.Get("schema") ?? previous?.Schema ?? (kind == DbKind.PostgreSql ? "public" : "dbo");
+            var schemaName = args.Get("schema") ?? earlierReport?.Schema ?? (kind == DbKind.PostgreSql ? "public" : "dbo");
             var chosen = args.Get("tables")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
             DbProviderFactory? driver = null;
@@ -95,8 +96,9 @@ public sealed partial class CliApp
                 throw new ImportException($"set the environment variable {variable} to the connection string");
             }
 
-            var schema = await ReadSchemaAsync(kind, driver, connectionString, schemaName).ConfigureAwait(false);
-            var report = ImportPlanner.Plan(new PlanInput(module, schema, chosen, previous, description, Earlier(folder, module, schema)));
+            // The merge changes the earlier report it is given, so each plan reads it anew.
+            PlanInput Input(DbSchema read) => new(module, read, chosen, previous is null ? null : ImportReport.Parse(previous, file), description, Earlier(folder, module, read));
+            var (schema, report) = await ReadAndPlanAsync(kind, driver, connectionString, schemaName, Input).ConfigureAwait(false);
             ReferenceEnforcement.Mark(report, schema);
             WriteOutput(session, file, report.ToJson());
             WriteOutput(session, Path.Combine(folder, module + ".import.md"), ImportMarkdown.Render(report));
@@ -142,12 +144,16 @@ public sealed partial class CliApp
         return null;
     }
 
-    private static async Task<DbSchema> ReadSchemaAsync(DbKind kind, DbProviderFactory? driver, string connectionString, string schema)
+    private static async Task<(DbSchema Schema, ImportReport Report)> ReadAndPlanAsync(DbKind kind, DbProviderFactory? driver, string connectionString, string schema, Func<DbSchema, PlanInput> input)
     {
         await using DbConnection connection = kind == DbKind.PostgreSql ? new NpgsqlConnection() : driver!.CreateConnection()!;
         connection.ConnectionString = connectionString;
         await connection.OpenAsync().ConfigureAwait(false);
-        return await SchemaReader.Create(kind, connection, schema).ReadAsync(CancellationToken.None).ConfigureAwait(false);
+        var reader = SchemaReader.Create(kind, connection, schema);
+        var read = await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+        // A first plan says which columns are asked about or declared; their rows without a target are then counted.
+        await reader.CountMissingTargetsAsync(read, ImportPlanner.ReferencesToCount(ImportPlanner.Plan(input(read))), CancellationToken.None).ConfigureAwait(false);
+        return (read, ImportPlanner.Plan(input(read)));
     }
 
     /// <summary>Removes every value of the connection string from a message, and a password of any length.</summary>
@@ -256,7 +262,7 @@ public sealed partial class CliApp
                 var entity = entities.Find(e => e.RequiredParts.Count > 0 && e.RequiredParts[^1] == table.Table)
                     ?? entities.Find(e => e.Root == table.Table && e.RootOnly)
                     ?? entities.Find(e => e.Root == table.Table && e.RequiredParts.Count == 0);
-                tables.TryAdd(report.Schema == schema.Schema ? table.Table : report.Schema + "." + table.Table, new EarlierTable(report.Module, entity?.Name));
+                tables.TryAdd(report.Schema == schema.Schema ? table.Table : report.Schema + "." + table.Table, new EarlierTable(report.Module, entity?.Name, entities.Exists(e => e.AllTables().Contains(table.Table))));
             }
         }
 

@@ -235,8 +235,9 @@ internal static class ImportModel
                 }
 
                 var type = source.Use == "reference" ? "Guid" : source.Codes is not null ? "string" : ApiClr(source.Type!);
-                // Without a foreign key that the database enforces, a row may name a record that is gone.
-                var nullable = column.Nullable || part.Optional || source is { Use: "reference", References.Enforced: not true };
+                // Without a foreign key that the database enforces, a row may name a record that is gone; a record of another
+                // module may be one that the module does not answer.
+                var nullable = column.Nullable || part.Optional || source is { Use: "reference", References.Enforced: not true } or { Use: "reference", References.Module: not null };
                 var name = Pascal(source.Property!);
                 if (name == entity.Name || Reserved.Contains(name))
                 {

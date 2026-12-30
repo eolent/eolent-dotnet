@@ -82,9 +82,9 @@ public sealed class ImportEndpointTests
         {
         }
 
-        public void RecordImport(string moduleName, string entity, int count)
-        {
-        }
+        public List<(string Module, string Entity, int Count)> Imports { get; } = [];
+
+        public void RecordImport(string moduleName, string entity, int count) => Imports.Add((moduleName, entity, count));
     }
 
     private sealed class Store : IIdempotencyStore
@@ -106,7 +106,7 @@ public sealed class ImportEndpointTests
         public Task ReleaseAsync(string subject, string key, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    private static async Task<IHost> StartAsync(Unit unit, Store? store = null, int? maxRows = null, long? maxBytes = null)
+    private static async Task<IHost> StartAsync(Unit unit, Store? store = null, int? maxRows = null, long? maxBytes = null, Trail? trail = null, bool auditLog = true)
     {
         var grants = new InMemoryGrantStore();
         grants.Set(Both, Tenant, false, "Shop.Orders.Create", "Shop.Orders.Import");
@@ -126,7 +126,11 @@ public sealed class ImportEndpointTests
                 services.AddSingleton<IGrantStore>(grants);
                 services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
                 services.AddSingleton<IUnitOfWork>(unit);
-                services.AddSingleton<IAuditTrail>(new Trail());
+                if (auditLog)
+                {
+                    services.AddSingleton<IAuditTrail>(trail ?? new Trail());
+                }
+
                 services.AddSingleton<IIdempotencyStore>(store ?? new Store());
             })
             .Configure(app =>
@@ -182,6 +186,34 @@ public sealed class ImportEndpointTests
         var response = await host.GetTestClient().SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
         return ((int)response.StatusCode, text.StartsWith('{') ? JsonElement.Parse(text) : default);
+    }
+
+    [Fact]
+    public async Task An_import_is_recorded_in_the_audit_log_with_the_number_of_records_and_a_check_is_not()
+    {
+        var unit = new Unit();
+        var trail = new Trail();
+        using var host = await StartAsync(unit, trail: trail);
+
+        await SendAsync(host, Both, """{ "dryRun": true, "rows": [ { "title": "A" }, { "title": "B" } ] }""");
+        Assert.Empty(trail.Imports);
+        var (status, body) = await SendAsync(host, Both, """{ "dryRun": false, "rows": [ { "title": "A" }, { "title": "B" } ] }""");
+
+        Assert.Equal((200, 2), (status, body.GetProperty("created").GetInt32()));
+        Assert.Equal([("shop", "Order", 2)], trail.Imports);
+    }
+
+    [Fact]
+    public async Task An_application_without_the_audit_log_imports_too()
+    {
+        var unit = new Unit();
+        using var host = await StartAsync(unit, auditLog: false);
+
+        var (status, body) = await SendAsync(host, Both, """{ "dryRun": false, "rows": [ { "number": "1", "title": "A" } ] }""");
+
+        Assert.Equal((200, 1), (status, body.GetProperty("created").GetInt32()));
+        Assert.Equal(["1"], unit.Created);
+        Assert.Equal(1, unit.Commits);
     }
 
     [Fact]
