@@ -35,13 +35,25 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
         }
     }
 
-    public override async Task<DbSchema> ReadAsync(CancellationToken cancellationToken)
+    private async Task<DbTransaction> BeginReadingAsync(CancellationToken cancellationToken)
     {
-        await using var transaction = await Connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
+        var transaction = await Connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
         Transaction = transaction;
         await ExecuteAsync("SET TRANSACTION READ ONLY", cancellationToken).ConfigureAwait(false);
         await ExecuteAsync("SET LOCAL statement_timeout = '30s'", cancellationToken).ConfigureAwait(false);
         await ExecuteAsync("SET LOCAL lock_timeout = '2s'", cancellationToken).ConfigureAwait(false);
+        return transaction;
+    }
+
+    protected override async Task ReadOnlyAsync(Func<Task> work, CancellationToken cancellationToken)
+    {
+        await using var transaction = await BeginReadingAsync(cancellationToken).ConfigureAwait(false);
+        await work().ConfigureAwait(false);
+    }
+
+    public override async Task<DbSchema> ReadAsync(CancellationToken cancellationToken)
+    {
+        await using var transaction = await BeginReadingAsync(cancellationToken).ConfigureAwait(false);
 
         var version = (await QueryAsync("SELECT current_setting('server_version_num')::int, current_setting('server_version')", r => (r.GetInt32(0), r.GetString(1)), cancellationToken).ConfigureAwait(false))[0];
         var result = new DbSchema { Kind = DbKind.PostgreSql, MajorVersion = version.Item1 / 10000, ServerVersion = version.Item2.Split(' ')[0], Schema = Schema };
@@ -78,7 +90,7 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
                 async () => table.Bytes = (await QueryAsync($"SELECT pg_catalog.pg_total_relation_size(c.oid) FROM pg_catalog.pg_class c {InSchema} AND c.relname = '{table.Name.Replace("'", "''", StringComparison.Ordinal)}'", r => r.GetInt64(0), cancellationToken).ConfigureAwait(false))[0],
                 cancellationToken).ConfigureAwait(false))
             {
-                result.Notes.Add($"{table.Name}: its size could not be read");
+                result.Notes.Add(new DbNote(table.Name, $"{table.Name}: its size could not be read"));
             }
         }
 
