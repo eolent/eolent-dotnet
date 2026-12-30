@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,6 +19,45 @@ public sealed class PostgreSqlDbImportTests(PostgreSqlFixture fixture) : DbImpor
 
     internal override Task<ImportDatabase> EmptyDatabaseAsync()
         => Task.FromResult(new ImportDatabase("postgresql", fixture.EmptyConnectionString(Guid.NewGuid().ToString("N")), "shop", () => new NpgsqlConnection(), []));
+
+    [Fact]
+    public async Task Rows_hidden_by_row_level_security_are_said_to_be_missing()
+    {
+        var database = await ShopAsync();
+        // A role is of the whole server, so each run has its own.
+        var reader = "reader_" + Guid.NewGuid().ToString("N");
+        foreach (var sql in new[]
+        {
+            $"CREATE ROLE {reader} LOGIN PASSWORD 'reader'",
+            "ALTER TABLE shop.categories ENABLE ROW LEVEL SECURITY",
+            "CREATE POLICY one ON shop.categories USING (category_id = 1)",
+            $"GRANT USAGE ON SCHEMA shop TO {reader}",
+            $"GRANT SELECT ON ALL TABLES IN SCHEMA shop TO {reader}",
+        })
+        {
+            await database.ExecuteAsync(sql);
+        }
+
+        var limited = database with { ConnectionString = new NpgsqlConnectionStringBuilder(database.ConnectionString) { Username = reader, Password = "reader" }.ConnectionString };
+        using var folder = new ImportFolder();
+
+        await folder.ImportAsync(limited);
+
+        var report = folder.Report();
+        var problem = Assert.Single(report.Problems, p => p.Contains("row-level security", StringComparison.Ordinal));
+        Assert.StartsWith("categories:", problem, StringComparison.Ordinal);
+        Assert.False(report.Table("categories")!.RowsExact);
+        Assert.True(report.Table("products")!.RowsExact);
+
+        folder.Change(r => r.Table("categories")!.Decision = "skip");
+        await folder.ImportAsync(limited);
+        Assert.DoesNotContain(folder.Report().Problems, p => p.Contains("row-level security", StringComparison.Ordinal));
+
+        // The owner of the tables sees every row.
+        folder.Forget();
+        await folder.ImportAsync(database);
+        Assert.DoesNotContain(folder.Report().Problems, p => p.Contains("row-level security", StringComparison.Ordinal));
+    }
 
     [Fact]
     public async Task A_Django_schema_has_its_own_tables_left_out_and_its_inheritance_as_parts()
@@ -58,6 +99,13 @@ public sealed class PostgreSqlDbAdoptionTests(PostgreSqlFixture fixture, ITestOu
 {
     internal override Task<ImportDatabase> EmptyDatabaseAsync()
         => Task.FromResult(new ImportDatabase("postgresql", fixture.EmptyConnectionString(Guid.NewGuid().ToString("N")), "shop", () => new NpgsqlConnection(), []));
+
+    private protected override List<string> Listen(DbConnection connection)
+    {
+        var messages = new List<string>();
+        ((NpgsqlConnection)connection).Notice += (_, e) => messages.Add(e.Notice.MessageText);
+        return messages;
+    }
 
     [Fact]
     public async Task An_index_left_invalid_by_a_stopped_build_is_dropped_and_built_again()
