@@ -38,7 +38,7 @@ public sealed class LoadMapping
 
     internal JsonElement? History { get; init; }
 
-    internal JsonElement? Merge { get; init; }
+    internal IReadOnlyList<MappingMerge> Merge { get; init; } = [];
 
     internal IReadOnlyList<MappingCheck> Checks { get; init; } = [];
 
@@ -79,7 +79,7 @@ public sealed class LoadMapping
             Files = Part("files"),
             History = Part("history"),
             Series = Read<List<MappingSeries>>("series", []),
-            Merge = Part("merge"),
+            Merge = Read<List<MappingMerge>>("merge", []),
             Checks = Read<List<MappingCheck>>("checks", []),
             Fingerprint = LegacyIds.Sha256(json),
         };
@@ -111,6 +111,10 @@ internal sealed class MappingEntry
 }
 
 internal sealed record MappingUsers(string From, string Key, string? SignInName, string Email, string? Active);
+
+internal sealed record MappingMerge(string Entity, IReadOnlyList<MappingMergeBy> By);
+
+internal sealed record MappingMergeBy(string Field, string? Compare);
 
 internal sealed class MappingCheck
 {

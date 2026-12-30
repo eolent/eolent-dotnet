@@ -81,6 +81,11 @@ public abstract class LoadWriter
 
     internal abstract object Bind(JsonObject values);
 
+    // What the writer says about a request before the create, for a plan.
+    internal virtual void Look(object request)
+    {
+    }
+
     internal abstract Task<Guid> CreateAsync(IServiceProvider services, object request, LoadRecord record, CancellationToken cancellationToken);
 }
 
@@ -108,6 +113,8 @@ public sealed class LoadWriter<TRequest> : LoadWriter
     internal override JsonTypeInfo Request => Options.GetTypeInfo(typeof(TRequest));
 
     internal override object Bind(JsonObject values) => values.Deserialize<TRequest>(Options)!;
+
+    internal override void Look(object request) => Validate?.Invoke((TRequest)request);
 
     internal override Task UpdateAsync(IServiceProvider services, object request, LoadRecord record, CancellationToken cancellationToken)
     {
