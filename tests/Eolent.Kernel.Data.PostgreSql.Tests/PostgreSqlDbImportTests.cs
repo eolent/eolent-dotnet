@@ -58,6 +58,14 @@ public sealed class PostgreSqlDbImportTests(PostgreSqlFixture fixture) : DbImpor
         await folder.ImportAsync(limited);
         Assert.DoesNotContain(folder.Report().Problems, p => p.Contains("row-level security", StringComparison.Ordinal));
 
+        // Hidden rows that refer to a category would be missing from the count.
+        await database.ExecuteAsync("ALTER TABLE shop.categories DISABLE ROW LEVEL SECURITY");
+        await database.ExecuteAsync("ALTER TABLE shop.labels ENABLE ROW LEVEL SECURITY");
+        folder.Forget();
+        await folder.ImportAsync(limited);
+        Assert.Null(folder.Report().Table("labels")!.Columns.Single(c => c.Column == "category_id").DeclaredReference!.RowsWithoutTarget);
+        Assert.Contains(folder.Report().Risks, r => r.StartsWith("labels.category_id: row-level security may hide rows of labels", StringComparison.Ordinal));
+
         // The owner of the tables sees every row.
         folder.Forget();
         await folder.ImportAsync(database);
