@@ -123,6 +123,17 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public void An_entity_whose_only_text_is_long_is_named_as_one_without_a_text_field()
+    {
+        var (parsed, problem) = EntityDefinition.ParseFields(["body:text:required"]);
+        Assert.Null(problem);
+        var written = WebDefinition.Text("Billing", new EntityDefinition("Memo", "Memos", parsed), new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal));
+
+        // @eolent/web refuses a long text as the name of a row, and needs this to name one without.
+        Assert.Contains("\"display\": \"id\"", written, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Soft_delete_converts_a_lookup_to_what_a_new_soft_lookup_gets()
     {
         Assert.Equal(0, await RunAsync("entity", "add", "Priority", "--module", "Billing", "--plural", "Priorities", "--lookup", "--delete", "--hard-delete"));
