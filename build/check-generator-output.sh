@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves that what the eolent command line writes into an application of your own builds with warnings as errors, passes `dotnet format --verify-no-changes` and its tests (hub plan
 # client-of-an-outside-service, decisions 1, 2, 3 and 7): an application with its own tokens and a prefix that sorts after Microsoft (Octo), a module whose first entity is a mirror with a key and server fields,
-# an entity owned by a person and one owned by a department, a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two row actions, a collection action, entities without a text field (named by a number key and by a short id, one with a guid key), an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host) and a client.
+# an entity owned by a person and one owned by a department, a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two row actions, a collection action, entities without a text field (named by a number key and by a short id, one with a guid key), JSON fields, an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host) and a client.
 # Usage: build/check-generator-output.sh   (run from the repository root, after a restore and a Release build)
 set -euo pipefail
 
@@ -57,7 +57,7 @@ run action add Supply Offer re-price --response RepriceResult
 run action add Supply Supplier sync --collection --request force:bool --response SyncResult
 grep -q '"Supply.Suppliers.Sync"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The permission of the collection action is not in module.json."; exit 1; }
 grep -q '"Supply.Offers.RePrice"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The permission of the action is not in module.json."; exit 1; }
-run entity add Contract --module Supply --plural Contracts --field name:string:required --delete --attachments
+run entity add Contract --module Supply --plural Contracts --field name:string:required --field terms:json --field meta:json:required:500 --delete --attachments
 grep -q 'eolent migrations add AddFiles' "$work/step.json" || { echo "The first entity with files does not name the migration."; exit 1; }
 grep -q 'new FilesModule(builder.Configuration)' src/Octo.Host/Program.cs || { echo "The first entity with files did not wire the files module into the host."; exit 1; }
 run attachments add Supply Order
@@ -91,7 +91,7 @@ for name in Allocation Stock; do grep -q '"display": "id"' "src/Octo.Supply/enti
 run import add --entity Order --module Supply
 run import add --entity Dossier --module Supply
 grep -q 'ImportReferences.Department("supply.Dossier")' src/Octo.Supply/Octo.Supply.Api/DossierImport.cs || { echo "A row of Dossier cannot name its department."; exit 1; }
-run entity add Shipment --module Supply --plural Shipments --field number:int:required --field orderId:guid:required:ref=Order --field parentId:guid:ref=Shipment --key number --import
+run entity add Shipment --module Supply --plural Shipments --field number:int:required --field details:json --field orderId:guid:required:ref=Order --field parentId:guid:ref=Shipment --key number --import
 # An entity without a text field, with an import that names a linked record by its number key.
 run entity add Transfer --module Supply --plural Transfers --field quantity:int:required --field movementId:guid:required:ref=Movement --import
 test -f tests/Octo.Supply.Tests/TransferImportTests.cs || { echo "The import tests of Transfer were not written."; exit 1; }

@@ -17812,6 +17812,13 @@
                 "properties": {
                   "name": {
                     "type": "string"
+                  },
+                  "attributes": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": true
                   }
                 },
                 "required": [
@@ -17836,6 +17843,13 @@
                     "name": {
                       "type": "string"
                     },
+                    "attributes": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": true
+                    },
                     "version": {
                       "type": "string"
                     },
@@ -17851,6 +17865,7 @@
                   "required": [
                     "id",
                     "name",
+                    "attributes",
                     "version",
                     "createdAt",
                     "updatedAt"
@@ -17959,6 +17974,13 @@
                     "name": {
                       "type": "string"
                     },
+                    "attributes": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": true
+                    },
                     "version": {
                       "type": "string"
                     },
@@ -17974,6 +17996,7 @@
                   "required": [
                     "id",
                     "name",
+                    "attributes",
                     "version",
                     "createdAt",
                     "updatedAt"
@@ -18073,6 +18096,13 @@
                 "properties": {
                   "name": {
                     "type": "string"
+                  },
+                  "attributes": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": true
                   }
                 }
               }
@@ -18083,6 +18113,13 @@
                 "properties": {
                   "name": {
                     "type": "string"
+                  },
+                  "attributes": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": true
                   }
                 }
               }
@@ -18104,6 +18141,13 @@
                     "name": {
                       "type": "string"
                     },
+                    "attributes": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": true
+                    },
                     "version": {
                       "type": "string"
                     },
@@ -18119,6 +18163,7 @@
                   "required": [
                     "id",
                     "name",
+                    "attributes",
                     "version",
                     "createdAt",
                     "updatedAt"
