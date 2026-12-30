@@ -245,7 +245,7 @@ public sealed class HostService
         {
             if (_catalog.FindPermission(request.Permissions[i]) is not { Scope: PermissionScope.Host })
             {
-                items.Add(new ValidationItem("Eolent.Validation.UnknownValue", $"permissions/{i.ToString(CultureInfo.InvariantCulture)}"));
+                items.Add(new ValidationItem("Eolent.Validation.UnknownValue", $"/permissions/{i.ToString(CultureInfo.InvariantCulture)}"));
             }
         }
 
@@ -255,7 +255,7 @@ public sealed class HostService
         }
 
         // What is asked for must be held by the caller, whether or not the role has it already (spec/permissions.md section 2, ADR 0011).
-        await GrantGuard.RequireHeldAsync(_checker, _callers, request.Permissions, [.. request.Permissions.Select(static (_, i) => $"permissions/{i.ToString(CultureInfo.InvariantCulture)}")], cancellationToken).ConfigureAwait(false);
+        await GrantGuard.RequireHeldAsync(_checker, _callers, request.Permissions, [.. request.Permissions.Select(static (_, i) => $"/permissions/{i.ToString(CultureInfo.InvariantCulture)}")], cancellationToken).ConfigureAwait(false);
         var held = (await _store.GetGrantsAsync(role.Id, cancellationToken).ConfigureAwait(false)).Select(static g => g.Permission).ToHashSet(StringComparer.Ordinal);
         var now = _time.GetUtcNow();
         var added = false;
