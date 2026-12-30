@@ -79,6 +79,32 @@ public sealed class ServedPathsTests : IDisposable
         Assert.Null(ServedPaths.Problem(_root, host, billing, "payment-terms"));
     }
 
+    [Theory]
+    [InlineData("{ \"targets\": { \"net10.0\": { \"Eolent.Invoicing.Api/1.0.0\": ")]
+    [InlineData("{ \"targets\": [], \"libraries\": {} }")]
+    [InlineData("[]")]
+    [InlineData("")]
+    public void A_restore_output_that_cannot_be_read_is_a_problem_and_no_crash(string assets)
+    {
+        var host = Write("src/Acme.Host/Acme.Host.csproj", "<Project />");
+        Write("src/Acme.Host/obj/project.assets.json", assets);
+
+        var problem = ServedPaths.Problem(_root, host, Path.Combine(_root, "src", "Acme.Billing"), "units");
+
+        Assert.Contains("delete the folder obj of the host Acme.Host.csproj", problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_manifest_that_cannot_be_opened_is_a_problem_and_no_crash()
+    {
+        var manifest = Write("src/Acme.Stock/Acme.Stock.Api/module.json", ManifestOf("stock", "/api/v1/units"));
+        using var held = new FileStream(manifest, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var problem = ServedPaths.Problem(_root, null, Path.Combine(_root, "src", "Acme.Billing"), "units");
+
+        Assert.Contains("the manifests of the modules cannot be read", problem, StringComparison.Ordinal);
+    }
+
     // An assembly that has nothing but one embedded resource.
     private static void WriteAssembly(string file, string resource, string content)
     {
