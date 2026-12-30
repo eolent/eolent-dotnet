@@ -34,6 +34,9 @@ internal sealed class DbSchema
 
     /// <summary>What the reader could not read (no right, a timeout).</summary>
     public List<string> Notes { get; } = [];
+
+    /// <summary>What the reader did not look at, because a table has too many rows to be read through.</summary>
+    public List<string> Unchecked { get; } = [];
 }
 
 internal sealed record DbView(string Name);

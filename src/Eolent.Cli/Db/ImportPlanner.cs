@@ -828,6 +828,7 @@ internal static class ImportPlanner
         report.Grants = Grants(report);
         report.Risks = Risks(report);
         report.Risks.AddRange(NotOurs(report, schema));
+        report.Risks.AddRange(schema.Unchecked);
     }
 
     // The note is Eolent's own question about a record over several tables, asked while it is open.

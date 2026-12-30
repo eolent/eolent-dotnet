@@ -11,9 +11,9 @@ namespace Eolent.Cli.Db;
 
 /// <summary>
 /// Reads one schema of an existing database. It only reads: every statement is a SELECT (and the settings of the session), with a statement timeout and a lock timeout. Of the rows it reads counts, and the distinct values of
-/// columns that can hold only short codes (never a column that looks like a name, an address, an e-mail address, free text or a secret).
+/// columns that can hold only short codes (never a column that looks like a name, an address, an e-mail address, free text, a secret, or who did something).
 /// </summary>
-internal abstract partial class SchemaReader(DbConnection connection, string schema)
+internal abstract partial class SchemaReader(DbConnection connection, string schema, long exactCountBelow)
 {
     /// <summary>The longest code and the most distinct codes a column may hold to be listed.</summary>
     public const int MaxCodeLength = 10;
@@ -23,7 +23,8 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
     /// <summary>The most rows looked at when the codes of a column are collected.</summary>
     public const int CodeSample = 100_000;
 
-    protected const long ExactCountBelow = 2_000_000;
+    /// <summary>A table that the database estimates to hold this many rows or more is not read through: the estimate is reported.</summary>
+    public const long ExactCountBelow = 2_000_000;
 
     protected DbConnection Connection { get; } = connection;
 
@@ -31,8 +32,8 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
 
     protected DbTransaction? Transaction { get; set; }
 
-    public static SchemaReader Create(DbKind kind, DbConnection connection, string schema)
-        => kind == DbKind.PostgreSql ? new PostgreSqlSchemaReader(connection, schema) : new SqlServerSchemaReader(connection, schema);
+    public static SchemaReader Create(DbKind kind, DbConnection connection, string schema, long exactCountBelow = ExactCountBelow)
+        => kind == DbKind.PostgreSql ? new PostgreSqlSchemaReader(connection, schema, exactCountBelow) : new SqlServerSchemaReader(connection, schema, exactCountBelow);
 
     public abstract Task<DbSchema> ReadAsync(CancellationToken cancellationToken);
 
@@ -83,7 +84,7 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
     {
         foreach (var table in result.Tables.Where(t => t.Unsupported is null))
         {
-            if (table.Rows >= 0 && table.Rows >= ExactCountBelow)
+            if (TooLarge(table))
             {
                 continue;
             }
@@ -111,6 +112,8 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
 
         await ReadSharedKeysAsync(result, cancellationToken).ConfigureAwait(false);
     }
+
+    private bool TooLarge(DbTable table) => table.Rows >= 0 && table.Rows >= exactCountBelow;
 
     private static bool CanHoldCodes(DbTable table, DbColumn column)
         => column.BaseType is "varchar" or "bpchar" or "nvarchar" or "char" or "nchar"
@@ -190,6 +193,13 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
 
         foreach (var parent in result.SharedKeys.Select(s => s.Parent).Distinct().Where(p => !result.SharedKeys.Exists(s => s.Child == p)))
         {
+            var children = result.SharedKeys.Where(s => s.Parent == parent).Select(s => s.Child).ToList();
+            if (children.Append(parent).Any(t => TooLarge(tables[t])))
+            {
+                result.Unchecked.Add($"{parent}: too many rows to read through, so its rows without a row in {string.Join(", ", children)} were not counted");
+                continue;
+            }
+
             var none = result.SharedKeys.Where(s => s.Parent == parent).Select(s => $"NOT EXISTS (SELECT 1 FROM {Table(s.Child)} AS c WHERE c.{Quote(tables[s.Child].PrimaryKey[0])} = r.{Quote(tables[parent].PrimaryKey[0])})");
             var count = $"SELECT COUNT(*) FROM {Table(parent)} AS r WHERE " + string.Join(" AND ", none);
             await TryAsync(async () => result.RowsWithoutPart[parent] = (await QueryAsync(count, r => Convert.ToInt64(r.GetValue(0), CultureInfo.InvariantCulture), cancellationToken).ConfigureAwait(false))[0], cancellationToken).ConfigureAwait(false);
@@ -203,9 +213,16 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
                 root = up.Parent;
             }
 
+            var coded = tables[root].Columns.Where(c => c.Codes is not null).ToList();
+            if (coded.Count > 0 && (TooLarge(tables[root]) || TooLarge(tables[shared.Child])))
+            {
+                result.Unchecked.Add($"{shared.Child}: too many rows to read through, so it was not looked up which values of {string.Join(", ", coded.Select(c => root + "." + c.Name))} its rows go with");
+                continue;
+            }
+
             var key = Quote(tables[root].PrimaryKey[0]);
             var childKey = Quote(tables[shared.Child].PrimaryKey[0]);
-            foreach (var column in tables[root].Columns.Where(c => c.Codes is not null))
+            foreach (var column in coded)
             {
                 var sql = $"SELECT r.{Quote(column.Name)}, COUNT(*) FROM {Table(root)} AS r INNER JOIN {Table(shared.Child)} AS c ON c.{childKey} = r.{key} WHERE r.{Quote(column.Name)} IS NOT NULL GROUP BY r.{Quote(column.Name)}";
                 await TryAsync(
@@ -221,13 +238,17 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
     }
 }
 
-/// <summary>Column names that say a column holds personal data or a secret.</summary>
+/// <summary>Column names that say a column holds personal data, a secret, or who did something.</summary>
 internal static class Sensitive
 {
     private static readonly string[] SecretParts = ["password", "passwd", "secret", "token", "apikey", "api_key", "privatekey", "private_key", "credential"];
     private static readonly string[] SecretWords = ["pwd", "salt", "hash", "pin", "cvv", "cvc", "senha"];
     private static readonly string[] PersonalParts = ["name", "nome", "mail", "addr", "endereco", "phone", "birth", "ssn", "cpf", "cnpj", "iban", "passport", "licen"];
     private static readonly string[] PersonalWords = ["tel", "fax", "street", "city", "zip", "cep", "note", "notes", "comment", "text", "description", "descricao", "desc", "obs", "observation", "contact", "login", "user", "first", "last", "surname", "account", "initials", "person", "number", "no"];
+
+    // Who did something, or whose it is: such a column holds persons, often as initials that look like codes. A name that only suggests it is held back too.
+    private static readonly string[] ActorParts = ["owner", "assign", "agent", "author", "creator", "operator", "approver", "reviewer", "manager", "responsible", "salesrep", "salesman", "salesperson", "employee", "technician", "autor", "responsavel", "vendedor", "usuario"];
+    private static readonly string[] ActorWords = ["by", "who", "whom", "rep", "staff", "member", "editor", "handler", "seller", "buyer", "clerk", "cashier", "supervisor", "requester", "requestor", "reporter", "submitter", "signer", "inspector", "auditor", "driver", "teacher", "doctor", "nurse", "consultant", "advisor", "adviser", "broker", "worker"];
 
     public static bool LooksSecret(string column)
     {
@@ -238,6 +259,8 @@ internal static class Sensitive
     public static bool LooksPersonalOrSecret(string column)
     {
         var lower = column.ToLowerInvariant();
-        return LooksSecret(column) || PersonalParts.Any(p => lower.Contains(p, StringComparison.Ordinal)) || Naming.Words(column).Any(w => PersonalWords.Contains(w));
+        // "createdby" is one word.
+        return LooksSecret(column) || PersonalParts.Concat(ActorParts).Any(p => lower.Contains(p, StringComparison.Ordinal))
+            || Naming.Words(column).Any(w => PersonalWords.Contains(w) || ActorWords.Contains(w) || w.EndsWith("by", StringComparison.Ordinal));
     }
 }

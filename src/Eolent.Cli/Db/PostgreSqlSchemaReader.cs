@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 namespace Eolent.Cli.Db;
 
 /// <summary>Reads a PostgreSQL schema from the system catalogue, in one read-only transaction.</summary>
-internal sealed class PostgreSqlSchemaReader(DbConnection connection, string schema) : SchemaReader(connection, schema)
+internal sealed class PostgreSqlSchemaReader(DbConnection connection, string schema, long exactCountBelow) : SchemaReader(connection, schema, exactCountBelow)
 {
     private const string InSchema = "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = @schema";
 

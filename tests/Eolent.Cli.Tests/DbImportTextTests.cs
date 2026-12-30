@@ -36,4 +36,37 @@ public sealed class DbImportTextTests
         Assert.DoesNotContain("db.example.com", text, StringComparison.Ordinal);
         Assert.Contains("***", text, StringComparison.Ordinal);
     }
+
+    // Also a password of one or two characters in a string that does not parse, where it is not a word of its own.
+    [Theory]
+    [InlineData("not a connection string;Password=7x")]
+    [InlineData("Password=\"7x")]
+    [InlineData("junk Password=7x Host=db")]
+    [InlineData("Password=7x Host=db")]
+    [InlineData("password = '7x';junk")]
+    [InlineData("postgresql://shop:7x@db.example.com/shop")]
+    [InlineData("Server=a;Pwd=7x;junk")]
+    public void A_short_password_goes_also_from_a_string_that_does_not_parse(string connection)
+        => Assert.DoesNotContain("7x", CliApp.Scrub("refused: 7x, key97x", connection), StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("Host=db;Database=s1;Username=al")]
+    [InlineData("Server=db;Database=s1;User Id=al;Password=x")]
+    public void A_short_host_user_or_database_is_removed_as_a_whole_word(string connection)
+        => Assert.Equal(
+            "no entry for host ***, user \"***\", database *** (***:5432): all details",
+            CliApp.Scrub("no entry for host db, user \"al\", database s1 (db:5432): all details", connection));
+
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("OwnerId")]
+    [InlineData("created_by")]
+    [InlineData("createdby")]
+    [InlineData("assigned_to")]
+    [InlineData("assignee")]
+    [InlineData("sales_rep")]
+    [InlineData("agent")]
+    [InlineData("approver")]
+    public void A_column_that_says_who_did_something_is_not_read_for_codes(string column)
+        => Assert.True(Sensitive.LooksPersonalOrSecret(column));
 }

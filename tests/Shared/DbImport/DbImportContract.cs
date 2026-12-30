@@ -413,6 +413,41 @@ public abstract class DbImportContract
     }
 
     [Fact]
+    public async Task Who_did_something_is_not_read_for_codes_and_a_large_table_is_not_read_through()
+    {
+        var database = await ShopAsync();
+        string[] actors = ["owner", "created_by", "assigned_to", "sales_rep", "agent"];
+        await database.ExecuteAsync($"CREATE TABLE {database.Schema}.tickets (id int PRIMARY KEY, status varchar(3) NOT NULL, {string.Join(", ", actors.Select(a => a + " varchar(3) NOT NULL"))})");
+        await database.ExecuteAsync($"CREATE TABLE {database.Schema}.ticket_notes (id int PRIMARY KEY REFERENCES {database.Schema}.tickets (id))");
+        foreach (var (id, status) in new[] { (1, "new"), (2, "new"), (3, "old"), (4, "old") })
+        {
+            await database.ExecuteAsync($"INSERT INTO {database.Schema}.tickets (id, status, {string.Join(", ", actors)}) VALUES ({id}, '{status}', {string.Join(", ", actors.Select(_ => "'jd'"))})");
+        }
+
+        await database.ExecuteAsync($"INSERT INTO {database.Schema}.ticket_notes (id) VALUES (1)");
+        await database.ExecuteAsync($"INSERT INTO {database.Schema}.ticket_notes (id) VALUES (2)");
+
+        async Task<DbSchema> ReadAsync(long limit)
+        {
+            await using var connection = await database.OpenAsync();
+            var kind = database.Provider == "postgresql" ? DbKind.PostgreSql : DbKind.SqlServer;
+            return await SchemaReader.Create(kind, connection, database.Schema, limit).ReadAsync(System.Threading.CancellationToken.None);
+        }
+
+        var whole = await ReadAsync(SchemaReader.ExactCountBelow);
+        var tickets = whole.Tables.Single(t => t.Name == "tickets");
+        Assert.Equal(["new", "old"], tickets.Column("status")!.Codes);
+        Assert.All(actors, a => Assert.Null(tickets.Column(a)!.Codes));
+        Assert.Equal(2, whole.RowsWithoutPart["tickets"]);
+        Assert.DoesNotContain(whole.Unchecked, u => u.StartsWith("ticket", StringComparison.Ordinal));
+
+        var limited = await ReadAsync(2);
+        Assert.False(limited.RowsWithoutPart.ContainsKey("tickets"));
+        Assert.Empty(limited.SharedKeys.Single(s => s.Child == "ticket_notes").SeenWith);
+        Assert.Equal(2, limited.Unchecked.Count(u => u.StartsWith("ticket", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task A_dry_run_writes_nothing_and_says_what_it_would_write()
     {
         var database = await ShopAsync();
