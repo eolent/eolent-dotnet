@@ -802,6 +802,18 @@ internal static partial class LoadAdd
             {
                 public static async Task<int> Main(string[] args)
                 {
+                    try
+                    {
+                        return await RunAsync(args);
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException)
+                    {
+                        return await LoadCommandLine.CouldNotStartAsync(exception, args);
+                    }
+                }
+
+                private static async Task<int> RunAsync(string[] args)
+                {
                     var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
                     var connection = builder.Configuration["APP_CONNECTION"] ?? throw new InvalidOperationException("Set APP_CONNECTION to the database of the application.");
                     builder.Logging.ClearProviders();
@@ -811,6 +823,8 @@ internal static partial class LoadAdd
                         // The host's appsettings.json does not decide what a load prints.
                         builder.Logging.AddFilter<ConsoleLoggerProvider>(null, LogLevel.Warning);
                         builder.Logging.AddFilter<ConsoleLoggerProvider>("Eolent.Kernel.Load", LogLevel.Information);
+                        // An error of the database can repeat a value of a record: the command says what stopped it.
+                        builder.Logging.AddFilter<ConsoleLoggerProvider>("Microsoft.EntityFrameworkCore", LogLevel.None);
                     }
 
             {{registrations.TrimEnd('\n')}}
