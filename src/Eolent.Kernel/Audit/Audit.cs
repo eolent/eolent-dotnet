@@ -300,17 +300,33 @@ public sealed class AuditEntryFactory
             entry["onBehalfOf"] = new JsonObject { ["type"] = "user", ["id"] = context.OnBehalfOf };
         }
 
-        if (changes.Count > 0)
+        AddChanges(entry, changes);
+        return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id);
+    }
+
+    // The entry of a numbered record is made before its number is taken: the data layer says its changes again once the record has it. All else of the entry stays as it was made.
+    internal EventEnvelope WithChanges(EventEnvelope envelope, IReadOnlyList<AuditChange> changes)
+    {
+        var entry = JsonObject.Create(envelope.Data)!;
+        entry.Remove("changes");
+        entry.Remove("changesTruncated");
+        AddChanges(entry, changes);
+        return envelope with { Data = JsonSerializer.SerializeToElement(entry) };
+    }
+
+    private void AddChanges(JsonObject entry, IReadOnlyList<AuditChange> changes)
+    {
+        if (changes.Count == 0)
         {
-            var cap = _options.MaxChanges;
-            entry["changes"] = new JsonArray([.. changes.Take(cap).Select(static c => (JsonNode)c.ToJson())]);
-            if (changes.Count > cap)
-            {
-                entry["changesTruncated"] = true;
-            }
+            return;
         }
 
-        return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id);
+        var cap = _options.MaxChanges;
+        entry["changes"] = new JsonArray([.. changes.Take(cap).Select(static c => (JsonNode)c.ToJson())]);
+        if (changes.Count > cap)
+        {
+            entry["changesTruncated"] = true;
+        }
     }
 
     /// <summary>

@@ -9,6 +9,8 @@ using Eolent.Kernel.Domain;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Numbering;
+using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -41,7 +43,10 @@ public sealed class AuditChangeRecorder
     }
 
     /// <summary>The audit events of everything the tracker holds as added, modified or deleted. Call after <c>DetectChanges</c>.</summary>
-    public IReadOnlyList<EventEnvelope> Collect(ChangeTracker tracker)
+    public IReadOnlyList<EventEnvelope> Collect(ChangeTracker tracker) => Collect(tracker, null);
+
+    // With `late`, the entry of a row that waits for a number (IRequiresNumber) is not among the events returned: it goes there, and is built once the number is taken, so that it holds it.
+    internal IReadOnlyList<EventEnvelope> Collect(ChangeTracker tracker, List<DeferredEvent>? late)
     {
         ArgumentNullException.ThrowIfNull(tracker);
         var events = new List<EventEnvelope>();
@@ -55,7 +60,16 @@ public sealed class AuditChangeRecorder
             var resourceType = ManifestNaming.PascalModule(module.Name) + "." + entity.Name;
             var resourceId = ResourceId(entry);
             var tenantId = TenantOf(entry, entity);
-            foreach (var (kind, changes, action) in Describe(entry, entity))
+            var described = Describe(entry, entity);
+            if (late is not null && entry.State is EntityState.Added or EntityState.Modified && entry.Entity is IRequiresNumber { NumberSequenceKey: not null })
+            {
+                // The number is a change of the create or of the update, which may have no other; a delete or a restore in the same save says nothing of the values.
+                var numbered = entry.State == EntityState.Added ? AuditKind.Create : AuditKind.Update;
+                described.RemoveAll(d => d.Kind == numbered);
+                late.Add(Later(entry, entity, _factory.CreateChange(numbered, resourceType, resourceId, tenantId, []), numbered));
+            }
+
+            foreach (var (kind, changes, action) in described)
             {
                 events.Add(_factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action));
             }
@@ -63,6 +77,13 @@ public sealed class AuditChangeRecorder
 
         return events;
     }
+
+    // The entry is made now, with the actor, the time and the trace of this save; its changes are read when the number is there.
+    private DeferredEvent Later(EntityEntry entry, ManifestEntity entity, EventEnvelope made, AuditKind kind) => new(made.Id, made.Type, () =>
+    {
+        entry.DetectChanges();
+        return _factory.WithChanges(made, Describe(entry, entity).Find(d => d.Kind == kind).Changes ?? []);
+    });
 
     // The same rule as the model check (ModuleNamespaces): a class named like a manifest entity in the namespace root of its module; an entity of no manifest is not audited.
     private (ModuleManifest Module, ManifestEntity Entity)? Find(Type type) => ModuleNamespaces.Find(_catalog, type);

@@ -27,6 +27,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
 {
     private readonly TContext _context;
     private readonly AuditChangeRecorder? _audit;
+    private readonly List<DeferredEvent> _deferredAudit = [];
     private readonly EfIdempotencyStore<TContext>? _idempotency;
     private readonly IServiceProvider? _services;
     private bool _inBatch;
@@ -122,6 +123,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
     /// <inheritdoc />
     protected override IReadOnlyList<EventEnvelope> ChangeEvents()
     {
+        _deferredAudit.Clear();
         if (_audit is null)
         {
             return [];
@@ -129,8 +131,11 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
 
         // Handlers of domain events may have changed more entities; the entries describe everything that is saved.
         _context.ChangeTracker.DetectChanges();
-        return _audit.Collect(_context.ChangeTracker);
+        return _audit.Collect(_context.ChangeTracker, _deferredAudit);
     }
+
+    /// <inheritdoc />
+    protected override IReadOnlyList<DeferredEvent> DeferredChangeEvents() => [.. _deferredAudit];
 
     /// <inheritdoc />
     protected override IEnumerable<IHasDomainEvents> TrackedAggregates()
