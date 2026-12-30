@@ -292,7 +292,7 @@ internal static class SalesWriters
                 return Task.CompletedTask;
             },
         });
-        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal"], Create = CreateInvoiceAsync });
+        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal"], MayLeaveOut = ["Sales.Invoices.NothingToBill"], Create = CreateInvoiceAsync });
         services.AddEolentLoadWriter(new LoadWriter<CreateDeal> { Module = "sales", Entity = "Deal", RecordType = typeof(Deal), Create = CreateDealAsync, Delete = DeleteDealAsync });
         services.AddEolentLoadWriter(new LoadWriter<CreateProject>
         {
@@ -456,6 +456,12 @@ internal static class SalesWriters
         if (request.Total > 1_000_000)
         {
             record.Mark("Sales.Invoices.TooLarge", "total");
+        }
+
+        // Nothing to write; and a code that the writer does not name.
+        if (request.Total == 0)
+        {
+            record.LeaveOut(request.Number == "INV-2" ? "Sales.Invoices.Empty" : "Sales.Invoices.NothingToBill");
         }
 
         var db = services.GetRequiredService<LoadContext>();

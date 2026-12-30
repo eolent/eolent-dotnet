@@ -447,6 +447,13 @@ public static partial class LoadRunner
 
         private void Reject(PlanEntry entry, LoadEntryResult result, PreparedRow row, LoadRowException rejection)
         {
+            if (rejection.LeftOut)
+            {
+                result.LeftOut++;
+                _listed.Add(new LoadListed(entry.Entity, row.LegacyId!, rejection.Code));
+                return;
+            }
+
             result.Rejected++;
             _rejected.Add(new LoadRejection(entry.Entity, row.LegacyId, rejection.Field, rejection.Code));
             LogRejected(logger, entry.Entity, rejection.Code, rejection.Field, row.LegacyId is null ? null : request.Key.IdOf(request.TenantId, entry.Entity, row.LegacyId));
@@ -903,7 +910,7 @@ public static partial class LoadRunner
             var id = request.Key.IdOf(request.TenantId, entry.Entity, legacyId);
             var body = Bind(entry, row);
             using var item = load.Item(id, further => request.Key.IdOf(request.TenantId, entry.Entity, legacyId, further));
-            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal), Entities = _entities };
+            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal), MayLeaveOut = entry.Writer.MayLeaveOut.ToHashSet(StringComparer.Ordinal), Entities = _entities };
             var created = await entry.Writer.CreateAsync(scope, body, record, cancellationToken).ConfigureAwait(false);
             if (created != id)
             {

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -21,6 +22,8 @@ public sealed record LoadRecord(Guid Id, string LegacyId)
 
     internal IReadOnlySet<string> Entities { get; init; } = new HashSet<string>();
 
+    internal IReadOnlySet<string> MayLeaveOut { get; init; } = new HashSet<string>();
+
     internal IReadOnlyList<(string Rule, string Field)> Marks => _marks;
 
     /// <summary>
@@ -38,6 +41,18 @@ public sealed record LoadRecord(Guid Id, string LegacyId)
         }
 
         _marks.Add((rule, field ?? string.Empty));
+    }
+
+    /// <summary>
+    /// Leaves the row out: nothing is written, the row is counted as left out and listed with <paramref name="code"/>, and a later run asks again (spec/load.md section 5.4). For an old row for which there is nothing to write.
+    /// It does not return. Only a code that the writer names in <see cref="LoadWriter.MayLeaveOut"/>, in a create, leaves the row out: else the row is rejected with that code.
+    /// </summary>
+    /// <param name="code">A code of the writer's module.</param>
+    [DoesNotReturn]
+    public void LeaveOut(string code)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(code);
+        throw new LoadRowException(code) { LeftOut = MayLeaveOut.Contains(code) };
     }
 
     /// <summary>
@@ -73,6 +88,9 @@ public abstract class LoadWriter
     /// </summary>
     public IReadOnlyList<string> MayMark { get; init; } = [];
 
+    /// <summary>The codes of its module by which this writer's create may leave a row out (<see cref="LoadRecord.LeaveOut"/>).</summary>
+    public IReadOnlyList<string> MayLeaveOut { get; init; } = [];
+
     /// <summary>Unique values that the module checks in its code and the application's model does not say. The unique indexes of the model need no rule here.</summary>
     public IReadOnlyList<LoadUniqueRule> Unique { get; init; } = [];
 
@@ -101,7 +119,7 @@ public abstract class LoadWriter
     internal abstract Task<Guid> CreateAsync(IServiceProvider services, object request, LoadRecord record, CancellationToken cancellationToken);
 }
 
-/// <summary>A module without a loading operation is loaded by its ordinary create (spec/load.md section 5.3).</summary>
+/// <summary>A module without a loading operation is loaded by its ordinary create (spec/load.md section 5.4).</summary>
 /// <typeparam name="TRequest">The body of the create request; a mapping names its properties.</typeparam>
 public sealed class LoadWriter<TRequest> : LoadWriter
     where TRequest : class

@@ -495,6 +495,35 @@ public abstract partial class LoadContract : IDisposable
     }
 
     [Fact]
+    public async Task A_row_that_the_writer_leaves_out_is_listed_writes_nothing_and_is_asked_again()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        var bills = Bills(4);
+        foreach (var bill in bills.Take(2))
+        {
+            bill["net"] = 0;
+            bill["tax"] = "0";
+        }
+
+        Write("bills", bills);
+
+        var first = await RunAsync(host);
+        var second = await RunAsync(host);
+
+        foreach (var result in new[] { first, second })
+        {
+            Assert.Equal("oldshop:bills:1 Sales.Invoices.NothingToBill", Assert.Single(result.Listed.Select(static l => $"{l.LegacyId} {l.Code}")));
+            Assert.Equal("Sales.Invoices.Empty", Assert.Single(result.Rejected).Code);
+            Assert.Equal(1, result.Entries[1].LeftOut);
+        }
+
+        Assert.Equal((2, 2), (first.Entries[1].Created, second.Entries[1].Unchanged));
+        var rows = await RowsAsync(host);
+        Assert.Equal((2, Customers + 2), (rows["Invoices"], rows["eolent_load_map"]));
+    }
+
+    [Fact]
     public async Task A_load_writes_into_its_tenant_only_and_refers_to_nothing_of_another()
     {
         await using var host = await HostAsync();
