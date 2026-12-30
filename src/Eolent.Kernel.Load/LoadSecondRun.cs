@@ -187,6 +187,12 @@ public static partial class LoadRunner
                                         {
                                             await unit.CommitAsync(item).ConfigureAwait(false);
                                         }
+
+                                        // A change made between the look above and the delete.
+                                        if (load.RecordBefore is { } before && before != row.Version)
+                                        {
+                                            throw new LoadChangedSinceException();
+                                        }
                                     },
                                     token).ConfigureAwait(false);
                                 foreach (var (id, (from, to)) in load.Changed)

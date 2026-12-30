@@ -411,6 +411,15 @@ public abstract class EolentDbContext : DbContext
             throw new InvalidOperationException("The create assigns a number from a series. A loaded record keeps its old number, so such an entity is not loaded by its normal create (spec/load.md section 5.3).");
         }
 
+        // A record that is removed for good: its version before, so a delete over a change that was made meanwhile is seen.
+        foreach (var entry in ChangeTracker.Entries<Eolent.Kernel.Domain.IVersioned>().Where(static e => e.State == EntityState.Deleted))
+        {
+            if (load.RecordId is { } removed && entry.Metadata.FindPrimaryKey() is { Properties: [var key] } && entry.Property(key.Name).CurrentValue is Guid value && value == removed)
+            {
+                load.RecordBefore ??= entry.Property(nameof(Eolent.Kernel.Domain.IVersioned.Version)).OriginalValue as string;
+            }
+        }
+
         foreach (var entry in ChangeTracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified))
         {
             foreach (var property in entry.Properties)

@@ -27,5 +27,7 @@ public sealed class Customer : ITenantScoped, IVersioned, ISoftDeletable
 
     public Guid? ReferredById { get; set; }
 
+    public Guid? SellerId { get; set; }
+
     public string Version { get; set; } = string.Empty;
 }
