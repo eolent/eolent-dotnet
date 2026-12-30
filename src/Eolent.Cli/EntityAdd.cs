@@ -227,6 +227,11 @@ public sealed partial class CliApp
         }
 
         // An older @eolent/web ignores "long" and would give the list a column of the whole text.
+        if (web is not null && fields.Any(static f => f.Group is not null) && WebTool.GroupsProblem(WebTool.ApplicationVersion(root)) is { } groupsProblem)
+        {
+            return groupsProblem;
+        }
+
         if (web is not null && fields.FirstOrDefault(static f => f.Long) is { } longText && WebTool.LongTextProblem(longText.Name, WebTool.ApplicationVersion(root)) is { } longProblem)
         {
             return longProblem;

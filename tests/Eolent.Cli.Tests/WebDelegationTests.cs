@@ -263,6 +263,44 @@ public sealed class WebDelegationTests : IDisposable
         Assert.Empty(_runner.Commands);
     }
 
+    [Fact]
+    public async Task Fields_of_one_group_title_are_a_group_of_the_definition()
+    {
+        MakeWebProject();
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "street:string:group=Billing address",
+            "--field", "vat:string:group=Tax", "--field", "city:string:group=billing address", "--ui", "--json"));
+
+        var written = JsonNode.Parse(File.ReadAllText(Definition("Customer")))!;
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
+            [
+              { "name": "billingAddress", "title": { "en": "Billing address" }, "fields": ["street", "city"] },
+              { "name": "tax", "title": { "en": "Tax" }, "fields": ["vat"] }
+            ]
+            """), written["groups"]), written.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("street:string:group=")]
+    [InlineData("street:string:group=A, B")]
+    [InlineData("street:string:server:group=Address")]
+    public async Task A_group_that_cannot_work_is_refused(string field)
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", field));
+        Assert.Contains("group", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ui_with_groups_is_refused_for_a_kit_that_would_ignore_them()
+    {
+        MakeWebProject();
+        SetEolentVersion("0.2.0-alpha.20");
+
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "street:string:group=Address", "--ui"));
+
+        Assert.Empty(_runner.Commands);
+    }
+
     private void SetEolentVersion(string version)
         => File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), $"<Project><PropertyGroup><EolentVersion>{version}</EolentVersion></PropertyGroup></Project>");
 

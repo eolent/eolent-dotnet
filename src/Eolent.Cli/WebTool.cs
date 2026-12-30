@@ -84,6 +84,15 @@ internal static partial class WebTool
             ? $"{field} is a long text, and the screens of this application's @eolent/web ({version}) would give the list a column of it: they need {FirstLongTextWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
             : null;
 
+    /// <summary>The first @eolent/web that shows the groups of a definition.</summary>
+    internal const string FirstFieldGroupsWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Why the screens with groups of fields cannot be written with @eolent/web of <paramref name="version"/> (no <c>EOLENT_WEB_PACKAGE</c>); null when they can.</summary>
+    internal static string? GroupsProblem(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstFieldGroupsWebVersion)
+            ? $"group= puts fields into sections of the form, which the screens of this application's @eolent/web ({version}) do not do: they need {FirstFieldGroupsWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out group= or --ui"
+            : null;
+
     /// <summary>
     /// Why the screens of a soft-deleted entity cannot be written with @eolent/web of <paramref name="version"/>: one older than <see cref="FirstSoftDeleteWebVersion"/>, with no <c>EOLENT_WEB_PACKAGE</c>; null when it can.
     /// </summary>

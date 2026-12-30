@@ -137,6 +137,33 @@ internal static class WebDefinition
             }
 
             json.WriteEndArray();
+
+            // The groups of the screens, in the order their first fields come in; titles that differ only in case are one group. A version 1 reader knows none.
+            var groups = entity.ClientFields.Where(f => f.Group is not null && f.Name != ownerName && version >= 2)
+                .GroupBy(static f => EntityDefinition.GroupName(f.Group!), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (groups.Count > 0)
+            {
+                json.WriteStartArray("groups");
+                foreach (var group in groups)
+                {
+                    json.WriteStartObject();
+                    json.WriteString("name", group.Key);
+                    json.WriteStartObject("title");
+                    json.WriteString("en", group.First().Group);
+                    json.WriteEndObject();
+                    json.WriteStartArray("fields");
+                    foreach (var member in group)
+                    {
+                        json.WriteStringValue(member.Wire);
+                    }
+
+                    json.WriteEndArray();
+                    json.WriteEndObject();
+                }
+
+                json.WriteEndArray();
+            }
             json.WriteBoolean("create", entity.Create);
             json.WriteBoolean("update", entity.Update);
             json.WriteBoolean("delete", entity.Delete);

@@ -38,7 +38,8 @@ internal enum FieldType
 /// <param name="Long">
 /// Whether it is long text (the type <c>text</c>): a string of its own limits, with a textarea on the form, that is no column of a list, never names a row and is no key.
 /// </param>
-internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false)
+/// <param name="Group">The title of the group of the field on the screens (<c>group=Billing address</c>), or null. Only the web definition reads it.</param>
+internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null)
 {
     /// <summary>Whether a client writes the field: it is in the create and change requests.</summary>
     public bool Client => !Server;
@@ -304,6 +305,17 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9]*$")]
     private static partial Regex Identifier();
 
+    [GeneratedRegex("^[A-Za-z][A-Za-z0-9]*( [A-Za-z0-9]+)*$")]
+    private static partial Regex GroupTitle();
+
+    /// <summary>The name of a group in the web definition: its title's words in camelCase (<c>Billing address</c> gives <c>billingAddress</c>).</summary>
+    public static string GroupName(string title)
+    {
+        ArgumentNullException.ThrowIfNull(title);
+        var words = title.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return char.ToLowerInvariant(words[0][0]) + words[0][1..] + string.Concat(words.Skip(1).Select(static w => char.ToUpperInvariant(w[0]) + w[1..]));
+    }
+
     /// <summary>
     /// The text field that names a row in lookups, searches and tests, or null when the entity has none: of the text fields a client writes, the first required one, else the first; a field of fixed
     /// values (a status) only when there is no other, as <c>@eolent/web</c> chooses it. A server field, a secret and long text never name a row.
@@ -416,6 +428,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         IReadOnlyList<string>? values = null;
         string? defaultValue = null;
         var server = false;
+        string? group = null;
         var isLong = parts[1].Equals("text", StringComparison.OrdinalIgnoreCase);
         var limit = isLong ? MaxTextLength : MaxLength;
         foreach (var option in parts.Skip(2))
@@ -478,17 +491,30 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
 
                 values = codes;
             }
+            else if (group is null && option.StartsWith("group=", StringComparison.OrdinalIgnoreCase))
+            {
+                group = option["group=".Length..];
+                if (!GroupTitle().IsMatch(group))
+                {
+                    return (null, $"group=Title is the title of a group of the form: letters, digits and single spaces, starting with a letter (\"group=Billing address\", quoted in a shell); \"{name}\" has \"{option}\"");
+                }
+            }
             else if (defaultValue is null && option.StartsWith("default=", StringComparison.OrdinalIgnoreCase))
             {
                 defaultValue = option["default=".Length..];
             }
             else
             {
-                return (null, $"the option \"{option}\" of \"{name}\" is not required, server, a length, precision=P,S, ref=Entity, values=A|B|C or default=A (each once)");
+                return (null, $"the option \"{option}\" of \"{name}\" is not required, server, a length, precision=P,S, ref=Entity, values=A|B|C, default=A or group=Title (each once)");
             }
         }
 
-        var field = new EntityField(name, type.Value, required, length ?? (isLong ? DefaultTextLength : 100), precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server, isLong);
+        var field = new EntityField(name, type.Value, required, length ?? (isLong ? DefaultTextLength : 100), precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server, isLong, group);
+        if (server && group is not null)
+        {
+            return (null, $"\"{name}\" is a server field, which no screen shows: it takes no group");
+        }
+
         if (defaultValue is not null && (values is null || !values.Contains(defaultValue, StringComparer.Ordinal)))
         {
             return (null, $"default={defaultValue} of \"{name}\" is not one of its values; a default needs values=A|B|C and names one of them");
