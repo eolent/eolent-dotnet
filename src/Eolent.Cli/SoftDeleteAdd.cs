@@ -129,11 +129,8 @@ public sealed partial class CliApp
 
         if (screens)
         {
+            // The code is written by now: a failure here is in the report, and the hints below are said all the same.
             await ConvertScreensAsync(session, root, web!, moduleFolder, entity).ConfigureAwait(false);
-            if (session.Failed)
-            {
-                return null;
-            }
         }
         else if (web is not null)
         {
