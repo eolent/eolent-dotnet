@@ -404,7 +404,15 @@ public sealed partial class CliApp
         }
 
         var line = $"\"Eolent\": {{ \"BoundTenants\": {{ \"{module}\": \"<id of the tenant the records belong to>\" }} }}";
-        return single ? null : $"the bound tenant of {module} is not set, and a multi-tenant application does not start without it: add to the host's appsettings.json {line}, or set the environment variable Eolent__BoundTenants__{module}";
+        if (single)
+        {
+            return null;
+        }
+
+        var missing = host is null
+            ? $"no host was found to read the bound tenant of {module} from; an application with several tenants does not start without it, one with a single tenant needs nothing"
+            : $"the bound tenant of {module} is not set, and a multi-tenant application does not start without it";
+        return $"{missing}: add to the host's appsettings.json {line}, or set the environment variable Eolent__BoundTenants__{module}";
     }
 
     private static void NameUnreachable(Session session, ImportReport report)

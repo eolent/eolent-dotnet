@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.AspNetCore.Tests;
 
@@ -179,6 +180,36 @@ public sealed class ProblemDetailsPipelineTests
         Assert.DoesNotContain("N-7", body.GetRawText(), StringComparison.Ordinal);
         Assert.Equal(detail, body.TryGetProperty("detail", out var said) ? said.GetString() : null);
         Assert.Equal(properties, body.TryGetProperty("properties", out var names) ? string.Join('|', names.EnumerateArray().Select(static n => n.GetString())) : null);
+    }
+
+    [Fact]
+    public async Task The_log_names_the_rule_of_a_taken_value_and_not_the_value()
+    {
+        var log = new Lines();
+        using var host = await StartAsync(services => services.AddSingleton<ILoggerProvider>(log));
+
+        await Send(host.GetTestClient(), HttpMethod.Get, "/api/v1/orders/taken?of=Number");
+
+        Assert.Contains("IX_orders_number", Assert.Single(log.Written, static l => l.Contains("unique rule", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.DoesNotContain(log.Written, static l => l.Contains("N-7", StringComparison.Ordinal));
+    }
+
+    private sealed class Lines : ILoggerProvider, ILogger
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Written { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Written.Enqueue(formatter(state, exception) + exception);
+
+        public void Dispose()
+        {
+        }
     }
 
     [Fact]

@@ -210,6 +210,20 @@ public sealed class WebDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task Soft_delete_names_the_migration_also_when_the_screens_could_not_be_changed()
+    {
+        MakeWebProject();
+        SetEolentVersion("9.9.9-alpha.1");
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--delete", "--hard-delete", "--ui", "--json"));
+        _output.GetStringBuilder().Clear();
+        _runner.WebAnswer = (1, "{ \"ok\": false, \"steps\": [], \"error\": \"the file was edited\" }");
+
+        Assert.NotEqual(0, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
+
+        Assert.Contains("eolent migrations add SoftDeleteCustomer", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Soft_delete_says_that_the_screens_of_an_older_application_are_not_changed()
     {
         MakeWebProject();
