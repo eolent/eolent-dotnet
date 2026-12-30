@@ -275,7 +275,7 @@ internal static class ImportMarkdown
 
                 if (column.Codes is { } codes && codes.Exists(c => c.Name is null))
                 {
-                    yield return $"{table.Table}.{column.Column}: name the codes {string.Join(", ", codes.Where(c => c.Name is null).Select(c => c.Value))}";
+                    yield return $"{table.Table}.{column.Column}: name the codes {string.Join(", ", codes.Where(c => c.Name is null).Select(c => c.Value))} (each name one PascalCase word, as SaoPaulo)";
                 }
             }
         }

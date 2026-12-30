@@ -133,6 +133,10 @@ internal static class ImportModel
             open.AddRange(table.Columns.Where(c => c is { Use: "reference", References.Module: null } && report.Table(c.References.Table)?.Decision != "import")
                 .Select(c => $"{table.Table}.{c.Column} refers to the table {c.References!.Table}, which is not imported: import that table too, or set the column's use to skip"));
 
+            // A name becomes a value of a field, in the API and in the screens: one PascalCase word (spec/api-conventions.md, imported entities).
+            open.AddRange(table.Columns.Where(static c => c.Use != "skip").SelectMany(c => (c.Codes ?? []).Where(static x => x.Name is { } name && !EntityDefinition.IsCode(name))
+                .Select(x => $"{table.Table}.{c.Column}: the name of the code {x.Value} is \"{x.Name}\", and a name is one PascalCase word, as SaoPaulo: correct the report")));
+
             open.AddRange(table.Columns.Where(c => c.Timestamp is { Confirmed: null }).Select(c => $"{table.Table}.{c.Column}: is it the time of {(c.Timestamp!.As == "createdAt" ? "create" : "change")} (timestamp.confirmed: true or false)?"));
         }
 

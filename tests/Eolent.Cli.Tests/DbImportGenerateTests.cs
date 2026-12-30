@@ -425,6 +425,19 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_name_of_a_code_that_is_not_one_word_is_refused_before_a_file_is_written()
+    {
+        var report = Report();
+        report.Tables[1].Columns.Single(static c => c.Column == "kind").Codes![0].Name = "Natural person";
+        await SaveAsync(report);
+
+        Assert.Equal(1, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains("products.kind: the name of the code P is \"Natural person\"", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Shop")));
+    }
+
+    [Fact]
     public async Task Delete_switched_on_in_the_report_removes_the_parts_first_and_needs_writing()
     {
         var report = Report();
@@ -475,6 +488,31 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Equal(2, screens.Count);
         Assert.Contains(screens, static c => c.Contains("Product.json", StringComparison.Ordinal));
         Assert.Contains("npm run typecheck", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_second_run_names_the_screens_that_show_what_a_definition_was()
+    {
+        var report = Report();
+        await SaveAsync(report);
+        var web = Path.Combine(_root, "web");
+        Directory.CreateDirectory(Path.Combine(web, "src", "modules"));
+        await File.WriteAllTextAsync(Path.Combine(web, "package.json"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(web, "src", "modules", "index.ts"), "// the web project's module registry\n");
+        await File.WriteAllTextAsync(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>9.9.9-alpha.1</EolentVersion></PropertyGroup></Project>");
+        string[] generate = ["db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", "--ui"];
+        Assert.Equal(0, await RunAsync(generate));
+
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync(generate));
+        Assert.DoesNotContain("are left as they are", _output.ToString(), StringComparison.Ordinal);
+
+        report.Tables[1].Columns.Single(static c => c.Column == "kind").Property = "sort";
+        await SaveAsync(report);
+        _output.GetStringBuilder().Clear();
+        Assert.Equal(0, await RunAsync(generate));
+
+        Assert.Contains("The screens of Product are left as they are", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

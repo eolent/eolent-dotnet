@@ -622,7 +622,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return words.ToString();
     }
 
-    private static bool IsCode(string text) => text.Length > 0 && char.IsAsciiLetterUpper(text[0]) && text.All(char.IsAsciiLetterOrDigit);
+    internal static bool IsCode(string text) => text.Length > 0 && char.IsAsciiLetterUpper(text[0]) && text.All(char.IsAsciiLetterOrDigit);
 
     private const int MaxLength = 4000;
 
