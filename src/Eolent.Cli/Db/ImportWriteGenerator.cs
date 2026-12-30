@@ -403,9 +403,10 @@ internal static class ImportWriteGenerator
                 // A property of a part that the value does not choose has nowhere to go.
                 var chooser = root.Columns.First(c => chosen[part.Alias].StartsWith(c.Member + " ==", StringComparison.Ordinal));
                 var property = choosers[chooser];
-                var valid = property is null || chooser.Source.Codes is null ? "" : $" && input.{property.Name}.Value is {{ }} of{variable} && {name}{property.Name}Codes.Code(of{variable}) is not null";
                 foreach (var field in own)
                 {
+                    // Each condition names the chooser's value anew: a pattern variable lives on in the whole block.
+                    var valid = property is null || chooser.Source.Codes is null ? "" : $" && input.{property.Name}.Value is {{ }} of{variable}{field.Name} && {name}{property.Name}Codes.Code(of{variable}{field.Name}) is not null";
                     create.AddRange([$"if ({variable} is null && input.{field.Name}.Value is not null{valid})", "{", $"    errors.Add(ValidationItem.Invalid(\"/{field.Property.Wire}\"));", "}", ""]);
                 }
             }

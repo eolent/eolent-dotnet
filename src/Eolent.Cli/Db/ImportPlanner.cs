@@ -941,6 +941,8 @@ internal static class ImportPlanner
         var grants = new List<string>
         {
             "CREATE SCHEMA eolent AUTHORIZATION eolent_app;",
+            // The application's own tables are named without a schema: without this its first migration goes into the default one, where its user may create nothing.
+            postgres ? "ALTER ROLE eolent_app SET search_path = eolent;" : "ALTER USER eolent_app WITH DEFAULT_SCHEMA = eolent;",
         };
         if (postgres)
         {

@@ -246,6 +246,8 @@ public sealed class DbImportGenerateTests : IDisposable
         changed.Zone = "configured (UTC by default)";
         changed.Required = new ReportRequired { Answer = "timeOfChange" };
         report.Tables[1].Columns.Add(changed);
+        // A part with more than one property, each with its own check of the value that chooses it.
+        report.Tables[2].Columns.Add(Column("nickname", "field", "nickname", "string", "text", nullable: true));
         await SaveAsync(report);
 
         Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
@@ -258,6 +260,8 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Contains("PATCH /api/v1/products/{productId} Shop.Products.Update", operations);
         Assert.DoesNotContain(operations, static o => o.StartsWith("DELETE", StringComparison.Ordinal) || o.Contains("/categories", StringComparison.Ordinal) && !o.StartsWith("GET", StringComparison.Ordinal));
         var writer = Read("Acme.Shop.Infrastructure/ProductWriter.cs");
+        var names = System.Text.RegularExpressions.Regex.Matches(writer, @"is \{ \} (of\w+)").Select(static m => m.Groups[1].Value).ToList();
+        Assert.Equal(names.Distinct(), names);
         // The rows are locked, the root first, before the record is read and compared.
         Assert.Contains("LockAsync([new ImportedRow(typeof(ProductsRow), key), new ImportedRow(typeof(ProductPersonsRow), key)]", writer, StringComparison.Ordinal);
         Assert.Contains("precondition(before);", writer, StringComparison.Ordinal);

@@ -163,6 +163,7 @@ public abstract class DbImportContract
         Assert.All(report.Compatibility, q => Assert.Null(q.Answer));
         Assert.True(report.Space.ExtraBytes > 0);
         Assert.Contains(report.Grants, g => g.StartsWith("GRANT SELECT ON", StringComparison.Ordinal) && g.Contains("parties", StringComparison.Ordinal));
+        Assert.Contains(report.Grants, g => g.StartsWith("ALTER ", StringComparison.Ordinal) && g.Contains("eolent_app", StringComparison.Ordinal) && g.EndsWith("= eolent;", StringComparison.Ordinal));
         Assert.DoesNotContain(report.Grants, g => g.Contains("INSERT", StringComparison.Ordinal) || g.Contains("order_lines", StringComparison.Ordinal));
         Assert.DoesNotContain("Jana", folder.Everything(), StringComparison.Ordinal);
         Assert.DoesNotContain("example.com", folder.Everything(), StringComparison.Ordinal);

@@ -106,7 +106,7 @@ internal static class ImportMarkdown
         Line();
         Line("## Grants");
         Line();
-        Line("Whole tables, never single columns. `eolent_app` stands for the application's own database user, which is not the user that runs the adoption script.");
+        Line("Whole tables, never single columns. `eolent_app` stands for the application's own database user, which is not the user that runs the adoption script. Create it first, run these statements as a user that may grant them, then give the application its connection string (`APP_CONNECTION`) with that user: its own tables go into the schema `eolent`, by `eolent migrations add Initial` and `--migrate`.");
         Line();
         Line("```sql");
         foreach (var grant in report.Grants)
