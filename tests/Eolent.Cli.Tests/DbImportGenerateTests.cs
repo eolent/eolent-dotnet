@@ -142,6 +142,27 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Equal(enforced is null, ImportMarkdown.Render(report).Contains("no enforced foreign key", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task The_form_of_a_create_requires_an_unenforced_reference_where_the_column_must_hold_a_value(bool nullable, bool required)
+    {
+        var report = Report();
+        var category = report.Tables[1].Columns[4];
+        category.Nullable = nullable;
+        category.References!.Enforced = null;
+        SwitchOn(report.Entities[1]);
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        using var definition = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "entities", "Product.json")));
+        Assert.Equal(required, definition.RootElement.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "categoryId").GetProperty("required").GetBoolean());
+        // What is read may still be missing.
+        Assert.Contains("Guid? CategoryId", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Application", "Product.cs")), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_column_named_id_that_is_not_the_key_does_not_make_a_second_Id()
     {

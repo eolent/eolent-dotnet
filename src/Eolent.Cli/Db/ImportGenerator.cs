@@ -628,6 +628,11 @@ internal static class ImportGenerator
 
     private static GenFile Definition(string p, GenModule module, GenEntity entity, Func<string, string, ReferenceTarget?> external)
     {
+        // Where the records are written, the screens require what the create requires, also where the value that is read may be
+        // missing: an unenforced reference on a NOT NULL column.
+        var requiredToCreate = entity.Writable
+            ? ImportWriteGenerator.Fields(entity).Where(static f => f.Required && !f.Part.Optional).Select(static f => f.Name).ToHashSet(StringComparer.Ordinal)
+            : null;
         var fields = entity.Properties.Select(x =>
         {
             var source = x.Column.Source;
@@ -644,7 +649,8 @@ internal static class ImportGenerator
             };
             var values = source.Codes?.Where(c => c.Name is not null).Select(c => c.Name!).ToList();
             var reference = entity.References.FirstOrDefault(r => r.Property == x);
-            return new EntityField(x.Name, type, !x.Nullable && source.Use != "readOnly" && !x.Column.Defaulted, type == FieldType.String ? source.Length ?? 0 : 0, source.Precision ?? 0, source.Scale ?? 0,
+            var required = requiredToCreate?.Contains(x.Name) ?? (!x.Nullable && source.Use != "readOnly" && !x.Column.Defaulted);
+            return new EntityField(x.Name, type, required, type == FieldType.String ? source.Length ?? 0 : 0, source.Precision ?? 0, source.Scale ?? 0,
                 reference?.Entity, values is { Count: > 0 } ? values : null);
         }).ToList();
         var targets = new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal);
