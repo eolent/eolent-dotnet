@@ -40,7 +40,10 @@ public sealed class LoadMapping
 
     internal JsonElement? Merge { get; init; }
 
-    internal JsonElement? Checks { get; init; }
+    internal IReadOnlyList<MappingCheck> Checks { get; init; } = [];
+
+    // The SHA-256 of the text of the mapping.
+    internal string Fingerprint { get; init; } = string.Empty;
 
     /// <summary>Reads a mapping and checks it against the schema.</summary>
     /// <exception cref="LoadRefusedException">The text is not a mapping.</exception>
@@ -77,7 +80,8 @@ public sealed class LoadMapping
             History = Part("history"),
             Series = Read<List<MappingSeries>>("series", []),
             Merge = Part("merge"),
-            Checks = Part("checks"),
+            Checks = Read<List<MappingCheck>>("checks", []),
+            Fingerprint = LegacyIds.Sha256(json),
         };
     }
 }
@@ -107,6 +111,29 @@ internal sealed class MappingEntry
 }
 
 internal sealed record MappingUsers(string From, string Key, string? SignInName, string Email, string? Active);
+
+internal sealed class MappingCheck
+{
+    public string Id { get; init; } = string.Empty;
+
+    public string Kind { get; init; } = string.Empty;
+
+    public string Table { get; init; } = string.Empty;
+
+    public IReadOnlyList<string> Columns { get; init; } = [];
+
+    public string? By { get; init; }
+
+    public MappingCondition? Only { get; init; }
+
+    public IReadOnlyDictionary<string, JsonElement>? Map { get; init; }
+
+    public MappingCheckTarget Target { get; init; } = new(string.Empty, null, null);
+
+    public string? Expected { get; init; }
+}
+
+internal sealed record MappingCheckTarget(string Entity, string? Field, string? By);
 
 internal sealed record MappingSeries(string Shape, IReadOnlyList<MappingSeriesField> Fields);
 

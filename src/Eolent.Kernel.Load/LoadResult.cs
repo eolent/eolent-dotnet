@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace Eolent.Kernel.Load;
 
@@ -41,30 +42,39 @@ public sealed class LoadEntryResult
     public required string Table { get; init; }
 
     /// <summary>The rows read.</summary>
+    [JsonInclude]
     public int Read { get; internal set; }
 
     /// <summary>The records written.</summary>
+    [JsonInclude]
     public int Created { get; internal set; }
 
     /// <summary>The rows that an earlier run loaded and that have not changed.</summary>
+    [JsonInclude]
     public int Unchanged { get; internal set; }
 
     /// <summary>The rows whose record a second run brought up to date.</summary>
+    [JsonInclude]
     public int Updated { get; internal set; }
 
     /// <summary>The rows whose record is kept as it is, because a person changed it or the module has no way to change it.</summary>
+    [JsonInclude]
     public int Kept { get; internal set; }
 
     /// <summary>The rows whose record was deleted or purged in the application; it stays so.</summary>
+    [JsonInclude]
     public int Deleted { get; internal set; }
 
     /// <summary>The rows whose record was erased; they are never loaded again.</summary>
+    [JsonInclude]
     public int Erased { get; internal set; }
 
     /// <summary>The rows that were not written.</summary>
+    [JsonInclude]
     public int Rejected { get; internal set; }
 
     /// <summary>The rows that the conditions of the entry leave out.</summary>
+    [JsonInclude]
     public int LeftOut { get; internal set; }
 }
 
