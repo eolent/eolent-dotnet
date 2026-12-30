@@ -18,7 +18,11 @@ public sealed partial class CliApp
     internal const string HistoryInRepository = "a module of the eolent-dotnet repository maps its history by hand (endpoints.MapRecordHistory(...)); the command is for the modules of an application";
 
     /// <summary>A property of an entity that holds the id of another record whose name a history can give.</summary>
-    private sealed record HistoryLink(string Property, string Target, string Plural, string Name, bool Soft);
+    private sealed record HistoryLink(string Property, string Target, string Plural, string Name, bool Soft)
+    {
+        /// <summary>The lines entity whose entries hold the property, when it is not the record itself.</summary>
+        public string? Entity { get; init; }
+    }
 
     /// <summary>The entity that gets a history.</summary>
     private sealed record HistoryOwner(string Prefix, string Module, string Entity, string Plural, ApiRoute Route, bool Soft, bool PersonOwned, IReadOnlyList<HistoryLink> Links)
@@ -102,12 +106,7 @@ public sealed partial class CliApp
             return manifestProblem;
         }
 
-        var route = ApiRoute.Read(text, entity, plural);
-        var code = File.ReadAllText(domain);
-        var owner = new HistoryOwner(prefix, module, entity, plural, route, code.Contains("ISoftDeletable", StringComparison.Ordinal), code.Contains("IOwnedByPerson", StringComparison.Ordinal), LinksOf(session, moduleFolder, ns, module, entity))
-        {
-            RowKey = RowKey(moduleFolder, ns, entity),
-        };
+        var owner = HistoryOfFiles(session, moduleFolder, prefix, module, entity, plural);
         WriteApiTestSupport(session, root, moduleFolder, prefix, module, new EntityDefinition(entity, plural, []));
         AddHistory(session, root, moduleFolder, owner);
         if (session.Failed)
@@ -120,6 +119,60 @@ public sealed partial class CliApp
         HistoryNext(session, owner);
         return null;
     }
+
+    // An entity that exists, as its own files describe it.
+    private static HistoryOwner HistoryOfFiles(Session session, string moduleFolder, string prefix, string module, string entity, string plural)
+    {
+        var ns = prefix + "." + module;
+        var endpoints = File.ReadAllText(Path.Combine(moduleFolder, ns + ".Api", entity + "Endpoints.cs"));
+        var code = File.ReadAllText(Path.Combine(moduleFolder, ns + ".Domain", entity + ".cs"));
+        return new HistoryOwner(prefix, module, entity, plural, ApiRoute.Read(endpoints, entity, plural), code.Contains("ISoftDeletable", StringComparison.Ordinal), code.Contains("IOwnedByPerson", StringComparison.Ordinal), LinksOf(session, moduleFolder, ns, module, entity))
+        {
+            RowKey = RowKey(moduleFolder, ns, entity),
+        };
+    }
+
+    /// <summary>
+    /// Lines added to a record that has a history: their entries are in it already, and the names of the records they refer to are added to its file, when that file is as this command wrote it.
+    /// </summary>
+    private static void AddLinesToHistory(Session session, string moduleFolder, LinesShape shape, string? before)
+    {
+        var path = Path.Combine(moduleFolder, shape.Ns + ".Api", shape.Parent + "HistoryEndpoints.cs");
+        if (before is null || !File.Exists(path))
+        {
+            return;
+        }
+
+        var owner = HistoryOfFiles(session, moduleFolder, shape.Prefix, shape.Module, shape.Parent, shape.ParentPlural);
+        var links = shape.Line.Fields.Where(static f => f.Reference is not null)
+            .Select(f => WebDefinition.Target(moduleFolder, f.Reference!) is { } target && Link(moduleFolder, shape.Ns, shape.Module, f.Wire, target.Entity, target.Display) is { } link ? link with { Entity = shape.Child } : null)
+            .OfType<HistoryLink>().ToList();
+        if (links.Count == 0)
+        {
+            return;
+        }
+
+        var after = HistoryEndpointsCode(owner with { Links = [.. owner.Links.Where(l => l.Entity != shape.Child), .. links] });
+        var current = File.ReadAllText(path).ReplaceLineEndings("\n");
+        if (current == after.ReplaceLineEndings("\n"))
+        {
+            return;
+        }
+
+        if (current != before.ReplaceLineEndings("\n"))
+        {
+            session.Next.Add($"the history of {shape.Parent} gives the ids of the records its lines refer to without their names: add them to References in {path} with Entity = \"{shape.Child}\"");
+            return;
+        }
+
+        session.ReplaceFile(path, after, "the names of the records that the lines of " + shape.Parent + " refer to, in its history");
+    }
+
+    // The history file of the record as this command writes it before its lines are added, or null when the record has no history.
+    private static string? HistoryBeforeLines(Session session, string moduleFolder, LinesShape shape)
+        => File.Exists(Path.Combine(moduleFolder, shape.Ns + ".Api", shape.Parent + "HistoryEndpoints.cs"))
+            ? HistoryEndpointsCode(HistoryOfFiles(session, moduleFolder, shape.Prefix, shape.Module, shape.Parent, shape.ParentPlural))
+            : null;
 
     /// <summary>What stops a history in this solution before anything is written, or null: a history is read from the audit log, so the host needs the audit module.</summary>
     internal static string? HistoryProblem(string root)
@@ -196,18 +249,28 @@ public sealed partial class CliApp
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllText(path));
-            if (!document.RootElement.TryGetProperty("references", out var references))
+            AddLinks(document.RootElement, null);
+            // The lines of the record: their entries are part of its history.
+            if (document.RootElement.TryGetProperty("lines", out var lines))
             {
-                return links;
+                AddLinks(lines, lines.GetProperty("entity").GetString());
             }
 
-            foreach (var reference in references.EnumerateObject())
+            void AddLinks(JsonElement block, string? lineEntity)
             {
-                var target = reference.Value.GetProperty("entity").GetString()!;
-                var display = reference.Value.GetProperty("display").GetString()!;
-                if (Link(moduleFolder, ns, module, reference.Name, target, display) is { } link)
+                if (!block.TryGetProperty("references", out var references))
                 {
-                    links.Add(link);
+                    return;
+                }
+
+                foreach (var reference in references.EnumerateObject())
+                {
+                    var target = reference.Value.GetProperty("entity").GetString()!;
+                    var display = reference.Value.GetProperty("display").GetString()!;
+                    if (Link(moduleFolder, ns, module, reference.Name, target, display) is { } link)
+                    {
+                        links.Add(link with { Entity = lineEntity });
+                    }
                 }
             }
         }
@@ -397,11 +460,12 @@ public sealed partial class CliApp
             references.Append("\n            References =\n            [\n");
             foreach (var link in owner.Links)
             {
+                var of = link.Entity is null ? string.Empty : $"\n                    Entity = \"{link.Entity}\",";
                 var restore = link.Soft ? $"\n                    RestorePermission = \"{owner.Module}.{link.Plural}.Restore\"," : string.Empty;
                 references.Append(System.Globalization.CultureInfo.InvariantCulture, $$"""
                                     new HistoryReference
                                     {
-                                        Property = "{{link.Property}}",
+                                        Property = "{{link.Property}}",{{of}}
                                         ReadPermission = "{{owner.Module}}.{{link.Plural}}.Read",{{restore}}
                                         Names = static (context, ids, deleted) => context.RequestServices.GetRequiredService<EolentDbContext>()
                                             .RecordNamesAsync<{{link.Target}}>(ids, static r => r.{{link.Name}}, deleted, context.RequestAborted),

@@ -27,6 +27,7 @@ public sealed partial class CliApp
         ("row", "a lookup is a list a tenant manages, not the lines of a record"),
         ("key", "a key with a unique index would refuse two lines that swap it; check a value that is unique among the lines in the record's service"),
         ("key-within", "a key with a unique index would refuse two lines that swap it; check a value that is unique among the lines in the record's service"),
+        ("history", "the changes of lines are in the history of their record: give the record a history (eolent history add)"),
         ("attachments", "a line has no id that lasts beyond its record's saves and no operations of its own, so it has no files"),
         ("owned", "a line is owned as its record is"),
         ("import", "an import creates records, not their lines"),
@@ -286,7 +287,10 @@ public sealed partial class CliApp
 
         session.Edit(moduleClass, "register " + name, code => LineEdits.Registration(code, shape));
         session.Edit(manifest, "the lines entity", json => LineEdits.Manifest(json, shape));
+        // What the history file of the record would be before the definition names the lines.
+        var history = HistoryBeforeLines(session, moduleFolder, shape);
         AddLinesDefinition(session, moduleFolder, shape);
+        AddLinesToHistory(session, moduleFolder, shape, history);
         AddLinesNote(session, moduleFolder, shape);
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
         if (!session.Failed)
