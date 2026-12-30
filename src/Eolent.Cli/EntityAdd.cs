@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace Eolent.Cli;
@@ -17,7 +19,7 @@ public sealed partial class CliApp
         }
 
         var name = args.Positional[2];
-        var plural = args.Get("plural") ?? name + "s";
+        var plural = args.Get("plural") ?? Db.Naming.Plural(name);
         if (!PascalName().IsMatch(name) || !PascalName().IsMatch(plural))
         {
             return "give the entity name and --plural as one word starting with a capital letter (letters and digits only)";
@@ -189,6 +191,12 @@ public sealed partial class CliApp
         if (EntityNames.Problem(name, prefix, module) is { } unbuildable)
         {
             return unbuildable;
+        }
+
+        // The default is for a new entity: one that is there keeps the plural it was written with.
+        if (args.Get("plural") is null && RecordedPlural(moduleFolder, prefix, module, name) is { } recorded)
+        {
+            plural = recorded;
         }
 
         var ns = prefix + "." + module;
@@ -546,6 +554,41 @@ public sealed partial class CliApp
             : $"--ui needs the web project of the application, and {folder} is not one: create it with `eolent web add` (or `eolent new <Name> --web`), or name it with --web <folder>";
         return problem is null ? folder : null;
     }
+
+    // The plural an entity that is there was written with: from its definition, or, where that has none, from the read permission in its endpoints.
+    private static string? RecordedPlural(string moduleFolder, string prefix, string module, string entity)
+    {
+        if (!PascalName().IsMatch(entity))
+        {
+            return null;
+        }
+
+        var path = WebDefinition.PathOf(moduleFolder, entity);
+        var endpoints = Path.Combine(moduleFolder, $"{prefix}.{module}.Api", entity + "Endpoints.cs");
+        return (File.Exists(path) ? DefinedPlural(File.ReadAllText(path)) : null)
+            ?? (File.Exists(endpoints) && ReadPermission(module, File.ReadAllText(endpoints)) is { Success: true } said ? said.Groups["plural"].Value : null);
+    }
+
+    private static string? DefinedPlural(string json)
+    {
+        try
+        {
+            using var definition = JsonDocument.Parse(json);
+            return definition.RootElement.ValueKind == JsonValueKind.Object
+                && definition.RootElement.TryGetProperty("plural", out var plural)
+                && plural.ValueKind == JsonValueKind.String
+                && plural.GetString() is { } said
+                && PascalName().IsMatch(said) ? said : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // `RequirePermission("Module.Plural.Read")` in the endpoints of an entity.
+    internal static Match ReadPermission(string module, string endpoints)
+        => Regex.Match(endpoints, "RequirePermission\\(\"" + Regex.Escape(module) + "\\.(?<plural>[A-Z][A-Za-z0-9]*)\\.Read\"\\)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>
     /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
