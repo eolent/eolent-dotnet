@@ -15,7 +15,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Eolent.Kernel.Data.PostgreSql\Eolent.Kernel.Data.PostgreSql.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Kernel.Testing.Data.PostgreSql\Eolent.Kernel.Testing.Data.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\src\Eolent.Kernel.Load\Eolent.Kernel.Load.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Cli\Eolent.Cli.csproj" />
+    <ProjectReference Include="..\..\src\Eolent.Kernel.Http\Eolent.Kernel.Http.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Audit\Eolent.Audit\Eolent.Audit.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Tenants\Eolent.Tenants\Eolent.Tenants.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Identity\Eolent.Identity\Eolent.Identity.csproj" />
@@ -29,6 +31,7 @@
   <ItemGroup>
     <Compile Include="..\Shared\DataContract\*.cs" LinkBase="Contract" />
     <Compile Include="..\Shared\BatchContract\*.cs" LinkBase="BatchContract" />
+    <Compile Include="..\Shared\LoadContract\*.cs" LinkBase="LoadContract" />
     <Compile Include="..\Shared\AuditContract\*.cs" LinkBase="AuditContract" />
     <Compile Include="..\Shared\TenantsContract\*.cs" LinkBase="TenantsContract" />
     <Compile Include="..\Shared\IdentityContract\*.cs" LinkBase="IdentityContract" />
@@ -37,6 +40,7 @@
     <Compile Include="..\Shared\FilesContract\*.cs" LinkBase="FilesContract" />
     <Compile Include="..\Shared\MailContract\*.cs" LinkBase="MailContract" />
     <Compile Include="..\Shared\WebhooksContract\*.cs" LinkBase="WebhooksContract" />
+    <Compile Include="..\Shared\OutsideCallContract\*.cs" LinkBase="OutsideCallContract" />
     <Compile Include="..\Shared\Clock\*.cs" LinkBase="Clock" />
     <Compile Include="..\Shared\DbImport\*.cs" LinkBase="DbImport" />
     <None Include="..\Shared\DbImport\*.sql" LinkBase="DbImport" CopyToOutputDirectory="PreserveNewest" />
