@@ -104,6 +104,11 @@ internal static class ImportMarkdown
             Line("- " + risk);
         }
 
+        foreach (var question in report.Compatibility.Where(q => q.Why is not null))
+        {
+            Line($"- Answered for you, `compatibility.{question.Id}` is `{question.Answer}`: {question.Why} Change the answer in the JSON file if it is not so here.");
+        }
+
         return text.ToString();
     }
 
