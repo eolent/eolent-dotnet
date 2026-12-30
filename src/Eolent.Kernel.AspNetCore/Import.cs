@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.RecordAccess;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.AspNetCore;
 
@@ -81,6 +84,34 @@ public sealed class ImportReference
     internal string TextProperty => IdProperty.EndsWith("Id", StringComparison.Ordinal) && IdProperty.Length > 2
         ? IdProperty[..^2]
         : throw new InvalidOperationException($"The reference property \"{IdProperty}\" does not end in Id.");
+}
+
+/// <summary>References that every module names the same way.</summary>
+public static class ImportReferences
+{
+    /// <summary>
+    /// <c>departmentId</c> of a record owned by a department, which a row may give as <c>department</c>, the name: among the departments the caller may name, as the create does (the caller's own, or all with
+    /// <c>WriteAll</c> of <paramref name="entity"/>). Any other name is <c>Eolent.Validation.UnknownValue</c>, and so is every name in an application without <see cref="IDepartmentNames"/>.
+    /// </summary>
+    /// <param name="entity">The owned entity, <c>module.Entity</c>, as it is given to <see cref="RecordOwnership"/>.</param>
+    public static ImportReference Department(string entity)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(entity);
+        return new ImportReference
+        {
+            IdProperty = "departmentId",
+            Find = async (services, names, cancellationToken) =>
+            {
+                if (AmbientRecordScope.Current is not { } scope || services.GetService<IDepartmentNames>() is not { } departments)
+                {
+                    return [];
+                }
+
+                var found = await departments.FindActiveAsync(names, scope.WritesAll(entity) ? null : scope.DepartmentIds, cancellationToken).ConfigureAwait(false);
+                return [.. found.Select(static d => new ImportMatch(d.Name, d.Id))];
+            },
+        };
+    }
 }
 
 /// <summary>A record found by name.</summary>

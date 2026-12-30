@@ -56,6 +56,44 @@ public abstract class IdentityDataContract
     }
 
     [Fact]
+    public async Task Departments_are_found_by_name_among_the_ids_given_active_ones_of_the_tenant_only()
+    {
+        var database = Guid.NewGuid().ToString();
+        var sales = NewDepartment("Sales", true);
+        var support = NewDepartment("Support", true);
+        var closed = NewDepartment("Closed", false);
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            db.AddRange(sales, support, closed);
+            await db.SaveChangesAsync();
+        }
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var db = Context(database);
+            var departments = new EfDepartmentStore(db);
+            var all = await departments.FindActiveAsync(["  SALES ", "support", "closed", "nobody"], null, default);
+            Assert.Equal([(sales.Id, "sales"), (support.Id, "support")], all.OrderBy(static d => d.Name, StringComparer.Ordinal).Select(static d => (d.Id, d.Name)));
+            var own = await departments.FindActiveAsync(["sales", "support"], [support.Id], default);
+            Assert.Equal(support.Id, Assert.Single(own).Id);
+            Assert.Empty(await departments.FindActiveAsync(["sales"], [], default));
+        }
+
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var db = Context(database);
+            Assert.Empty(await new EfDepartmentStore(db).FindActiveAsync(["sales"], null, default));
+        }
+    }
+
+    private static Department NewDepartment(string name, bool active)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new Department { Id = Guid.CreateVersion7(), Name = name, NormalizedName = name.ToLowerInvariant(), IsActive = active, CreatedAt = now, UpdatedAt = now };
+    }
+
+    [Fact]
     public async Task An_email_address_is_unique_per_tenant_and_another_tenant_may_use_it()
     {
         var database = Guid.NewGuid().ToString();
