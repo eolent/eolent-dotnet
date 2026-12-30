@@ -36,7 +36,9 @@ public sealed class LoadMapping
     internal JsonElement? History { get; init; }
 
     internal JsonElement? Series { get; init; }
+
     internal JsonElement? Merge { get; init; }
+
     internal JsonElement? Checks { get; init; }
 
     /// <summary>Reads a mapping and checks it against the schema.</summary>
