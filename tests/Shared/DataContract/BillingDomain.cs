@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Eolent.Kernel.Domain;
 using Eolent.Kernel.Monetary;
 using Eolent.Kernel.Numbering;
@@ -90,6 +91,36 @@ public sealed class Badge : ITenantScoped
     public Guid TenantId { get; set; }
 
     public string Code { get; set; } = string.Empty;
+}
+
+/// <summary>A tenant-scoped record with two tables beside its own, neither with a tenant column: its owned labels and the link table of its topics.</summary>
+public sealed class Card : ITenantScoped
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid TenantId { get; set; }
+
+    public List<CardLabel> Labels { get; } = [];
+
+    public List<Topic> Topics { get; } = [];
+}
+
+/// <summary>A label of a card: an owned collection.</summary>
+public sealed class CardLabel
+{
+    public string Text { get; set; } = string.Empty;
+
+    public string Color { get; set; } = string.Empty;
+}
+
+/// <summary>A topic a card is linked to.</summary>
+public sealed class Topic : ITenantScoped
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid TenantId { get; set; }
+
+    public List<Card> Cards { get; } = [];
 }
 
 /// <summary>A tenant-scoped record that is soft-deleted (hub ADR 0039): the contract of the soft delete filter, the conversion, the purge and restore.</summary>

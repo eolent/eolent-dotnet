@@ -14,6 +14,7 @@ using Eolent.Kernel.RecordAccess;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -196,15 +197,31 @@ public abstract class EolentDbContext : DbContext
             .Select(type => (Type: type, Properties: type.GetIndexes().FirstOrDefault(index => index.GetDatabaseName() == name)?.Properties
                 ?? type.GetKeys().FirstOrDefault(key => key.GetName() == name)?.Properties))
             .FirstOrDefault(static found => found.Properties is not null);
-        return rule.Properties is null
-            ? violation
-            : new UniqueViolationException(violation.Message, violation.InnerException!)
-            {
-                ConstraintName = name,
-                Properties = [.. rule.Properties.Select(static property => property.Name).Where(static property => property != nameof(ITenantScoped.TenantId))],
-                AcrossTenants = typeof(ITenantScoped).IsAssignableFrom(rule.Type.ClrType) && !rule.Properties.Any(static property => property.Name == nameof(ITenantScoped.TenantId)),
-            };
+        if (rule.Properties is null)
+        {
+            return violation;
+        }
+
+        // The keys that tie a table an entity owns beside its own (an owned collection, the link table of a many-to-many) to the tenant-scoped row: such a table has no tenant column, and a rule of it
+        // that holds the key of an owning row is a rule of that row. Without one it is judged as a rule of the entity's own table without the tenant.
+        var owners = Owners(rule.Type).Where(static key => IsTenantData(key.PrincipalEntityType)).ToList();
+        var held = owners.Where(key => key.Properties.All(rule.Properties.Contains)).SelectMany(static key => key.Properties).ToList();
+        var tenantData = typeof(ITenantScoped).IsAssignableFrom(rule.Type.ClrType) || owners.Count > 0;
+        return new UniqueViolationException(violation.Message, violation.InnerException!)
+        {
+            ConstraintName = name,
+            Properties = [.. rule.Properties.Where(property => property.Name != nameof(ITenantScoped.TenantId) && !held.Contains(property)).Select(static property => property.Name)],
+            AcrossTenants = tenantData && held.Count == 0 && !rule.Properties.Any(static property => property.Name == nameof(ITenantScoped.TenantId)),
+        };
     }
+
+    private static IEnumerable<IReadOnlyForeignKey> Owners(IReadOnlyEntityType type)
+        => type.FindOwnership() is { } ownership
+            ? [ownership]
+            : type.GetForeignKeys().Where(key => key.PrincipalEntityType.GetSkipNavigations().Any(navigation => navigation.JoinEntityType == type));
+
+    private static bool IsTenantData(IReadOnlyEntityType type)
+        => typeof(ITenantScoped).IsAssignableFrom(type.ClrType) || (type.FindOwnership() is { } ownership && IsTenantData(ownership.PrincipalEntityType));
 
     // What a batch of the unit of work must undo outside the database when it rolls back; null outside a batch.
     internal List<Func<Task>>? UndoOnRollback { get; set; }
