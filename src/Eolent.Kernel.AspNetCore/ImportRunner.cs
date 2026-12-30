@@ -125,10 +125,19 @@ public static class ImportRunner
         private Row<TRequest> Read(JsonElement source)
         {
             var row = new Row<TRequest>();
-            foreach (var property in source.EnumerateObject())
+            var properties = source.EnumerateObject().ToList();
+            // A property that the row holds more than once, however it is spelled, has no value to take: one error, on the spelling used last.
+            var repeated = properties.GroupBy(static p => p.Name, StringComparer.OrdinalIgnoreCase).Where(static g => g.Count() > 1).ToDictionary(static g => g.Key, static g => g.Last().Name, StringComparer.OrdinalIgnoreCase);
+            foreach (var name in repeated.Values)
+            {
+                row.Add(name, Invalid);
+            }
+
+            foreach (var property in properties.Where(p => !repeated.ContainsKey(p.Name)))
             {
                 if (import.References.FirstOrDefault(r => Same(r.TextProperty, property.Name)) is { } reference)
                 {
+                    // A blank text names nothing: it is the same as leaving the property out, so a required link is reported as missing.
                     if (property.Value.ValueKind == JsonValueKind.String && property.Value.GetString()!.Trim() is { Length: > 0 } text)
                     {
                         row.Texts[reference] = text;

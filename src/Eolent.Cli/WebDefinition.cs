@@ -35,7 +35,12 @@ internal static class WebDefinition
         => WebTool.Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && WebTool.IsOlder(applicationVersion, FirstVersion2Release) ? 1 : Version;
 
     /// <summary>Whether the definition file at <paramref name="path"/> says that the entity's records carry files.</summary>
-    public static bool HasAttachments(string path)
+    public static bool HasAttachments(string path) => Has(path, "attachments");
+
+    /// <summary>Whether the definition file at <paramref name="path"/> says that the entity has an import.</summary>
+    public static bool HasImport(string path) => Has(path, "import");
+
+    private static bool Has(string path, string property)
     {
         if (!File.Exists(path))
         {
@@ -45,7 +50,7 @@ internal static class WebDefinition
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllText(path));
-            return document.RootElement.TryGetProperty("attachments", out var value) && value.ValueKind == JsonValueKind.True;
+            return document.RootElement.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.True;
         }
         catch (JsonException)
         {
@@ -66,7 +71,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -181,6 +186,17 @@ internal static class WebDefinition
             if (attachments && version >= 2)
             {
                 json.WriteBoolean("attachments", true);
+            }
+
+            // Version 2: the list can import rows (POST .../actions/import).
+            if (import && version >= 2)
+            {
+                json.WriteBoolean("import", true);
+                // The key by which a row that is there is skipped; without one, sending the rows again creates them again, which a screen warns of.
+                if ((entity.Lookup ? "code" : entity.KeyField?.Wire) is { } importKey)
+                {
+                    json.WriteString("importKey", importKey);
+                }
             }
 
             json.WriteEndObject();

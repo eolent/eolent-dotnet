@@ -209,7 +209,8 @@ internal static class EntityGenerator
 
     private static IEnumerable<EntityField> References(EntityDefinition entity) => entity.Fields.Where(static f => f.Reference is not null);
 
-    private static IEnumerable<string> Targets(EntityDefinition entity) => References(entity).Select(static f => f.Reference!).Distinct(StringComparer.Ordinal);
+    // The other entities the fields point at: the service asks their lookups. A field that points at the entity itself is checked with its own store (a service cannot take its own lookup).
+    private static IEnumerable<string> Targets(EntityDefinition entity) => References(entity).Select(static f => f.Reference!).Where(target => target != entity.Name).Distinct(StringComparer.Ordinal);
 
     private static string LookupField(string target) => "_" + char.ToLowerInvariant(target[0]) + target[1..] + "Lookup";
 
@@ -251,7 +252,7 @@ internal static class EntityGenerator
 
     // A referred row that the tenant does not have (another tenant's, a deleted one, a made-up id) is refused like a value of the wrong kind: 400 at the field's pointer.
     private static string ReferenceChecks(EntityDefinition entity, string source)
-        => string.Join("\n", References(entity).Select(f => $"        if ({source}.{f.Name} is {{ }} {f.Wire} && await {LookupField(f.Reference!)}.GetAsync({f.Wire}, cancellationToken).ConfigureAwait(false) is null)\n        {{\n            throw new EolentValidationException([ValidationItem.Invalid(\"/{f.Wire}\")]);\n        }}\n"));
+        => string.Join("\n", References(entity).Select(f => $"        if ({source}.{f.Name} is {{ }} {f.Wire} && await {(f.Reference == entity.Name ? "_store" : LookupField(f.Reference!))}.GetAsync({f.Wire}, cancellationToken).ConfigureAwait(false) is null)\n        {{\n            throw new EolentValidationException([ValidationItem.Invalid(\"/{f.Wire}\")]);\n        }}\n"));
 
     private static string FilterStoreTest(EntityDefinition entity)
     {
@@ -273,7 +274,7 @@ internal static class EntityGenerator
                         await using var setup = Create(database);
                         foreach (var (name, id) in new[] { ("One", first), ("Two", second), ("Three", second) })
                         {
-                            setup.Set<@Entity@>().Add(new @Entity@ { {{RowNamed(entity, "name")}}, {{f.Name}} = id, CreatedAt = now, UpdatedAt = now });
+                            setup.Set<@Entity@>().Add(new @Entity@ { {{RowNamed(entity, "name")}}{{DistinctKey(entity, f)}}, {{f.Name}} = id, CreatedAt = now, UpdatedAt = now });
                         }
 
                         await setup.SaveChangesAsync();
@@ -1334,7 +1335,8 @@ internal static class EntityGenerator
 
     private static string ServiceTestsFile(EntityDefinition entity)
     {
-        var sample = string.Join(", ", entity.ClientFields.Select(static f => f.Sample));
+        // A link to the entity itself has no row to point at in a memory store: the sample leaves it out.
+        var sample = string.Join(", ", entity.ClientFields.Select(f => f.Reference == entity.Name ? "null" : f.Sample));
         var display = entity.Display;
         // The department of a row is never cleared: it is the owner.
         var optional = entity.ClientFields.FirstOrDefault(f => !f.Required && !(entity.Owned == "department" && f.Name == "DepartmentId"));
@@ -1870,6 +1872,18 @@ internal static class EntityGenerator
 
     private static string Named(EntityDefinition entity, string name) => entity.Display is null ? $"IdOf(\"{name}\")" : $"\"{name}\"";
 
+    // A row the store tests add gets a key of its own: the table has a unique index on the key, so several rows with the key left empty fail on a real database.
+    private static string DistinctKey(EntityDefinition entity, EntityField? set = null)
+        => entity.KeyField is { } key && key.Name != entity.Display?.Name && key.Name != set?.Name ? $", {key.Name} = {DistinctValue(key.Type, key.Length)}" : string.Empty;
+
+    /// <summary>C# that gives another value of a key every time.</summary>
+    internal static string DistinctValue(FieldType type, int length) => type switch
+    {
+        FieldType.String => length >= 32 ? "Guid.NewGuid().ToString(\"N\")" : $"Guid.NewGuid().ToString(\"N\")[..{length.ToString(CultureInfo.InvariantCulture)}]",
+        FieldType.Guid => "Guid.NewGuid()",
+        _ => "Guid.NewGuid().GetHashCode()",
+    };
+
     private static string RowNamed(EntityDefinition entity, string variable) => entity.Display is null ? $"Id = IdOf({variable})" : $"Id = Guid.CreateVersion7(), @Display@ = {variable}";
 
     // The two rows a filter keeps, in the order the found ones are compared in: ids of names are not in the order of the names, so both sides are sorted.
@@ -2009,7 +2023,7 @@ internal static class EntityGenerator
                 using var scope = AmbientTenantContext.Use(tenant);
                 await using var context = Create(database);
                 var store = new Ef@Entity@Store(context);
-                store.Add(new @Entity@ { {{RowNamed(entity, "text")}}, CreatedAt = at, UpdatedAt = at });
+                store.Add(new @Entity@ { {{RowNamed(entity, "text")}}{{DistinctKey(entity)}}, CreatedAt = at, UpdatedAt = at });
                 await context.SaveChangesAsync();
             }
         {{IdOfHelper(entity)}}
