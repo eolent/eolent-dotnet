@@ -293,7 +293,7 @@ internal static class ApiTestGenerator
 
             """
             : string.Empty;
-        // Three rows with the same name: a search has more matches than the page, so it must say where the next page starts (never cut without a nextCursor), in the default order and in a sort.
+        // Three rows with the same name (numbered ones share the leading zeros of their numbers): a search has more matches than the page, so it must say where the next page starts (never cut without a nextCursor), in the default order and in a sort.
         var searchTest = entity.Create && !entity.Lookup && entity.Key is null && entity.Display is { } named
             ? $$"""
 
@@ -308,7 +308,7 @@ internal static class ApiTestGenerator
                     }
 
                     using var client = host.Client(@Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
-                    var search = "/api/v1/@segment@?limit=2&includeTotal=true{{(EntityDefinition.CanSort(named) ? $"&sort={named.Wire}" : string.Empty)}}&q=" + Uri.EscapeDataString({{named.Sample}});
+                    var search = "/api/v1/@segment@?limit=2&includeTotal=true{{(EntityDefinition.CanSort(named) ? $"&sort={named.Wire}" : string.Empty)}}&q=" + Uri.EscapeDataString({{(named.Numbered ? "\"00000\"" : named.Sample)}});
                     using var first = await client.GetAsync(new Uri(search, UriKind.Relative));
                     Assert.Equal(HttpStatusCode.OK, first.StatusCode);
                     var page = await @Module@ApiHost.ReadAsync(first);
