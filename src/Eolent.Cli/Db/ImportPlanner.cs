@@ -905,7 +905,8 @@ internal static class ImportPlanner
                     {
                         if (column.Use is "field" or "readOnly" or "reference")
                         {
-                            LeaveOut(column, prefix, $"the reference to {declared.Table} is declared, but {declared.Table} is not imported (import that table too to get a reference); its value is the other application's key and is not shown");
+                            var why = input.Earlier.TryGetValue(declared.Table, out var holder) ? $"the module {holder.Module} has no entity over every row of that table" : $"{declared.Table} is not imported (import that table too to get a reference)";
+                            LeaveOut(column, prefix, $"the reference to {declared.Table} is declared, but {why}; its value is the other application's key and is not shown");
                         }
                     }
                     else if (!Fits(type, KeyType(declared.Table)))
