@@ -145,11 +145,11 @@ public sealed partial class CliApp
             {
                 var value = Convert.ToString(parts[key], CultureInfo.InvariantCulture) ?? "";
                 var secret = PasswordKey().IsMatch(key);
-                var spellings = value.Split(',').Append(value).ToList();
-                values.AddRange(spellings);
+                values.AddRange(value.Split(',').Append(value));
                 if (secret)
                 {
-                    secrets.UnionWith(spellings);
+                    // Whole: a comma separates hosts, and means nothing in a password.
+                    secrets.Add(value);
                 }
             }
         }

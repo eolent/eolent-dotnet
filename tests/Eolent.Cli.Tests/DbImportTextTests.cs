@@ -51,6 +51,13 @@ public sealed class DbImportTextTests
         => Assert.DoesNotContain("7x", CliApp.Scrub("refused: 7x, key97x", connection), StringComparison.Ordinal);
 
     [Theory]
+    // A comma separates hosts; in a password it is a character like any other, so the letter before it stays in the words.
+    [InlineData("Host=server-one;Username=reader;Password=a,qz")]
+    [InlineData("Host=server-one;Username=reader;Password=\"a,qz\"")]
+    public void A_password_with_a_comma_goes_as_a_whole(string connection)
+        => Assert.Equal("the table may not be read: ***", CliApp.Scrub("the table may not be read: a,qz", connection));
+
+    [Theory]
     [InlineData("Host=db;Database=s1;Username=al")]
     [InlineData("Server=db;Database=s1;User Id=al;Password=x")]
     public void A_short_host_user_or_database_is_removed_as_a_whole_word(string connection)
