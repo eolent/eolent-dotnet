@@ -7,9 +7,9 @@ set -euo pipefail
 
 root="$(pwd)"
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall Eolent.Templates >/dev/null 2>&1 || true; }
-trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
-uninstall
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
+trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }' EXIT
 feed="$work/feed"
 mkdir -p "$feed"
 # A cache of its own: the packages of this run have the same version as an earlier run, and the global cache would hand out the old ones.

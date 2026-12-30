@@ -54,6 +54,29 @@ public sealed class LoadTests
     }
 
     [Theory]
+    [InlineData("plain", "plain")]
+    [InlineData("'quoted", "'quoted")]
+    [InlineData("=1+1", "'=1+1")]
+    [InlineData("'=1+1", "''=1+1")]
+    [InlineData("'", "'")]
+    public void A_cell_held_back_from_a_spreadsheet_is_read_back_as_it_was(string value, string written)
+    {
+        Assert.Equal(written, LoadCsv.Guard(value));
+        Assert.Equal(value, LoadCsv.Unguard(written));
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("""[{ "field": "name", "compare": "lowercase" }]""")]
+    public void A_merge_rule_that_compares_nothing_or_in_an_unknown_way_is_refused(string by)
+    {
+        var mapping = System.Text.Json.Nodes.JsonNode.Parse(Resource("valid-invoices"))!;
+        mapping["merge"]![0]!["by"] = System.Text.Json.Nodes.JsonNode.Parse(by);
+
+        Assert.Contains("/merge/0/by", Assert.Throws<LoadRefusedException>(() => LoadMapping.Parse(mapping.ToJsonString())).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("valid-minimal")]
     [InlineData("valid-invoices")]
     public void The_valid_examples_of_the_specification_are_read(string name) => Assert.NotEmpty(LoadMapping.Parse(Resource(name)).Entities);
@@ -111,7 +134,8 @@ public sealed class LoadTests
 
     // What a mapping asks for is done or refused, never left out without a word.
     [Theory]
-    [InlineData("merge", "[]")]
+    [InlineData("files", "[]")]
+    [InlineData("history", "[]")]
     public void A_part_that_is_not_built_yet_is_refused(string part, string value)
         => Assert.Contains($"\"{part}\" is not built", Assert.Throws<LoadRefusedException>(() => Plan(Name, rest: $", \"{part}\": {value}")).Message, StringComparison.Ordinal);
 

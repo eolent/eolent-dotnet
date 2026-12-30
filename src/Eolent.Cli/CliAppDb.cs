@@ -25,7 +25,7 @@ public sealed partial class CliApp
 
     private async Task<string?> DbImportAsync(Session session, Args args)
     {
-        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver", "generate", "prefix", "external", "host"], 2);
+        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver", "generate", "prefix", "external", "host", "ui", "web"], 2);
         if (problem is not null)
         {
             return problem;
@@ -35,6 +35,11 @@ public sealed partial class CliApp
         if (module is null || !PascalName().IsMatch(module))
         {
             return "give --module, starting with a capital letter (letters and digits only)";
+        }
+
+        if (!args.Flag("generate") && (args.Get("ui") ?? args.Get("web")) is not null)
+        {
+            return "--ui and --web write the screens of a generated module: use them with --generate";
         }
 
         if (args.Flag("generate"))
@@ -120,7 +125,9 @@ public sealed partial class CliApp
 
             session.Next.Add(session.DryRun
                 ? "run the command without --dry-run to write these files"
-                : $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again");
+                : ImportModel.Open(report).Count > 0
+                    ? $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again"
+                    : $"`eolent db import --module {module} --generate` writes the module; what is left to answer in import/{module}.import.md is needed only to switch writing on or to name codes");
         }
         catch (ImportException exception)
         {

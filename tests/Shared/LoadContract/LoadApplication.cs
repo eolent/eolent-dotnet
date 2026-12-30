@@ -29,6 +29,17 @@ namespace Eolent.Kernel.Data.LoadContract;
 // A small application of invented shops: customers and their invoices, with creates that publish, send and queue, as a real module does.
 public sealed record InvoiceAdded(Guid CustomerId, decimal Total) : IDomainEvent;
 
+// Parts of a record inside one another: a number in the inner one is checked like any other.
+public sealed class Terms
+{
+    public Discount Discount { get; set; } = new();
+}
+
+public sealed class Discount
+{
+    public decimal Rate { get; set; }
+}
+
 public sealed class Invoice : AggregateRoot, ITenantScoped
 {
     public Guid TenantId { get; set; }
@@ -39,6 +50,8 @@ public sealed class Invoice : AggregateRoot, ITenantScoped
 
     public decimal Total { get; set; }
 
+    public Terms Terms { get; set; } = new();
+
     public DateOnly IssuedOn { get; set; }
 
     public DateTimeOffset? PaidAt { get; set; }
@@ -48,6 +61,7 @@ public sealed class Invoice : AggregateRoot, ITenantScoped
     public static Invoice Add(Guid id, CreateInvoice request)
     {
         var invoice = new Invoice { Id = id, CustomerId = request.CustomerId, Number = request.Number, Total = request.Total, IssuedOn = request.IssuedOn, PaidAt = request.PaidAt?.ToUniversalTime(), SellerId = request.SellerId };
+        invoice.Terms.Discount.Rate = request.DiscountRate ?? 0;
         invoice.Raise(new InvoiceAdded(request.CustomerId, request.Total));
         return invoice;
     }
@@ -112,7 +126,7 @@ public sealed class LineNumber : ITenantScoped, IRequiresNumber
 
 public sealed record CreateCustomer(string Code, string Name, string? Note = null, Guid? ReferredById = null, Guid? SellerId = null);
 
-public sealed record CreateInvoice(Guid CustomerId, string Number, decimal Total, DateOnly IssuedOn, DateTimeOffset? PaidAt = null, Guid? SellerId = null);
+public sealed record CreateInvoice(Guid CustomerId, string Number, decimal Total, DateOnly IssuedOn, DateTimeOffset? PaidAt = null, Guid? SellerId = null, decimal? DiscountRate = null);
 
 public sealed record CreateDeal(string Title);
 
@@ -157,6 +171,7 @@ public sealed class LoadContext(DbContextOptions<LoadContext> options, ITenantCo
             e.Property(i => i.Id).ValueGeneratedNever();
             e.Property(i => i.Number).HasMaxLength(30);
             e.Property(i => i.Total).HasPrecision(12, 2);
+            e.ComplexProperty(i => i.Terms, t => t.ComplexProperty(x => x.Discount, d => d.Property(x => x.Rate).HasPrecision(5, 2)));
         });
         modelBuilder.Entity<LineNumber>().Property(l => l.Id).ValueGeneratedNever();
         modelBuilder.Entity<Deal>().Property(d => d.Id).ValueGeneratedNever();
