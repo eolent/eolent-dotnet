@@ -116,7 +116,7 @@ internal static class ImportPlanner
             }
 
             var key = table.Column(table.PrimaryKey[0])!;
-            entry.Key = new ReportKey { Column = key.Name, Type = FieldType(schema.Kind, key)!, DatabaseType = key.Type, Generated = key.Identity || key.Default is not null };
+            entry.Key = new ReportKey { Column = key.Name, Type = FieldType(schema.Kind, key)!, DatabaseType = key.Type, Generated = key.Identity || key.Default is not null, FromDefault = key.Default is not null };
         }
 
         report.Tables.Sort((a, b) => string.CompareOrdinal(a.Table, b.Table));
@@ -863,6 +863,11 @@ internal static class ImportPlanner
             yield return "answer whether the other application has stopped writing these tables (otherApplicationStoppedWriting)";
         }
 
+        if (KeyCannotBeReadBack(report, report.Table(entity.Root)!))
+        {
+            yield return $"{entity.Root} has triggers and its key comes from a default: on SQL Server the key of a new record cannot be read back from such a table, only that of an identity column";
+        }
+
         foreach (var table in entity.AllTables())
         {
             var columns = report.Table(table)!.Columns;
@@ -872,6 +877,10 @@ internal static class ImportPlanner
             }
         }
     }
+
+    // The generated code saves a table with triggers without OUTPUT, and then SQL Server tells only the key an identity column gave (scope_identity).
+    private static bool KeyCannotBeReadBack(ImportReport report, ReportTable table)
+        => report.Database == "sqlserver" && table is { Triggers: not null, Key.FromDefault: true };
 
     // Columns with the names of the adoption that it did not add: used as they are, and no rollback removes them.
     private static IEnumerable<string> NotOurs(ImportReport report, DbSchema schema)
@@ -954,6 +963,13 @@ internal static class ImportPlanner
         if (imported.Exists(t => t.Triggers is not null))
         {
             risks.Add("These tables have triggers, which the fill fires: " + string.Join(", ", imported.Where(t => t.Triggers is not null).Select(t => $"{t.Table} ({string.Join(", ", t.Triggers!)})")) + ".");
+        }
+
+        var unreadable = imported.Where(t => KeyCannotBeReadBack(report, t)).Select(t => t.Table).ToList();
+        if (unreadable.Count > 0)
+        {
+            risks.Add("These tables have triggers and a key that comes from a default, so no entity over one of them can be written on SQL Server, which tells the key of a new row of a table with triggers only for an identity column: "
+                + string.Join(", ", unreadable) + ".");
         }
 
         if (imported.Exists(t => t.Checks is not null))

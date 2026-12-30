@@ -193,6 +193,46 @@ public abstract class DbImportContract
     }
 
     [Fact]
+    public async Task A_key_that_a_trigger_table_takes_from_a_default_is_named_before_writing_is_switched_on()
+    {
+        var database = await EmptyDatabaseAsync();
+        var postgres = database.Provider == "postgresql";
+        await database.ExecuteAsync("CREATE SCHEMA shop");
+        await database.ExecuteAsync("CREATE SEQUENCE shop.numbers AS int START WITH 1");
+        var next = postgres ? "nextval('shop.numbers')" : "NEXT VALUE FOR shop.numbers";
+        await database.ExecuteAsync($"CREATE TABLE shop.drawn (id int PRIMARY KEY DEFAULT {next}, label varchar(20))");
+        await database.ExecuteAsync($"CREATE TABLE shop.counted (id int {(postgres ? "GENERATED ALWAYS AS IDENTITY" : "IDENTITY")} PRIMARY KEY, label varchar(20))");
+        foreach (var table in new[] { "drawn", "counted" })
+        {
+            if (postgres)
+            {
+                await database.ExecuteAsync($"CREATE FUNCTION shop.{table}_noop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$");
+                await database.ExecuteAsync($"CREATE TRIGGER {table}_noop BEFORE INSERT ON shop.{table} FOR EACH ROW EXECUTE FUNCTION shop.{table}_noop()");
+            }
+            else
+            {
+                await database.ExecuteAsync($"CREATE TRIGGER shop.{table}_noop ON shop.{table} AFTER INSERT AS SET NOCOUNT ON");
+            }
+        }
+
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+
+        var report = folder.Report();
+        Assert.True(report.Table("drawn")!.Key!.FromDefault);
+        Assert.False(report.Table("counted")!.Key!.FromDefault);
+        var named = report.Risks.Where(r => r.Contains("only for an identity column", StringComparison.Ordinal)).ToList();
+        if (postgres)
+        {
+            Assert.Empty(named);
+        }
+        else
+        {
+            Assert.EndsWith(": drawn.", Assert.Single(named), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task The_import_changes_nothing_in_the_database()
     {
         var database = await ShopAsync();

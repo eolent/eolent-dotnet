@@ -280,6 +280,25 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Empty(_runner.Commands);
     }
 
+    [Theory]
+    [InlineData("sqlserver", true, true)]
+    [InlineData("sqlserver", false, false)]
+    [InlineData("postgresql", true, false)]
+    public async Task A_table_with_triggers_whose_key_comes_from_a_default_is_not_written_on_SQL_Server(string database, bool fromDefault, bool refused)
+    {
+        var report = Report();
+        report.Database = database;
+        report.Tables[1].Triggers = ["products_audit"];
+        report.Tables[1].Key!.FromDefault = fromDefault;
+        SwitchOn(report.Entities[1]);
+        await SaveAsync(report);
+
+        Assert.Equal(refused, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme") != 0);
+
+        Assert.Equal(refused, _output.ToString().Contains("products has triggers and its key comes from a default", StringComparison.Ordinal));
+        Assert.Equal(!refused, Directory.Exists(Path.Combine(_root, "src", "Acme.Shop")));
+    }
+
     [Fact]
     public async Task A_reference_to_a_table_that_is_left_out_is_refused_before_anything_is_written()
     {
