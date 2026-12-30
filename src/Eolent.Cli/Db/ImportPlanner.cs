@@ -496,7 +496,9 @@ internal static class ImportPlanner
 
     private static string? DisplayField(ImportReport report, ReportEntity entity)
     {
-        var columns = entity.RequiredParts.Prepend(entity.Root).SelectMany(t => report.Table(t)?.Columns ?? []).Where(c => c.Use == "field" && c.Type == "string").ToList();
+        var columns = entity.RequiredParts.Prepend(entity.Root).SelectMany(t => report.Table(t)?.Columns ?? []).Where(c => c.Use == "field" && c.Type == "string")
+            // A code (a few values to choose from, or three letters) tells one record from another badly.
+            .Where(c => c.Codes is null && c.Length is null or > 3).ToList();
         return (columns.Find(c => c.Property == "name") ?? columns.Find(c => c.Property == "title") ?? columns.Find(c => c.Property == "code")
             ?? columns.Find(c => c.Property!.EndsWith("Name", StringComparison.Ordinal)) ?? columns.Find(c => !c.Nullable) ?? columns.FirstOrDefault())?.Property;
     }
