@@ -44,7 +44,7 @@ Edit `import/Sales.import.json` and run the same `db import` again until it says
 Four answers change what people see on the screens:
 
 - **What names a record** (`entities[].displayField`). The import suggests a name, then a description, then a code. Where it took the code and a text says it better, write the text: `"displayField": "description"`.
-- **A code without a name** stays a code on the screens (`V9`, `V0`). The import cannot know what it means: write it beside the value, `"codes": [{ "value": "V9", "name": "Invoiced" }, { "value": "V0", "name": "Open" }]`, or take the names from a `--describe` file.
+- **A code without a name** stays a code on the screens (`I`, `O`). The import cannot know what it means: write it beside the value, `"codes": [{ "value": "I", "name": "Invoiced" }, { "value": "O", "name": "Open" }]`, or take the names from a `--describe` file.
 - **A number that people use**, such as an order number that is the table's key: where no field names a record, the report asks, and `"shown": { "answer": "yes", "property": "number" }` under the table's `key` shows it as a read-only field that names the record and is searched, sorted and filtered by. Without yes the key stays on the server. A running number tells whoever reads it how many records there are.
 - **The columns of a list** (`entities[].columns`). Chosen for you: a code of the record, then references with a name, codes and states, amounts and dates. To choose yourself, write the property names in your order, for example `["customerId", "status", "total"]`. A list has a filter only on a column that it shows.
 
