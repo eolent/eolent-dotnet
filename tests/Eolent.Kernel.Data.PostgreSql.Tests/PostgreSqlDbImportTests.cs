@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -97,6 +99,13 @@ public sealed class PostgreSqlDbAdoptionTests(PostgreSqlFixture fixture, ITestOu
 {
     internal override Task<ImportDatabase> EmptyDatabaseAsync()
         => Task.FromResult(new ImportDatabase("postgresql", fixture.EmptyConnectionString(Guid.NewGuid().ToString("N")), "shop", () => new NpgsqlConnection(), []));
+
+    private protected override List<string> Listen(DbConnection connection)
+    {
+        var messages = new List<string>();
+        ((NpgsqlConnection)connection).Notice += (_, e) => messages.Add(e.Notice.MessageText);
+        return messages;
+    }
 
     [Fact]
     public async Task An_index_left_invalid_by_a_stopped_build_is_dropped_and_built_again()

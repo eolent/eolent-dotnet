@@ -72,6 +72,7 @@ eolent db import --module Shop --provider sqlserver --driver src/Shop.Host/bin/D
 - On SQL Server, `Shop.adopt-window.sqlserver.sql` holds what **blocks** the table while it runs (the `rowversion` column, the optional `NOT NULL`, which builds the unique index again on every edition, and that index itself on editions that cannot build one online): for a maintenance window.
 - The fill writes every row: update triggers fire and every row gets a new version.
 - A column the script adds is marked as added by it (a column comment on PostgreSQL, the extended property `eolent_adoption` on SQL Server). So an import without its earlier report still writes a rollback that removes it. A column `eolent_id` or `eolent_version` without the mark is somebody else's: the report says so and no rollback touches it. A rollback script with steps is never replaced by one without.
+- The rollback drops the unique index only when it is the one the adoption made, on `eolent_id`; another index of that name stays, and the script names it. On PostgreSQL the index is dropped with a short lock, not concurrently.
 
 What you edit in the JSON report:
 
