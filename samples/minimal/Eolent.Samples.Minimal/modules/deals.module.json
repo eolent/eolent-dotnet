@@ -30,6 +30,16 @@
       "parent": "Deals.Deals"
     },
     {
+      "name": "Deals.Deals.DeleteMany",
+      "displayName": "Delete several deals at once",
+      "parent": "Deals.Deals"
+    },
+    {
+      "name": "Deals.Deals.ChangeMany",
+      "displayName": "Change several deals at once",
+      "parent": "Deals.Deals"
+    },
+    {
       "name": "Deals.Deals.Import",
       "displayName": "Import deals",
       "parent": "Deals.Deals"
@@ -45,7 +55,8 @@
       "name": "Deal",
       "tenancy": "tenantScoped",
       "auditing": true,
-      "import": true
+      "import": true,
+      "bulk": true
     }
   ],
   "errors": [
@@ -107,6 +118,24 @@
       "path": "/api/v1/deals/actions/import",
       "description": "Check (dryRun) or create many records from rows, all of them or none. A row has the properties of the create request; a reference xId may be given as the text x. A wrong row is reported in errors, with 200.",
       "permission": "Deals.Deals.Import",
+      "tenancy": "tenantScoped",
+      "entity": "Deal"
+    },
+    {
+      "operationId": "dealsDealsChangeMany",
+      "method": "POST",
+      "path": "/api/v1/deals/actions/change-many",
+      "description": "Give several records the same values, all of them or none. A wrong record is reported in errors, with 200.",
+      "permission": "Deals.Deals.ChangeMany",
+      "tenancy": "tenantScoped",
+      "entity": "Deal"
+    },
+    {
+      "operationId": "dealsDealsDeleteMany",
+      "method": "POST",
+      "path": "/api/v1/deals/actions/delete-many",
+      "description": "Delete several records, all of them or none. A wrong record is reported in errors, with 200.",
+      "permission": "Deals.Deals.DeleteMany",
       "tenancy": "tenantScoped",
       "entity": "Deal"
     },

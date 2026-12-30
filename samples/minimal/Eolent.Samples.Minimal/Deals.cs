@@ -113,6 +113,39 @@ namespace Eolent.Samples.Minimal
                 .Warns()
                 .RequiresIfMatch()
                 .Produces(StatusCodes.Status204NoContent);
+            // Several deals at once: nothing is confirmed there, so a warning on one of them is an error and nothing is saved (hub spec/warnings.md section 6).
+            endpoints.MapBulk(new BulkActions
+            {
+                Module = Module,
+                Entity = "Deal",
+                CollectionPath = "/api/v1/deals",
+                OperationPrefix = "dealsDeals",
+                Delete = new BulkDelete
+                {
+                    Permission = "Deals.Deals.Delete",
+                    ManyPermission = "Deals.Deals.DeleteMany",
+                    Run = static async (services, id, version, cancellation) =>
+                    {
+                        var deal = await FindAsync(services.GetRequiredService<SampleContext>(), id, cancellation).ConfigureAwait(false);
+                        EolentPreconditions.CheckVersion(deal, version);
+                        await RemoveDealAsync(services, deal, cancellation).ConfigureAwait(false);
+                        return null;
+                    },
+                },
+                Change = new BulkChange
+                {
+                    Permission = "Deals.Deals.Update",
+                    ManyPermission = "Deals.Deals.ChangeMany",
+                    Request = typeof(DealBody),
+                    Run = static async (services, id, version, set, cancellation) =>
+                    {
+                        var deal = await FindAsync(services.GetRequiredService<SampleContext>(), id, cancellation).ConfigureAwait(false);
+                        EolentPreconditions.CheckVersion(deal, version);
+                        await ChangeDealAsync(services, deal, set, cancellation).ConfigureAwait(false);
+                        return deal.Version;
+                    },
+                },
+            });
             return endpoints;
         }
 
@@ -199,6 +232,40 @@ namespace Eolent.Samples.Minimal
             return deal;
         }
 
+        // The one change, of a request and of each record of a change of many.
+        private static async Task ChangeDealAsync(IServiceProvider services, Deal deal, JsonElement patch, CancellationToken cancellationToken)
+        {
+            var (name, amount) = (deal.Name, deal.Amount);
+            Apply(deal, patch);
+            Check(deal);
+            await RulesAsync(services, deal, WarningRecord.Existing(deal.Id), deal.Name != name, deal.Amount != amount, cancellationToken).ConfigureAwait(false);
+            if (services.GetRequiredService<SampleContext>().ChangeTracker.HasChanges())
+            {
+                deal.UpdatedAt = services.GetRequiredService<TimeProvider>().GetUtcNow();
+            }
+
+            await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        // The one delete, of a request and of each record of a delete of many.
+        private static async Task RemoveDealAsync(IServiceProvider services, Deal deal, CancellationToken cancellationToken)
+        {
+            var problems = new List<ValidationItem>();
+            if (deal.State == "won")
+            {
+                await services.GetRequiredService<IWarnings>()
+                    .AddAsync(problems, WarningRecord.Existing(deal.Id), "Deals.Deal.AlreadyWon", [deal.State], cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            if (problems.Count > 0)
+            {
+                throw new EolentValidationException(problems);
+            }
+
+            services.GetRequiredService<SampleContext>().Deals.Remove(deal);
+            await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         private static async Task<IResult> CreateAsync(HttpContext context, IUnitOfWork unit)
         {
             var body = await context.Request.ReadJsonBodyAsync<DealBody>(context.RequestAborted).ConfigureAwait(false);
@@ -228,16 +295,7 @@ namespace Eolent.Samples.Minimal
                     var db = context.RequestServices.GetRequiredService<SampleContext>();
                     var found = await FindAsync(db, dealId, cancellation).ConfigureAwait(false);
                     context.Request.CheckIfMatch(found);
-                    var (name, amount) = (found.Name, found.Amount);
-                    Apply(found, patch);
-                    Check(found);
-                    await RulesAsync(context.RequestServices, found, WarningRecord.Existing(found.Id), found.Name != name, found.Amount != amount, cancellation).ConfigureAwait(false);
-                    if (db.ChangeTracker.HasChanges())
-                    {
-                        found.UpdatedAt = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-                    }
-
-                    await unit.CommitAsync(cancellation).ConfigureAwait(false);
+                    await ChangeDealAsync(context.RequestServices, found, patch, cancellation).ConfigureAwait(false);
                     return found;
                 },
                 context.RequestAborted).ConfigureAwait(false);
@@ -253,20 +311,7 @@ namespace Eolent.Samples.Minimal
                     var db = context.RequestServices.GetRequiredService<SampleContext>();
                     var deal = await FindAsync(db, dealId, cancellation).ConfigureAwait(false);
                     context.Request.CheckIfMatch(deal);
-                    var problems = new List<ValidationItem>();
-                    if (deal.State == "won")
-                    {
-                        await context.RequestServices.GetRequiredService<IWarnings>()
-                            .AddAsync(problems, WarningRecord.Existing(deal.Id), "Deals.Deal.AlreadyWon", [deal.State], cancellationToken: cancellation).ConfigureAwait(false);
-                    }
-
-                    if (problems.Count > 0)
-                    {
-                        throw new EolentValidationException(problems);
-                    }
-
-                    db.Deals.Remove(deal);
-                    await unit.CommitAsync(cancellation).ConfigureAwait(false);
+                    await RemoveDealAsync(context.RequestServices, deal, cancellation).ConfigureAwait(false);
                     return true;
                 },
                 context.RequestAborted).ConfigureAwait(false);

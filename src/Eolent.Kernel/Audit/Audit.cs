@@ -260,6 +260,13 @@ public sealed class AuditEntryFactory
     public EventEnvelope CreateImport(string resourceType, Guid? tenantId, int count)
         => Create(AuditKind.Action, resourceType, resourceId: null, tenantId, [], "import", count);
 
+    /// <summary>The one entry of an operation over several records (spec/many-rows.md section 5): <c>kind</c> <c>action</c>, <paramref name="action"/>, no resource id, and <paramref name="count"/> records.</summary>
+    public EventEnvelope CreateMany(string resourceType, Guid? tenantId, string action, int count)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(action);
+        return Create(AuditKind.Action, resourceType, resourceId: null, tenantId, [], action, count);
+    }
+
     /// <summary>Creates the one entry of a load of <paramref name="count"/> records of an entity (spec/load.md section 7.1): <c>kind</c> <c>action</c>, <c>action</c> <c>load</c>, no resource id.</summary>
     public EventEnvelope CreateLoad(string resourceType, Guid? tenantId, int count)
         => Create(AuditKind.Action, resourceType, resourceId: null, tenantId, [], "load", count);

@@ -176,6 +176,9 @@ public sealed record ManifestEntity
 
     /// <summary>The entity is the lines of this entity of the same module, written <c>Module.Entity</c> (spec/lines.md).</summary>
     public string? LinesOf { get; init; }
+
+    /// <summary>Several records can be deleted, changed or restored in one request (spec/many-rows.md).</summary>
+    public bool Bulk { get; init; }
 }
 
 /// <summary>Whose rows a person sees: its own (<c>person</c>) or its department's (<c>department</c>).</summary>

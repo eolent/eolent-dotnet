@@ -38,6 +38,13 @@ public interface IAuditTrail
         => throw new NotSupportedException("This audit trail does not record imports.");
 
     /// <summary>
+    /// Adds the one entry of an operation over several records of the entity (<c>kind</c> <c>action</c>, <paramref name="action"/> <c>delete-many</c>, <c>change-many</c> or <c>restore-many</c>, no resource id;
+    /// spec/many-rows.md section 5); nothing when the entity's manifest turns auditing off. The entry is saved when the unit of work commits.
+    /// </summary>
+    void RecordMany(string moduleName, string entity, string action, int count)
+        => throw new NotSupportedException("This audit trail does not record operations over several records.");
+
+    /// <summary>
     /// Adds the one entry of a load of <paramref name="count"/> records of the entity (<c>kind</c> <c>action</c>, <c>action</c> <c>load</c>, no resource id; spec/load.md section 7.1); nothing when the entity's
     /// manifest turns auditing off. The entry is saved when the unit of work commits.
     /// </summary>
@@ -90,6 +97,16 @@ public sealed class AuditTrail : IAuditTrail
     }
 
     /// <inheritdoc />
+    public void RecordMany(string moduleName, string entity, string action, int count)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(moduleName);
+        ArgumentException.ThrowIfNullOrEmpty(entity);
+        ArgumentException.ThrowIfNullOrEmpty(action);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        Add(moduleName, entity, null, AuditKind.Action, [], action, count);
+    }
+
+    /// <inheritdoc />
     public void RecordLoad(string moduleName, string entity, int count)
     {
         ArgumentException.ThrowIfNullOrEmpty(moduleName);
@@ -130,6 +147,7 @@ public sealed class AuditTrail : IAuditTrail
         var resourceType = Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity;
         _outbox.Add(count is not { } records ? _factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action)
             : action == "load" ? _factory.CreateLoad(resourceType, tenantId, records)
-            : _factory.CreateImport(resourceType, tenantId, records));
+            : action == "import" ? _factory.CreateImport(resourceType, tenantId, records)
+            : _factory.CreateMany(resourceType, tenantId, action!, records));
     }
 }

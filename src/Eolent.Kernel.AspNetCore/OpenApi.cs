@@ -326,6 +326,11 @@ public static class OpenApiDocument
             description["requestBody"] = new JsonObject { ["required"] = !accepts.IsOptional, ["content"] = content };
         }
 
+        if (metadata.GetMetadata<EolentRequestSchemaAttribute>() is { } request)
+        {
+            description["requestBody"] = new JsonObject { ["required"] = true, ["content"] = new JsonObject { ["application/json"] = new JsonObject { ["schema"] = request.Schema.DeepClone() } } };
+        }
+
         description["responses"] = Responses(operation, metadata, secured, list is not null);
         return description;
     }

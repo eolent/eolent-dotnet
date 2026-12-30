@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Eolent.Cli;
 
@@ -43,6 +44,68 @@ internal static class WebDefinition
     /// <summary>Whether the definition file at <paramref name="path"/> says that the entity has a history.</summary>
     public static bool HasHistory(string path) => Has(path, "history");
 
+    /// <summary>The <c>change</c> list of the <c>bulk</c> block of the definition file at <paramref name="path"/>, or null when it has no such block.</summary>
+    public static IReadOnlyList<string>? BulkOf(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            if (!document.RootElement.TryGetProperty("bulk", out var bulk) || bulk.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            return bulk.TryGetProperty("change", out var change) && change.ValueKind == JsonValueKind.Array
+                ? [.. change.EnumerateArray().Where(static n => n.ValueKind == JsonValueKind.String).Select(static n => n.GetString()!)]
+                : [];
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The definition with its <c>bulk</c> block (a definition that has one, or is of version 1, is left alone): the fields of the definition that <paramref name="shape"/> can set for many.
+    /// </summary>
+    public static string AddBulk(string json, BulkShape shape)
+    {
+        ArgumentNullException.ThrowIfNull(shape);
+        if (JsonNode.Parse(json) is not JsonObject definition)
+        {
+            throw new InvalidOperationException("the definition is not a JSON object.");
+        }
+
+        if (definition["bulk"] is not null || definition["definitionVersion"]?.GetValue<int>() < 2)
+        {
+            return json;
+        }
+
+        var names = (definition["fields"] as JsonArray)?.OfType<JsonObject>().Select(static f => f["name"]?.GetValue<string>()).OfType<string>() ?? [];
+        var change = BulkFields(shape, names);
+        var bulk = new JsonObject();
+        if (change.Count > 0)
+        {
+            bulk["change"] = new JsonArray([.. change.Select(static n => (JsonNode)JsonValue.Create(n))]);
+        }
+
+        definition["bulk"] = bulk;
+        return definition.ToJsonString(new JsonSerializerOptions { WriteIndented = true, IndentSize = 2 }) + "\n";
+    }
+
+    /// <summary>Of the <paramref name="fields"/> of a definition, those that <c>change-many</c> may set.</summary>
+    public static IReadOnlyList<string> BulkFields(BulkShape shape, IEnumerable<string> fields)
+    {
+        ArgumentNullException.ThrowIfNull(shape);
+        var settable = shape.UpdatePermission is null ? [] : shape.Properties.Select(static p => p.Wire).ToHashSet(StringComparer.Ordinal);
+        return [.. fields.Where(settable.Contains)];
+    }
+
     private static bool Has(string path, string property)
     {
         if (!File.Exists(path))
@@ -68,7 +131,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool history = false)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool history = false, IReadOnlyList<string>? bulk = null)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -232,6 +295,24 @@ internal static class WebDefinition
                 {
                     json.WriteString("importKey", importKey);
                 }
+            }
+
+            // Version 2, last so that a definition written again and one marked by `bulk add` are the same: the list's rows can be chosen, and `change` names the fields one value can be given to.
+            if (bulk is not null && version >= 2)
+            {
+                json.WriteStartObject("bulk");
+                if (bulk.Count > 0)
+                {
+                    json.WriteStartArray("change");
+                    foreach (var name in bulk)
+                    {
+                        json.WriteStringValue(name);
+                    }
+
+                    json.WriteEndArray();
+                }
+
+                json.WriteEndObject();
             }
 
             json.WriteEndObject();

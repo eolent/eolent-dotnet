@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import", "lines-of", "total", "history"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "bulk", "import", "no-import", "lines-of", "total", "history"], 3);
         if (problem is not null)
         {
             return problem;
@@ -269,6 +269,12 @@ public sealed partial class CliApp
             return null;
         }
 
+        var (bulk, bulkProblem) = args.Flag("bulk") ? BulkShapeOf(moduleFolder, prefix, module, entity) : (null, null);
+        if (bulkProblem is not null)
+        {
+            return bulkProblem;
+        }
+
         var (shape, importProblem) = ImportOfNew(session, args, moduleFolder, prefix, module, entity, targets);
         if (importProblem is not null)
         {
@@ -307,7 +313,7 @@ public sealed partial class CliApp
         }
 
         // The definition for the web project once the entity is wired in, so a failed edit leaves none without the backend it describes.
-        WriteDefinition(session, moduleFolder, module, entity, targets, attachments, history);
+        WriteDefinition(session, moduleFolder, module, entity, targets, attachments, history, bulk);
         var historyOwner = history ? HistoryOfNew(moduleFolder, prefix, module, entity, targets) : null;
         if (historyOwner is not null)
         {
@@ -328,6 +334,16 @@ public sealed partial class CliApp
             var planned = files.ToDictionary(static f => f.Path, static f => f.Text, StringComparer.Ordinal);
             var written = new ModuleFiles(moduleFolder, session.DryRun ? planned : new Dictionary<string, string>(StringComparer.Ordinal));
             AddImport(session, root, written, prefix, module, shape);
+            if (session.Failed)
+            {
+                return null;
+            }
+        }
+
+        if (bulk is not null)
+        {
+            var planned = files.ToDictionary(static f => f.Path, static f => f.Text, StringComparer.Ordinal);
+            AddBulk(session, root, new ModuleFiles(moduleFolder, session.DryRun ? planned : new Dictionary<string, string>(StringComparer.Ordinal)), prefix, module, bulk);
             if (session.Failed)
             {
                 return null;
@@ -361,6 +377,15 @@ public sealed partial class CliApp
         if (shape is not null && !session.Failed)
         {
             ImportNext(session, prefix, module, shape, new ModuleFiles(moduleFolder, new Dictionary<string, string>(StringComparer.Ordinal)));
+        }
+
+        if (bulk is not null && !session.Failed)
+        {
+            BulkNext(session, module, bulk);
+            if (web is not null && !WebTool.ShowsBulk(WebTool.ApplicationVersion(root)))
+            {
+                session.Next.Add($"the list of {entity.Name} chooses no rows: the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) do not do that, they need {WebTool.FirstBulkWebVersion} or later");
+            }
         }
 
         if (web is not null && !session.Failed)
@@ -529,14 +554,15 @@ public sealed partial class CliApp
     /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
     /// definition now exists) replaces it; the entity's own files are what is checked for another definition.
     /// </summary>
-    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false, bool history = false)
+    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false, bool history = false, BulkShape? bulk = null)
     {
         var path = WebDefinition.PathOf(moduleFolder, entity.Name);
         // The module's folder is src/<Prefix>.<Module> under the application's root.
         var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(moduleFolder))) ?? moduleFolder;
         // A repeat without --attachments keeps what an earlier run said: the files are still there.
         var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path),
-            WebDefinition.HasHistory(path) || (history && WebTool.HistoryProblem(WebTool.ApplicationVersion(root)) is null));
+            WebDefinition.HasHistory(path) || (history && WebTool.HistoryProblem(WebTool.ApplicationVersion(root)) is null),
+            bulk is null ? WebDefinition.BulkOf(path) : WebDefinition.BulkFields(bulk, entity.ClientFields.Select(static f => f.Wire)));
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");

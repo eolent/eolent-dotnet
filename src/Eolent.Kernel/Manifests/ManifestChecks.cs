@@ -113,6 +113,7 @@ internal static class ManifestChecks
         }
 
         CheckLines(problems, manifest);
+        CheckBulk(problems, manifest, prefix);
 
         CheckDuplicates(problems, "permission", manifest.Permissions.Select(static p => p.Name));
         CheckDuplicates(problems, "feature", manifest.Features.Select(static f => f.Name));
@@ -340,9 +341,9 @@ internal static class ManifestChecks
                 problems.Add($"entity \"{entity.Name}\" must have the tenancy of its parent \"{name}\"");
             }
 
-            if (entity.SoftDelete || entity.Import || entity.History || entity.RecordAccess is not null)
+            if (entity.SoftDelete || entity.Import || entity.Bulk || entity.History || entity.RecordAccess is not null)
             {
-                problems.Add($"entity \"{entity.Name}\" is lines and cannot declare softDelete, import, history or recordAccess: it takes them from its parent");
+                problems.Add($"entity \"{entity.Name}\" is lines and cannot declare softDelete, import, bulk, history or recordAccess: it takes them from its parent");
             }
 
             var own = manifest.Operations.Where(o => o.Entity == entity.Name).ToList();
@@ -367,6 +368,66 @@ internal static class ManifestChecks
             if (manifest.Events.Any(e => e.Entity == entity.Name && e.Direction == EventDirection.Publishes))
             {
                 problems.Add($"entity \"{entity.Name}\" is lines and publishes no events: the events are the parent's");
+            }
+        }
+    }
+
+    // spec/many-rows.md section 1: a delete or an update, the permissions of many, and the collection actions under them.
+    private static void CheckBulk(List<string> problems, ModuleManifest manifest, string prefix)
+    {
+        foreach (var entity in manifest.Entities.Where(static e => e.Bulk))
+        {
+            var own = manifest.Operations.Where(o => o.Entity == entity.Name).ToList();
+            bool Single(string method) => own.Any(o => o.Method == method && o.Path.EndsWith('}'));
+            bool Declared(string suffix) => manifest.Permissions.Any(p => p.Name.StartsWith(prefix, StringComparison.Ordinal) && p.Name.EndsWith(suffix, StringComparison.Ordinal) && p.Scope == PermissionScope.Tenant);
+            if (own.Count == 0)
+            {
+                // The operations are not written yet: only the permissions can be asked for.
+                if (!Declared(".DeleteMany") && !Declared(".ChangeMany"))
+                {
+                    problems.Add($"entity \"{entity.Name}\" has bulk but the module declares no DeleteMany or ChangeMany permission");
+                }
+
+                continue;
+            }
+
+            var needed = new[] { Single("DELETE") ? ".DeleteMany" : null, Single("PATCH") ? ".ChangeMany" : null }.OfType<string>().ToList();
+            if (needed.Count == 0)
+            {
+                problems.Add($"entity \"{entity.Name}\" has bulk but neither a delete nor an update");
+            }
+
+            foreach (var suffix in needed.Where(s => !Declared(s)))
+            {
+                problems.Add($"entity \"{entity.Name}\" has bulk but the module declares no tenant permission \"{prefix}<Plural>{suffix}\"");
+            }
+
+            foreach (var operation in own)
+            {
+                var (action, suffix) = new[] { ("delete-many", ".DeleteMany"), ("change-many", ".ChangeMany"), ("restore-many", ".DeleteMany") }
+                    .FirstOrDefault(a => operation.Path.EndsWith("/actions/" + a.Item1, StringComparison.Ordinal));
+                if (action is null)
+                {
+                    continue;
+                }
+
+                if (operation.Permission?.EndsWith(suffix, StringComparison.Ordinal) != true)
+                {
+                    problems.Add($"operation \"{operation.OperationId}\" needs the entity's {suffix[1..]} permission");
+                }
+
+                if (action == "restore-many" && !entity.SoftDelete)
+                {
+                    problems.Add($"operation \"{operation.OperationId}\": only an entity with soft delete restores");
+                }
+            }
+        }
+
+        foreach (var tool in manifest.AgentTools)
+        {
+            if (tool.Risk != AgentToolRisk.High && manifest.Operations.Any(o => o.OperationId == tool.Operation && o.Path.EndsWith("/actions/delete-many", StringComparison.Ordinal)))
+            {
+                problems.Add($"agent tool \"{tool.Operation}\" deletes data and must have risk \"high\"");
             }
         }
     }
