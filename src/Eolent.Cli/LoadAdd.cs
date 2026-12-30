@@ -111,6 +111,15 @@ internal static partial class LoadAdd
             : text.Replace("</Project>", $"  <ItemGroup>\n    <InternalsVisibleTo Include=\"{app}.Load\" />\n  </ItemGroup>\n\n</Project>", StringComparison.Ordinal));
         // The application owns the migrations, so it has the tables of the load too.
         session.Edit(Path.Combine(Path.GetDirectoryName(host)!, "Program.cs"), "the load map in the application's model", AddLoadMap);
+        // A load program composes the modules like a host, which the application's architecture tests must know.
+        var tests = Path.Combine(root, "tests");
+        foreach (var rules in Directory.Exists(tests) ? Directory.GetFiles(tests, "ArchitectureTests.cs", SearchOption.AllDirectories) : [])
+        {
+            session.Edit(rules, "the load project is a composition root, like the host", text => text.Contains($"\"{app}.Load\"", StringComparison.Ordinal)
+                ? text
+                : text.Replace($"HostProjects = [\"{app}.Host\"", $"HostProjects = [\"{app}.Host\", \"{app}.Load\"", StringComparison.Ordinal));
+        }
+
         var packages = Path.Combine(root, "Directory.Packages.props");
         if (File.Exists(packages))
         {
