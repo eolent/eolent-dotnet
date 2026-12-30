@@ -50,6 +50,10 @@ Keep a module's own text in its `AGENTS.md` (outside the block the tool writes, 
 
 Write the PRD and the ERD of a module before its code (the hub's `docs/prd/` and `docs/erd/` show how) and name tests after the PRD requirement they check.
 
+## Data from the application this one replaces
+
+`eolent db import` describes the old database; `eolent load add` makes `src/<App>.Load` and `load/mapping.json`, and lists what it could not fill in; `eolent load plan` shows what a run would do and writes nothing. Do not write a script that inserts rows: the load goes through the modules' creates and checks the result. Never commit `load/load-key.env`, `users.csv`, `merge.csv` or `report/`; pass `--confirm` or `--confirm-changes` only with the consent of the owner of the data. See `docs/load.md` of eolent-dotnet.
+
 ## Health, logs and telemetry
 
 `/health/live` (the process answers) and `/health/ready` (the database answers and no migration is pending) need no token and show only a status and reason codes. In Production the console logs JSON (`appsettings.Production.json`) and every line written during a request carries its `TraceId`, the one the problem details quote. Telemetry is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set (then traces and metrics of requests, outgoing HTTP calls and the database are exported over OTLP; `OTEL_SERVICE_NAME` renames the service).
