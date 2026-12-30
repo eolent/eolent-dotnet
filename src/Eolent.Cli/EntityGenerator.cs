@@ -10,7 +10,7 @@ namespace Eolent.Cli;
 /// The files of one entity of a module, as text. The shape is that of the <c>eolent-module</c> template (the CI job <c>template</c> adds an entity to a generated module, builds it and runs its tests,
 /// so the two cannot drift apart); what the template cannot do, a list of fields, is done here.
 /// </summary>
-internal static class EntityGenerator
+internal static partial class EntityGenerator
 {
     /// <summary>The files, as paths relative to the module's folder (<c>src/Prefix.Module</c>) or, for tests, to the solution (<c>tests/...</c>), with their text.</summary>
     public static IReadOnlyList<(string Path, string Text)> Files(string prefix, string module, EntityDefinition entity)
