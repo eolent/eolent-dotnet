@@ -483,6 +483,33 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Equal(told, _output.ToString().Contains("Eolent__BoundTenants__shop", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("builder.AddEolentOwnTokens();\n", true)]
+    [InlineData("builder.AddEolentOwnTokens();\napp.MapEolentAccess(\"other\");\n", false)]
+    [InlineData("", false)]
+    public async Task A_host_with_its_own_tokens_and_no_access_endpoint_gets_one_with_its_operation(string wiring, bool added)
+    {
+        await SaveAsync(Report());
+        var host = Path.Combine(_root, "src", "Acme.Host");
+        Directory.CreateDirectory(host);
+        await File.WriteAllTextAsync(Path.Combine(host, "Acme.Host.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk.Web\">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n");
+        await File.WriteAllTextAsync(Path.Combine(host, "Program.cs"), "using System;\n\n" + wiring + "// Your modules go here\n// Your modules' operations go here\n");
+        var test = Path.Combine(_root, "tests", "Acme.Shop.Tests", "ManifestOperationsTests.cs");
+        _runner.OnRun = () =>
+        {
+            // What the template leaves behind.
+            Directory.CreateDirectory(Path.GetDirectoryName(test)!);
+            File.WriteAllText(test, "using System;\n\n        app.MapEolentShop();\n");
+        };
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var manifest = await File.ReadAllTextAsync(Path.Combine(_root, "src", "Acme.Shop", "Acme.Shop.Api", "module.json"));
+        Assert.Equal(added, manifest.Contains("shopMeAccessGet", StringComparison.Ordinal));
+        Assert.Equal(added, (await File.ReadAllTextAsync(Path.Combine(host, "Program.cs"))).Contains("app.MapEolentAccess(\"shop\");", StringComparison.Ordinal));
+        Assert.Equal(added, (await File.ReadAllTextAsync(test)).Contains("app.MapEolentAccess(\"shop\");", StringComparison.Ordinal));
+    }
+
     private sealed class Runner : IProcessRunner
     {
         public List<string> Commands { get; } = [];

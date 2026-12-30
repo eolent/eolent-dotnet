@@ -92,11 +92,14 @@ public sealed partial class CliApp
             return null;
         }
 
+        // A host that issues its own tokens and has nothing that answers "what may I do" gets the endpoint from this module, or the web project cannot sign anyone in.
+        var program = host is null ? null : Path.Combine(Path.GetDirectoryName(host)!, "Program.cs");
+        var access = program is not null && File.Exists(program) && HostWiring.NeedsAccessEndpoint(File.ReadAllText(program));
         IReadOnlyList<GenFile> files;
         try
         {
             files = ImportGenerator.Files(prefix, model, VersionToken,
-                (other, entity) => WebDefinition.Target(Path.Combine(root, "src", prefix + "." + other), entity), installed, others);
+                (other, entity) => WebDefinition.Target(Path.Combine(root, "src", prefix + "." + other), entity), installed, others, access);
         }
         catch (ImportException exception)
         {
@@ -193,15 +196,45 @@ public sealed partial class CliApp
         else
         {
             var hostFolder = Path.GetDirectoryName(host)!;
-            var program = Path.Combine(hostFolder, "Program.cs");
             var include = Path.GetRelativePath(hostFolder, Path.Combine(projectFolder, prefix + "." + module, prefix + "." + module + ".csproj")).Replace('/', '\\');
             if (session.Edit(host, "reference " + prefix + "." + module, text => HostWiring.AddProjectReference(text, include)) && File.Exists(program))
             {
-                session.Edit(program, "register and map " + module, text => HostWiring.AddEndpointMapping(HostWiring.AddModuleRegistration(HostWiring.AddUsing(text, prefix + "." + module + ".Api"), module), module));
+                session.Edit(program!, "register and map " + module, text => HostWiring.AddEndpointMapping(HostWiring.AddModuleRegistration(HostWiring.AddUsing(text, prefix + "." + module + ".Api"), module), module));
+                if (access)
+                {
+                    session.Edit(program!, "map GET /api/v1/me/access", text => HostWiring.AddAccessEndpoint(text, model.Key));
+                    var operations = Path.Combine(tests, "ManifestOperationsTests.cs");
+                    if (File.Exists(operations))
+                    {
+                        session.Edit(operations, "map the access endpoint in the manifest test", text => HostWiring.AddAccessEndpointToTest(text, module, model.Key));
+                    }
+                    else
+                    {
+                        session.Skip("edit", operations, "the template creates this file; map the access endpoint in the manifest test");
+                    }
+                }
             }
             else if (!File.Exists(program))
             {
                 session.Fail($"{program} does not exist; wire the module by hand.");
+            }
+        }
+
+        // A module that this one refers to may serve the access endpoint: its manifest lists the operation, so this test maps it too.
+        var test = Path.Combine(tests, "ManifestOperationsTests.cs");
+        foreach (var other in installed)
+        {
+            var manifest = Path.Combine(root, "src", prefix + "." + other, prefix + "." + other + ".Api", "module.json");
+            if (HostWiring.AccessKey(manifest) is { } key)
+            {
+                if (File.Exists(test))
+                {
+                    session.Edit(test, "map the access endpoint of " + other + " in the manifest test", text => HostWiring.AddAccessEndpointToTest(text, other, key));
+                }
+                else
+                {
+                    session.Skip("edit", test, "the template creates this file; map the access endpoint of " + other + " in the manifest test");
+                }
             }
         }
 

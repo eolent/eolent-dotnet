@@ -4,6 +4,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **Fixed: a login of your own at `POST /api/v1/login` broke `/openapi/v1.json`** (500), although the template says to write it. An endpoint under `/api/v1/` that the host maps itself, without `EolentOperation`, is now left out of the description; a module's undeclared endpoint is still refused.
+- **`eolent db import --generate` writes the access endpoint** (`GET /api/v1/me/access` and its operation in `module.json`) in a host with its own tokens that has none.
+- **Fixed: the manifest test of a module failed with `ASPNETCORE_ENVIRONMENT=Development`** in the shell (the generated host could not build every service without a database).
+- **Docs: screens over an existing database, from start to end** ([docs/database-first.md](docs/database-first.md)), with what is not safe.
 - **Changed for new entities: a path of two words has a hyphen** (spec/api-conventions.md section 2). `eolent entity add`, `eolent module add` and `dotnet new eolent-module` now give `PartyCustomer` the path `/api/v1/party-customers` and the record id `{partyCustomerId}` (earlier `/api/v1/partycustomers` and `{partycustomerId}`); a name of one word does not change. **Nothing changes in an entity that exists:** `action add`, `attachments add`, `import add`, `entity soft-delete`, a repeat of `entity add` and the web definition take the path from the entity's own endpoints.
 - **Docs: a tested example of a call to another system around a save** (`docs/integrations.md`, "A call between two commits"): a booking confirmed at a supplier in two commits, the job that settles what was left in flight, and a test for each failure, on PostgreSQL and SQL Server. The page also says that a `5xx` answer does not prove that the other side did nothing.
 - **Fixed: an application over an existing database can be migrated.** `EolentDatabase.MigrateAsync` (the host's `--migrate`) refused a database that has tables and no migration history, which is every database an import takes over. Where the model maps another application's tables, only the application's own tables count now.

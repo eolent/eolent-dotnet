@@ -20,7 +20,7 @@ internal static class ImportGenerator
 {
     private const string Notice = "Changes that the other application makes are not shown in the history of the record.";
 
-    public static IReadOnlyList<GenFile> Files(string prefix, GenModule module, string version, Func<string, string, ReferenceTarget?> external, IReadOnlyList<string> installed, IReadOnlyList<GenModule>? others)
+    public static IReadOnlyList<GenFile> Files(string prefix, GenModule module, string version, Func<string, string, ReferenceTarget?> external, IReadOnlyList<string> installed, IReadOnlyList<GenModule>? others, bool access = false)
     {
         Narrower(module, others);
         var p = prefix + "." + module.Name;
@@ -53,7 +53,7 @@ internal static class ImportGenerator
 
         files.Add(ModuleClass(p, module));
         files.Add(ModuleEndpoints(p, module));
-        files.Add(Manifest(p, module, version));
+        files.Add(Manifest(p, module, version, access));
         if (module.Writes)
         {
             files.Add(Texts(p, module));
@@ -715,7 +715,7 @@ internal static class ImportGenerator
         return new GenFile($"{p}.Api/i18n/en.json", texts.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = "\n" }) + "\n");
     }
 
-    private static GenFile Manifest(string p, GenModule module, string version)
+    private static GenFile Manifest(string p, GenModule module, string version, bool access)
     {
         var permissions = new JsonArray();
         var entities = new JsonArray();
@@ -751,6 +751,19 @@ internal static class ImportGenerator
                 operations.Add(Operation("Create", path, $"Create a {entity.Name}.", "POST", "Create"));
                 operations.Add(Operation("Update", path + "/{" + ApiRoute.IdParamOf(entity.Name) + "}", $"Change a {entity.Name} (JSON Merge Patch).", "PATCH", "Update"));
             }
+        }
+
+        if (access)
+        {
+            // What MapEolentAccess declares; the module's manifest check holds the two together.
+            operations.Add(new JsonObject
+            {
+                ["operationId"] = ManifestNamingCamel(module.Name) + "MeAccessGet",
+                ["method"] = "GET",
+                ["path"] = "/api/v1/me/access",
+                ["description"] = "What the current caller may do in the current tenant: the permissions and the features.",
+                ["tenancy"] = "tenantScoped",
+            });
         }
 
         var manifest = new JsonObject
@@ -818,7 +831,8 @@ internal static class ImportGenerator
                 [Fact]
                 public void The_manifest_lists_exactly_the_operations_the_endpoints_declare()
                 {
-                    var builder = WebApplication.CreateBuilder();
+                    // Production: only the endpoints are read, and Development would check that every service can be built in a host without a database.
+                    var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
                     builder.Services.AddEolent(b => b{{string.Concat(installed.Select(m => $".AddModule(new {m}Module())"))}}.AddModule(new {{module.Name}}Module()));
                     builder.Services.AddEolentListQueries();
                     using var app = builder.Build();
