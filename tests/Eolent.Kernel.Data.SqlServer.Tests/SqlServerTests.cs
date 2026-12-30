@@ -261,3 +261,13 @@ public sealed class SqlServerOutsideCallTests(SqlServerFixture fixture) : Eolent
 
     protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentSqlServer(connectionString);
 }
+
+/// <summary>The load of old data (spec/load.md) on a real SqlServer.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerLoadTests(SqlServerFixture fixture) : Eolent.Kernel.Data.LoadContract.LoadContract
+{
+    protected override string NewDatabase() => fixture.EmptyConnectionString(System.Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentSqlServer(connectionString);
+}

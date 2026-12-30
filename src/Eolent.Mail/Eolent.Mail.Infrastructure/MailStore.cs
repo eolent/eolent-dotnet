@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Identifiers;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Mail;
 using Eolent.Kernel.Tenants;
 using Eolent.Mail.Application;
@@ -15,7 +16,7 @@ namespace Eolent.Mail.Infrastructure;
 
 // A queued message. Tenant and host messages share the table under a tenant key (the nil UUID for the host) because the dispatcher reads them across tenants; so the row is not ITenantScoped and is
 // internal. When a message ends, its addresses, subject and bodies are erased: what stays is the key, the status and the reason, so a key still blocks a repeat (spec/mail.md section 3).
-internal sealed class MailMessageRow
+internal sealed class MailMessageRow : IOutboundRow
 {
     public Guid Id { get; set; }
 
@@ -94,6 +95,12 @@ public sealed class EfMailSender(EolentDbContext context, ITenantContext tenants
     {
         ArgumentNullException.ThrowIfNull(message);
         message.Validate();
+        // A load sends nothing (spec/load.md section 6).
+        if (LoadScope.IsActive)
+        {
+            return MailQueueResult.Queued;
+        }
+
         var tenantKey = tenants.CurrentTenantId ?? Guid.Empty;
         var key = message.Key;
         var tracked = context.ChangeTracker.Entries<MailMessageRow>().Any(e => e.Entity.TenantKey == tenantKey && e.Entity.Key == key);

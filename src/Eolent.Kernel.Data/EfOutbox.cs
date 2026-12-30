@@ -22,7 +22,7 @@ namespace Eolent.Kernel.Data;
 /// and the events it publishes are committed together or not at all.
 /// </summary>
 /// <typeparam name="TContext">The application's context.</typeparam>
-public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
+public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepoints
     where TContext : EolentDbContext
 {
     private readonly TContext _context;
@@ -31,6 +31,12 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
     private readonly IServiceProvider? _services;
     private bool _inBatch;
     private bool _inItem;
+    private bool _skipItemSavepoints;
+
+    bool IBatchWithoutSavepoints.SkipItemSavepoints
+    {
+        set => _skipItemSavepoints = value;
+    }
 
     /// <summary>Creates the unit of work.</summary>
     /// <param name="context">The context whose changes are saved.</param>
@@ -355,7 +361,12 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
 
             var context = unit._context;
             var undo = context.UndoOnRollback!.Count;
-            await transaction.CreateSavepointAsync(Savepoint, cancellationToken).ConfigureAwait(false);
+            var alone = !unit._skipItemSavepoints;
+            if (alone)
+            {
+                await transaction.CreateSavepointAsync(Savepoint, cancellationToken).ConfigureAwait(false);
+            }
+
             unit._inItem = true;
             try
             {
@@ -366,14 +377,25 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
                     throw new InvalidOperationException("An item of a batch returned with changes that it did not commit: they would be lost.");
                 }
 
-                await CheckDeferredConstraintsAsync(context, cancellationToken).ConfigureAwait(false);
-                await transaction.ReleaseSavepointAsync(Savepoint, cancellationToken).ConfigureAwait(false);
+                // Without a savepoint a constraint that fails at the commit loses the batch like any other failure.
+                if (alone)
+                {
+                    await CheckDeferredConstraintsAsync(context, cancellationToken).ConfigureAwait(false);
+                    await transaction.ReleaseSavepointAsync(Savepoint, cancellationToken).ConfigureAwait(false);
+                }
             }
             catch (Exception exception)
             {
                 try
                 {
-                    await transaction.RollbackToSavepointAsync(Savepoint, CancellationToken.None).ConfigureAwait(false);
+                    if (alone)
+                    {
+                        await transaction.RollbackToSavepointAsync(Savepoint, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        _broken = exception;
+                    }
                 }
 #pragma warning disable CA1031 // The failure of the item is what the caller must see; a rollback that fails too only marks the batch as unable to go on.
                 catch (Exception)

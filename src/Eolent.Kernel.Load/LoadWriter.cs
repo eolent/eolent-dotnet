@@ -1,0 +1,103 @@
+using System;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Eolent.Kernel.Load;
+
+/// <summary>The record a create of a load is for.</summary>
+/// <param name="Id">The derived id of the record. A create takes it from <c>IIdGenerator</c>, which answers it first inside a load, or sets it itself.</param>
+/// <param name="LegacyId">The legacy identifier of the old row, for a create that stores it (ADR 0009).</param>
+public sealed record LoadRecord(Guid Id, string LegacyId)
+{
+    /// <summary>Names the record by its new id only: the legacy identifier can hold personal data.</summary>
+    public override string ToString() => Id.ToString();
+}
+
+/// <summary>How a load writes one entity. Registered with <see cref="LoadWriterServiceCollectionExtensions.AddEolentLoadWriter"/>.</summary>
+public abstract class LoadWriter
+{
+    private protected LoadWriter()
+    {
+    }
+
+    /// <summary>The manifest name of the module (<c>sales</c>).</summary>
+    public required string Module { get; init; }
+
+    /// <summary>The manifest entity (<c>Customer</c>).</summary>
+    public required string Entity { get; init; }
+
+    /// <summary>For a module that fills a read model from its events: builds it, after the module's entities are loaded (spec/load.md section 6).</summary>
+    public Func<IServiceProvider, CancellationToken, Task>? Rebuild { get; init; }
+
+    // The fields of the request, by the names they have in the API.
+    internal abstract JsonTypeInfo Request { get; }
+
+    internal abstract object Bind(JsonObject values);
+
+    internal abstract Task<Guid> CreateAsync(IServiceProvider services, object request, LoadRecord record, CancellationToken cancellationToken);
+}
+
+/// <summary>A module without a loading operation is loaded by its ordinary create (spec/load.md section 5.3).</summary>
+/// <typeparam name="TRequest">The body of the create request; a mapping names its properties.</typeparam>
+public sealed class LoadWriter<TRequest> : LoadWriter
+    where TRequest : class
+{
+    private static readonly JsonSerializerOptions Options = CreateOptions();
+
+    /// <summary>The ordinary create use case; returns the id of the new record.</summary>
+    public required Func<IServiceProvider, TRequest, LoadRecord, CancellationToken, Task<Guid>> Create { get; init; }
+
+    /// <summary>The validation of the create request, when the use case does not do it itself.</summary>
+    public Action<TRequest>? Validate { get; init; }
+
+    internal override JsonTypeInfo Request => Options.GetTypeInfo(typeof(TRequest));
+
+    internal override object Bind(JsonObject values) => values.Deserialize<TRequest>(Options)!;
+
+    internal override Task<Guid> CreateAsync(IServiceProvider services, object request, LoadRecord record, CancellationToken cancellationToken)
+    {
+        Validate?.Invoke((TRequest)request);
+        return Create(services, (TRequest)request, record, cancellationToken);
+    }
+
+    private static JsonSerializerOptions CreateOptions()
+    {
+        // Nothing is filled in silently: an empty value for a property that cannot be empty fails the row.
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            RespectNullableAnnotations = true,
+            RespectRequiredConstructorParameters = true,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+            TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
+        };
+        options.Converters.Add(new JsonStringEnumConverter());
+        options.MakeReadOnly();
+        return options;
+    }
+}
+
+internal sealed record LoadTransform(string Name, Func<object?, object?> Apply);
+
+/// <summary>Registers what a load program writes with.</summary>
+public static class LoadWriterServiceCollectionExtensions
+{
+    /// <summary>Registers how the load writes one entity.</summary>
+    public static IServiceCollection AddEolentLoadWriter(this IServiceCollection services, LoadWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        return services.AddSingleton(writer);
+    }
+
+    /// <summary>Registers a function that a field of a mapping names with <c>transform</c>, for what no rule of the mapping says. It is given the old value, and must give the same answer for it in every run.</summary>
+    public static IServiceCollection AddEolentLoadTransform(this IServiceCollection services, string name, Func<object?, object?> transform)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentNullException.ThrowIfNull(transform);
+        return services.AddSingleton(new LoadTransform(name, transform));
+    }
+}

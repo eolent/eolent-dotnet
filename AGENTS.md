@@ -141,6 +141,17 @@ CI generates a module in this repository from the template and builds and tests 
 - **The batch** underneath is `IUnitOfWork.ExecuteBatchAsync`: one transaction, a savepoint per row (on PostgreSQL deferred constraints are checked at the end of each row), nothing committed and nothing sent until the end. A check is the same run rolled back, so a create must have no effect outside the unit of work: an effect outside the database must be registered with `EolentDbContext.OnBatchRollback` (the files module does) or the entity must not declare `import`. Not rolled back: in-process caches, and sequences or identity columns of the database itself (gap-free series are). `ConflictRetry` is refused inside a batch; the in-memory provider of the tests cannot run one, so tests of an import need a real database.
 - Tests: `BatchContract` (tests/Shared/BatchContract, PostgreSQL and SQL Server) and `ImportEndpointTests`.
 
+### Loading old data (hub ADR 0045, spec/load.md)
+
+`src/Eolent.Kernel.Load` is for a load program only; no project of the web host references it, and `UseEolentTenancy`/`UseEolentAuthorization` refuse a host that registered `AddEolentLoad()`. The program registers, after `AddEolent`, the data layer, `AddEolentAudit` and the outbox: `AddEolentLoad()`, and one `LoadWriter<TRequest>` per entity of the mapping (the application's ordinary create). `LoadRunner.RunAsync` loads into one tenant.
+
+- The create runs inside `LoadScope` (only the loader can open it, and never with a caller): `IOutbox`, mail, job runs and every `IOutboundRow` are dropped, and logging is silent. A new table of the kernel or of a module that makes something leave the process marks its row `IOutboundRow`. In-process domain event handlers still run; a read model is rebuilt by `LoadWriter.Rebuild`.
+- The record's id is the first `IIdGenerator.NewId()` of the create (or `LoadRecord.Id`); it is derived from the load key, so never use `Guid.NewGuid` or `CreateVersion7` for an entity id in a create. A create that assigns a number cannot be loaded this way.
+- A batch is first written without a savepoint per row; when anything in it fails it is rolled back and written again row by row. So a create runs again for the rows of such a batch: what it does outside the database is undone through `OnBatchRollback`.
+- The load map (`eolent_load_map`) and the fingerprint of the key (`eolent_load_key`) are in the application's database (`AddEolentLoadMap()`, a migration). The key and the connection strings are never stored, logged or put into a message; no value of an old record goes to a log.
+- Tests: `tests/Eolent.Kernel.Load.Tests` (the hub's vectors and mapping examples, copied) and `tests/Shared/LoadContract` on PostgreSQL and SQL Server.
+- Not built: marks, merges, `later`, `default`, `round`, number series, users, files, history, checks, the report, the command line. A mapping that asks for `users`, `files`, `history`, `later`, `default`, `round` or a user reference is refused.
+
 ### Data layer (D6)
 
 - **One application context** derives from `EolentDbContext` and is registered with `services.AddEolentData<TContext>((sp, o) => o.UseEolentPostgreSql(connectionString))` after `AddEolent` and `AddEolentTenancy`. It brings `IUnitOfWork` (`EfUnitOfWork`: domain events, then one `SaveChangesAsync` for the changes and the outbox rows, one transaction) and the `IOutboxStore` for `AddEolentOutbox()`.

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Kernel.Load</RootNamespace>
+    <Description>Loading the data of an old application into an Eolent application (spec/load.md): the reader of the old database, the mapping, the load map, derived identifiers, batches that go on after a stop, and the silence of a load. For a load program, never for the web host.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The PostgreSQL driver reads the old database, whatever the database of the new application is. -->
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="load-mapping.schema.json" LogicalName="Eolent.Kernel.Load.load-mapping.schema.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Eolent.Kernel.Load.Tests" />
+  </ItemGroup>
+
+</Project>
