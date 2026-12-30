@@ -97,7 +97,9 @@ public sealed partial class JobScheduler : IAsyncDisposable
             problems.Add("perTenant jobs need the active tenants: add the tenants module (it registers IActiveTenantList), or run a single deployment (TenancyOptions.Mode SingleTenant with its BuiltInTenantId)");
         }
 
-        var bound = services.GetService<IBoundTenantProvider>();
+        // In a scope of its own: an application's provider may be scoped.
+        using var scope = services.CreateScope();
+        var bound = scope.ServiceProvider.GetService<IBoundTenantProvider>();
         foreach (var module in _catalog.Jobs.Where(static j => j.Tenancy == JobTenancy.BoundTenant).Select(static j => j.Module).Distinct())
         {
             if (bound?.BoundTenantOf(module) is null)

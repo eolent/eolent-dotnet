@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
@@ -15,6 +16,9 @@ namespace Eolent.Kernel.Authorization;
 /// </summary>
 internal sealed class BoundCreatePermissions
 {
+    // The manifests of a catalog never change, so the index is built once; the provider and the tenant belong to the scope that asks.
+    private static readonly ConditionalWeakTable<IModuleCatalog, Dictionary<string, List<string>>> Index = [];
+
     private readonly Dictionary<string, List<string>> _modules;
     private readonly IBoundTenantProvider? _provider;
     private readonly ITenantContext? _tenant;
@@ -29,20 +33,31 @@ internal sealed class BoundCreatePermissions
     /// <summary>Null when no module declares a create of a bound-tenant entity.</summary>
     public static BoundCreatePermissions? Of(IModuleCatalog catalog, IBoundTenantProvider? provider, ITenantContext? tenant)
     {
+        var modules = Index.GetValue(catalog, Build);
+        return modules.Count == 0 ? null : new BoundCreatePermissions(modules, provider, tenant);
+    }
+
+    private static Dictionary<string, List<string>> Build(IModuleCatalog catalog)
+    {
         var modules = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var manifest in catalog.Manifests)
         {
-            var bound = manifest.Entities.Where(static e => e.Tenancy == Tenancy.BoundTenant).Select(static e => e.Name).ToHashSet(StringComparer.Ordinal);
-            foreach (var operation in manifest.Operations.Where(o => o.Method == "POST" && !o.Path.Contains('{', StringComparison.Ordinal) && o.Entity is not null && bound.Contains(o.Entity)))
+            foreach (var (_, permission) in Creates(manifest))
             {
-                if (operation.Permission is { } permission)
-                {
-                    (modules.TryGetValue(permission, out var names) ? names : modules[permission] = []).Add(manifest.Name);
-                }
+                (modules.TryGetValue(permission, out var names) ? names : modules[permission] = []).Add(manifest.Name);
             }
         }
 
-        return modules.Count == 0 ? null : new BoundCreatePermissions(modules, provider, tenant);
+        return modules;
+    }
+
+    /// <summary>The operations of <paramref name="manifest"/> that create rows of a bound-tenant entity, each with its permission.</summary>
+    internal static IEnumerable<(ManifestOperation Operation, string Permission)> Creates(ModuleManifest manifest)
+    {
+        var bound = manifest.Entities.Where(static e => e.Tenancy == Tenancy.BoundTenant).Select(static e => e.Name).ToHashSet(StringComparer.Ordinal);
+        return manifest.Operations
+            .Where(o => o.Method == "POST" && !o.Path.Contains('{', StringComparison.Ordinal) && o.Entity is not null && bound.Contains(o.Entity) && o.Permission is not null)
+            .Select(static o => (o, o.Permission!));
     }
 
     /// <summary>Whether <paramref name="permission"/> passes no check in the tenant the caller acts in.</summary>
@@ -56,5 +71,4 @@ internal sealed class BoundCreatePermissions
         var tenant = _tenant?.CurrentTenantId ?? caller.TenantId;
         return tenant is null || names.Any(name => _provider?.BoundTenantOf(name) != tenant);
     }
-
 }

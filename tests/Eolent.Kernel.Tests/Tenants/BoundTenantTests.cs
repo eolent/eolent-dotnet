@@ -84,6 +84,43 @@ public sealed class BoundTenantTests
         Assert.Contains("Eolent:BoundTenants:shop", Assert.Throws<InvalidOperationException>(() => wrong.GetRequiredService<IBoundTenantProvider>().BoundTenantOf("shop")).Message, StringComparison.Ordinal);
     }
 
+    // A provider of an application's own, scoped like one that reads a database.
+    private sealed class ScopedProvider : IBoundTenantProvider
+    {
+        public Guid? BoundTenantOf(string moduleName) => Bound;
+    }
+
+    [Fact]
+    public async Task The_start_up_checks_take_a_provider_that_is_scoped()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddEolent(b => b.AddModule(new Shop()));
+        services.AddEolentTenancy();
+        services.AddScoped<IBoundTenantProvider, ScopedProvider>();
+        services.AddEolentBoundTenants();
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        await provider.GetServices<IHostedService>().Single(s => s.GetType().Name == "BoundTenantStartCheck").StartAsync(CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData(PrincipalKind.Host, null, false)]
+    [InlineData(PrincipalKind.Host, "bbbbbbbb-0000-4000-8000-000000000002", false)]
+    [InlineData(PrincipalKind.Host, "aaaaaaaa-0000-4000-8000-000000000001", true)]
+    public async Task A_host_principal_creates_bound_rows_only_while_it_acts_in_the_bound_tenant(PrincipalKind kind, string? actingIn, bool passes)
+    {
+        using var services = Host(Bound.ToString());
+        await using var scope = services.CreateAsyncScope();
+        var bound = BoundCreatePermissions.Of(
+            scope.ServiceProvider.GetRequiredService<IModuleCatalog>(), scope.ServiceProvider.GetRequiredService<IBoundTenantProvider>(), scope.ServiceProvider.GetRequiredService<ITenantContext>())!;
+        using var _ = actingIn is null ? null : AmbientTenantContext.Use(Guid.Parse(actingIn));
+
+        Assert.Equal(!passes, bound.Refuses(new Caller(kind, Admin, null), "Shop.Products.Create"));
+        Assert.False(bound.Refuses(new Caller(kind, Admin, null), "Shop.Products"));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
