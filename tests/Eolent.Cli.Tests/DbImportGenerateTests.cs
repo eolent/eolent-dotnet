@@ -534,6 +534,19 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public async Task Without_a_host_the_command_does_not_claim_that_the_application_has_several_tenants()
+    {
+        await SaveAsync(Report());
+
+        await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme");
+
+        var output = _output.ToString();
+        Assert.Contains("Eolent__BoundTenants__shop", output, StringComparison.Ordinal);
+        Assert.Contains("one with a single tenant needs nothing", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("is not set, and a multi-tenant application", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_reference_is_enforced_only_by_an_enforced_foreign_key_to_its_own_table()
     {
         var orders = new DbTable { Name = "orders" };

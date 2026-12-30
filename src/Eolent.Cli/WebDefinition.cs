@@ -106,6 +106,11 @@ internal static class WebDefinition
                     json.WriteNumber("length", field.Length);
                 }
 
+                if (field.Long)
+                {
+                    json.WriteBoolean("long", true);
+                }
+
                 if (field.Reference is not null)
                 {
                     json.WriteString("reference", field.Reference);
@@ -131,6 +136,33 @@ internal static class WebDefinition
             }
 
             json.WriteEndArray();
+
+            // The groups of the screens, in the order their first fields come in; titles that differ only in case are one group. A version 1 reader knows none.
+            var groups = entity.ClientFields.Where(f => f.Group is not null && f.Name != ownerName && version >= 2)
+                .GroupBy(static f => EntityDefinition.GroupName(f.Group!), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (groups.Count > 0)
+            {
+                json.WriteStartArray("groups");
+                foreach (var group in groups)
+                {
+                    json.WriteStartObject();
+                    json.WriteString("name", group.Key);
+                    json.WriteStartObject("title");
+                    json.WriteString("en", group.First().Group);
+                    json.WriteEndObject();
+                    json.WriteStartArray("fields");
+                    foreach (var member in group)
+                    {
+                        json.WriteStringValue(member.Wire);
+                    }
+
+                    json.WriteEndArray();
+                    json.WriteEndObject();
+                }
+
+                json.WriteEndArray();
+            }
             json.WriteBoolean("create", entity.Create);
             json.WriteBoolean("update", entity.Update);
             // An imported table: another application writes it too (spec/api-conventions.md section 8).
@@ -241,7 +273,7 @@ internal static class WebDefinition
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             var root = document.RootElement;
             var strings = root.GetProperty("fields").EnumerateArray()
-                .Where(static f => f.GetProperty("type").GetString() == "string")
+                .Where(static f => f.GetProperty("type").GetString() == "string" && !(f.TryGetProperty("long", out var isLong) && isLong.ValueKind == JsonValueKind.True))
                 .Select(static f => (Name: f.GetProperty("name").GetString()!, Required: f.GetProperty("required").GetBoolean(), Free: !f.TryGetProperty("values", out _)))
                 .ToList();
             var texts = strings.Any(static f => f.Free) ? [.. strings.Where(static f => f.Free)] : strings;

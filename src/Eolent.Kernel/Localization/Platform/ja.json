@@ -22,6 +22,8 @@
   "Eolent.Internal.Title": "問題が発生しました",
   "Eolent.Unavailable.Title": "サービスは一時的に利用できません",
   "Eolent.ExternallyManaged.Title": "ロールと付与はこのアプリケーションの外部で管理されています",
+  "Eolent.Duplicate.Title": "この値はすでに使用されています",
+  "Eolent.Duplicate.Detail": "同じ {properties} を持つ別のレコードがあります。",
   "Eolent.Validation.Required.Detail": "値が必要です。",
   "Eolent.Validation.Invalid.Detail": "値が無効です。",
   "Eolent.Validation.OutOfRange.Detail": "値が範囲外です。",
