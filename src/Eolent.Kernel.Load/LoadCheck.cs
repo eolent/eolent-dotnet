@@ -34,6 +34,9 @@ public sealed class LoadCheckRequest
 
     /// <summary>The version of the application, for the report; the version of the load program when not given.</summary>
     public string? ApplicationVersion { get; init; }
+
+    /// <summary>False leaves nothing behind: the database does not learn of this check, so it does not count for a close.</summary>
+    public bool Record { get; init; } = true;
 }
 
 /// <summary>One group of a check in code: the old value and the new one. A difference is judged like that of any check.</summary>
@@ -131,7 +134,7 @@ public static partial class LoadRunner
                 {
                     var (groups, others) = await SumAsync(snapshot, db, plan, request.Mapping, check, map[check.Target.Entity], cancellationToken).ConfigureAwait(false);
                     unloaded[check.Target.Entity] = others;
-                    sums.AddRange(groups.Select(g => accepted.Judge(check.Id, check.By is null ? null : g.Group, g.Source, g.Target, check.Expected)));
+                    sums.AddRange(groups.Select(g => accepted.Judge(check.Id, check.By is null ? null : g.Group, g.Source, g.Target, check.Expected, -g.Merged)));
                 }
 
                 foreach (var special in services.GetServices<LoadSpecialCheck>())
@@ -160,7 +163,7 @@ public static partial class LoadRunner
                     CheckedMappingFingerprint = outcome.Mapping == request.Mapping.Fingerprint ? null : request.Mapping.Fingerprint,
                     Source = new LoadReportSource(source, outcome.ReadAt),
                     SourceUserCanWrite = outcome.SourceUserCanWrite,
-                    Counts = [.. outcome.Counts.Select(static c => new LoadReportCounts(c.Entity, c.Table, c.Read, c.Created, c.Updated, c.Unchanged, c.Kept, 0, c.Rejected, c.LeftOut, c.Deleted, c.Erased))],
+                    Counts = [.. outcome.Counts.Select(static c => new LoadReportCounts(c.Entity, c.Table, c.Read, c.Created, c.Updated, c.Unchanged, c.Kept, c.Merged, c.Rejected, c.LeftOut, c.Deleted, c.Erased))],
                     Sums = sums,
                     Rejected = rejected,
                     Marked = [.. marks.Where(m => byRecord.ContainsKey((m.Entity, m.RecordId))).Select(m => new LoadReportMark(m.Entity, byRecord[(m.Entity, m.RecordId)], m.RecordId, m.Field, m.Code))
@@ -174,17 +177,20 @@ public static partial class LoadRunner
                     Samples = await SampleAsync(snapshot, db, plan, request.Mapping, mine, cancellationToken).ConfigureAwait(false),
                 };
 
-                state.CheckedRun = state.Run;
-                state.CheckedMapping = request.Mapping.Fingerprint;
-                state.Passed = passed;
-                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                if (request.Record)
+                {
+                    state.CheckedRun = state.Run;
+                    state.CheckedMapping = request.Mapping.Fingerprint;
+                    state.Passed = passed;
+                    await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                }
                 return report;
             }
         }
     }
 
     // One check: the old side by its own query of the table, the new side from the records the map holds for it, group by group.
-    private static async Task<(List<LoadCheckSum> Groups, int Unloaded)> SumAsync(
+    private static async Task<(List<(string Group, decimal Source, decimal Target, decimal Merged)> Groups, int Unloaded)> SumAsync(
         ILoadSnapshot snapshot, EolentDbContext db, LoadPlan plan, LoadMapping mapping, MappingCheck check, List<LoadMapRow> map, CancellationToken cancellationToken)
     {
         var entries = plan.Entries.Where(e => e.Entity == check.Target.Entity && e.Mapping.From == check.Table).ToList();
@@ -197,6 +203,9 @@ public static partial class LoadRunner
 
         // The key only orders the rows; what is added and grouped is what the check names.
         var key = entries[0].Read.Columns.Take(entries[0].Read.KeyLength).Select(static c => c.Name).ToList();
+        // The rows that were merged into another: a sum of the new records holds none of their amounts.
+        var apart = map.Where(static r => r.State == "merged").Select(static r => r.LegacyId).ToHashSet(StringComparer.Ordinal);
+        var merged = new Dictionary<string, decimal>(comparer);
         List<string> names = [.. key, .. check.Columns.Concat(new[] { column, check.Only?.Column }.OfType<string>()).Select(n => n.StartsWith(check.Table + ".", StringComparison.Ordinal) ? n[(check.Table.Length + 1)..] : n)];
         bool Secret(string name) => LoadPlan.IsSecretName(name) || mapping.SecretColumns.Contains(check.Table + "." + name, StringComparer.Ordinal);
         if (names.Any(Secret))
@@ -238,6 +247,10 @@ public static partial class LoadRunner
             }
 
             old[group] = old.GetValueOrDefault(group) + amount;
+            if (check.Kind == "sum" && apart.Count > 0 && entries.Any(e => LegacyIdOf(mapping, e, row) is { } id && apart.Contains(id)))
+            {
+                merged[group] = merged.GetValueOrDefault(group) + amount;
+            }
         }
 
         var prefixes = entries.Select(e => mapping.Source + ":" + e.Mapping.Name + ":").ToList();
@@ -265,7 +278,7 @@ public static partial class LoadRunner
             groups.Add(string.Empty);
         }
 
-        return ([.. groups.Select(g => new LoadCheckSum(g, old.GetValueOrDefault(g), now.GetValueOrDefault(g)))], others);
+        return ([.. groups.Select(g => (g, old.GetValueOrDefault(g), now.GetValueOrDefault(g), merged.GetValueOrDefault(g)))], others);
     }
 
     private static decimal? Amount(object? value) => value switch
