@@ -33,6 +33,9 @@ public sealed class ApiRouteTests : IDisposable
     [InlineData("Customer", "Customers", "customers", "customerId")]
     [InlineData("WorkItem", "WorkItems", "work-items", "workItemId")]
     [InlineData("VATRate", "VATRates", "vat-rates", "vatRateId")]
+    [InlineData("API", "APIs", "apis", "apiId")]
+    [InlineData("URLsList", "URLsLists", "urls-lists", "urlsListId")]
+    [InlineData("ITIssue", "ITIssues", "it-issues", "itIssueId")]
     [InlineData("Sha256Hash", "Sha256Hashes", "sha256-hashes", "sha256HashId")]
     public void A_path_is_the_words_of_the_plural_and_the_id_is_in_camel_case(string entity, string plural, string segment, string id)
     {
