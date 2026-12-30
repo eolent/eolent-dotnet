@@ -480,6 +480,25 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public async Task An_entity_that_is_a_record_of_a_referred_one_says_so_for_the_screens()
+    {
+        var report = Report();
+        report.Entities[0].RootOnly = true;
+        report.Entities.Add(new ReportEntity { Name = "Promotion", Plural = "Promotions", Root = "categories", DisplayField = "name", RequiredParts = ["promotions"] });
+        report.Tables.Add(Table("promotions", "none", Column("category_id", "key"), Column("ends_on", "field", "endsOn", "date", "date")));
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var entities = Path.Combine(_root, "src", "Acme.Shop", "entities");
+        // A product refers to a category, and a promotion is a category: its page shows the products too.
+        using var promotion = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(entities, "Promotion.json")));
+        Assert.Equal("Category", promotion.RootElement.GetProperty("sameRecordAs").EnumerateArray().Single().GetString());
+        using var category = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(entities, "Category.json")));
+        Assert.False(category.RootElement.TryGetProperty("sameRecordAs", out _));
+    }
+
+    [Fact]
     public async Task A_reference_to_a_table_without_an_entity_is_named_by_the_report_and_by_the_command()
     {
         var report = Report();

@@ -51,6 +51,8 @@ dotnet test      # needs Docker for the database tests
 
 This writes the module, its tests and its screens, registers it in the host, and in a host with its own tokens maps `GET /api/v1/me/access` with its operation in the module's manifest.
 
+The page of a record shows the records of the same module that refer to it, such as the lines of a sale. Records of another module are not listed there, so import into one module what is to be seen together.
+
 ## 5. The adoption script
 
 `import/Sales.adopt.postgresql.sql` adds the columns `eolent_id` (and on SQL Server `eolent_version`) that the API needs. Read it, back up the database, try it on a copy with the other application's own tests, then run it as the owner of the tables, outside a transaction:

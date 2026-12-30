@@ -669,7 +669,18 @@ internal static class ImportGenerator
         var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Create: entity.Writable, Update: entity.Writable);
         return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets, imported: true, createdAt: entity.Created is not null,
             // The screens put a section of these records under a record they refer to, which filters the list by that reference.
-            listFilters: entity.References.All(r => entity.Filters.Any(f => f.Reference == r))));
+            listFilters: entity.References.All(r => entity.Filters.Any(f => f.Reference == r)),
+            sameRecordAs: SameRecordAs(module, entity)));
+    }
+
+    // The referred entities whose records include these under the same id: the same first table, and no table that these may lack. A sales order is the sale it is, so the lines of the sale are its lines.
+    private static List<string> SameRecordAs(GenModule module, GenEntity entity)
+    {
+        var own = entity.Parts.Where(static x => !x.Optional).Select(static x => x.Table).ToHashSet();
+        var referred = module.Entities.SelectMany(static e => e.References).Where(static r => r.Module is null).Select(static r => r.Entity).ToHashSet(StringComparer.Ordinal);
+        return module.Entities.Where(other => other != entity && referred.Contains(other.Name) && other.Root == entity.Root && other.Parts.Where(static x => !x.Optional).All(x => own.Contains(x.Table)))
+            .Select(static other => other.Name)
+            .ToList();
     }
 
     // The texts of the refusals that the module's own code gives.

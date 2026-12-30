@@ -65,7 +65,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -173,6 +173,18 @@ internal static class WebDefinition
                 if (!listFilters)
                 {
                     json.WriteBoolean("listFilters", false);
+                }
+
+                // The sections of the entities that refer to one of these are put under this record too.
+                if (sameRecordAs is { Count: > 0 })
+                {
+                    json.WriteStartArray("sameRecordAs");
+                    foreach (var name in sameRecordAs)
+                    {
+                        json.WriteStringValue(name);
+                    }
+
+                    json.WriteEndArray();
                 }
             }
 
