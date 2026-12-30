@@ -261,6 +261,10 @@ internal sealed class ReportColumn
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ReportReference? References { get; set; }
 
+    /// <summary>A reference that no foreign key holds: proposed from the name, or written by the owner. It holds only when the owner answers <c>yes</c>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReportDeclaredReference? DeclaredReference { get; set; }
+
     /// <summary>The name has an abbreviation the owner should confirm.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ConfirmName { get; set; }
@@ -289,6 +293,19 @@ internal sealed class ReportReference
     /// <summary>True when a foreign key that the database enforces holds it; without that the generated property is optional.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Enforced { get; set; }
+}
+
+internal sealed class ReportDeclaredReference
+{
+    /// <summary>The table whose primary key the column holds.</summary>
+    public string Table { get; set; } = "";
+
+    /// <summary><c>yes</c>, <c>no</c> or null.</summary>
+    public string? Answer { get; set; }
+
+    /// <summary>The rows whose value names no row of the table, when they were counted.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? RowsWithoutTarget { get; set; }
 }
 
 internal sealed class ReportCode
