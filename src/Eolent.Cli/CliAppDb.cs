@@ -25,7 +25,7 @@ public sealed partial class CliApp
 
     private async Task<string?> DbImportAsync(Session session, Args args)
     {
-        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver"], 2);
+        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver", "generate", "prefix", "external", "host"], 2);
         if (problem is not null)
         {
             return problem;
@@ -35,6 +35,16 @@ public sealed partial class CliApp
         if (module is null || !PascalName().IsMatch(module))
         {
             return "give --module, starting with a capital letter (letters and digits only)";
+        }
+
+        if (args.Flag("generate"))
+        {
+            return await DbGenerateAsync(session, args, module).ConfigureAwait(false);
+        }
+
+        if (args.Get("prefix") is not null || args.Get("external") is not null || args.Get("host") is not null)
+        {
+            return "--prefix, --external and --host are of --generate";
         }
 
         var provider = args.Get("provider") ?? "postgresql";

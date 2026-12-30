@@ -1,0 +1,233 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Eolent.Cli.Db;
+
+namespace Eolent.Cli;
+
+/// <summary><c>eolent db import --generate</c>: the module over the tables of an answered report. It asks nothing of the database.</summary>
+public sealed partial class CliApp
+{
+    private static readonly string[] DatabaseOptions = ["connection", "provider", "schema", "tables", "describe", "driver"];
+
+    private static async Task<string?> DbGenerateAsync(Session session, Args args, string module)
+    {
+        if (DatabaseOptions.FirstOrDefault(o => args.Get(o) is not null) is { } unused)
+        {
+            return $"--generate reads import/{module}.import.json and asks nothing of the database: leave out --{unused}";
+        }
+
+        if (module.AsSpan(1).ContainsAnyInRange('A', 'Z'))
+        {
+            return $"a module name is one word with a capital only at the start ({module} is not): the manifest name is the lower-case name, so its permissions could not match";
+        }
+
+        var root = HostWiring.FindRoot(session.WorkingDirectory);
+        if (root is null)
+        {
+            return "no solution file found here or above; run the command inside an application (eolent new)";
+        }
+
+        var file = Path.Combine(session.WorkingDirectory, "import", module + ".import.json");
+        if (!File.Exists(file))
+        {
+            session.Fail($"there is no {file}: run eolent db import --module {module} first and answer what it asks");
+            return null;
+        }
+
+        GenModule model;
+        try
+        {
+            var report = ImportReport.Parse(await File.ReadAllTextAsync(file).ConfigureAwait(false), file);
+            var open = ImportModel.Open(report);
+            if (open.Count > 0)
+            {
+                session.Fail($"nothing is generated while the report has open questions (answer them in {file}, then run the import again):\n  " + string.Join("\n  ", open));
+                return null;
+            }
+
+            model = ImportModel.Build(report);
+        }
+        catch (ImportException exception)
+        {
+            session.Fail(exception.Message);
+            return null;
+        }
+
+        string? hostProblem = null;
+        var host = args.Get("host") is { } given ? Path.GetFullPath(given, session.WorkingDirectory) : HostWiring.FindHostProject(root, out hostProblem);
+        if (host is null && hostProblem is not null)
+        {
+            return hostProblem;
+        }
+
+        if (host is not null && !File.Exists(host))
+        {
+            return "the host project " + host + " does not exist; name it with --host or run the command in the application.";
+        }
+
+        var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
+        var external = args.Get("external") is not null ? args.Flag("external") : !inRepository;
+        var prefix = args.Get("prefix") ?? (host is not null ? Path.GetFileNameWithoutExtension(host).Replace(".Host", string.Empty, StringComparison.Ordinal) : inRepository ? "Eolent" : null);
+        if (prefix is null)
+        {
+            return "give --prefix (no host project to take it from)";
+        }
+
+        var projectFolder = Path.Combine(root, "src", prefix + "." + module);
+        if (Directory.Exists(projectFolder))
+        {
+            session.Fail($"{projectFolder} exists, and generated code is never rewritten: move it away, or import into another --module");
+            return null;
+        }
+
+        var missing = model.OtherModules.FirstOrDefault(m => !Directory.Exists(Path.Combine(root, "src", prefix + "." + m)));
+        if (missing is not null)
+        {
+            session.Fail($"the records refer to the module {missing}, which is not in the application: generate it first (eolent db import --module {missing} --generate)");
+            return null;
+        }
+
+        var first = model.Entities[0];
+        await session.RunAsync(root, "dotnet", "new", "eolent-module", "-n", module, "--entity", first.Name, "--plural", first.Plural, "--prefix", prefix, "--external", external ? "true" : "false").ConfigureAwait(false);
+        if (session.Failed)
+        {
+            session.Hint("If the template is missing: dotnet new install Eolent.Templates");
+            return null;
+        }
+
+        var tests = Path.Combine(root, "tests", prefix + "." + module + ".Tests");
+        var installed = Installed(root, prefix, model.OtherModules);
+        WriteModule(session, projectFolder, tests, prefix, model, first.Name, installed);
+        SortUsings(session, [projectFolder, tests]);
+        foreach (var other in model.OtherModules)
+        {
+            var infrastructure = Path.Combine(projectFolder, $"{prefix}.{module}.Infrastructure", $"{prefix}.{module}.Infrastructure.csproj");
+            AddReference(session, infrastructure, "reference the contracts of " + other, $"..\\..\\{prefix}.{other}\\{prefix}.{other}.Contracts\\{prefix}.{other}.Contracts.csproj");
+        }
+
+        var testProject = Path.Combine(tests, $"{prefix}.{module}.Tests.csproj");
+        foreach (var other in installed)
+        {
+            AddReference(session, testProject, "reference " + other + " in the tests", $"..\\..\\src\\{prefix}.{other}\\{prefix}.{other}\\{prefix}.{other}.csproj");
+        }
+
+        if (host is null)
+        {
+            session.Skip("edit", "host project", "no *.Host project under src: the module is created but not wired; add the reference, the registration and the endpoint mapping by hand");
+        }
+        else
+        {
+            var hostFolder = Path.GetDirectoryName(host)!;
+            var program = Path.Combine(hostFolder, "Program.cs");
+            var include = Path.GetRelativePath(hostFolder, Path.Combine(projectFolder, prefix + "." + module, prefix + "." + module + ".csproj")).Replace('/', '\\');
+            if (session.Edit(host, "reference " + prefix + "." + module, text => HostWiring.AddProjectReference(text, include)) && File.Exists(program))
+            {
+                session.Edit(program, "register and map " + module, text => HostWiring.AddEndpointMapping(HostWiring.AddModuleRegistration(HostWiring.AddUsing(text, prefix + "." + module + ".Api"), module), module));
+            }
+            else if (!File.Exists(program))
+            {
+                session.Fail($"{program} does not exist; wire the module by hand.");
+            }
+        }
+
+        if (!session.Failed)
+        {
+            session.Next.Add($"run import/{module}.adopt.{model.Report.Database}.sql on the database (and adopt-window, when there is one, in a maintenance window); import/{module}.rollback.{model.Report.Database}.sql takes it back");
+            session.Next.Add($"set Eolent:BoundTenants:{model.Key} to the id of the tenant the records belong to (a single-tenant deployment needs no setting)");
+            session.Next.Add($"dotnet test tests/{prefix}.{module}.Tests   (this command did not build or test what it generated)");
+        }
+
+        return null;
+    }
+
+    private static void WriteModule(Session session, string projectFolder, string tests, string prefix, GenModule model, string placeholder, IReadOnlyList<string> installed)
+    {
+        var p = prefix + "." + model.Name;
+        foreach (var path in new[] { $"Domain/{placeholder}.cs", $"Application/{placeholder}Service.cs", $"Application/{placeholder}Store.cs", $"Application/{placeholder}Rules.cs", $"Contracts/{placeholder}Lookup.cs", $"Infrastructure/{placeholder}Store.cs", $"Api/{placeholder}Endpoints.cs" })
+        {
+            Remove(session, Path.Combine(projectFolder, $"{p}.{path}"));
+        }
+
+        Remove(session, Path.Combine(tests, placeholder + "ServiceTests.cs"));
+        Remove(session, Path.Combine(tests, placeholder + "StoreTests.cs"));
+        foreach (var file in ImportGenerator.Files(prefix, model, ModuleVersion(Path.Combine(projectFolder, p + ".Api", "module.json")),
+            (other, entity) => WebDefinition.Target(Path.Combine(Path.GetDirectoryName(projectFolder)!, prefix + "." + other), entity), installed))
+        {
+            // The template wrote some of these a moment ago, for this run alone (a module that was there before is refused): they are replaced.
+            var path = Path.GetFullPath(Path.Combine(file.Test ? tests : projectFolder, file.Path));
+            Remove(session, path);
+            session.WriteFile(path, file.Text);
+        }
+    }
+
+    // The template writes the project files, so a dry run has none to change.
+    private static void AddReference(Session session, string project, string description, string include)
+    {
+        if (!File.Exists(project))
+        {
+            session.Skip("edit", project, "the template creates this file; " + description);
+            return;
+        }
+
+        session.Edit(project, description, text => HostWiring.AddProjectReference(text, include));
+    }
+
+    // The modules of the application that these need, and those they need in turn (a module of a package is not among them).
+    private static List<string> Installed(string root, string prefix, IEnumerable<string> modules)
+    {
+        var source = Path.Combine(root, "src");
+        var folders = Directory.Exists(source) ? Directory.GetDirectories(source, prefix + ".*").Select(Path.GetFileName).Select(f => f![(prefix.Length + 1)..]).ToList() : [];
+        var found = new List<string>();
+        var open = new Queue<string>(modules);
+        while (open.TryDequeue(out var name))
+        {
+            if (folders.FirstOrDefault(f => string.Equals(f, name, StringComparison.OrdinalIgnoreCase)) is not { } folder || found.Contains(folder, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
+            found.Add(folder);
+            var manifest = Path.Combine(root, "src", $"{prefix}.{folder}", $"{prefix}.{folder}.Api", "module.json");
+            if (File.Exists(manifest))
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(manifest));
+                if (document.RootElement.TryGetProperty("dependencies", out var dependencies))
+                {
+                    foreach (var dependency in dependencies.EnumerateArray())
+                    {
+                        open.Enqueue(dependency.GetProperty("name").GetString()!);
+                    }
+                }
+            }
+        }
+
+        return found;
+    }
+
+    // The version the template gave the module; a dry run has no template output.
+    private static string ModuleVersion(string manifest)
+    {
+        if (!File.Exists(manifest))
+        {
+            return "0.1.0";
+        }
+
+        using var document = JsonDocument.Parse(File.ReadAllText(manifest));
+        return document.RootElement.GetProperty("version").GetString()!;
+    }
+
+    private static void Remove(Session session, string path)
+    {
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        File.Delete(path);
+        session.Record(new ReportStep("delete", path, "done"));
+    }
+}

@@ -71,8 +71,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             Without --cron the job runs only when started. Calendars: workingDays, workingDays:CZ, workingDays:US or one the application registers. The host needs the jobs module (the command says so).
         eolent db import --module <Name> [--provider postgresql|sqlserver] [--schema <schema>] [--connection <ENV_VARIABLE>] [--tables a,b,c] [--describe <names.json>] [--driver <Host.dll>]
             Reads an existing database, without changing it, and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md and the adoption and rollback
-            scripts, which a person reviews and runs. It does not generate a module yet. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
+            scripts, which a person reviews and runs. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
             echo; it is never an argument. --dry-run writes nothing and lists the files. SQL Server uses the driver of the built application (one that references Eolent.Kernel.Data.SqlServer).
+        eolent db import --module <Name> --generate [--prefix <Prefix>] [--external] [--host <Host.csproj>]
+            Generates, from the answered report alone, the module over the tables: read-only entities with their lists, lookups and screen definitions. Nothing is generated while the report has open
+            questions, and a module that exists is never rewritten.
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).

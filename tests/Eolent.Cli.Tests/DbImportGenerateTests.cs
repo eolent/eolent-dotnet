@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Eolent.Cli.Db;
+
+namespace Eolent.Cli.Tests;
+
+/// <summary><c>eolent db import --generate</c>: what an answered report becomes. The generated code is compiled against a real database by the repository's check of the sample shop.</summary>
+public sealed class DbImportGenerateTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("eolent-db-generate-").FullName;
+    private readonly StringWriter _output = new();
+    private readonly Runner _runner = new();
+
+    public DbImportGenerateTests()
+    {
+        File.WriteAllText(Path.Combine(_root, "Shop.sln"), "");
+        Directory.CreateDirectory(Path.Combine(_root, "import"));
+    }
+
+    public void Dispose()
+    {
+        _output.Dispose();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    private static ReportColumn Column(string column, string use, string? property = null, string? type = null, string databaseType = "integer", bool nullable = false)
+        => new() { Column = column, Use = use, Property = property, Type = type, DatabaseType = databaseType, Nullable = nullable };
+
+    private static ReportTable Table(string name, string identifier, params ReportColumn[] columns) => new()
+    {
+        Table = name,
+        Key = new ReportKey { Column = columns[0].Column, Type = "int", DatabaseType = "integer", Generated = identifier != "none" },
+        Adoption = new ReportAdoption { Identifier = identifier, Version = "xmin" },
+        Columns = [.. columns],
+    };
+
+    private static ImportReport Report()
+    {
+        var kind = Column("kind", "field", "kind", "string", "character varying(1)");
+        kind.Codes = [new ReportCode { Value = "P", Name = "Person" }, new ReportCode { Value = "C" }];
+        var added = Column("added_on", "field", "addedOn", "datetime", "timestamp without time zone");
+        added.Zone = "configured (UTC by default)";
+        added.Timestamp = new ReportTimestamp { As = "createdAt", Confirmed = true };
+        var category = Column("category_id", "reference", "categoryId", "guid", nullable: true);
+        category.References = new ReportReference { Table = "categories" };
+        return new ImportReport
+        {
+            Module = "Shop",
+            Database = "postgresql",
+            Schema = "shop",
+            Compatibility = [new ReportQuestion { Id = "extraColumns", Question = "Does it mind extra columns?", Answer = "safe" }],
+            Entities =
+            [
+                new ReportEntity { Name = "Category", Plural = "Categories", Root = "categories", DisplayField = "name" },
+                new ReportEntity { Name = "Product", Plural = "Products", Root = "products", DisplayField = "name", RequiredParts = [], OptionalParts = [new ReportPart { Table = "product_persons", ChosenBy = "kind", Value = "P" }] },
+            ],
+            Tables =
+            [
+                Table("categories", "add", Column("category_id", "key"), Column("name", "field", "name", "string", "text")),
+                Table("products", "add", Column("product_id", "key"), Column("name", "field", "name", "string", "text"), kind, added, category,
+                    Column("api_token", "secret", databaseType: "text")),
+                Table("product_persons", "none", Column("product_id", "key"), Column("birth_date", "field", "birthDate", "date", "date")),
+            ],
+        };
+    }
+
+    private Task<int> RunAsync(params string[] words) => new CliApp(_runner, _output).RunAsync(words, _root);
+
+    private Task SaveAsync(ImportReport report) => File.WriteAllTextAsync(Path.Combine(_root, "import", "Shop.import.json"), report.ToJson());
+
+    [Fact]
+    public async Task Open_questions_are_named_and_nothing_is_generated()
+    {
+        var report = Report();
+        report.Compatibility[0].Answer = null;
+        report.Tables[1].Columns[3].Timestamp!.Confirmed = null;
+        await SaveAsync(report);
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains("compatibility.extraColumns", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("products.added_on", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+        Assert.False(Directory.Exists(Path.Combine(_root, "src")));
+    }
+
+    [Fact]
+    public async Task An_answered_report_becomes_a_read_only_module_over_the_tables()
+    {
+        await SaveAsync(Report());
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains(_runner.Commands, c => c.Contains("eolent-module", StringComparison.Ordinal));
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        string Read(string file) => File.ReadAllText(Path.Combine(folder, file));
+        using var manifest = JsonDocument.Parse(Read("Acme.Shop.Api/module.json"));
+        Assert.All(manifest.RootElement.GetProperty("entities").EnumerateArray(), e => Assert.Equal("boundTenant", e.GetProperty("tenancy").GetString()));
+        Assert.All(manifest.RootElement.GetProperty("operations").EnumerateArray(), o => Assert.Equal("GET", o.GetProperty("method").GetString()));
+        var model = Read("Acme.Shop.Infrastructure/ShopModel.cs");
+        Assert.Contains("ExcludeFromMigrations", model, StringComparison.Ordinal);
+        Assert.Contains("HasBoundTenant(\"shop\")", model, StringComparison.Ordinal);
+        Assert.Contains("IsImportedIdentifier()", model, StringComparison.Ordinal);
+        Assert.DoesNotContain("api_token", model, StringComparison.Ordinal);
+        var product = Read("Acme.Shop.Application/Product.cs");
+        Assert.Contains("\"P\" => \"Person\"", product, StringComparison.Ordinal);
+        Assert.Contains("BirthDate", product, StringComparison.Ordinal);
+        Assert.Contains("Guid? CategoryId", product, StringComparison.Ordinal);
+        Assert.DoesNotContain("Key", product, StringComparison.Ordinal);
+        Assert.Contains("EolentImported()", Read("Acme.Shop.Api/ProductEndpoints.cs"), StringComparison.Ordinal);
+        Assert.Contains("\"create\": false", Read("entities/Product.json"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_existing_module_is_never_rewritten_and_the_database_options_are_refused()
+    {
+        await SaveAsync(Report());
+        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Shop"));
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+        Assert.Contains("never rewritten", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(2, await RunAsync("db", "import", "--module", "Shop", "--generate", "--connection", "X"));
+    }
+
+    [Fact]
+    public async Task A_reference_into_another_module_needs_that_module_and_is_a_dependency_of_this_one()
+    {
+        var report = Report();
+        report.Entities.RemoveAt(0);
+        report.Tables.RemoveAt(0);
+        report.Tables[0].Columns[4].References = new ReportReference { Table = "categories", Module = "Catalog", Entity = "Category" };
+        await SaveAsync(report);
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+        Assert.Contains("generate it first", _output.ToString(), StringComparison.Ordinal);
+
+        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Catalog"));
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", "--dry-run"));
+        Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Shop")));
+
+        // The template would have written the test project.
+        var tests = Path.Combine(_root, "tests", "Acme.Shop.Tests");
+        Directory.CreateDirectory(tests);
+        await File.WriteAllTextAsync(Path.Combine(tests, "Acme.Shop.Tests.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n");
+        var infrastructure = Path.Combine(_root, "src", "Acme.Shop", "Acme.Shop.Infrastructure");
+        _runner.OnRun = () =>
+        {
+            Directory.CreateDirectory(infrastructure);
+            File.WriteAllText(Path.Combine(infrastructure, "Acme.Shop.Infrastructure.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n");
+        };
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        Assert.Contains("\"name\": \"catalog\"", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Api", "module.json")), StringComparison.Ordinal);
+        Assert.Contains("ICategoryLookup", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Infrastructure", "ProductStore.cs")), StringComparison.Ordinal);
+        Assert.Contains("Acme.Catalog.Contracts.csproj", await File.ReadAllTextAsync(Path.Combine(infrastructure, "Acme.Shop.Infrastructure.csproj")), StringComparison.Ordinal);
+        Assert.Contains("new CatalogModule()", await File.ReadAllTextAsync(Path.Combine(tests, "ManifestOperationsTests.cs")), StringComparison.Ordinal);
+    }
+
+    private sealed class Runner : IProcessRunner
+    {
+        public List<string> Commands { get; } = [];
+
+        public Action? OnRun { get; set; }
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory)
+        {
+            Commands.Add(file + " " + string.Join(' ', arguments));
+            OnRun?.Invoke();
+            return Task.FromResult((0, ""));
+        }
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)
+            => RunAsync(file, arguments, workingDirectory);
+    }
+}
