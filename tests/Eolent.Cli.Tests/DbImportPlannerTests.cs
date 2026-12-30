@@ -64,6 +64,32 @@ public sealed class DbImportPlannerTests
     }
 
     [Fact]
+    public void A_reference_whose_table_is_imported_later_joins_a_list_of_filters_that_the_owner_keeps()
+    {
+        var customers = Table("customers", ("id", "int4", false, null), ("name", "varchar", false, 100));
+        var places = Table("places", ("id", "int4", false, null), ("name", "varchar", false, 100));
+        var orders = Table("orders", ("id", "int4", false, null), ("customer_id", "int4", false, null), ("place_id", "int4", false, null));
+        orders.ForeignKeys.Add(new DbForeignKey("orders_customer", ["customer_id"], "shop", "customers", ["id"]));
+        orders.ForeignKeys.Add(new DbForeignKey("orders_place", ["place_id"], "shop", "places", ["id"]));
+        var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
+        schema.Tables.Add(customers);
+        schema.Tables.Add(places);
+        schema.Tables.Add(orders);
+        var earlier = new Dictionary<string, EarlierTable>(StringComparer.Ordinal);
+        var first = ImportPlanner.Plan(new PlanInput("Sales", schema, ["customers", "orders"], null, null, earlier));
+        Assert.Equal(["customerId"], first.Entities.Single(e => e.Root == "orders").FilterBy);
+
+        var again = ImportPlanner.Plan(new PlanInput("Sales", schema, ["customers", "orders", "places"], first, null, earlier));
+        var filters = again.Entities.Single(e => e.Root == "orders").FilterBy!;
+        Assert.Equal(["customerId", "placeId"], filters.Order(StringComparer.Ordinal));
+
+        // What the owner takes out of the list afterwards stays out.
+        filters.Remove("placeId");
+        var third = ImportPlanner.Plan(new PlanInput("Sales", schema, ["customers", "orders", "places"], again, null, earlier));
+        Assert.Equal(["customerId"], third.Entities.Single(e => e.Root == "orders").FilterBy);
+    }
+
+    [Fact]
     public void A_search_takes_the_codes_and_numbers_of_the_list_and_never_a_number_of_a_person()
     {
         var people = Table("people", ("id", "int4", false, null), ("name", "varchar", false, 100), ("codigo_interno", "varchar", false, 20), ("tax_number", "varchar", false, 20), ("sigla", "varchar", false, 10), ("city", "varchar", false, 50), ("cpf", "varchar", false, 14));

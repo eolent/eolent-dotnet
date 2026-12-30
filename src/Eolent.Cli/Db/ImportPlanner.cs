@@ -980,6 +980,7 @@ internal static class ImportPlanner
                 entity.DisplayField = Pick(entity.DisplayField, proposed.DisplayField, described.DisplayField);
                 entity.SortBy = PickList(entity.SortBy, proposed.SortBy, described.SortBy);
                 entity.FilterBy = PickList(entity.FilterBy, proposed.FilterBy, described.FilterBy);
+                entity.FilterBy?.AddRange(Arrived(previous, now, entity).Where(n => described.FilterBy?.Contains(n) == true && !entity.FilterBy.Contains(n)).ToList());
                 foreach (var part in entity.OptionalParts)
                 {
                     var before = described.OptionalParts.Find(p => p.Table == part.Table);
@@ -996,6 +997,28 @@ internal static class ImportPlanner
         var added = now.Entities.Where(e => e.AllTables().Any(t => !known.Contains(t)) && !entities.Any(x => Same(x, e))).ToList();
         now.Entities = [.. entities, .. added];
         return now;
+
+        // The references that this run brings: their table was not imported, or the column was no reference. A list that the owner keeps could not name them
+        // before, and a screen shows the records of another only where the list takes every reference.
+        static IEnumerable<string> Arrived(ImportReport previous, ImportReport now, ReportEntity entity)
+        {
+            foreach (var table in entity.AllTables())
+            {
+                foreach (var column in now.Table(table)?.Columns ?? [])
+                {
+                    if (column is not { Use: "reference", Property: { } property, References: { Module: null } to })
+                    {
+                        continue;
+                    }
+
+                    var held = previous.Table(table)?.Columns.Find(c => c.Column == column.Column) is { Use: "reference" } && previous.Table(to.Table)?.Decision == "import";
+                    if (!held)
+                    {
+                        yield return property;
+                    }
+                }
+            }
+        }
 
         static bool Automatic(string? reason) => reason is not null && AutomaticReasons.Any(a => reason.StartsWith(a, StringComparison.Ordinal));
 
