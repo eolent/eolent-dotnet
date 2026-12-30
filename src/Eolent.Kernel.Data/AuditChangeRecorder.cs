@@ -45,6 +45,10 @@ public sealed class AuditChangeRecorder
     {
         ArgumentNullException.ThrowIfNull(tracker);
         var events = new List<EventEnvelope>();
+        // The texts of translations are part of their record's entry, never entries of their own (spec/content-languages.md section 8).
+        var texts = tracker.Entries<TranslationRow>().Where(static e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            .ToLookup(static e => (e.Entity.Entity, Id: e.Entity.RecordId.ToString()), Text);
+        var told = new HashSet<(string, string)>();
         foreach (var entry in tracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted && e.Entity is not IAuditedByModule).ToList())
         {
             if (Find(entry.Metadata.ClrType) is not var (module, entity) || !entity.Auditing)
@@ -55,13 +59,39 @@ public sealed class AuditChangeRecorder
             var resourceType = ManifestNaming.PascalModule(module.Name) + "." + entity.Name;
             var resourceId = ResourceId(entry);
             var tenantId = TenantOf(entry, entity);
-            foreach (var (kind, changes, action) in Describe(entry, entity))
+            IReadOnlyList<AuditChange> translated = [];
+            if (resourceId is not null && texts.Contains((resourceType, resourceId)))
+            {
+                told.Add((resourceType, resourceId));
+                translated = entry.State == EntityState.Deleted ? [] : [.. texts[(resourceType, resourceId)]];
+            }
+
+            foreach (var (kind, changes, action) in Describe(entry, entity, translated))
             {
                 events.Add(_factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action));
             }
         }
 
+        // A record whose row did not change, such as an imported one: its texts are still an update of it.
+        foreach (var group in texts.Where(g => !told.Contains(g.Key)))
+        {
+            events.Add(_factory.CreateChange(AuditKind.Update, group.Key.Entity, group.Key.Id, _tenant.RequireTenantId(), [.. group], null));
+        }
+
         return events;
+    }
+
+    private static AuditChange Text(EntityEntry<TranslationRow> entry)
+    {
+        var row = entry.Entity;
+        var path = "/translations/" + Pointer(row.Language) + "/" + Pointer(row.Property);
+        var text = entry.Property(static r => r.Text);
+        return entry.State switch
+        {
+            EntityState.Added => Created(path, row.Text),
+            EntityState.Deleted => Changed(path, text.OriginalValue, null),
+            _ => Changed(path, text.OriginalValue, text.CurrentValue),
+        };
     }
 
     // The same rule as the model check (ModuleNamespaces): a class named like a manifest entity in the namespace root of its module; an entity of no manifest is not audited.
@@ -124,7 +154,7 @@ public sealed class AuditChangeRecorder
         return property.IsTemporary || (property.Metadata.ValueGenerated.HasFlag(ValueGenerated.OnAdd) && Equals(value, clrDefault));
     }
 
-    private static List<(AuditKind Kind, List<AuditChange> Changes, string? Action)> Describe(EntityEntry entry, ManifestEntity entity)
+    private static List<(AuditKind Kind, List<AuditChange> Changes, string? Action)> Describe(EntityEntry entry, ManifestEntity entity, IReadOnlyList<AuditChange> translated)
     {
         if (entry.State == EntityState.Deleted)
         {
@@ -168,6 +198,8 @@ public sealed class AuditChangeRecorder
                 changes.Add(secret ? AuditChange.Secret(path) : Changed(path, property.OriginalValue, property.CurrentValue));
             }
         }
+
+        changes.AddRange(translated);
 
         // Modified with no property that changed (only the tenant stamp or a concurrency token): nothing to record.
         if (added || changes.Count > 0)

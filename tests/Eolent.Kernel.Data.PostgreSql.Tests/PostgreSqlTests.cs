@@ -666,3 +666,12 @@ public sealed class PostgreSqlOutsideCallTests(PostgreSqlFixture fixture) : Eole
 
     protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentPostgreSql(connectionString);
 }
+
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlTranslationsTests(PostgreSqlFixture fixture) : TranslationsContract
+{
+    protected override string NewDatabase() => fixture.EmptyConnectionString(System.Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentPostgreSql(connectionString);
+}

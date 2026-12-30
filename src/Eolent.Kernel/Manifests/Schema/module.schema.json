@@ -224,6 +224,13 @@
           "type": "boolean",
           "default": false
         },
+        "translatedProperties": {
+          "description": "Text properties of the entity that may also hold a text in other languages of the tenant (spec/content-languages.md, ADR 0054). Not a secret, a sensitive or a key property; the module depends on localization (the schema cannot enforce it).",
+          "type": "array",
+          "uniqueItems": true,
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" }
+        },
         "sensitiveProperties": {
           "description": "Names of properties, as in the API representation, that hold sensitive values. The audit log records them as redacted and events do not carry them.",
           "type": "array",

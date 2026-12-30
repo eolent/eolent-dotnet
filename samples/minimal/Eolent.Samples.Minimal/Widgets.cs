@@ -170,17 +170,29 @@ namespace Eolent.Samples.Minimal
     }
 
     /// <summary>What a client sends to create a widget.</summary>
-    internal sealed record CreateWidget(string Name);
+    internal sealed record CreateWidget(string Name, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? Translations = null);
 
     /// <summary>What a client sends to change a widget: a JSON Merge Patch, so every property is optional and an absent one is left alone. The name is not nullable: a null name is rejected, so the description does not offer one.</summary>
     internal sealed class UpdateWidget
     {
         // A property, not a constructor parameter with a default: the description then lists the property as optional (absent means no change) without publishing a default value for it.
         public string Name { get; init; } = string.Empty;
+
+        /// <summary>Texts in other languages (spec/content-languages.md section 4).</summary>
+        public JsonElement? Translations { get; init; }
     }
 
     /// <summary>A widget as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4); <c>version</c> is the concurrency token (section 7), also sent as the <c>ETag</c>.</summary>
-    internal sealed record WidgetResponse(Guid Id, string Name, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    internal sealed record WidgetResponse(Guid Id, string Name, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt)
+    {
+        /// <summary>On one record: the texts of the offered languages. A list leaves it out.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? Translations { get; init; }
+
+        /// <summary>With <c>?language=</c>: the texts in that language.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyDictionary<string, string>? Localized { get; init; }
+    }
 
     /// <summary>The envelope of a list (spec/api-conventions.md section 5).</summary>
     internal sealed record ListResponse<T>(IReadOnlyList<T> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
@@ -216,6 +228,7 @@ namespace Eolent.Samples.Minimal
             Filterable = [new("name")],
             Sortable = ["name", "createdAt"],
             DefaultSort = new ListSort("createdAt", Descending: true),
+            Searchable = true,
         };
 
         public static IEndpointRouteBuilder MapEolentWidgets(this IEndpointRouteBuilder endpoints)
@@ -225,6 +238,7 @@ namespace Eolent.Samples.Minimal
                 .RequirePermission("Widgets.Widgets.Read")
                 .EolentOperation(Module, "widgetsWidgetsList", Tenancy.TenantScoped, "Widget", "The widgets of the current tenant.")
                 .EolentList(Spec)
+                .AcceptsContentLanguage()
                 .Produces<ListResponse<WidgetResponse>>(StatusCodes.Status200OK);
             endpoints.MapPost("/api/v1/widgets", (Func<HttpContext, SampleContext, IUnitOfWork, IIdGenerator, TimeProvider, Eolent.Kernel.Outbox.IOutbox, Task<IResult>>)CreateAsync)
                 .RequirePermission("Widgets.Widgets.Create")
@@ -236,6 +250,7 @@ namespace Eolent.Samples.Minimal
             endpoints.MapGet("/api/v1/widgets/{widgetId}", (Func<string, HttpContext, SampleContext, Task<IResult>>)GetAsync)
                 .RequirePermission("Widgets.Widgets.Read")
                 .EolentOperation(Module, "widgetsWidgetsGet", Tenancy.TenantScoped, "Widget", "One widget of the current tenant.")
+                .AcceptsContentLanguage()
                 .EmitsETag()
                 .Produces<WidgetResponse>(StatusCodes.Status200OK);
             endpoints.MapPatch("/api/v1/widgets/{widgetId}", (Func<string, HttpContext, SampleContext, IUnitOfWork, TimeProvider, Task<IResult>>)UpdateAsync)
@@ -276,12 +291,17 @@ namespace Eolent.Samples.Minimal
             var now = time.GetUtcNow();
             var widget = new Widget { Id = ids.NewId(), Name = request.Name, CreatedAt = now, UpdatedAt = now };
             db.Widgets.Add(widget);
+            var translations = context.RequestServices.GetRequiredService<ContentTranslations>();
+            if (request.Translations is { } texts)
+            {
+                await translations.ApplyAsync(widget, JsonSerializer.SerializeToElement(new { translations = texts }), TranslationWrite.Merge, context.RequestAborted).ConfigureAwait(false);
+            }
 
             // The event the conformance suite's webhooks category subscribes to; its subject is the widget's id.
             outbox.Publish("widgets.widget.created", new { id = widget.Id, name = widget.Name }, widget.Id.ToString());
             await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
             context.Response.SetETag(widget);
-            return Results.Created($"/api/v1/widgets/{widget.Id}", Show(widget));
+            return Results.Created($"/api/v1/widgets/{widget.Id}", await ShowOneAsync(context, widget).ConfigureAwait(false));
         }
 
         private static async Task<IResult> GetAsync(string widgetId, HttpContext context, SampleContext db)
@@ -294,7 +314,17 @@ namespace Eolent.Samples.Minimal
             }
 
             context.Response.SetETag(widget);
-            return Results.Ok(Show(widget));
+            return Results.Ok(await ShowOneAsync(context, widget, ContentLanguageQuery.Read(context.Request)).ConfigureAwait(false));
+        }
+
+        // One record has every text; with a language, the texts in it as well.
+        private static async Task<WidgetResponse> ShowOneAsync(HttpContext context, Widget widget, string? language = null)
+        {
+            var translations = context.RequestServices.GetRequiredService<ContentTranslations>();
+            var shown = Show(widget) with { Translations = await translations.ReadAsync(widget, context.RequestAborted).ConfigureAwait(false) };
+            return language is null
+                ? shown
+                : shown with { Localized = (await translations.LocalizeAsync([widget], language, null, context.RequestAborted).ConfigureAwait(false))[0] };
         }
 
         private static async Task<IResult> UpdateAsync(string widgetId, HttpContext context, SampleContext db, IUnitOfWork unit, TimeProvider time)
@@ -326,9 +356,14 @@ namespace Eolent.Samples.Minimal
                 }
             }
 
+            if (await context.RequestServices.GetRequiredService<ContentTranslations>().ApplyAsync(widget, patch, TranslationWrite.Merge, context.RequestAborted).ConfigureAwait(false))
+            {
+                widget.UpdatedAt = time.GetUtcNow();
+            }
+
             await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
             context.Response.SetETag(widget);
-            return Results.Ok(Show(widget));
+            return Results.Ok(await ShowOneAsync(context, widget).ConfigureAwait(false));
         }
 
         private static async Task<IResult> ListAsync(HttpContext context, SampleContext db, ListCursorCodec codec)
@@ -346,6 +381,13 @@ namespace Eolent.Samples.Minimal
             {
                 var wanted = names.Cast<string>().ToList();
                 widgets = widgets.Where(w => wanted.Contains(w.Name));
+            }
+
+            var language = ContentLanguageQuery.Read(context.Request);
+            var translations = context.RequestServices.GetRequiredService<ContentTranslations>();
+            if (request.Search is { } search)
+            {
+                widgets = await translations.SearchAsync(widgets, w => w.Name.Contains(search), search, ["name"], cancellation).ConfigureAwait(false);
             }
 
             int? total = request.IncludeTotal ? await widgets.CountAsync(cancellation).ConfigureAwait(false) : null;
@@ -397,7 +439,14 @@ namespace Eolent.Samples.Minimal
                 next = codec.Encode(CursorPurpose, request, [sort.Property == "name" ? last.Name : last.CreatedAt.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), last.Id.ToString()]);
             }
 
-            return Results.Json(new ListResponse<WidgetResponse>([.. page.Select(Show)], next, total));
+            var items = page.Select(Show).ToList();
+            if (language is not null)
+            {
+                var localized = await translations.LocalizeAsync(page, language, null, cancellation).ConfigureAwait(false);
+                items = [.. items.Select((item, index) => item with { Localized = localized[index] })];
+            }
+
+            return Results.Json(new ListResponse<WidgetResponse>(items, next, total));
         }
     }
 }

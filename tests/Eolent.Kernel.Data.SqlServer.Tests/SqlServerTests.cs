@@ -287,3 +287,12 @@ public sealed class SqlServerLoadTests(SqlServerFixture fixture) : Eolent.Kernel
 
     protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentSqlServer(connectionString);
 }
+
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerTranslationsTests(SqlServerFixture fixture) : TranslationsContract
+{
+    protected override string NewDatabase() => fixture.EmptyConnectionString(System.Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentSqlServer(connectionString);
+}

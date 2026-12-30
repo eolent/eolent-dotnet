@@ -164,6 +164,12 @@
       "importer": { "tokenEnv": "EOLENT_TOKEN_IM_IMPORTER" }
     }
   },
+  "contentLanguages": {
+    "collectionPath": "/api/v1/widgets",
+    "createBody": {},
+    "property": "name",
+    "otherProperty": "createdAt"
+  },
   "deployment": {
     "capabilities": [
       "localization",
@@ -186,7 +192,8 @@
       "everyoneRole",
       "peopleLookup",
       "softDelete",
-      "import"
+      "import",
+      "contentLanguages"
     ],
     "culture": "cs"
   },

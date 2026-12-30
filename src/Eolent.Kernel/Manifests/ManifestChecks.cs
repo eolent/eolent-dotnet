@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Versioning;
 
@@ -53,6 +54,20 @@ internal static class ManifestChecks
             else if (!error.Code.StartsWith(prefix, StringComparison.Ordinal))
             {
                 problems.Add($"error code \"{error.Code}\" must start with \"{prefix}\"");
+            }
+        }
+
+        foreach (var entity in manifest.Entities.Where(static e => e.TranslatedProperties.Count > 0))
+        {
+            // spec/content-languages.md section 1. That a property is not a key, a code or an enumeration is checked where the entity is registered (AddTranslations), which knows its type.
+            foreach (var property in entity.TranslatedProperties.Where(p => AuditRedaction.IsSecret(p, entity.SensitiveProperties)))
+            {
+                problems.Add($"entity \"{entity.Name}\" lists \"{property}\" in translatedProperties, which is secret or sensitive");
+            }
+
+            if (manifest.Name != "localization" && !manifest.Dependencies.Any(static d => d.Name == "localization"))
+            {
+                problems.Add($"entity \"{entity.Name}\" has translatedProperties, so the module must depend on \"localization\"");
             }
         }
 
