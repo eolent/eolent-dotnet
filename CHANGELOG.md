@@ -34,6 +34,10 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 - **`eolent db import`: corrections of the report.** A reference to a table of an earlier module names the entity over every row of it, not a part's; a table made an optional part by `--describe` stays with an entity; a table left out keeps the owner's answers; tables whose keys refer to each other are reported; changing the use of a key, or making a computed column writable, stops the import with its name; and PostgreSQL row-level security that hides rows from the reading user is reported.
 - **`eolent db import`: the adoption and rollback scripts.** `eolent_id` added without blocking the other application (column, default, fill in batches, unique index), `eolent_version` on SQL Server as a separate maintenance-window script; repeatable after a stop at any statement; Added columns are marked, so the rollback works also after the report is lost, and a column of somebody else is never removed. The command writes the scripts and runs none of them.
 
+### Changed
+
+- **`canBeStarted` of a listed job is per caller** (spec/jobs.md section 9): `true` only when the job declares a `runPermission` and the caller holds it. It was `true` for every job that declares one, so a screen offered _Run now_ to people who then got `403`.
+
 ## 0.2.0-alpha.20 (a release with no change of its own)
 
 Released with eolent-react and eolent-kotlin at the same version. Nothing in the packages changed since `0.2.0-alpha.19`; only the version, the docs that name it and the pins of the conformance suite and of eolent-react moved.

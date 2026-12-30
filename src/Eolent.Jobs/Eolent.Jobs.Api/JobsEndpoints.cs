@@ -331,7 +331,7 @@ public static class JobsEndpoints
         view.Job.Manifest.Schedule is { } schedule ? new JobScheduleResponse(schedule.Cron, schedule.TimeZone, schedule.Calendar) : null,
         view.NextOccurrenceAt,
         view.Paused,
-        view.Job.Manifest.RunPermission is not null && !view.Job.IsQueue,
+        view.CanBeStarted,
         view.Job.IsQueue,
         view.CanRetry);
 

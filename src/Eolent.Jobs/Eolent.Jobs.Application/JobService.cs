@@ -18,8 +18,9 @@ namespace Eolent.Jobs.Application;
 /// <param name="Job">The job.</param>
 /// <param name="NextOccurrenceAt">The next occurrence on a working day of its calendar, or null when it has no schedule, is paused, or none falls within a year.</param>
 /// <param name="Paused">Whether its schedule is paused here.</param>
+/// <param name="CanBeStarted">Whether the caller may start it by hand: it is not queued, declares a run permission and the caller holds it (spec/jobs.md section 9).</param>
 /// <param name="CanRetry">Whether the caller may run a failed entry of this queued job again (spec/jobs.md section 9).</param>
-public sealed record JobView(JobDefinition Job, DateTimeOffset? NextOccurrenceAt, bool Paused, bool CanRetry = false);
+public sealed record JobView(JobDefinition Job, DateTimeOffset? NextOccurrenceAt, bool Paused, bool CanBeStarted = false, bool CanRetry = false);
 
 /// <summary>
 /// The use cases of jobs (spec/jobs.md section 5): list the jobs a caller's operations show, start a run, pause and resume a schedule. The tenant operations show <c>perTenant</c> jobs, and
@@ -99,7 +100,7 @@ public sealed class JobService : IJobStarter
         foreach (var job in _catalog.Jobs.Where(j => Shows(j, host)).OrderBy(static j => j.Name, StringComparer.Ordinal))
         {
             var paused = states.TryGetValue(job.Name, out var state) && state.Paused;
-            views.Add(new JobView(job, paused ? null : NextOccurrence(job, now), paused, await CanRetryAsync(job, cancellationToken).ConfigureAwait(false)));
+            views.Add(await ViewAsync(job, paused, now, cancellationToken).ConfigureAwait(false));
         }
 
         return views;
@@ -162,7 +163,7 @@ public sealed class JobService : IJobStarter
         await _writer.SetPausedAsync(job.Name, KeyOf(host), paused, now, cancellationToken).ConfigureAwait(false);
         _audit.RecordAction("jobs", host ? "HostJobSchedule" : "JobSchedule", job.Name, paused ? "pause" : "resume");
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return new JobView(job, paused ? null : NextOccurrence(job, now), paused, await CanRetryAsync(job, cancellationToken).ConfigureAwait(false));
+        return await ViewAsync(job, paused, now, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -291,10 +292,13 @@ public sealed class JobService : IJobStarter
 
     private void Notify() => (_services.GetService(typeof(JobSignal)) as JobSignal)?.Notify();
 
-    // Whether the caller may run a failed entry of a queued job again (spec/jobs.md section 9), so a client offers it only to who may.
-    private async Task<bool> CanRetryAsync(JobDefinition job, CancellationToken cancellationToken)
-        => job.IsQueue && job.Manifest.RunPermission is { } permission && _callers.Current is { } caller
+    // What the caller may do with the job by hand (spec/jobs.md section 9), so a client offers it only to who may: start it, or for a queued job run a failed entry again. Both need the job's run permission.
+    private async Task<JobView> ViewAsync(JobDefinition job, bool paused, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var holds = job.Manifest.RunPermission is { } permission && _callers.Current is { } caller
             && await _permissions.HasAsync(caller, permission, cancellationToken).ConfigureAwait(false);
+        return new JobView(job, paused ? null : NextOccurrence(job, now), paused, holds && !job.IsQueue, holds && job.IsQueue);
+    }
 
     private async Task RequireAsync(string permission, CancellationToken cancellationToken)
     {
