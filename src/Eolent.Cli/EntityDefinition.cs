@@ -39,7 +39,9 @@ internal enum FieldType
 /// Whether it is long text (the type <c>text</c>): a string of its own limits, with a textarea on the form, that is no column of a list, never names a row and is no key.
 /// </param>
 /// <param name="Group">The title of the group of the field on the screens (<c>group=Billing address</c>), or null. Only the web definition reads it.</param>
-internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null)
+/// <param name="Sortable">Whether the list was asked to sort by it (<c>sortable</c>, <c>--sortable</c>).</param>
+/// <param name="Filterable">Whether the list was asked to filter by it (<c>filterable</c>, <c>--filterable</c>).</param>
+internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null, bool Sortable = false, bool Filterable = false)
 {
     /// <summary>Whether a client writes the field: it is in the create and change requests.</summary>
     public bool Client => !Server;
@@ -244,6 +246,51 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return ([.. fields.Select(f => names.Any(n => string.Equals(n, f.Name, StringComparison.OrdinalIgnoreCase)) ? f with { Server = true } : f)], null);
     }
 
+    /// <summary>Marks the fields <c>--sortable</c> and <c>--filterable</c> name; returns the problem for a field that cannot be one, or null.</summary>
+    public static (IReadOnlyList<EntityField> Fields, string? Problem) MarkQueried(IReadOnlyList<EntityField> fields, IReadOnlyList<string> sortable, IReadOnlyList<string> filterable)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(sortable);
+        ArgumentNullException.ThrowIfNull(filterable);
+        foreach (var (option, names) in new[] { ("sortable", sortable), ("filterable", filterable) })
+        {
+            if (names.FirstOrDefault(n => Find(fields, n) is null) is { } unknown)
+            {
+                return ([], $"--{option} {unknown} names no field of the entity; give the field with --field too (or mark it with the field option {option}: --field {unknown}:date:{option})");
+            }
+        }
+
+        var marked = fields.Select(f => f with
+        {
+            Sortable = f.Sortable || sortable.Any(n => string.Equals(n, f.Name, StringComparison.OrdinalIgnoreCase)),
+            Filterable = f.Filterable || filterable.Any(n => string.Equals(n, f.Name, StringComparison.OrdinalIgnoreCase)),
+        }).ToList();
+        var problem = marked.Select(static f => f.Sortable ? SortProblem(f) : null).FirstOrDefault(static p => p is not null)
+            ?? marked.Select(static f => f.Filterable ? FilterProblem(f) : null).FirstOrDefault(static p => p is not null);
+        return problem is null ? (marked, null) : ([], problem);
+    }
+
+    /// <summary>Whether a list can be sorted by the field: every row has a value of it, and a value is short enough to be a position in a cursor.</summary>
+    public static bool CanSort(EntityField field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        return SortProblem(field) is null;
+    }
+
+    private static string? SortProblem(EntityField f)
+        => f.IsSecret || f.Long ? $"\"{f.Name}\" cannot be sortable: a list is not sorted by a secret or by long text"
+        : f.Type is FieldType.Bool or FieldType.Guid ? $"\"{f.Name}\" cannot be sortable: a yes-or-no or an id gives no order a person can use"
+        : !f.Required ? $"\"{f.Name}\" cannot be sortable: a list pages by the value of its order, so every row needs one; add :required"
+        : f.Type == FieldType.String && f.Length > MaxSortLength ? $"\"{f.Name}\" cannot be sortable: a text of more than {MaxSortLength} characters does not fit into a cursor"
+        : null;
+
+    private static string? FilterProblem(EntityField f)
+        => f.IsSecret || f.Long ? $"\"{f.Name}\" cannot be filterable: a list is not filtered by a secret or by long text"
+        : f.Name is "SearchText" or "SortBy" or "Ascending" or "Deleted" ? $"\"{f.Name}\" cannot be filterable: the list has a parameter of that name; choose another name"
+        : null;
+
+    private const int MaxSortLength = 500;
+
     /// <summary>
     /// A required server field of an entity with the native create needs <c>default=</c>: the create takes no value for it from the request, so without one the new row
     /// would have none. A mirror (no native create) is written by its sync, which sets every field.
@@ -428,6 +475,8 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         IReadOnlyList<string>? values = null;
         string? defaultValue = null;
         var server = false;
+        var sortable = false;
+        var filterable = false;
         string? group = null;
         var isLong = parts[1].Equals("text", StringComparison.OrdinalIgnoreCase);
         var limit = isLong ? MaxTextLength : MaxLength;
@@ -440,6 +489,14 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             else if (option.Equals("server", StringComparison.OrdinalIgnoreCase) && !server)
             {
                 server = true;
+            }
+            else if (option.Equals("sortable", StringComparison.OrdinalIgnoreCase) && !sortable)
+            {
+                sortable = true;
+            }
+            else if (option.Equals("filterable", StringComparison.OrdinalIgnoreCase) && !filterable)
+            {
+                filterable = true;
             }
             else if (length is null && type == FieldType.String && LooksLikeLength(option) && !TryLength(option, limit, out _))
             {
@@ -505,11 +562,21 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             }
             else
             {
-                return (null, $"the option \"{option}\" of \"{name}\" is not required, server, a length, precision=P,S, ref=Entity, values=A|B|C, default=A or group=Title (each once)");
+                return (null, $"the option \"{option}\" of \"{name}\" is not required, server, sortable, filterable, a length, precision=P,S, ref=Entity, values=A|B|C, default=A or group=Title (each once)");
             }
         }
 
-        var field = new EntityField(name, type.Value, required, length ?? (isLong ? DefaultTextLength : 100), precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server, isLong, group);
+        var field = new EntityField(name, type.Value, required, length ?? (isLong ? DefaultTextLength : 100), precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server, isLong, group, sortable, filterable);
+        if ((sortable ? SortProblem(field) : null) is { } unsortable)
+        {
+            return (null, unsortable);
+        }
+
+        if ((filterable ? FilterProblem(field) : null) is { } unfilterable)
+        {
+            return (null, unfilterable);
+        }
+
         if (server && group is not null)
         {
             return (null, $"\"{name}\" is a server field, which no screen shows: it takes no group");
