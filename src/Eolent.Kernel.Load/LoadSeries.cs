@@ -115,7 +115,8 @@ internal static class LoadSeriesNumbers
 
                         var key = KeyOf(series, year);
                         highest[key] = Math.Max(number, highest.GetValueOrDefault(key));
-                        if (kept && !old.TryAdd((year, number), (entry.Entity, legacyId)))
+                        // One old row may hold its number in two fields of the series.
+                        if (kept && !old.TryAdd((year, number), (entry.Entity, legacyId)) && old[(year, number)] != (entry.Entity, legacyId))
                         {
                             twice.Add(request.Key.IdOf(request.TenantId, entry.Entity, legacyId));
                         }
