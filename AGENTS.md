@@ -273,6 +273,10 @@ CI generates a module in this repository from the template and builds and tests 
 - `Eolent.Kernel.Http` ships `buildTransitive/Eolent.Kernel.Http.targets`: it removes the logging generator of Microsoft.Extensions.Telemetry.Abstractions before compiling, so a web project with `[LoggerMessage]` methods does not compile two generators (CS0757); a project that references it as a project imports the file itself (the minimal sample does).
 - The minimal sample publishes `widgets.widget.created` (subject = the widget id), installs the module and claims `webhooks`; CI starts the hub's `conformance/webhook-receiver` on port 8098 and exempts it. The test receiver of `WebhooksContract` verifies with the StandardWebhooks package (tests only; `license-overrides.json` has its MIT licence file).
 
+### The Kafka module (spec/kafka.md)
+
+- `Eolent.Kafka` (`src/Eolent.Kafka/AGENTS.md`) is one optional package and the only one that may reference the Kafka client (licence exception, hub ADR 0005). The minimal sample adds it when `EOLENT_SAMPLE_KAFKA` names a broker (`KafkaConformance.cs`); CI starts `apache/kafka` and runs the suite's "Kafka out" and "Kafka in" with `samples/minimal/kafka-command.mjs`. `eolent add kafka` puts it into an application.
+
 ### The localization module (D8c)
 
 - `Eolent.Localization` is the first platform module (projects `.Contracts`, `.Application`, `.Api` and the package `Eolent.Localization`; it has no entities or storage, so no Domain or Infrastructure project). Add it with `builder.AddModule(new LocalizationModule())` and map the operation with `endpoints.MapEolentLocalization()` (`UseEolentTenancy` before it, no authentication needed). Its manifest is `src/Eolent.Localization/Eolent.Localization.Api/module.json`, the same as the hub's `spec/examples/localization.module.json` except for the lockstep version; keep them in step.
