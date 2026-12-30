@@ -11,7 +11,7 @@ internal static partial class EntityGenerator
 
     private const string LegacyIdProperty = "\n    /// <summary>The identifier of the record in the system it was loaded from (ADR 0009, rule 5), or null for a record made here. It is internal to the module: no response holds it.</summary>\n    [AuditIgnore]\n    public string? LegacyId { get; set; }\n";
 
-    private const string LegacyIdModel = "            entity.Property(static e => e.LegacyId).HasMaxLength(100);\n            entity.HasIndex(static e => new { e.TenantId, e.LegacyId }).IsUnique();\n";
+    private const string LegacyIdModel = "            entity.Property(static e => e.LegacyId).HasMaxLength(100).HasExactText();\n            entity.HasIndex(static e => new { e.TenantId, e.LegacyId }).IsUnique();\n";
 
     // The request of a load and the business rules, in a file of their own.
     private static string LoadFile(EntityDefinition entity)

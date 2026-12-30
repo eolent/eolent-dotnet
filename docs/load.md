@@ -29,6 +29,8 @@ An entity that was generated before has no loading operation. It is loaded by it
 
 A `--server` field that the mapping leaves out stays as a create would write it.
 
+`legacyId` is compared exactly on both databases: keys that differ only in case are two records. A generated `LegacyId` says so with `HasExactText()`, which gives the column a binary collation on SQL Server. One thing remains on SQL Server: two keys that differ only in spaces at their end count as one, and the second row is rejected as a duplicate.
+
 ## Variables
 
 | Variable | What |
