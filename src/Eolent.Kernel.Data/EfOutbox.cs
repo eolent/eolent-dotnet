@@ -186,6 +186,17 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         return await ExecuteOwnedAsync(work, System.Data.IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
     }
 
+    // A constraint or a trigger of the other application that is checked at the commit (PostgreSQL, deferred) speaks of the rows this transaction wrote to its tables, which the context still tracks.
+    private Exception? RefusedAtCommit(System.Data.Common.DbException exception)
+    {
+        if (!_context.ChangeTracker.Entries().Any(static e => e.Metadata.FindAnnotation(BoundTenantModelExtensions.Module) is not null))
+        {
+            return null;
+        }
+
+        return (Exception?)UniqueViolations.Read(new DbUpdateException(exception.Message, exception)) ?? DatabaseRefusals.Read(exception);
+    }
+
     /// <inheritdoc />
     public override async Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
     {
@@ -230,7 +241,15 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
             await using (transaction.ConfigureAwait(false))
             {
                 var result = await work(cancellationToken).ConfigureAwait(false);
-                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (System.Data.Common.DbException exception) when (RefusedAtCommit(exception) is { } refused)
+                {
+                    throw refused;
+                }
+
                 _idempotency?.ForgetTakenClaims();
                 return result;
             }

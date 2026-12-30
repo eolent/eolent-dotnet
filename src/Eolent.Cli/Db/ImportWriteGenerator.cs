@@ -582,7 +582,7 @@ internal static class ImportWriteGenerator
         var body = $$"""
             /// <summary>
             /// Creates and changes the records, all the tables of one in one transaction (hub ADR 0018, decision 13). The values the application writes on its own are those the report answered for the
-            /// required columns. A unique index of the database refuses with <c>409 {{duplicate}}</c>; any other constraint of the other application that the module does not know fails the request and
+            /// required columns. A unique index of the database refuses with <c>409 {{duplicate}}</c>; a rule of the other application that the module does not know refuses with <c>409 Eolent.RefusedByDatabase</c>, and either way the request
             /// writes nothing. Nothing is deleted.
             /// </summary>
             public sealed class Ef{{name}}Writer({{string.Join(", ", ctor)}}) : I{{name}}Writer

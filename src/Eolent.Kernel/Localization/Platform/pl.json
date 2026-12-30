@@ -12,6 +12,7 @@
   "Eolent.MethodNotAllowed.Title": "Metoda niedozwolona",
   "Eolent.NotAcceptable.Title": "Nieakceptowalne",
   "Eolent.PreconditionFailed.Title": "Warunek wstępny nie został spełniony",
+  "Eolent.RefusedByDatabase.Title": "Istniejąca baza danych odrzuciła rekord; nic nie zostało zapisane",
   "Eolent.PayloadTooLarge.Title": "Treść żądania jest za duża",
   "Eolent.UnsupportedMediaType.Title": "Nieobsługiwany typ nośnika",
   "Eolent.IdempotencyKeyReuse.Title": "Klucz idempotentności został użyty z innym żądaniem",

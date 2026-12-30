@@ -177,7 +177,7 @@ internal static class ImportWriteTests
             // The tables the record that the tests make has a row in.
             var statements = entity.Parts.Where(static part => !part.Optional || part.Alias == "o1").Select(part => part.Table.Columns.FirstOrDefault(c => c.Source.Column == part.Table.VersionColumn) is { } reused
                 ? $"UPDATE {Table(part.Table)} SET {Quote(reused.Source.Column, sqlServer)} = {Value(reused.Source, 9, sqlServer)} WHERE {Where(part.Table)}"
-                : $"UPDATE {Table(part.Table)} SET {Quote(part.Table.KeyColumn, sqlServer)} = {Quote(part.Table.KeyColumn, sqlServer)} WHERE {Where(part.Table)}").ToList();
+                : $"UPDATE {Table(part.Table)} SET {Quote(Touched(part.Table, sqlServer), sqlServer)} = {Quote(Touched(part.Table, sqlServer), sqlServer)} WHERE {Where(part.Table)}").ToList();
             text.Append($$"""
 
 
@@ -297,7 +297,7 @@ internal static class ImportWriteTests
                         try
                         {
                             // A constraint that the module does not know.
-                            await Assert.ThrowsAnyAsync<Exception>(Create{{name}}Async);
+                            await Assert.ThrowsAsync<DatabaseRefusedException>(Create{{name}}Async);
                         }
                         finally
                         {

@@ -12,6 +12,7 @@
   "Eolent.MethodNotAllowed.Title": "メソッドは許可されていません",
   "Eolent.NotAcceptable.Title": "受け入れできません",
   "Eolent.PreconditionFailed.Title": "事前条件を満たしていません",
+  "Eolent.RefusedByDatabase.Title": "既存のデータベースがレコードを拒否しました。何も書き込まれていません",
   "Eolent.PayloadTooLarge.Title": "リクエスト本文が大きすぎます",
   "Eolent.UnsupportedMediaType.Title": "サポートされていないメディアタイプです",
   "Eolent.IdempotencyKeyReuse.Title": "冪等性キーが別のリクエストで使用されました",

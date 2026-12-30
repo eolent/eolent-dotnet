@@ -15,6 +15,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Shop.Domain
 {
@@ -48,6 +49,8 @@ namespace Eolent.Kernel.Data.Contract
         private static readonly Guid Bound = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
         private static readonly Guid Other = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
 
+        private readonly List<string> _logged = [];
+
         private const string Manifest = """
         { "manifestVersion": "0.2", "name": "shop", "version": "0.1.0", "entities": [ { "name": "Product", "tenancy": "boundTenant" } ] }
         """;
@@ -64,6 +67,15 @@ namespace Eolent.Kernel.Data.Contract
 
         /// <summary>Creates <c>products(product_id, eolent_id, name)</c> and <c>product_stock(product_id, count)</c> as the other application and the adoption would.</summary>
         protected abstract IReadOnlyList<string> Schema { get; }
+
+        /// <summary>
+        /// Rules of the other application: a check named <c>product_stock_count</c> that refuses a negative count, and a trigger on <c>products</c> that refuses a name beginning with <c>refused</c> with a message
+        /// that holds the name.
+        /// </summary>
+        protected abstract IReadOnlyList<string> Rules { get; }
+
+        /// <summary>A rule that is checked only at the commit and refuses a count of 13; none where the database has no such thing.</summary>
+        protected virtual IReadOnlyList<string> RulesAtCommit => [];
 
         /// <summary>Statements that make the unique index of <c>eolent_id</c> one that the database marks as not to be used.</summary>
         protected abstract IReadOnlyList<string> BreakIndex { get; }
@@ -82,7 +94,11 @@ namespace Eolent.Kernel.Data.Contract
                 base.OnModelCreating(modelBuilder);
                 modelBuilder.Entity<Product>(b =>
                 {
-                    b.ToTable("products", t => t.ExcludeFromMigrations());
+                    b.ToTable("products", t =>
+                    {
+                        t.ExcludeFromMigrations();
+                        t.HasTrigger("products_refuse");
+                    });
                     b.HasKey(p => p.Key);
                     b.Property(p => p.Key).HasColumnName("product_id").ValueGeneratedOnAdd();
                     b.Property(p => p.Id).HasColumnName("eolent_id").IsImportedIdentifier();
@@ -120,7 +136,7 @@ namespace Eolent.Kernel.Data.Contract
         private ServiceProvider Services(string connectionString, bool tenantExists = true)
         {
             var services = new ServiceCollection();
-            services.AddLogging();
+            services.AddLogging(b => b.AddProvider(new Capture(_logged)));
             services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Eolent:BoundTenants:shop"] = Bound.ToString() }).Build());
             services.AddEolent(b => b.AddModule(new ShopModule()));
             services.AddEolentTenancy();
@@ -153,6 +169,100 @@ namespace Eolent.Kernel.Data.Contract
             using var _ = AmbientTenantContext.Use(tenant);
             await using var scope = services.CreateAsyncScope();
             return await work(scope.ServiceProvider.GetRequiredService<ShopContextAccess>());
+        }
+
+        [Fact]
+        public async Task A_rule_of_the_other_database_refuses_a_save_and_nothing_is_written()
+        {
+            var connection = await CreateAsync();
+            await RunAsync(connection, Rules);
+            await using var services = Services(connection);
+            // As generated code saves: one transaction, one table at a time.
+            Task<bool> Save(string name, int count) => InScopeAsync(services, Bound, sp => sp.GetRequiredService<IUnitOfWork>().ExecuteInTransactionAsync(async cancellationToken =>
+            {
+                var db = sp.GetRequiredService<ShopContextAccess>();
+                var product = new Product { Name = name };
+                db.Products.Add(product);
+                await db.SaveChangesAsync(cancellationToken);
+                db.Stock.Add(new ProductStock { Key = product.Key, Count = count });
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            }, CancellationToken.None));
+
+            var check = await Assert.ThrowsAsync<DatabaseRefusedException>(() => Save("Tea", -1));
+            Assert.Equal((409, "Eolent.RefusedByDatabase"), (check.Status, check.Code));
+            Assert.Equal("product_stock_count", check.ConstraintName);
+            Assert.EndsWith("product_stock", check.TableName, StringComparison.Ordinal);
+
+            var trigger = await Assert.ThrowsAsync<DatabaseRefusedException>(() => Save("refused secret-value", 1));
+            Assert.DoesNotContain("secret-value", trigger.ToString(), StringComparison.Ordinal);
+            // The library of the database layer must not write the database's message to the log either.
+            Assert.DoesNotContain(_logged, line => line.Contains("secret-value", StringComparison.Ordinal));
+
+            if (RulesAtCommit.Count > 0)
+            {
+                await RunAsync(connection, RulesAtCommit);
+                await Assert.ThrowsAsync<DatabaseRefusedException>(() => Save("Coffee", 13));
+            }
+
+            Assert.Equal(0, await InTenantAsync(services, Bound, db => db.Products.CountAsync()));
+            Assert.True(await Save("Cocoa", 1));
+            // A change of a table with a trigger, whose version the database keeps.
+            await InTenantAsync(services, Bound, async db =>
+            {
+                var product = await db.Products.SingleAsync();
+                product.Name = "Hot cocoa";
+                return await db.SaveChangesAsync();
+            });
+        }
+
+        [Fact]
+        public async Task A_table_that_is_not_as_the_model_says_stays_a_fault()
+        {
+            var connection = await CreateAsync();
+            await RunAsync(connection, ["ALTER TABLE products DROP COLUMN name"]);
+            await using var services = Services(connection);
+
+            var fault = await Assert.ThrowsAnyAsync<Exception>(() => InTenantAsync(services, Bound, async db =>
+            {
+                db.Products.Add(new Product { Name = "Tea" });
+                return await db.SaveChangesAsync();
+            }));
+
+            Assert.IsNotType<DatabaseRefusedException>(fault);
+        }
+
+        private static async Task<T> InScopeAsync<T>(ServiceProvider services, Guid tenant, Func<IServiceProvider, Task<T>> work)
+        {
+            using var _ = AmbientTenantContext.Use(tenant);
+            await using var scope = services.CreateAsyncScope();
+            return await work(scope.ServiceProvider);
+        }
+
+        // Every line of every category, with the exception a logger would print.
+        private sealed class Capture(List<string> lines) : ILoggerProvider, ILogger
+        {
+            public ILogger CreateLogger(string categoryName) => this;
+
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                if (IsEnabled(logLevel))
+                {
+                    lock (lines)
+                    {
+                        lines.Add(formatter(state, exception) + " " + exception);
+                    }
+                }
+            }
+
+            public void Dispose()
+            {
+            }
         }
 
         [Fact]

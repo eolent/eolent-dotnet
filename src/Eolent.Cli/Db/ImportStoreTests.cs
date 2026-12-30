@@ -155,6 +155,11 @@ internal static class ImportStoreTests
                 {
                     given = " DEFAULT " + newId;
                 }
+                else if (sqlServer && table.Source.Triggers is not null && table.Source.Key.Generated && table.KeyClr != "string")
+                {
+                    // A table with a trigger is written in the way that reads the key back with SCOPE_IDENTITY (ImportGenerator, HasTrigger).
+                    given = " IDENTITY(1000,1)";
+                }
                 else if (table.Source.Key.Generated && table.KeyClr != "string")
                 {
                     var sequence = Quote(module.Report.Schema, sqlServer) + "." + Quote("test_key_" + number.ToString(CultureInfo.InvariantCulture), sqlServer);
@@ -192,12 +197,17 @@ internal static class ImportStoreTests
                     values.AddRange(written.Select(c => Value(c.Source, row, sqlServer)));
                     return $"({string.Join(", ", values)})";
                 });
-                statements.Add($"INSERT INTO {name} ({string.Join(", ", names)}) VALUES {string.Join(", ", rows)}");
+                var insert = $"INSERT INTO {name} ({string.Join(", ", names)}) VALUES {string.Join(", ", rows)}";
+                statements.Add(given.StartsWith(" IDENTITY", StringComparison.Ordinal) ? $"SET IDENTITY_INSERT {name} ON; {insert}; SET IDENTITY_INSERT {name} OFF" : insert);
             }
         }
 
         return statements;
     }
+
+    // The column that a statement writes with its own value to make a new version: the key, but for a table with a trigger on SQL Server, whose key is an identity here and cannot be written.
+    internal static string Touched(GenTable table, bool sqlServer)
+        => sqlServer && table.Source.Triggers is not null && table.Columns.FirstOrDefault(static c => c.Source.DatabaseType is not ("timestamp" or "rowversion")) is { } other ? other.Source.Column : table.KeyColumn;
 
     // A value of the column's type for a row: the rows of a table differ, and the row with the same number is the one a reference names.
     internal static string Value(ReportColumn column, int row, bool sqlServer)
@@ -268,7 +278,7 @@ internal static class ImportStoreTests
                 var key = table.Source.Columns.First(c => c.Use == "key");
                 var set = table.Columns.FirstOrDefault(c => c.Source.Column == table.VersionColumn) is { } reused
                     ? $"{Quote(reused.Source.Column, sqlServer)} = {Value(reused.Source, 9, sqlServer)}"
-                    : $"{Quote(table.KeyColumn, sqlServer)} = {Quote(table.KeyColumn, sqlServer)}";
+                    : $"{Quote(Touched(table, sqlServer), sqlServer)} = {Quote(Touched(table, sqlServer), sqlServer)}";
                 var statement = $"UPDATE {Quote(entity.Schema, sqlServer)}.{Quote(table.Source.Table, sqlServer)} SET {set} WHERE {Quote(table.KeyColumn, sqlServer)} = {Value(key, 1, sqlServer)}";
                 step++;
                 version.Append($"\n        await database.ExecuteSqlRawAsync({Literal(statement)});\n        var after{step} = (await store.GetAsync(record.Id, CancellationToken.None))!.Version;\n        Assert.NotEqual({seen}, after{step});");

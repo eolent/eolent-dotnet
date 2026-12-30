@@ -2,14 +2,18 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Kernel.Audit;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.Data;
 
@@ -26,7 +30,11 @@ public static class EolentDataServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
-        services.AddDbContext<TContext>(configure);
+        services.AddDbContext<TContext>((provider, options) =>
+        {
+            configure(provider, options);
+            QuietRefusals(provider, options);
+        });
         services.TryAddScoped<EolentDbContext>(static sp => sp.GetRequiredService<TContext>());
         services.TryAddScoped<IUnitOfWork, EfUnitOfWork<TContext>>();
         services.TryAddScoped<IOutboxStore, EfOutboxStore<TContext>>();
@@ -49,6 +57,19 @@ public static class EolentDataServiceCollectionExtensions
         // Warns at start-up while a registered secret column holds values on a legacy purpose; without columns it does nothing.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, LegacySecretCheck>());
         return services;
+    }
+
+    // The database's message of a refused write holds the values that were sent (spec/error-format.md section 4b), and EF Core logs it as an error on its own. Where there are imported tables these lines are
+    // kept for debugging only: a fault is still logged once, with its exception, by whoever handles it.
+    private static void QuietRefusals(IServiceProvider provider, DbContextOptionsBuilder options)
+    {
+        if (provider.GetService<IModuleCatalog>() is { } catalog && catalog.Manifests.Any(static m => m.Entities.Any(static e => e.Tenancy == Tenancy.BoundTenant)))
+        {
+            options.ConfigureWarnings(static warnings => warnings.Log(
+                (RelationalEventId.CommandError, LogLevel.Debug),
+                (CoreEventId.SaveChangesFailed, LogLevel.Debug),
+                (RelationalEventId.TransactionError, LogLevel.Debug)));
+        }
     }
 }
 

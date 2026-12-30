@@ -137,7 +137,9 @@ internal static class ImportGenerator
         body.Append(string.Join('\n', module.Tables.Select(t =>
         {
             var lines = new StringBuilder($"        modelBuilder.Entity<{t.Class}>(static table =>\n        {{\n");
-            lines.Append($"            table.ToTable({Quote(t.Source.Table)}, {Quote(module.Report.Schema)}, static t => t.ExcludeFromMigrations());\n");
+            // SQL Server refuses the usual insert and update of EF Core on a table with a trigger; told of one, it writes in the way that works with and without.
+            var triggers = sqlServer && t.Source.Triggers is not null && module.Entities.Any(e => e.Writable && e.Parts.Any(x => x.Table == t));
+            lines.Append($"            table.ToTable({Quote(t.Source.Table)}, {Quote(module.Report.Schema)}, static t => {(triggers ? "{ t.ExcludeFromMigrations(); t.HasTrigger(\"of_the_other_application\"); }" : "t.ExcludeFromMigrations()")});\n");
             lines.Append($"            table.HasBoundTenant({Quote(module.Key)});\n");
             lines.Append("            table.HasKey(static r => r.Key);\n");
             lines.Append($"            table.Property(static r => r.Key).HasColumnName({Quote(t.KeyColumn)}){(t.Source.Key!.Generated ? ".ValueGeneratedOnAdd()" : ".ValueGeneratedNever()")};\n");
