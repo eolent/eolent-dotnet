@@ -408,7 +408,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             session.Next.Add("eolent web sync");
             if (auth == "own")
             {
-                session.Next.Add("write the login (POST /api/v1/login) and the access endpoint (app.MapEolentAccess) of your host; COMPOSE_PROFILES=web in deploy/.env serves the web project");
+                AddOwnSignInNext(session, Path.Combine(folder, "src", name + ".Host", "Program.cs"));
             }
         }
 
@@ -754,6 +754,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             session.Fail($"{program} does not exist; wire the module by hand.");
         }
 
+        if (!session.Failed && HostWiring.NeedsAccessEndpoint(program))
+        {
+            AddAccessEndpoint(session, root, program, projectFolder, prefix, module);
+        }
+
         if (web is not null && !session.Failed)
         {
             // The module's first entity has the fields given, or one required text field, Name (the template's placeholder entity).
@@ -794,6 +799,35 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
                     session.Edit(file, "the usings in the order of dotnet format", CSharpUsings.Sort);
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// A host that issues its own tokens has no identity module, which would serve <c>GET /api/v1/me/access</c>: without it the web project cannot sign anyone in. The first module of such a host maps it, and lists it in its manifest and its manifest test.
+    /// </summary>
+    private static void AddAccessEndpoint(Session session, string root, string program, string projectFolder, string prefix, string module)
+    {
+        var key = module.ToLowerInvariant();
+        var manifest = Path.Combine(projectFolder, prefix + "." + module + ".Api", "module.json");
+        if (File.Exists(manifest))
+        {
+            session.Edit(manifest, "the operation of the access endpoint", json => ModuleWiring.AddAccessOperation(json, key));
+        }
+        else if (session.DryRun)
+        {
+            session.Record(new ReportStep("edit", manifest, "planned", "the operation of the access endpoint"));
+        }
+        else
+        {
+            session.Skip("edit", manifest, $"no module.json: map app.MapEolentAccess(\"{key}\") in the host and list it in the manifest by hand");
+            return;
+        }
+
+        session.Edit(program, "map the access endpoint, GET /api/v1/me/access", code => HostWiring.AddAccessEndpoint(code, key));
+        var test = Path.Combine(root, "tests", prefix + "." + module + ".Tests", "ManifestOperationsTests.cs");
+        if (File.Exists(test))
+        {
+            session.Edit(test, "map the access endpoint in the manifest test", code => HostWiring.AddAccessEndpointToTest(code, module, key));
         }
     }
 
