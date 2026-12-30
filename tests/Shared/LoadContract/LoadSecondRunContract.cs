@@ -189,6 +189,60 @@ public abstract partial class LoadContract
         Assert.Empty(await BehindAsync(host));
     }
 
+    [Fact]
+    public async Task A_later_reference_is_filled_in_by_the_run_that_brings_its_target()
+    {
+        await using var host = await HostAsync();
+        Write("clients", [Person(1), Person(3, referrer: 99)]);
+        Write("deals", []);
+        await RunAsync(host, mapping: People);
+        Task<List<string>> VersionsAsync() => ReadAsync(host, TenantA, static db => db.Customers.AsNoTracking().OrderBy(static c => c.Code).Select(static c => c.Version).ToListAsync());
+        var versions = await VersionsAsync();
+
+        await RunAsync(host, mapping: People);
+
+        // Still without a target: nothing is written again, and the mark stays.
+        Assert.Equal(versions, await VersionsAsync());
+        Assert.Equal("unresolved", Assert.Single(await ReadAsync(host, TenantA, static db => db.Set<LoadMarkRow>().ToListAsync())).Code);
+
+        Write("clients", [Person(1), Person(3, referrer: 99), Person(99)]);
+        await RunAsync(host, mapping: People);
+
+        Assert.Equal(["P1 old-1", "P3 old-3 P99", "P99 old-99"], await NamesAsync(host));
+        Assert.Empty(await ReadAsync(host, TenantA, static db => db.Set<LoadMarkRow>().ToListAsync()));
+        Assert.Empty(await BehindAsync(host));
+    }
+
+    [Fact]
+    public async Task A_record_that_a_person_changes_during_the_second_pass_is_kept_and_listed()
+    {
+        await using var host = await HostAsync();
+        Write("clients", [Person(1), Person(2, referrer: 1)]);
+        Write("deals", []);
+        var renamed = false;
+        host.Switches.BeforeUpdate = async (_, _) =>
+        {
+            if (!renamed)
+            {
+                renamed = true;
+                // As another process does it, outside the scope of the load.
+                Task person;
+                using (System.Threading.ExecutionContext.SuppressFlow())
+                {
+                    person = Task.Run(() => RenameAsync(host, "P2", "typed"));
+                }
+
+                await person;
+            }
+        };
+
+        var result = await RunAsync(host, mapping: People, batchSize: 1);
+
+        Assert.True(renamed);
+        Assert.Contains("clients:2 kept conflict", Listed(result));
+        Assert.Contains("P2 typed", await NamesAsync(host));
+    }
+
     [Theory]
     // In the first pass, in the second pass, and in the updates of a second run.
     [InlineData("create")]
