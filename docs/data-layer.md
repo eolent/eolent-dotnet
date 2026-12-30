@@ -38,6 +38,7 @@ PostgreSQL and SQL Server are the tier 1 databases (the [architecture](https://g
 - **Ids**: UUIDv7 ids sort by time in PostgreSQL. SQL Server orders `uniqueidentifier` by its last bytes, so a clustered key on a UUIDv7 does not stay append-only there; index design for large tables is the application's concern.
 - **Time**: all instants are `DateTimeOffset` in UTC (`timestamptz` and `datetimeoffset`).
 - **Strings**: text columns have explicit lengths where the framework creates them (`eolent_outbox.Type`); compare strings with the database's collation in mind: SQL Server is case-insensitive by default, PostgreSQL is case-sensitive.
+- **JSON fields**: a property of the kernel's `JsonField` type is a `jsonb` column on PostgreSQL and an `nvarchar(max)` column with the check `ISJSON(...) = 1` on SQL Server; the context maps every such property. The database keeps the value, not the text: PostgreSQL gives the members back in its own order, so two values are compared as JSON. The framework queries nothing inside a value.
 - **Raw SQL** is not portable and does not get the tenant filter (see above).
 
 ## Serialisable use cases, unique violations and events after numbering

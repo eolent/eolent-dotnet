@@ -35,6 +35,9 @@ namespace Eolent.Widgets.Domain
 
         public string Name { get; set; } = string.Empty;
 
+        /// <summary>A JSON field (spec/api-conventions.md section 4): an object of any shape.</summary>
+        public JsonField? Attributes { get; set; }
+
         public DateTimeOffset CreatedAt { get; set; }
 
         /// <summary>The concurrency token and the version the API shows; the data layer sets it on every change. Not audited: it changes with every change.</summary>
@@ -170,17 +173,26 @@ namespace Eolent.Samples.Minimal
     }
 
     /// <summary>What a client sends to create a widget.</summary>
-    internal sealed record CreateWidget(string Name);
+    internal sealed record CreateWidget(string Name)
+    {
+        // A property, so the description lists it as optional.
+        public JsonField? Attributes { get; init; }
+    }
 
     /// <summary>What a client sends to change a widget: a JSON Merge Patch, so every property is optional and an absent one is left alone. The name is not nullable: a null name is rejected, so the description does not offer one.</summary>
     internal sealed class UpdateWidget
     {
         // A property, not a constructor parameter with a default: the description then lists the property as optional (absent means no change) without publishing a default value for it.
         public string Name { get; init; } = string.Empty;
+
+        public JsonField? Attributes { get; init; }
     }
 
     /// <summary>A widget as the API shows it: <c>id</c>, <c>createdAt</c> and <c>updatedAt</c> are on every persisted resource (spec/api-conventions.md section 4); <c>version</c> is the concurrency token (section 7), also sent as the <c>ETag</c>.</summary>
-    internal sealed record WidgetResponse(Guid Id, string Name, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    internal sealed record WidgetResponse(Guid Id, string Name, JsonField? Attributes, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+
+    /// <summary>A widget in a list: without the JSON field, which only the read of one widget returns (spec/api-conventions.md section 4).</summary>
+    internal sealed record WidgetListItem(Guid Id, string Name, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
     /// <summary>The envelope of a list (spec/api-conventions.md section 5).</summary>
     internal sealed record ListResponse<T>(IReadOnlyList<T> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
@@ -192,15 +204,22 @@ namespace Eolent.Samples.Minimal
         {
             // The type says the name is required; a client that leaves it out still gets the validation error (the deserializer does not enforce it).
             RuleFor(static w => w.Name).NotEmpty().MaximumLength(100);
+            RuleFor(static w => w.Attributes).Must(static v => v is null || v.IsAcceptable).WithErrorCode("Eolent.Validation.Invalid");
+            RuleFor(static w => w.Attributes).Must(static v => v is null || !v.IsAcceptable || v.Text.Length <= AttributesLength).WithErrorCode("Eolent.Validation.TooLong");
         }
+
+        /// <summary>The longest attributes, written without white space.</summary>
+        public const int AttributesLength = 5000;
     }
 
-    /// <summary>The same rules for a name sent in a merge patch.</summary>
+    /// <summary>The same rules for a change sent in a merge patch.</summary>
     internal sealed class UpdateWidgetValidator : AbstractValidator<UpdateWidget>
     {
         public UpdateWidgetValidator()
         {
             RuleFor(static w => w.Name).NotEmpty().MaximumLength(100);
+            RuleFor(static w => w.Attributes).Must(static v => v is null || v.IsAcceptable).WithErrorCode("Eolent.Validation.Invalid");
+            RuleFor(static w => w.Attributes).Must(static v => v is null || !v.IsAcceptable || v.Text.Length <= CreateWidgetValidator.AttributesLength).WithErrorCode("Eolent.Validation.TooLong");
         }
     }
 
@@ -225,7 +244,7 @@ namespace Eolent.Samples.Minimal
                 .RequirePermission("Widgets.Widgets.Read")
                 .EolentOperation(Module, "widgetsWidgetsList", Tenancy.TenantScoped, "Widget", "The widgets of the current tenant.")
                 .EolentList(Spec)
-                .Produces<ListResponse<WidgetResponse>>(StatusCodes.Status200OK);
+                .Produces<ListResponse<WidgetListItem>>(StatusCodes.Status200OK);
             endpoints.MapPost("/api/v1/widgets", (Func<HttpContext, SampleContext, IUnitOfWork, IIdGenerator, TimeProvider, Eolent.Kernel.Outbox.IOutbox, Task<IResult>>)CreateAsync)
                 .RequirePermission("Widgets.Widgets.Create")
                 .EolentOperation(Module, "widgetsWidgetsCreate", Tenancy.TenantScoped, "Widget", "Create a widget.")
@@ -264,7 +283,9 @@ namespace Eolent.Samples.Minimal
             return endpoints;
         }
 
-        private static WidgetResponse Show(Widget widget) => new(widget.Id, widget.Name, widget.Version, widget.CreatedAt, widget.UpdatedAt);
+        private static WidgetResponse Show(Widget widget) => new(widget.Id, widget.Name, widget.Attributes, widget.Version, widget.CreatedAt, widget.UpdatedAt);
+
+        private static WidgetListItem Item(Widget widget) => new(widget.Id, widget.Name, widget.Version, widget.CreatedAt, widget.UpdatedAt);
 
         private static async Task<IResult> CreateAsync(HttpContext context, SampleContext db, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, Eolent.Kernel.Outbox.IOutbox outbox)
         {
@@ -274,7 +295,7 @@ namespace Eolent.Samples.Minimal
             new CreateWidgetValidator().Validate(request).ThrowIfInvalid();
 
             var now = time.GetUtcNow();
-            var widget = new Widget { Id = ids.NewId(), Name = request.Name, CreatedAt = now, UpdatedAt = now };
+            var widget = new Widget { Id = ids.NewId(), Name = request.Name, Attributes = request.Attributes, CreatedAt = now, UpdatedAt = now };
             db.Widgets.Add(widget);
 
             // The event the conformance suite's webhooks category subscribes to; its subject is the widget's id.
@@ -314,7 +335,7 @@ namespace Eolent.Samples.Minimal
                 throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);
             }
 
-            // JSON Merge Patch: a property that is absent is left alone; the name cannot be cleared.
+            // JSON Merge Patch: a property that is absent is left alone; the name cannot be cleared, and null clears the attributes. A JSON value is replaced as a whole.
             if (patch.TryGetProperty("name", out var name))
             {
                 var text = name.ValueKind == JsonValueKind.String ? name.GetString() : null;
@@ -324,6 +345,14 @@ namespace Eolent.Samples.Minimal
                     widget.Name = text;
                     widget.UpdatedAt = time.GetUtcNow();
                 }
+            }
+
+            if (patch.TryGetProperty("attributes", out var sent))
+            {
+                var attributes = sent.ValueKind == JsonValueKind.Null ? null : JsonField.From(sent);
+                new UpdateWidgetValidator().Validate(new UpdateWidget { Name = widget.Name, Attributes = attributes }).ThrowIfInvalid();
+                widget.Attributes = attributes;
+                widget.UpdatedAt = time.GetUtcNow();
             }
 
             await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
@@ -397,7 +426,7 @@ namespace Eolent.Samples.Minimal
                 next = codec.Encode(CursorPurpose, request, [sort.Property == "name" ? last.Name : last.CreatedAt.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), last.Id.ToString()]);
             }
 
-            return Results.Json(new ListResponse<WidgetResponse>([.. page.Select(Show)], next, total));
+            return Results.Json(new ListResponse<WidgetListItem>([.. page.Select(Item)], next, total));
         }
     }
 }
