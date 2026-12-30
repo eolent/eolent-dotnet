@@ -11,7 +11,7 @@ The load is a program of its own, `src/<App>.Load`, that registers what the host
 3. Read `load/gaps.md`: every table, column and required field the command could not fill in. Finish the mapping by hand; add the writers that are missing to `Program.cs`.
 4. `eolent migrations add AddLoadMap` and apply it: the application owns the tables of the load.
 
-`load add` keeps every file that exists. The generated mapping assumes the time zone UTC, maps columns to fields of the same name, turns a foreign key into a `ref`, and writes a count per entity and a sum per decimal field, by month where the record has a date. It is a first draft: the checks are what the person accepts the load by, so read them.
+`load add` keeps every file that exists. The generated mapping assumes the time zone UTC, maps columns to fields of the same name, turns a foreign key into a `ref`, and writes a count per entity and a sum per decimal field, by month where the record has a date. A column of numbers or text that goes into a field with fixed values gets a `map`, with the codes the report read, and `gaps.md` says what is left to fill in: each `"?"`. It is a first draft: the checks are what the person accepts the load by, so read them.
 
 It does not fill in users (`"users"` needs an `ILoadUserDirectory` of the application), number series, merge rules, joins of a record that lies over several tables, or transforms.
 

@@ -91,6 +91,43 @@ public sealed class LoadAddTests : IDisposable
     private Task<int> RunAsync(params string[] words) => new CliApp(_runner, _output).RunAsync(words, _root);
 
     [Fact]
+    public async Task Codes_for_a_field_of_fixed_values_are_drafted_as_a_map_and_listed_as_gaps()
+    {
+        string[] names = ["State", "Priority", "Channel", "Kind", "Done"];
+        Entity("Order", string.Join(", ", names.Select(static n => "string " + n)));
+        var lists = string.Concat(names.Select(static n => $"    public static readonly IReadOnlyList<string> {n}Values = [\"Open\", \"Paid\"];\n"));
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderValidators.cs", "namespace Acme.Sales.Application;\n\npublic sealed class CreateOrderValidator\n{\n" + lists + "}\n");
+        Write("import/Sales.import.json", """
+            { "formatVersion": 1, "module": "Sales", "schema": "public", "entities": [ { "name": "Order", "plural": "Orders", "root": "orders" } ],
+              "tables": [ { "table": "orders", "key": { "column": "id" }, "columns": [
+                { "column": "state", "type": "int", "codes": [ { "value": "1", "name": "Open" }, { "value": "2", "name": null } ] },
+                { "column": "priority", "type": "int" },
+                { "column": "channel", "type": "string" },
+                { "column": "kind", "type": "string", "codes": [ { "value": "Paid" }, { "value": "x", "name": "Void" } ] },
+                { "column": "done", "type": "string", "codes": [ { "value": "o", "name": "Open" } ] } ] } ] }
+            """);
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
+        var fields = mapping.RootElement.GetProperty("entities")[0].GetProperty("fields");
+        string Map(string field) => JsonSerializer.Serialize(fields.GetProperty(field).GetProperty("map"));
+        Assert.Equal("""{"1":"Open","2":"?"}""", Map("state"));
+        Assert.Equal("""{"?":"?"}""", Map("priority"));
+        Assert.Equal("""{"Open":"Open","Paid":"Paid"}""", Map("channel"));
+        Assert.Equal("""{"Paid":"Paid","x":"Void"}""", Map("kind"));
+        Assert.Equal("""{"o":"Open"}""", Map("done"));
+        Assert.Equal(
+            [
+                "- column orders.state holds codes and Sales.Order.state takes only Open, Paid: fill in each \"?\" of its \"map\" with one of these.",
+                "- column orders.priority holds numbers and Sales.Order.priority takes only Open, Paid: no codes were read, so replace the \"?\" of its \"map\" by an entry for each old value.",
+                "- column orders.channel goes into Sales.Order.channel, which takes only Open, Paid, and no codes were read: its \"map\" passes these values as they are; add every other old value to it.",
+                "- column orders.kind: its codes are named Void, which Sales.Order.kind does not take (it takes only Open, Paid): change them in its \"map\".",
+            ],
+            Read("load/gaps.md").Split('\n').Where(static l => l.StartsWith("- column ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task The_load_project_and_its_mapping_come_from_the_report_and_every_gap_is_listed()
     {
         Write("import/Sales.import.json", Report);
