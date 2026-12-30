@@ -28,6 +28,8 @@ public static class EolentDataServiceCollectionExtensions
         services.AddDbContext<TContext>(configure);
         services.TryAddScoped<EolentDbContext>(static sp => sp.GetRequiredService<TContext>());
         services.TryAddScoped<IUnitOfWork, EfUnitOfWork<TContext>>();
+        // The lines of a record that is removed for good go with it (spec/lines.md section 7).
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeletionHandler, LinesDeletionHandler<TContext>>());
         services.TryAddScoped<IOutboxStore, EfOutboxStore<TContext>>();
         services.TryAddScoped<SoftDeleteOperations<TContext>>();
         // The generated endpoints of a soft-deletable entity (eolent entity add --delete) cannot name the application's context, so they ask for the base type: the same scoped context, resolved through EolentDbContext above.

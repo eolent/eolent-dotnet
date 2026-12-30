@@ -62,6 +62,16 @@ internal static class Development
         ("EOLENT_TOKEN_SD_PLAIN", new TestPrincipal("softDeletePlain", Guid.Parse("0192f000-0000-7000-8000-0000000000e3"), ConformanceFixture.TenantA)),
     ];
 
+    /// <summary>The people of tenant A in the "lines" category (hub spec/lines.md): one only reads orders, one holds nothing of sales, two keep visits of their own, one reads the audit log without ReadAll; the fixtures' <c>lines.principals</c> and <c>lines.owned.principals</c>.</summary>
+    public static readonly IReadOnlyList<(string Variable, TestPrincipal Principal)> LinesPrincipals =
+    [
+        ("EOLENT_TOKEN_LN_READER", new TestPrincipal("linesReader", Guid.Parse("0192f000-0000-7000-8000-000000000201"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_LN_NONE", new TestPrincipal("linesNone", Guid.Parse("0192f000-0000-7000-8000-000000000202"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_LN_OWNER", new TestPrincipal("linesOwner", Guid.Parse("0192f000-0000-7000-8000-000000000203"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_LN_OTHER", new TestPrincipal("linesOther", Guid.Parse("0192f000-0000-7000-8000-000000000204"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_LN_AUDITOR", new TestPrincipal("linesAuditor", Guid.Parse("0192f000-0000-7000-8000-000000000205"), ConformanceFixture.TenantA)),
+    ];
+
     private static TestPrincipal RecordAccessPrincipal(string name, string suffix) => new(name, Guid.Parse("0192f000-0000-7000-8000-0000000000" + suffix), ConformanceFixture.TenantA);
 
     /// <summary>
@@ -128,7 +138,10 @@ internal static class Development
         string[] notesEverything = ["Notes.Notes", "Notes.Notes.Read", "Notes.Notes.Create", "Notes.Notes.Update", "Notes.Notes.Delete", "Notes.Notes.Restore", "Notes.Notes.Purge", "Notes.Stamps", "Notes.Stamps.Read", "Notes.Stamps.Create", "Notes.Stamps.Delete"];
         string[] notesOrdinary = ["Notes.Notes", "Notes.Notes.Read", "Notes.Notes.Create", "Notes.Notes.Update", "Notes.Notes.Delete"];
         string[] contracts = ["Contracts.Contracts", "Contracts.Contracts.Read", "Contracts.Contracts.Create", "Contracts.Contracts.Import", "Contracts.Partners", "Contracts.Partners.Create"];
-        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Identity.Users.Invite", "Identity.Users.Read", "Identity.Users.Update", "Identity.Users.Disable", "Identity.Users.AssignRoles", "Identity.Roles.Read", "Identity.Roles.Create", "Identity.Roles.Update", "Identity.Roles.Delete", "Identity.Roles.Grant", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage", .. notesEverything, .. contracts];
+        // The lines category: tenants A and B hold everything of sales (ReadAll and WriteAll of visits included).
+        string[] salesEverything = ["Sales.Orders.Read", "Sales.Orders.Create", "Sales.Orders.Update", "Sales.Orders.Delete", "Sales.Orders.Restore", "Sales.Orders.Purge", "Sales.Quotes.Read", "Sales.Quotes.Create", "Sales.Quotes.Update", "Sales.Quotes.Delete", "Sales.Visits.Read", "Sales.Visits.Create", "Sales.Visits.Update", "Sales.Visits.Delete", "Sales.Visits.ReadAll", "Sales.Visits.WriteAll"];
+        string[] visits = ["Sales.Visits.Read", "Sales.Visits.Create", "Sales.Visits.Update", "Sales.Visits.Delete"];
+        string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Identity.Users.Invite", "Identity.Users.Read", "Identity.Users.Update", "Identity.Users.Disable", "Identity.Users.AssignRoles", "Identity.Roles.Read", "Identity.Roles.Create", "Identity.Roles.Update", "Identity.Roles.Delete", "Identity.Roles.Grant", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage", .. notesEverything, .. contracts, .. salesEverything];
         // The own records category: the administrator holds every tenant permission (departments, ReadAll and WriteAll included); the members and the outsider use registers and tickets in their own scope; the reader
         // adds ReadAll but not WriteAll; the auditor belongs to no department, may create a register (to be refused for want of one) and reads the audit log without holding ReadAll.
         string[] own = ["Registers.Registers", "Registers.Registers.Read", "Registers.Registers.Create", "Registers.Registers.Update", "Registers.Tickets", "Registers.Tickets.Read", "Registers.Tickets.Create", "Registers.Tickets.Update"];
@@ -147,6 +160,11 @@ internal static class Development
             (SoftDeletePrincipals[0].Principal, "sd-restorer@alpha.example", false, [.. notesOrdinary, "Notes.Notes.Restore"]),
             (SoftDeletePrincipals[1].Principal, "sd-purger@alpha.example", false, [.. notesOrdinary, "Notes.Notes.Purge"]),
             (SoftDeletePrincipals[2].Principal, "sd-plain@alpha.example", false, notesOrdinary),
+            (LinesPrincipals[0].Principal, "ln-reader@alpha.example", false, ["Sales.Orders.Read"]),
+            (LinesPrincipals[1].Principal, "ln-none@alpha.example", false, []),
+            (LinesPrincipals[2].Principal, "ln-owner@alpha.example", false, visits),
+            (LinesPrincipals[3].Principal, "ln-other@alpha.example", false, visits),
+            (LinesPrincipals[4].Principal, "ln-auditor@alpha.example", false, ["Audit.AuditLogs", "Audit.AuditLogs.Read"]),
             // The sign-in reset category: the administrator has the tenant administrator role (so the new-address permission comes from the role), the delegate has no role at all; the suite gives the delegate roles of its own.
             (SignInResetPrincipals[0].Principal, "sr-admin@alpha.example", true, []),
             (SignInResetPrincipals[1].Principal, "sr-delegate@alpha.example", false, []),
@@ -193,6 +211,7 @@ internal static class Development
         File.WriteAllLines(path, issuer.ConformanceTokens().Select(static pair => $"{pair.Key}={pair.Value}")
             .Concat(RecordAccessPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(SoftDeletePrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
+            .Concat(LinesPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(ImportPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(SignInResetPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Append($"{DisabledMember.Variable}={issuer.Issue(DisabledMember.Principal)}")

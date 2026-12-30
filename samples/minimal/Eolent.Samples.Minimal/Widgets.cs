@@ -72,6 +72,7 @@ namespace Eolent.Samples.Minimal
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+            SalesModel.Configure(modelBuilder);
             modelBuilder.Entity<Widget>(widget =>
             {
                 widget.ToTable("widgets");

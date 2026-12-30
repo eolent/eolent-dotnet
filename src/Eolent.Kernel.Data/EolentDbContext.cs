@@ -97,6 +97,7 @@ public abstract class EolentDbContext : DbContext
         configurationBuilder.Conventions.Add(_ => new RecordAccessModelConvention(this, _catalog));
         configurationBuilder.Conventions.Add(static _ => new SoftDeleteModelConvention());
         configurationBuilder.Conventions.Add(static _ => new VersionModelConvention());
+        configurationBuilder.Conventions.Add(_ => new LinesModelConvention(_catalog));
     }
 
     // Work that needs the numbers of the save (an event whose data carries a document number): run once the counters are taken and before the rows are written, in the same transaction.
@@ -115,6 +116,7 @@ public abstract class EolentDbContext : DbContext
     {
         SilenceLoad();
         ApplySoftDeletes();
+        LineRecords.Touch(this);
         EnforceAppendOnly();
         EnforceTenancy();
         RecordAccessChecks.Enforce(this, _catalog);
@@ -151,6 +153,7 @@ public abstract class EolentDbContext : DbContext
     {
         SilenceLoad();
         ApplySoftDeletes();
+        LineRecords.Touch(this);
         EnforceAppendOnly();
         EnforceTenancy();
         RecordAccessChecks.Enforce(this, _catalog);

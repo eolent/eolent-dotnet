@@ -628,6 +628,7 @@ jobs:
           EOLENT_MAIL_SMTP_PORT=8025 \
           EOLENT_FILES_MAX_BYTES=65536 \
           Eolent__Import__MaxRows=20 \
+          Eolent__Lines__MaxPerRecord=6 \
           EOLENT_GROUP_TOKENS_PORT=8091 \
           ASPNETCORE_URLS=http://localhost:8080 \
           nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/sample.log" 2>&1 &

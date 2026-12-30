@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -27,6 +28,22 @@ public static partial class ValidationResultExtensions
         if (!result.IsValid)
         {
             throw result.ToException();
+        }
+    }
+
+    /// <summary>
+    /// Adds the failures of <paramref name="result"/> to <paramref name="errors"/>, so that one answer names all of several validations. <paramref name="prefix"/> is the pointer of what was
+    /// validated, such as <c>/lines/3</c> (<c>RecordLines.PointerOf(3)</c>).
+    /// </summary>
+    public static void AddTo(this ValidationResult result, ICollection<ValidationItem> errors, string prefix = "")
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(errors);
+        foreach (var failure in result.Errors)
+        {
+            var item = ToItem(failure);
+            var pointer = prefix.Length == 0 ? item.BodyPath : prefix + item.BodyPath;
+            errors.Add(new ValidationItem(item.Code, pointer, item.Parameter, item.Arguments));
         }
     }
 

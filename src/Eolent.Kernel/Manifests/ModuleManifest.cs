@@ -170,6 +170,9 @@ public sealed record ManifestEntity
 
     /// <summary>When set, people see only the rows that belong to them (spec/record-access.md).</summary>
     public ManifestRecordAccess? RecordAccess { get; init; }
+
+    /// <summary>The entity is the lines of this entity of the same module, written <c>Module.Entity</c> (spec/lines.md).</summary>
+    public string? LinesOf { get; init; }
 }
 
 /// <summary>Whose rows a person sees: its own (<c>person</c>) or its department's (<c>department</c>).</summary>
