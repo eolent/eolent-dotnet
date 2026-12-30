@@ -63,7 +63,7 @@ eolent db import --module Shop --provider sqlserver --driver src/Shop.Host/bin/D
 
 ### The adoption script
 
-`import/Shop.adopt.<database>.sql` adds what the API needs to the root tables: `eolent_id` with a default, filled in batches, then required and unique (and on SQL Server `eolent_version`, a `rowversion`). `eolent` writes it and **never runs it**; `Shop.rollback.<database>.sql` undoes it.
+`import/Shop.adopt.<database>.sql` adds what the API needs to the root tables: `eolent_id` with a default, random so that nobody can guess it, filled in batches, then required and unique (and on SQL Server `eolent_version`, a `rowversion`). `eolent` writes it and **never runs it**; `Shop.rollback.<database>.sql` undoes it.
 
 - Back up first and try it on a copy of the database with the other application's own tests. The header lists the tables with their rows, the disk space the fill needs and the questions about the other application that are not answered.
 - Run it as the owner of the tables, statement by statement, **outside a transaction**: `psql -v ON_ERROR_STOP=1 -f Shop.adopt.postgresql.sql`, or `sqlcmd -I -b -i Shop.adopt.sqlserver.sql`. It can be run again after a stop at any statement.

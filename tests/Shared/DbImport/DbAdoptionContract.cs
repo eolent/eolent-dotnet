@@ -76,6 +76,9 @@ public abstract class DbAdoptionContract(ITestOutputHelper output)
         // The other application's own insert, with its column list, gets an identifier.
         await database.ExecuteAsync("INSERT INTO shop.categories (name) VALUES ('Herbal')");
         Assert.Equal(["1"], await database.ColumnAsync("SELECT COUNT(eolent_id) FROM shop.categories WHERE name = 'Herbal'"));
+        // Random keys, the filled ones and the default's (hub ADR 0018 rejects guessable keys): version 4 is the digit after the second hyphen.
+        var text = Postgres(database) ? "CAST(eolent_id AS text)" : "CAST(eolent_id AS char(36))";
+        Assert.All(await database.ColumnAsync($"SELECT {text} FROM shop.categories"), id => Assert.Equal('4', id[14]));
         await database.ExecuteAsync("DELETE FROM shop.categories WHERE name = 'Herbal'");
     }
 
