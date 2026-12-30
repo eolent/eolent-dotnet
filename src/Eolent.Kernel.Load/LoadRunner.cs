@@ -332,13 +332,46 @@ public static partial class LoadRunner
             return ready;
         }
 
-        // One batch: one transaction with the records and their map rows, a savepoint per row.
+        // One batch: one transaction with the records and their map rows. It is first written without a savepoint per row, which takes far fewer round trips; when anything in it fails, all of it is rolled back
+        // and written again row by row, so a bad row is rejected alone.
         private async Task<List<(PreparedRow, LoadRowException)>> CreateAsync(IServiceProvider scope, EolentDbContext db, PlanEntry entry, List<PreparedRow> rows, CancellationToken cancellationToken)
         {
             var unit = scope.GetRequiredService<IUnitOfWork>();
             using var silence = LoadScope.Enter();
             var load = LoadScope.Current!;
-            return await unit.ExecuteBatchAsync(
+            if (unit is IBatchWithoutSavepoints fast)
+            {
+                var failedSaves = 0;
+                void Failed(object? sender, SaveChangesFailedEventArgs args) => failedSaves++;
+                var savepoints = db.Database.AutoSavepointsEnabled;
+                db.SaveChangesFailed += Failed;
+                db.Database.AutoSavepointsEnabled = false;
+                fast.SkipItemSavepoints = true;
+                try
+                {
+                    await WriteBatchAsync(scope, db, unit, load, entry, rows, alone: false, () => failedSaves, cancellationToken).ConfigureAwait(false);
+                    return [];
+                }
+#pragma warning disable CA1031 // Whatever failed, the second pass finds the row or fails with what stops the run.
+                catch (Exception exception) when (exception is not (OperationCanceledException or LoadRefusedException))
+#pragma warning restore CA1031
+                {
+                    db.ChangeTracker.Clear();
+                }
+                finally
+                {
+                    fast.SkipItemSavepoints = false;
+                    db.Database.AutoSavepointsEnabled = savepoints;
+                    db.SaveChangesFailed -= Failed;
+                }
+            }
+
+            return await WriteBatchAsync(scope, db, unit, load, entry, rows, alone: true, static () => 0, cancellationToken).ConfigureAwait(false);
+        }
+
+        private Task<List<(PreparedRow, LoadRowException)>> WriteBatchAsync(
+            IServiceProvider scope, EolentDbContext db, IUnitOfWork unit, LoadScope load, PlanEntry entry, List<PreparedRow> rows, bool alone, Func<int> failedSaves, CancellationToken cancellationToken)
+            => unit.ExecuteBatchAsync(
                 async (batch, token) =>
                 {
                     // Inside the work: a batch that the database makes repeat starts again from nothing.
@@ -350,40 +383,76 @@ public static partial class LoadRunner
                     }
 
                     var changed = new Dictionary<Guid, (string From, string To)>();
+                    var map = new List<LoadMapRow>(rows.Count);
                     foreach (var row in rows)
                     {
                         try
                         {
-                            await batch.RunAsync(item => CreateOneAsync(scope, db, unit, load, entry, row, item), token).ConfigureAwait(false);
+                            LoadMapRow? written = null;
+                            await batch.RunAsync(
+                                async item =>
+                                {
+                                    written = await CreateOneAsync(scope, db, unit, load, entry, row, item).ConfigureAwait(false);
+                                    // Alone, the map row belongs to the savepoint of its record.
+                                    if (alone)
+                                    {
+                                        db.Set<LoadMapRow>().Add(written);
+                                        await unit.CommitAsync(item).ConfigureAwait(false);
+                                    }
+                                },
+                                token).ConfigureAwait(false);
+                            map.Add(written!);
                             // Only of an item that is kept.
                             foreach (var (id, (from, to)) in load.Changed)
                             {
                                 changed[id] = (changed.TryGetValue(id, out var earlier) ? earlier.From : from, to);
                             }
                         }
-                        catch (Exception exception) when (Rejection(exception) is { } rejection)
+                        catch (Exception exception) when (alone && Rejection(exception) is { } rejection)
                         {
                             rejected.Add((row, rejection));
                         }
                     }
 
-                    await FollowAsync(db, changed, token).ConfigureAwait(false);
+                    if (failedSaves() > 0)
+                    {
+                        // A create that went on after a failed save: without its savepoint a part of that save may still be there.
+                        throw new InvalidOperationException("A save failed inside a batch without savepoints.");
+                    }
+
+                    if (!alone)
+                    {
+                        db.Set<LoadMapRow>().AddRange(map);
+                        await unit.CommitAsync(token).ConfigureAwait(false);
+                    }
+
+                    await FollowAsync(db, unit, changed, token).ConfigureAwait(false);
                     return rejected;
                 },
                 static _ => true,
-                cancellationToken).ConfigureAwait(false);
-        }
+                cancellationToken);
 
         // The version in the map follows a write that the load made to a record it had loaded before. A version that no longer matched is a change somebody else made, and it stays visible.
-        private static async Task FollowAsync(EolentDbContext db, Dictionary<Guid, (string From, string To)> changed, CancellationToken cancellationToken)
+        private static async Task FollowAsync(EolentDbContext db, IUnitOfWork unit, Dictionary<Guid, (string From, string To)> changed, CancellationToken cancellationToken)
         {
-            foreach (var (id, (from, to)) in changed)
+            if (changed.Count == 0)
             {
-                await db.Set<LoadMapRow>().Where(r => r.NewId == id && r.Version == from).ExecuteUpdateAsync(set => set.SetProperty(r => r.Version, to), cancellationToken).ConfigureAwait(false);
+                return;
             }
+
+            var ids = changed.Keys.ToList();
+            foreach (var row in await db.Set<LoadMapRow>().Where(r => ids.Contains(r.NewId)).ToListAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (changed.TryGetValue(row.NewId, out var write) && row.Version == write.From)
+                {
+                    row.Version = write.To;
+                }
+            }
+
+            await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        private async Task CreateOneAsync(IServiceProvider scope, EolentDbContext db, IUnitOfWork unit, LoadScope load, PlanEntry entry, PreparedRow row, CancellationToken cancellationToken)
+        private async Task<LoadMapRow> CreateOneAsync(IServiceProvider scope, EolentDbContext db, IUnitOfWork unit, LoadScope load, PlanEntry entry, PreparedRow row, CancellationToken cancellationToken)
         {
             var legacyId = row.LegacyId!;
             var id = request.Key.IdOf(request.TenantId, entry.Entity, legacyId);
@@ -401,7 +470,7 @@ public static partial class LoadRunner
                 await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            db.Set<LoadMapRow>().Add(new LoadMapRow
+            return new LoadMapRow
             {
                 Entity = entry.Entity,
                 LegacyKey = row.LegacyKey!,
@@ -411,8 +480,7 @@ public static partial class LoadRunner
                 Hash = row.Hash,
                 Version = load.RecordVersion,
                 State = "created",
-            });
-            await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+            };
         }
 
         private static object Bind(PlanEntry entry, PreparedRow row)
@@ -486,7 +554,7 @@ public static partial class LoadRunner
                         changed = new(load.Changed);
                     }
 
-                    await FollowAsync(scope.ServiceProvider.GetRequiredService<EolentDbContext>(), changed, cancellationToken).ConfigureAwait(false);
+                    await FollowAsync(scope.ServiceProvider.GetRequiredService<EolentDbContext>(), scope.ServiceProvider.GetRequiredService<IUnitOfWork>(), changed, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
