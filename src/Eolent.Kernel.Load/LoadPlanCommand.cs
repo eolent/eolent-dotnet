@@ -197,7 +197,7 @@ public static partial class LoadRunner
                 {
                     var counts = new LoadEntryResult { Entity = entry.Entity, Table = entry.Mapping.Name };
                     var (merged, refused, behind) = (0, 0, 0);
-                    var unique = await PlanUnique.ReadAsync(db, entry, request.TenantId, records, cancellationToken).ConfigureAwait(false);
+                    var unique = await PlanUnique.ReadAsync(db, entry, records, cancellationToken).ConfigureAwait(false);
                     // A row is there for the entries after its own; a reference to a row of the same entry needs "later".
                     var added = new List<UInt128>();
                     await foreach (var (row, rows) in RowsOfAsync(snapshot, plan, source, entry, users, counts, cancellationToken).ConfigureAwait(false))

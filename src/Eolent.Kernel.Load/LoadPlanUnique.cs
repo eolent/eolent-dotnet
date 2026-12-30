@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -48,7 +49,7 @@ internal sealed class PlanUnique
     private Dictionary<UInt128, Guid> _mine = new Dictionary<UInt128, Guid>();
 
     public static async Task<PlanUnique> ReadAsync(
-        EolentDbContext db, PlanEntry entry, Guid tenantId, IReadOnlyDictionary<string, Dictionary<UInt128, Guid>> records, CancellationToken cancellationToken)
+        EolentDbContext db, PlanEntry entry, IReadOnlyDictionary<string, Dictionary<UInt128, Guid>> records, CancellationToken cancellationToken)
     {
         var unique = new PlanUnique { _mine = records.GetValueOrDefault(entry.Entity) ?? [] };
         // Filters and collations of columns are in the model that migrations read only.
@@ -89,9 +90,10 @@ internal sealed class PlanUnique
             var read = new Rule(rule, mapped, properties, ignoreCase);
             if (type is not null && properties.All(static p => p is not null))
             {
-                await (Task)typeof(PlanUnique).GetMethod(nameof(ThereAsync), BindingFlags.NonPublic | BindingFlags.Static)!
+                var there = typeof(ISoftDeletable).IsAssignableFrom(type.ClrType) ? nameof(ThereWithDeletedAsync) : nameof(ThereAsync);
+                await (Task)typeof(PlanUnique).GetMethod(there, BindingFlags.NonPublic | BindingFlags.Static)!
                     .MakeGenericMethod(type.ClrType)
-                    .Invoke(null, [db, read, type, tenantId, cancellationToken])!;
+                    .Invoke(null, [db, read, type, cancellationToken])!;
             }
 
             unique._rules.Add(read);
@@ -218,16 +220,20 @@ internal sealed class PlanUnique
         return text.Trim();
     }
 
-    private static async Task ThereAsync<T>(EolentDbContext db, Rule rule, IEntityType type, Guid tenantId, CancellationToken cancellationToken)
+    private static Task ThereAsync<T>(EolentDbContext db, Rule rule, IEntityType type, CancellationToken cancellationToken)
+        where T : class
+        => ReadThereAsync(db.Set<T>(), rule, type, cancellationToken);
+
+    // A deleted record still holds its value.
+    private static Task ThereWithDeletedAsync<T>(EolentDbContext db, Rule rule, IEntityType type, CancellationToken cancellationToken)
+        where T : class, ISoftDeletable
+        => ReadThereAsync(db.IncludingDeleted<T>(), rule, type, cancellationToken);
+
+    private static async Task ReadThereAsync<T>(IQueryable<T> set, Rule rule, IEntityType type, CancellationToken cancellationToken)
         where T : class
     {
-        // A deleted record still holds its value; the tenant is named here because its filter goes with the others.
-        var rows = db.Set<T>().IgnoreQueryFilters().AsNoTracking();
-        if (type.FindProperty("TenantId") is { } tenant)
-        {
-            rows = tenant.ClrType == typeof(Guid) ? rows.Where(e => EF.Property<Guid>(e, "TenantId") == tenantId) : rows.Where(e => EF.Property<Guid?>(e, "TenantId") == tenantId);
-        }
-
+        // The tenant's filter stays: another tenant holds its own values.
+        var rows = set.AsNoTracking();
         var names = rule.Properties.Select(static p => p!.Name).ToArray();
         foreach (var name in names)
         {
