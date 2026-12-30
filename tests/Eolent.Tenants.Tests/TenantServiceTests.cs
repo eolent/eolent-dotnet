@@ -79,7 +79,7 @@ public sealed class TenantServiceTests
     {
         var s = Create();
         var failure = await Assert.ThrowsAsync<EolentValidationException>(() => CreateAsync(s, "api"));
-        Assert.Equal("slug", failure.Items.Single().BodyPath);
+        Assert.Equal("/slug", failure.Items.Single().BodyPath);
     }
 
     [Fact]

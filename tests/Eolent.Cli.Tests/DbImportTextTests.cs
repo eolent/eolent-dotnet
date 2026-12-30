@@ -28,6 +28,7 @@ public sealed class DbImportTextTests
     [InlineData("Server=db.example.com,1433;User Id=shop;Pwd=7x", "refused: 7x", "7x")]
     [InlineData("Host=db.example.com;Password=longer-secret", "refused: LONGER-SECRET", "LONGER-SECRET")]
     [InlineData("not a connection string;longer-secret", "refused: longer-secret", "longer-secret")]
+    [InlineData("not a connection string;Password=7x", "refused: 7x", "7x")]
     public void A_message_never_holds_a_secret_of_the_connection_string(string connection, string message, string secret)
     {
         var text = CliApp.Scrub(message, connection);
