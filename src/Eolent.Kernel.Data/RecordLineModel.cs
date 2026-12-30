@@ -84,7 +84,8 @@ internal sealed class LinesModelConvention(IModuleCatalog? catalog) : IModelFina
         parentId.Builder.IsRequired(true);
         var key = line.Builder.HasRelationship(parent, [parentId]) ?? throw new InvalidOperationException($"{line.DisplayName()}.{property} cannot reference {parent.DisplayName()}.");
         // Never a cascade: the delete of a soft-deletable record would remove its lines for good. LinesDeletionHandler removes them when the record really goes, each with its audit entry.
-        key.OnDelete(DeleteBehavior.NoAction);
+        // As a data annotation: EF's own convention, which gives a required key a cascade, runs after this one and would override a convention's choice.
+        key.OnDelete(DeleteBehavior.NoAction, fromDataAnnotation: true);
         key.Metadata.Builder.HasAnnotation(Annotation, resourceType);
         var position = line.FindProperty(nameof(IRecordLine.Position)) ?? throw new InvalidOperationException($"{line.DisplayName()} has no mapped Position.");
         line.Builder.HasIndex([parentId, position]);
