@@ -451,6 +451,8 @@ public sealed class DbImportGenerateTests : IDisposable
         // The other module has no report here, so its tables are not known and there are no store tests.
         Assert.False(File.Exists(Path.Combine(tests, "StoreTests.cs")));
         Assert.Contains("new CatalogModule()", await File.ReadAllTextAsync(Path.Combine(tests, "ManifestOperationsTests.cs")), StringComparison.Ordinal);
+        // Only the reads of the module itself are asked for: the module it refers to may write.
+        Assert.Contains("operations.Where(static o => o.Module == \"shop\")", await File.ReadAllTextAsync(Path.Combine(tests, "ManifestOperationsTests.cs")), StringComparison.Ordinal);
     }
 
     [Theory]

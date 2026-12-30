@@ -808,14 +808,19 @@ internal static class ImportGenerator
             - The key of a table never leaves the server: the API names a row by `eolent_id` (or by its UUID key).
             - A column that looks like a secret, and one of a type that is not supported, is not in the module.
             - A reference that no foreign key enforces is optional: a row that names a record that is gone is shown without it.
-            - `auditing` in `module.json` is for what the API writes, and this module writes nothing, so the history of its records stays empty. The row classes (`…Row`) are not the entities of the manifest: code of yours that saves one records nothing unless it says so with `IAuditTrail`.
+            - `auditing` in `module.json` is for what the API writes{(module.Writes ? ": the history holds the changes made through the API, never those of the other application." : ", and this module writes nothing, so the history of its records stays empty.")} The row classes (`…Row`) are not the entities of the manifest: code of yours that saves one records nothing unless it says so with `IAuditTrail`.
 
             """);
 
     // The modules it refers to are installed beside it, since the manifest depends on them.
     private static GenFile OperationsTest(string prefix, string p, GenModule module, IReadOnlyList<string> installed)
-        => new("ManifestOperationsTests.cs", CSharpUsings.Sort($$"""
-            using System;
+    {
+        // A read-only module asks for reads of its own operations only: a module it refers to may write.
+        var reads = module.Writes ? "" : installed.Count == 0
+            ? "        Assert.All(operations, static o => Assert.Equal(\"GET\", o.Method));\n"
+            : $"        Assert.All(operations.Where(static o => o.Module == \"{module.Key}\"), static o => Assert.Equal(\"GET\", o.Method));\n";
+        return new("ManifestOperationsTests.cs", CSharpUsings.Sort($$"""
+            using System;{{(!module.Writes && installed.Count > 0 ? "\nusing System.Linq;" : "")}}
             using Eolent.Kernel.AspNetCore;
             using Eolent.Kernel.Modules;
             using {{p}}.Api;{{string.Concat(installed.Select(m => $"\nusing {prefix}.{m}.Api;"))}}
@@ -841,8 +846,9 @@ internal static class ImportGenerator
 
                     var problems = ManifestOperations.Check(operations, app.Services.GetRequiredService<IModuleCatalog>());
                     Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
-            {{(module.Writes ? "" : "        Assert.All(operations, static o => Assert.Equal(\"GET\", o.Method));\n")}}    }
+            {{reads}}    }
             }
 
             """), Test: true);
+    }
 }
