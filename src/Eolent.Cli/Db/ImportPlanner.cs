@@ -48,10 +48,28 @@ internal static class ImportPlanner
     // The reasons the reader itself gives for leaving a table or column out: they go when they no longer hold.
     private static readonly string[] AutomaticReasons = ["no primary key", "a composite primary key", "its primary key", "imported by the module", "listed by the module", "the type ", "foreign key to ", "the reference to ", "a partitioned table", "a foreign table", "a temporal table", "a memory-optimized table", "an external table"];
 
+    private const string NotChosen = "not chosen (--tables)";
+
+    /// <summary>An entity that lost a table is said, not asked: nothing is generated for it, and the rest is.</summary>
+    public static bool IsLeftOut(string problem) => problem.StartsWith("the entity ", StringComparison.Ordinal) && problem.Contains(LeftOut, StringComparison.Ordinal);
+
+    private const string LeftOut = " is left out: ";
+
     public static ImportReport Plan(PlanInput input)
     {
-        var auto = Propose(input with { Description = null, Previous = null });
-        var described = input.Description is null ? auto : Propose(input with { Previous = null });
+        // Without --tables a repeat proposes nothing for the tables that an earlier choice left out.
+        var proposal = input;
+        if (input is { Chosen: null, Previous: { } previous })
+        {
+            var outside = previous.Tables.Where(t => t.Decision == "skip" && t.Reason == NotChosen).Select(t => t.Table).ToHashSet(StringComparer.Ordinal);
+            if (outside.Count > 0)
+            {
+                proposal = input with { Chosen = [.. input.Schema.Tables.Select(t => t.Name).Where(t => !outside.Contains(t))] };
+            }
+        }
+
+        var auto = Propose(proposal with { Description = null, Previous = null });
+        var described = input.Description is null ? auto : Propose(proposal with { Previous = null });
         if (input.Description is not null)
         {
             Describe(described, input.Description);
@@ -101,7 +119,7 @@ internal static class ImportPlanner
             var reason = WhyNot(schema, table, django);
             if (reason is null && input.Chosen is not null && !input.Chosen.Contains(table.Name))
             {
-                reason = "not chosen (--tables)";
+                reason = NotChosen;
             }
 
             if (reason is null && input.Earlier.TryGetValue(table.Name, out var earlier))
@@ -119,7 +137,7 @@ internal static class ImportPlanner
             }
 
             var key = table.Column(table.PrimaryKey[0])!;
-            entry.Key = new ReportKey { Column = key.Name, Type = FieldType(schema.Kind, key)!, DatabaseType = key.Type, Generated = key.Identity || key.Default is not null };
+            entry.Key = new ReportKey { Column = key.Name, Type = FieldType(schema.Kind, key)!, DatabaseType = key.Type, Generated = key.Identity || key.Default is not null, FromDefault = key.Default is not null };
         }
 
         report.Tables.Sort((a, b) => string.CompareOrdinal(a.Table, b.Table));
@@ -477,7 +495,9 @@ internal static class ImportPlanner
 
     private static string? DisplayField(ImportReport report, ReportEntity entity)
     {
-        var columns = entity.RequiredParts.Prepend(entity.Root).SelectMany(t => report.Table(t)?.Columns ?? []).Where(c => c.Use == "field" && c.Type == "string").ToList();
+        var columns = entity.RequiredParts.Prepend(entity.Root).SelectMany(t => report.Table(t)?.Columns ?? []).Where(c => c.Use == "field" && c.Type == "string")
+            // A code (a few values to choose from, or three letters) tells one record from another badly.
+            .Where(c => c.Codes is null && c.Length is null or > 3).ToList();
         return (columns.Find(c => c.Property == "name") ?? columns.Find(c => c.Property == "title") ?? columns.Find(c => c.Property == "code")
             ?? columns.Find(c => c.Property!.EndsWith("Name", StringComparison.Ordinal)) ?? columns.Find(c => !c.Nullable) ?? columns.FirstOrDefault())?.Property;
     }
@@ -748,7 +768,7 @@ internal static class ImportPlanner
             var gone = entity.AllTables().Where(t => report.Table(t)?.Decision != "import").ToList();
             if (gone.Count > 0)
             {
-                problems.Add($"the entity {entity.Name} is left out: {string.Join(", ", gone)} is not imported");
+                problems.Add($"the entity {entity.Name}{LeftOut}{string.Join(", ", gone)} is not imported");
             }
         }
 
@@ -1042,6 +1062,11 @@ internal static class ImportPlanner
             yield return "answer whether the other application has stopped writing these tables (otherApplicationStoppedWriting)";
         }
 
+        if (KeyCannotBeReadBack(report, report.Table(entity.Root)!))
+        {
+            yield return $"{entity.Root} has triggers and its key comes from a default: on SQL Server the key of a new record cannot be read back from such a table, only that of an identity column";
+        }
+
         foreach (var table in entity.AllTables())
         {
             var columns = report.Table(table)!.Columns;
@@ -1051,6 +1076,10 @@ internal static class ImportPlanner
             }
         }
     }
+
+    // The generated code saves a table with triggers without OUTPUT, and then SQL Server tells only the key an identity column gave (scope_identity).
+    private static bool KeyCannotBeReadBack(ImportReport report, ReportTable table)
+        => report.Database == "sqlserver" && table is { Triggers: not null, Key.FromDefault: true };
 
     // Columns with the names of the adoption that it did not add: used as they are, and no rollback removes them.
     private static IEnumerable<string> NotOurs(ImportReport report, DbSchema schema)
@@ -1092,7 +1121,10 @@ internal static class ImportPlanner
         string Quote(string name) => postgres ? "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : "[" + name.Replace("]", "]]", StringComparison.Ordinal) + "]";
         var grants = new List<string>
         {
-            "CREATE SCHEMA eolent AUTHORIZATION eolent_app;",
+            // A second module of the same database lists the same statements: they must run again.
+            postgres ? "CREATE SCHEMA IF NOT EXISTS eolent AUTHORIZATION eolent_app;" : "IF SCHEMA_ID('eolent') IS NULL EXEC('CREATE SCHEMA eolent AUTHORIZATION eolent_app');",
+            // The application's own tables are named without a schema: without this its first migration goes into the default one, where its user may create nothing.
+            postgres ? "ALTER ROLE eolent_app SET search_path = eolent;" : "ALTER USER eolent_app WITH DEFAULT_SCHEMA = eolent;",
         };
         if (postgres)
         {
@@ -1133,6 +1165,13 @@ internal static class ImportPlanner
         if (imported.Exists(t => t.Triggers is not null))
         {
             risks.Add("These tables have triggers, which the fill fires: " + string.Join(", ", imported.Where(t => t.Triggers is not null).Select(t => $"{t.Table} ({string.Join(", ", t.Triggers!)})")) + ".");
+        }
+
+        var unreadable = imported.Where(t => KeyCannotBeReadBack(report, t)).Select(t => t.Table).ToList();
+        if (unreadable.Count > 0)
+        {
+            risks.Add("These tables have triggers and a key that comes from a default, so no entity over one of them can be written on SQL Server, which tells the key of a new row of a table with triggers only for an identity column: "
+                + string.Join(", ", unreadable) + ".");
         }
 
         if (imported.Exists(t => t.Checks is not null))
