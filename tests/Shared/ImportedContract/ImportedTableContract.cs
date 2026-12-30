@@ -8,6 +8,7 @@ using Eolent.Kernel.Errors;
 using Eolent.Kernel.Health;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Eolent.Shop.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -231,6 +232,39 @@ namespace Eolent.Kernel.Data.Contract
                 Assert.NotEqual(changed, await VersionAsync());
                 return 0;
             });
+        }
+
+        [Fact]
+        public async Task A_record_written_in_steps_in_one_transaction_is_all_or_nothing()
+        {
+            var connection = await CreateAsync();
+            await using var services = Services(connection);
+            using var _ = AmbientTenantContext.Use(Bound);
+            await using var scope = services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ShopContextAccess>();
+            var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+            Task<int> WriteAsync(bool fail) => unit.ExecuteInTransactionAsync(
+                async cancellationToken =>
+                {
+                    var product = new Product { Name = "Tea" };
+                    db.Products.Add(product);
+                    await unit.CommitAsync(cancellationToken);
+                    // The identifier is the database's and is known before the transaction ends.
+                    Assert.NotEqual(Guid.Empty, product.Id);
+                    db.Stock.Add(new ProductStock { Key = product.Key, Count = 1 });
+                    await unit.CommitAsync(cancellationToken);
+                    return fail ? throw new InvalidOperationException("the second step failed") : product.Key;
+                },
+                CancellationToken.None);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => WriteAsync(fail: true));
+            db.ChangeTracker.Clear();
+            Assert.Equal(0, await db.Products.CountAsync());
+            Assert.Equal(0, await db.Stock.CountAsync());
+
+            var key = await WriteAsync(fail: false);
+            Assert.Equal(key, (await db.Stock.SingleAsync()).Key);
         }
 
         [Fact]

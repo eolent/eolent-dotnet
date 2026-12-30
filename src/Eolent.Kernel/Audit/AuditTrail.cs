@@ -31,6 +31,16 @@ public interface IAuditTrail
         => throw new NotSupportedException("This audit trail does not record updates.");
 
     /// <summary>
+    /// Adds the <c>create</c> entry of a resource with its values as <paramref name="changes"/>; nothing when the entity's manifest turns auditing off. For rows the data layer does not audit by itself,
+    /// and for a record whose identifier the database gives: save the rows, read the identifier, record the entry and commit again, all in one transaction
+    /// (<see cref="Persistence.IUnitOfWork.ExecuteInTransactionAsync{T}"/>).
+    /// </summary>
+    /// <exception cref="ArgumentException">The module or entity is not declared.</exception>
+    /// <exception cref="Tenants.TenantRequiredException">The entity is tenant-scoped and no tenant is established.</exception>
+    void RecordCreate(string moduleName, string entity, string resourceId, IReadOnlyList<AuditChange> changes)
+        => throw new NotSupportedException("This audit trail does not record creates.");
+
+    /// <summary>
     /// Adds the one entry of an import of <paramref name="count"/> records of the entity (<c>kind</c> <c>action</c>, <c>action</c> <c>import</c>, no resource id; spec/import.md section 6); nothing when the entity's
     /// manifest turns auditing off. The entry is saved when the unit of work commits.
     /// </summary>
@@ -80,6 +90,16 @@ public sealed class AuditTrail : IAuditTrail
         ArgumentException.ThrowIfNullOrEmpty(entity);
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         Add(moduleName, entity, null, AuditKind.Action, [], "import", count);
+    }
+
+    /// <inheritdoc />
+    public void RecordCreate(string moduleName, string entity, string resourceId, IReadOnlyList<AuditChange> changes)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(moduleName);
+        ArgumentException.ThrowIfNullOrEmpty(entity);
+        ArgumentException.ThrowIfNullOrEmpty(resourceId);
+        ArgumentNullException.ThrowIfNull(changes);
+        Add(moduleName, entity, resourceId, AuditKind.Create, changes, null);
     }
 
     /// <inheritdoc />

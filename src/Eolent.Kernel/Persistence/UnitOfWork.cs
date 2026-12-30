@@ -33,6 +33,20 @@ public interface IUnitOfWork
     }
 
     /// <summary>
+    /// Runs a whole use case in one transaction of the database's default strength (read committed): for a use case that locks the rows it compares and must then see what others have committed, or that
+    /// saves in steps (the first gives the key the second needs), all or nothing. A transient failure (a deadlock) repeats <paramref name="work"/> from the start with a clean change tracker, as in
+    /// <see cref="ExecuteSerializableAsync{T}"/>. A store with no transactions just runs <paramref name="work"/>.
+    /// </summary>
+    /// <typeparam name="T">What the use case answers.</typeparam>
+    /// <param name="work">The use case; it may commit more than once.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return work(cancellationToken);
+    }
+
+    /// <summary>
     /// Runs many items of work, each of them an ordinary use case with its own <see cref="CommitAsync"/>, in one outer unit of work that keeps all of them or none (spec/import.md). Inside it a commit saves but
     /// commits nothing, and the outbox is not woken. When <paramref name="keep"/> answers <c>true</c> for what <paramref name="work"/> returned, everything is committed; otherwise everything is rolled back: no record,
     /// outbox message, audit entry or number of a gap-free series is left or used up. A transient failure of the database runs <paramref name="work"/> again from the start, so it must be repeatable.
@@ -156,6 +170,13 @@ public abstract class UnitOfWorkBase : IUnitOfWork
 
     /// <inheritdoc />
     public virtual Task<T> ExecuteSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return work(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public virtual Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(work);
         return work(cancellationToken);
