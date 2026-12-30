@@ -14,9 +14,9 @@ mode="${1:-recipe}"
 
 root="$(pwd)"
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true; }
-trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
-uninstall
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
+trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }' EXIT
 feed="$work/feed"
 mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"

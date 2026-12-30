@@ -65,7 +65,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -96,6 +96,11 @@ internal static class WebDefinition
                 json.WriteString("name", field.Wire);
                 json.WriteString("type", TypeName(field.Type));
                 json.WriteBoolean("required", field.Required);
+                if (field.ReadOnly)
+                {
+                    json.WriteBoolean("readOnly", true);
+                }
+
                 if (field.Type == FieldType.String)
                 {
                     json.WriteNumber("length", field.Length);
@@ -160,6 +165,19 @@ internal static class WebDefinition
             }
             json.WriteBoolean("create", entity.Create);
             json.WriteBoolean("update", entity.Update);
+            // An imported table: another application writes it too (spec/api-conventions.md section 8).
+            if (imported)
+            {
+                json.WriteBoolean("externalChanges", true);
+                // The list of an imported entity takes no filters, so the screens put no section of its records under a record they refer to.
+                json.WriteBoolean("listFilters", false);
+            }
+
+            if (!createdAt)
+            {
+                json.WriteBoolean("createdAt", false);
+            }
+
             json.WriteBoolean("delete", entity.Delete);
             json.WriteString("deletePermission", entity.DeletePermission);
             if (entity.SoftDelete)
@@ -184,6 +202,11 @@ internal static class WebDefinition
                 if (version >= 2)
                 {
                     json.WriteString("plural", target.Plural);
+                    if (target.Module is not null)
+                    {
+                        json.WriteString("module", target.Module);
+                    }
+
                     if (target.Lookup)
                     {
                         json.WriteBoolean("lookup", true);

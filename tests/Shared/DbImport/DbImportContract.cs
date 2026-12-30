@@ -163,6 +163,7 @@ public abstract class DbImportContract
         Assert.All(report.Compatibility, q => Assert.Null(q.Answer));
         Assert.True(report.Space.ExtraBytes > 0);
         Assert.Contains(report.Grants, g => g.StartsWith("GRANT SELECT ON", StringComparison.Ordinal) && g.Contains("parties", StringComparison.Ordinal));
+        Assert.Contains(report.Grants, g => g.StartsWith("ALTER ", StringComparison.Ordinal) && g.Contains("eolent_app", StringComparison.Ordinal) && g.EndsWith("= eolent;", StringComparison.Ordinal));
         Assert.DoesNotContain(report.Grants, g => g.Contains("INSERT", StringComparison.Ordinal) || g.Contains("order_lines", StringComparison.Ordinal));
         Assert.DoesNotContain("Jana", folder.Everything(), StringComparison.Ordinal);
         Assert.DoesNotContain("example.com", folder.Everything(), StringComparison.Ordinal);
@@ -190,6 +191,46 @@ public abstract class DbImportContract
         Assert.True(Column(report, "things", "kind_id").References!.Enforced);
         Assert.Null(Column(report, "things", "old_kind_id").References!.Enforced);
         Assert.Contains("no enforced foreign key", folder.Read("Shop.import.md"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_key_that_a_trigger_table_takes_from_a_default_is_named_before_writing_is_switched_on()
+    {
+        var database = await EmptyDatabaseAsync();
+        var postgres = database.Provider == "postgresql";
+        await database.ExecuteAsync("CREATE SCHEMA shop");
+        await database.ExecuteAsync("CREATE SEQUENCE shop.numbers AS int START WITH 1");
+        var next = postgres ? "nextval('shop.numbers')" : "NEXT VALUE FOR shop.numbers";
+        await database.ExecuteAsync($"CREATE TABLE shop.drawn (id int PRIMARY KEY DEFAULT {next}, label varchar(20))");
+        await database.ExecuteAsync($"CREATE TABLE shop.counted (id int {(postgres ? "GENERATED ALWAYS AS IDENTITY" : "IDENTITY")} PRIMARY KEY, label varchar(20))");
+        foreach (var table in new[] { "drawn", "counted" })
+        {
+            if (postgres)
+            {
+                await database.ExecuteAsync($"CREATE FUNCTION shop.{table}_noop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$");
+                await database.ExecuteAsync($"CREATE TRIGGER {table}_noop BEFORE INSERT ON shop.{table} FOR EACH ROW EXECUTE FUNCTION shop.{table}_noop()");
+            }
+            else
+            {
+                await database.ExecuteAsync($"CREATE TRIGGER shop.{table}_noop ON shop.{table} AFTER INSERT AS SET NOCOUNT ON");
+            }
+        }
+
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+
+        var report = folder.Report();
+        Assert.True(report.Table("drawn")!.Key!.FromDefault);
+        Assert.False(report.Table("counted")!.Key!.FromDefault);
+        var named = report.Risks.Where(r => r.Contains("only for an identity column", StringComparison.Ordinal)).ToList();
+        if (postgres)
+        {
+            Assert.Empty(named);
+        }
+        else
+        {
+            Assert.EndsWith(": drawn.", Assert.Single(named), StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -278,6 +319,7 @@ public abstract class DbImportContract
         var without = folder.Read("Shop.import.json");
         Assert.DoesNotContain("products", folder.Read($"Shop.adopt.{database.Provider}.sql"), StringComparison.Ordinal);
         Assert.Contains(folder.Report().Problems, p => p.StartsWith("the entity Product is left out", StringComparison.Ordinal));
+        Assert.DoesNotContain(ImportModel.Open(folder.Report()), line => line.Contains("is left out", StringComparison.Ordinal));
         await folder.ImportAsync(database);
         Assert.Equal(without, folder.Read("Shop.import.json"));
 
@@ -354,6 +396,20 @@ public abstract class DbImportContract
         {
             File.Delete(description);
         }
+    }
+
+    [Fact]
+    public async Task A_repeat_without_tables_keeps_the_choice_and_asks_nothing_of_the_tables_left_out()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database, "--tables", "categories");
+        var chosen = folder.Read("Shop.import.json");
+
+        await folder.ImportAsync(database);
+
+        Assert.Equal(chosen, folder.Read("Shop.import.json"));
+        Assert.Empty(folder.Report().Problems);
     }
 
     [Fact]

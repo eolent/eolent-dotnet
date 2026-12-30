@@ -36,10 +36,17 @@ internal static class ImportMarkdown
         }
 
         Line();
-        if (ImportModel.Unreachable(report) is { Count: > 0 } unreachable)
+        var unreachable = ImportModel.Unreachable(report);
+        var leftOut = report.Problems.Where(ImportPlanner.IsLeftOut).ToList();
+        if (unreachable.Count > 0 || leftOut.Count > 0)
         {
             Line("## Left out of the module");
             Line();
+            foreach (var line in leftOut)
+            {
+                Line($"- {line}. Nothing is generated for it.");
+            }
+
             foreach (var (column, table) in unreachable)
             {
                 Line($"- {column} refers to the table {table}, which has no entity: the module has no property for it. Import that table, or leave it so.");
@@ -99,7 +106,7 @@ internal static class ImportMarkdown
         Line();
         Line("## Grants");
         Line();
-        Line("Whole tables, never single columns. `eolent_app` stands for the application's own database user, which is not the user that runs the adoption script.");
+        Line("Whole tables, never single columns. `eolent_app` stands for the application's own database user, which is not the user that runs the adoption script. Create it first, run these statements as a user that may grant them, then give the application its connection string (`APP_CONNECTION`) with that user: its own tables go into the schema `eolent`, by `eolent migrations add Initial` and `--migrate`.");
         Line();
         Line("```sql");
         foreach (var grant in report.Grants)
@@ -173,7 +180,7 @@ internal static class ImportMarkdown
 
     private static IEnumerable<string> Open(ImportReport report)
     {
-        foreach (var problem in report.Problems)
+        foreach (var problem in report.Problems.Where(p => !ImportPlanner.IsLeftOut(p)))
         {
             yield return problem;
         }
@@ -187,6 +194,11 @@ internal static class ImportMarkdown
         {
             foreach (var column in table.Columns)
             {
+                if (column.Timestamp is { Confirmed: null } time)
+                {
+                    yield return $"{table.Table}.{column.Column}: is it the time of {(time.As == "createdAt" ? "create" : "change")} (timestamp.confirmed: true or false)?";
+                }
+
                 if (column.Required is { Needed: true, Answer: null } && column.Use != "key")
                 {
                     yield return $"{table.Table}.{column.Column}: where does its value come from on create (request, fixed, timeOfCreate, timeOfChange)? Needed to switch writing on.";
