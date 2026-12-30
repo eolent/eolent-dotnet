@@ -104,7 +104,7 @@ public sealed class GrantsWithinCallerTests : IDisposable
         var (code, permissions, pointers) = await RefusalAsync(refused);
         Assert.Equal("Eolent.PermissionNotHeld", code);
         Assert.Equal(["Identity.Users.Disable"], permissions);
-        Assert.Equal("permissions/0", Assert.Single(pointers));
+        Assert.Equal("/permissions/0", Assert.Single(pointers));
         Assert.Empty((await OkAsync(await admin.GetAsync($"/api/v1/roles/{role}"))).GetProperty("permissions").EnumerateArray());
     }
 
@@ -119,8 +119,8 @@ public sealed class GrantsWithinCallerTests : IDisposable
         var (_, permissions, pointers) = await RefusalAsync(mixed);
         Assert.Equal(["Identity.Users.Disable", "Identity.Users.Update"], permissions);
         Assert.Equal(2, pointers.Length);
-        Assert.Equal("permissions/1", pointers[0]);
-        Assert.Equal("permissions/2", pointers[1]);
+        Assert.Equal("/permissions/1", pointers[0]);
+        Assert.Equal("/permissions/2", pointers[1]);
         Assert.Empty((await OkAsync(await admin.GetAsync($"/api/v1/roles/{role}"))).GetProperty("permissions").EnumerateArray());
 
         await OkAsync(await manager.SendAsync(Request(HttpMethod.Post, $"/api/v1/roles/{role}/grants", new { permissions = new[] { Delegable } })));
