@@ -73,7 +73,7 @@ eolent db import --module Shop --generate --ui           # the same, with the sc
 
 ### The generated module
 
-`--generate` reads `import/Shop.import.json` alone and connects to nothing. While the report has an open question it names it and writes nothing; a module that exists is never rewritten. Run it inside an application, as `eolent module add`.
+`--generate` reads `import/Shop.import.json` alone and connects to nothing. While the report has an open question it names it and writes nothing; run again after a new import it rewrites the files that nobody changed, leaves a changed file as it is and writes its difference as `import/<Module>.patch`; a module that was generated without the record of it (`import/<Module>.generated.json`) is left alone. Run it inside an application, as `eolent module add`.
 
 - Entities over one table or several tables that share a key. A chosen part's properties are absent when the record has no row in it.
 - **Read-only until you switch writing on** for an entity (`entities[].writing`: `enabled`, `otherApplicationKeepsOtherDataUpToDate` `no`, `otherApplicationStoppedWriting`), and only when every required column of its tables has an answer. On SQL Server a table with triggers must take its key from an identity column, not from another default: the report names the table, and writing stays off for its entities. Such an entity is also created and changed (`<Module>.<Plural>.Create` and `.Update`); nothing is deleted.
@@ -93,7 +93,7 @@ eolent db import --module Shop --generate --ui           # the same, with the sc
 
 ### The adoption script
 
-`import/Shop.adopt.<database>.sql` adds what the API needs to the root tables: `eolent_id` with a default, random so that nobody can guess it, filled in batches, then required and unique (and on SQL Server `eolent_version`, a `rowversion`). `eolent` writes it and **never runs it**; `Shop.rollback.<database>.sql` undoes it.
+`import/Shop.adopt.<database>.sql` adds what the API needs to the root tables: `eolent_id` with a default, random so that nobody can guess it, filled in batches, then required and unique (and on SQL Server `eolent_version`, a `rowversion`). `Shop.rollback.<database>.sql` undoes it. `eolent db import` writes them and runs nothing. `eolent db adopt --module Shop` shows a script and where it would run; `--apply` runs it after the name of the database is typed (`--database <name>` without a terminal), `--rollback` and `--window` choose the other scripts, and nothing is run when a table of the module changed since the import or the file was edited. The MCP tools `import_database` and `show_adoption` do the import and the showing; no tool runs a script.
 
 - After it, create the application's own database user (`eolent_app` in the report) and run the statements under "Grants" in the report: they give it the imported tables and a schema `eolent` of its own, which is where its migrations put the application's tables.
 - Back up first and try it on a copy of the database with the other application's own tests. The header lists the tables with their rows, the disk space the fill needs and the questions about the other application that are not answered.

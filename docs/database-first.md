@@ -73,6 +73,8 @@ psql -v ON_ERROR_STOP=1 -f import/Sales.adopt.postgresql.sql     # sqlcmd -I -b 
 
 `Sales.rollback.postgresql.sql` takes it back.
 
+`eolent` can run the same scripts for you. `eolent db adopt --module Sales` shows the statements and the server and database they would run on; with `--apply` it runs them after you type the name of the database (`--database <name>` where there is no terminal). Set the connection variable to the owner of the tables for it. `--rollback` takes it back, and `--window` runs what SQL Server can only add while nobody writes. It runs nothing when a table of the module has changed since the import or the file was edited, and records what it ran in `import/Sales.applied.json`.
+
 ## 6. The application's database user
 
 Create it, then run the statements under **Grants** in `import/Sales.import.md`: they give it the imported tables and a schema `eolent` of its own for the application's tables, so nothing of yours is mixed into the other application's schema.
@@ -126,5 +128,5 @@ The host's default port is 5000, which macOS uses for AirPlay; hence `5080` here
 
 ## Later
 
-- A new column or table in the other application's database is not picked up by itself: run `db import` again. A module that exists is never rewritten, so a new field is added by hand or the module is generated anew from a clean folder.
+- A new column or table in the other application's database is not picked up by itself. Run the same `db import` again: it keeps your answers and writes what changed to `import/Sales.changes.md`, and it ends with an error when the generated code would fail on it. Then `db import --module Sales --generate` again: a file that nobody changed is written anew; a file that you changed is left as it is, and the difference is written to `import/Sales.patch` for you to apply (`git apply import/Sales.patch`). Then run the new adoption script.
 - Restrict what people see with permissions: `<Module>.<Plural>.Read`, and `.Create` and `.Update` where writing is on.
