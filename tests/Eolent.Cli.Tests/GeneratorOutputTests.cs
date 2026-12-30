@@ -410,7 +410,7 @@ public sealed class GeneratorOutputTests : IDisposable
             var plural = Option("--plural");
             var prefix = Option("--prefix");
             // The symbols of the template that make the path and the id of a record: template.json has the same expression as ApiRoute.
-            var first = System.Text.RegularExpressions.Regex.Split(entity, "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")[0];
+            var first = System.Text.RegularExpressions.Regex.Split(entity, "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])(?![A-Z]s(?![a-z]))")[0];
             string Replace(string text) => text.Replace("entitypath", ApiRoute.SegmentOf(plural), StringComparison.Ordinal)
                 .Replace("idhead", first.ToLowerInvariant(), StringComparison.Ordinal).Replace("idtail", entity[first.Length..], StringComparison.Ordinal)
                 .Replace("AppPrefix", prefix, StringComparison.Ordinal).Replace("ModuleName", module, StringComparison.Ordinal)
