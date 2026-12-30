@@ -269,6 +269,11 @@ public static class OpenApiDocument
         }
 
         var list = metadata.GetMetadata<EolentListAttribute>()?.Spec;
+        if (metadata.GetMetadata<EolentImportedAttribute>() is not null)
+        {
+            description["x-eolent-imported"] = true;
+        }
+
         if (list is not null)
         {
             AddListParameters(parameters, description, list);
