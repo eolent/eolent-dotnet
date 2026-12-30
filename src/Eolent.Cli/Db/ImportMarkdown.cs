@@ -36,6 +36,25 @@ internal static class ImportMarkdown
         }
 
         Line();
+        var unreachable = ImportModel.Unreachable(report);
+        var leftOut = report.Problems.Where(ImportPlanner.IsLeftOut).ToList();
+        if (unreachable.Count > 0 || leftOut.Count > 0)
+        {
+            Line("## Left out of the module");
+            Line();
+            foreach (var line in leftOut)
+            {
+                Line($"- {line}. Nothing is generated for it.");
+            }
+
+            foreach (var (column, table) in unreachable)
+            {
+                Line($"- {column} refers to the table {table}, which has no entity: the module has no property for it. Import that table, or leave it so.");
+            }
+
+            Line();
+        }
+
         Line("## Entities");
         Line();
         Line("Every entity is read-only until writing is switched on for it (`writing.enabled`), after two answers: does the other application's code keep other data up to date from these tables (balances, stock, totals)? Has it stopped writing them? **It does not check the version: a form opened there before a change here and saved after it overwrites that change without a word. One program should write a table at a time.** Changes the other application makes are not shown in the audit log.");
@@ -87,7 +106,7 @@ internal static class ImportMarkdown
         Line();
         Line("## Grants");
         Line();
-        Line("Whole tables, never single columns. `eolent_app` stands for the application's own database user, which is not the user that runs the adoption script.");
+        Line("Whole tables, never single columns. `eolent_app` stands for the application's own database user, which is not the user that runs the adoption script. Create it first, run these statements as a user that may grant them, then give the application its connection string (`APP_CONNECTION`) with that user: its own tables go into the schema `eolent`, by `eolent migrations add Initial` and `--migrate`.");
         Line();
         Line("```sql");
         foreach (var grant in report.Grants)
@@ -122,6 +141,15 @@ internal static class ImportMarkdown
         if (column.References is { } reference)
         {
             yield return "refers to " + reference.Table + (reference.Module is null ? "" : $" of the module {reference.Module}");
+            if (reference.Enforced != true)
+            {
+                yield return "no enforced foreign key: optional in the API, and a row that names a missing record shows no value";
+            }
+        }
+
+        if (column.DeclaredReference is { Answer: "yes" } declared)
+        {
+            yield return "declared, not held by the database" + (declared.RowsWithoutTarget is > 0 ? $"; rows without a target: {declared.RowsWithoutTarget}" : "");
         }
 
         if (column.ConfirmName)
@@ -152,7 +180,7 @@ internal static class ImportMarkdown
 
     private static IEnumerable<string> Open(ImportReport report)
     {
-        foreach (var problem in report.Problems)
+        foreach (var problem in report.Problems.Where(p => !ImportPlanner.IsLeftOut(p)))
         {
             yield return problem;
         }
@@ -166,9 +194,20 @@ internal static class ImportMarkdown
         {
             foreach (var column in table.Columns)
             {
+                if (column.Timestamp is { Confirmed: null } time)
+                {
+                    yield return $"{table.Table}.{column.Column}: is it the time of {(time.As == "createdAt" ? "create" : "change")} (timestamp.confirmed: true or false)?";
+                }
+
                 if (column.Required is { Needed: true, Answer: null } && column.Use != "key")
                 {
                     yield return $"{table.Table}.{column.Column}: where does its value come from on create (request, fixed, timeOfCreate, timeOfChange)? Needed to switch writing on.";
+                }
+
+                if (column.DeclaredReference is { Answer: null } asked)
+                {
+                    yield return $"{table.Table}.{column.Column}: does it hold the key of a row of `{asked.Table}`, without a foreign key that says so? Answer `declaredReference.answer` with yes or no."
+                        + (asked.RowsWithoutTarget is > 0 ? $" Rows that name no row of it: {asked.RowsWithoutTarget}." : "");
                 }
 
                 if (column.Codes is { } codes && codes.Exists(c => c.Name is null))

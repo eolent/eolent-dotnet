@@ -12,7 +12,7 @@ namespace Eolent.Cli.Db;
 /// Reads a SQL Server schema from the catalogue views. SQL Server has no read-only transaction: the reader sends SELECT statements only, outside a transaction, so it holds no lock between them. A login that may only read
 /// makes that a guarantee of the database. Only ADO.NET's base classes are used here; the driver comes from the caller (<see cref="SqlServerDriver"/>).
 /// </summary>
-internal sealed class SqlServerSchemaReader(DbConnection connection, string schema) : SchemaReader(connection, schema)
+internal sealed class SqlServerSchemaReader(DbConnection connection, string schema, long exactCountBelow) : SchemaReader(connection, schema, exactCountBelow)
 {
     private const string InSchema = "JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE s.name = @schema AND t.is_ms_shipped = 0";
 
@@ -164,15 +164,15 @@ internal sealed class SqlServerSchemaReader(DbConnection connection, string sche
         }
 
         var links = await QueryAsync(
-            "SELECT t.name, f.name, c.name, rs.name, rt.name, rc.name FROM sys.foreign_keys f JOIN sys.tables t ON t.object_id = f.parent_object_id "
+            "SELECT t.name, f.name, c.name, rs.name, rt.name, rc.name, f.is_disabled, f.is_not_trusted FROM sys.foreign_keys f JOIN sys.tables t ON t.object_id = f.parent_object_id "
             + "JOIN sys.foreign_key_columns k ON k.constraint_object_id = f.object_id JOIN sys.columns c ON c.object_id = k.parent_object_id AND c.column_id = k.parent_column_id "
             + "JOIN sys.tables rt ON rt.object_id = f.referenced_object_id JOIN sys.schemas rs ON rs.schema_id = rt.schema_id JOIN sys.columns rc ON rc.object_id = k.referenced_object_id AND rc.column_id = k.referenced_column_id "
             + InSchema + " ORDER BY t.name, f.name, k.constraint_column_id",
-            r => (Table: r.GetString(0), Name: r.GetString(1), Column: r.GetString(2), Schema: r.GetString(3), Target: r.GetString(4), Referenced: r.GetString(5)),
+            r => (Table: r.GetString(0), Name: r.GetString(1), Column: r.GetString(2), Schema: r.GetString(3), Target: r.GetString(4), Referenced: r.GetString(5), Disabled: r.GetBoolean(6), Untrusted: r.GetBoolean(7)),
             cancellationToken).ConfigureAwait(false);
         foreach (var key in links.GroupBy(k => (k.Table, k.Name, k.Schema, k.Target)))
         {
-            tables.GetValueOrDefault(key.Key.Table)?.ForeignKeys.Add(new DbForeignKey(key.Key.Name, [.. key.Select(k => k.Column)], key.Key.Schema, key.Key.Target, [.. key.Select(k => k.Referenced)]));
+            tables.GetValueOrDefault(key.Key.Table)?.ForeignKeys.Add(new DbForeignKey(key.Key.Name, [.. key.Select(k => k.Column)], key.Key.Schema, key.Key.Target, [.. key.Select(k => k.Referenced)]) { Enforced = !key.Any(static k => k.Disabled || k.Untrusted) });
         }
 
         foreach (var (table, name, definition, column) in await QueryAsync(
