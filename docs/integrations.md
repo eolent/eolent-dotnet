@@ -32,7 +32,7 @@ The kind (`OutgoingCallFailureKind`) and the exception live in the core kernel, 
 | `NotConfigured` | No base address, a credential or a required header setting without a value, or a target the client may not reach (`OutgoingCredentialMissingException`, `OutgoingAddressRefusedException` are this kind). | Nothing: the call was not sent. | Fail the operation, `503` or a message to the operator: a setting is missing. |
 | `CircuitOpen` | The circuit breaker rejected the call before it was sent, after repeated failures. Only a refused first attempt is `CircuitOpen`: when the circuit opens between the retries of a call, the call ends with the outcome of the attempt before (its `5xx` answer, returned as the response, or `NoAnswer`). | Nothing. | Try again after the break; a job fails its attempt and the scheduler retries it. |
 | `NoAnswer` | A timeout, or a connection that could not be made or was lost (`HttpRequestError` says which). | Maybe the work: the request may have arrived. | Read the other side's state before repeating, or repeat only a call that carries its idempotency key. |
-| `Refused` | The answer's status is not a success (`StatusCode`, `ResponseBody`: the start of the body). | Answered and refused. | Map it to a problem of the module (a `404`, a `409` of your own); never pass the body to a browser. |
+| `Refused` | The answer's status is not a success (`StatusCode`, `ResponseBody`: the start of the body). | Answered with that status. A `4xx` turned the request down; **a `5xx` proves nothing about the work**, which may have been done before the answer (a gateway, a crash after the save). | Map it to a problem of the module (a `404`, a `409` of your own); never pass the body to a browser. |
 
 - **An answer is returned, as `HttpClient` does.** `NotConfigured`, `CircuitOpen` and `NoAnswer` are thrown by the call; a `4xx` or `5xx` answer (after the retries of a safe call) comes back as the response. `await response.EnsureSuccessOrThrowAsync(cancellationToken)` (in place of `EnsureSuccessStatusCode()`) throws it as `Refused` with the status and the body. The helpers of `HttpClient` that check the status themselves (`GetStringAsync`, `GetFromJsonAsync`) throw a plain `HttpRequestException` for an answer that is not a success; use `GetAsync` or `SendAsync` and `EnsureSuccessOrThrowAsync` instead.
 - **Only the call's own failures are mapped.** A settings store that fails while the kernel reads the base address or a credential reaches the caller as it is (it is not `NoAnswer`: nothing was sent).
@@ -52,7 +52,7 @@ public async Task<BookingConfirmation> ConfirmAsync(string id, CancellationToken
 }
 ```
 
-The use case in Application, which references `Eolent.Kernel` and not `Eolent.Kernel.Http` (the layer rules and the architecture checks refuse that reference: the HTTP package belongs to Infrastructure), catches it and switches on `Kind`: `NoAnswer` means the other side may have done the work, so mark the booking "unknown, check with the supplier" and read its state later; `Refused` means it did not:
+The use case in Application, which references `Eolent.Kernel` and not `Eolent.Kernel.Http` (the layer rules and the architecture checks refuse that reference: the HTTP package belongs to Infrastructure), catches it and switches on `Kind`: `NoAnswer`, and `Refused` with a `5xx`, mean the other side may have done the work, so keep the booking "unknown, check with the supplier" and read its state later; `Refused` with a `4xx` means it did not (the whole flow is [A call between two commits](#a-call-between-two-commits)):
 
 ```csharp
 using Eolent.Kernel.Outgoing;
@@ -68,22 +68,248 @@ catch (OutgoingCallException failure)
     {
         OutgoingCallFailureKind.Refused when failure.StatusCode == HttpStatusCode.Conflict => EolentException.Of("Booking.Bookings.Unavailable", 409),
         OutgoingCallFailureKind.NoAnswer => new EolentUnavailableException("The supplier did not answer; the booking is checked by the next refresh.", failure),
-        _ => new EolentUnavailableException("The supplier cannot be reached.", failure),
+        _ => new EolentUnavailableException("The supplier cannot take the booking now.", failure),
     };
 }
 ```
 
 ### A call between two commits
 
-A use case that changes a row because of the call (confirm a booking at the supplier, then store its answer) never holds a transaction open across the call. It commits that the call is in flight, makes the call, then loads the row again and commits the result. Another writer can change the row in between (a refresh job, a second request), so each commit runs through `IConflictRetry` (`Eolent.Kernel.Persistence`, registered by the data layer): a lost version race repeats that commit in a new scope, not the call.
+A use case that changes a row because of the call (book something at a supplier, then store the answer) never holds a transaction open across the call. It commits that the call is **in flight**, with a reference of its own, makes the call, then loads the row again and commits the result. The example below is compiled and tested on PostgreSQL and SQL Server (`tests/Shared/OutsideCallContract`): a booking that is confirmed at a supplier, the job that settles what was left unanswered, and a test for each case named here. The code on this page is that code; a test fails when they differ. A real module puts the parts in its layers: the entity in Domain, the two interfaces, the use case and the job in Application, the client and the store in Infrastructure.
 
+**The row says where it stands.** `Open`, `InFlight`, `Confirmed` or `Refused`, with our reference, which is set once and kept. The entity is `IVersioned`, so a commit that would overwrite another writer's change fails.
+
+<!-- excerpt: tests/Shared/OutsideCallContract/Booking.cs transitions -->
 ```csharp
-await retry.RunAsync(async (scope, token) => { /* load, mark in flight, commit */ }, cancellationToken);
-var answer = await supplier.ConfirmAsync(reference, cancellationToken);           // no transaction open; may throw OutgoingCallException
-await retry.RunAsync(async (scope, token) => { /* load again, store the answer, commit */ }, cancellationToken);
+public void Send(DateTimeOffset now)
+{
+    State = BookingState.InFlight;
+    Reference ??= "BK-" + Id.ToString("N");
+    SentAt = now;
+    Sending++;
+    ReportedAt = null;
+}
+
+public void Confirm(string supplierNumber) => (State, SupplierNumber) = (BookingState.Confirmed, supplierNumber);
+
+public void Refuse() => State = BookingState.Refused;
+
+/// <summary>The supplier certainly does not have it, so it can be sent again, with the same reference.</summary>
+public void Reopen() => State = BookingState.Open;
 ```
 
-Resolve the unit of work and the stores from `scope`, not from the use case's own constructor: a unit of work whose commit failed cannot be used again.
+**The first commit** records that the call is in flight. It runs through `IConflictRetry` (`Eolent.Kernel.Persistence`, registered by the data layer), which repeats the work in a new scope when it loses a version race: resolve the unit of work and the stores from the scope it gives, not from the use case's constructor. Only an `Open` booking is sent, so **the same request sent twice, one after the other or at once, makes one booking**: the loser of two commits reads the booking again, finds it in flight and makes no call.
+
+<!-- excerpt: tests/Shared/OutsideCallContract/ConfirmBooking.cs first-commit -->
+```csharp
+var (booking, send) = await retry.RunAsync(
+    async (services, token) =>
+    {
+        var booking = await services.GetRequiredService<IBookingStore>().FindAsync(id, token).ConfigureAwait(false)
+            ?? throw EolentException.NotFound();
+        if (booking.State != BookingState.Open)
+        {
+            return (booking, false); // the same request again, or a second user: no second call
+        }
+
+        booking.Send(time.GetUtcNow());
+
+        // Of two requests at once one commits; the other loses the version race, runs again and finds the booking in flight.
+        await services.GetRequiredService<IUnitOfWork>().CommitAsync(token).ConfigureAwait(false);
+        return (booking, true);
+    },
+    cancellationToken).ConfigureAwait(false);
+if (!send)
+{
+    return booking;
+}
+```
+
+**The call** is made with no transaction open, and never inside the work of a commit, which may run again.
+
+<!-- excerpt: tests/Shared/OutsideCallContract/ConfirmBooking.cs call -->
+```csharp
+SupplierAnswer answer;
+OutgoingCallException? failed = null;
+try
+{
+    var number = await supplier.BookAsync(booking.Reference!, booking.Item, cancellationToken).ConfigureAwait(false);
+    answer = new SupplierAnswer(SupplierOutcome.Booked, number);
+}
+catch (OutgoingCallException failure)
+{
+    (answer, failed) = (SupplierAnswer.Of(failure), failure);
+}
+
+// Not the caller's token: a caller that has gone away must not lose the answer.
+booking = await BookingAnswers.RecordAsync(retry, id, booking.Sending, answer, CancellationToken.None).ConfigureAwait(false);
+return answer.Outcome == SupplierOutcome.NotBooked
+    ? throw new EolentUnavailableException("The supplier cannot take the booking now.", failed!)
+    : booking;
+```
+
+**Say "nothing was booked" only when the failure proves it.** `Refused` is the kind of every answer that is not a success, a `502` from a gateway and a `500` after the work included, so its status decides.
+
+<!-- excerpt: tests/Shared/OutsideCallContract/Answers.cs failures -->
+```csharp
+/// <summary>What a failed call to book says. Only a failure that proves that nothing was booked may say so.</summary>
+public static SupplierAnswer Of(OutgoingCallException failure) => new(failure.Kind switch
+{
+    // Nothing was sent.
+    OutgoingCallFailureKind.NotConfigured or OutgoingCallFailureKind.CircuitOpen => SupplierOutcome.NotBooked,
+
+    // The status the supplier documents for "no".
+    OutgoingCallFailureKind.Refused when failure.StatusCode == HttpStatusCode.Conflict => SupplierOutcome.Refused,
+
+    // The request itself was turned away (a bad credential, a bad request). 408 and 429 prove nothing for certain.
+    OutgoingCallFailureKind.Refused when (int?)failure.StatusCode is >= 400 and < 500
+        and not (408 or 429) => SupplierOutcome.NotBooked,
+
+    // No answer, or a 5xx: a gateway or a crash after the work answers like this too.
+    _ => SupplierOutcome.Unknown,
+});
+```
+
+**The second commit** loads the row again. Another writer may have changed it since the first one: a change that is committed before the row is loaded is simply there, and one that lands while the answer is being stored makes this commit fail and run again. **The commit is repeated, the call is not.** When someone else has settled the booking in the meantime, the answer is dropped, so it is stored, and published, once; an answer that arrives after the booking was sent again is dropped too, which is what `Sending` is for.
+
+<!-- excerpt: tests/Shared/OutsideCallContract/Answers.cs second-commit -->
+```csharp
+public static Task<Booking> RecordAsync(IConflictRetry retry, Guid id, int sending, SupplierAnswer answer, CancellationToken cancellationToken)
+    => retry.RunAsync(
+        async (services, token) =>
+        {
+            // Loaded again: the row of the first commit is stale, another writer may have changed it since.
+            var booking = await services.GetRequiredService<IBookingStore>().FindAsync(id, token).ConfigureAwait(false)
+                ?? throw EolentException.NotFound();
+            if (booking.State != BookingState.InFlight || booking.Sending != sending)
+            {
+                return booking; // settled by someone else, or sent again since: this answer is not stored
+            }
+
+            var outbox = services.GetRequiredService<IOutbox>();
+            switch (answer.Outcome)
+            {
+                case SupplierOutcome.Booked:
+                    booking.Confirm(answer.Number!);
+                    outbox.Publish("bookings.booking.confirmed", new { bookingId = booking.Id, supplierNumber = booking.SupplierNumber });
+                    break;
+                case SupplierOutcome.Refused:
+                    booking.Refuse();
+                    outbox.Publish("bookings.booking.refused", new { bookingId = booking.Id });
+                    break;
+                case SupplierOutcome.NotBooked:
+                    booking.Reopen();
+                    break;
+                default:
+                    return booking; // stays in flight
+            }
+
+            await services.GetRequiredService<IUnitOfWork>().CommitAsync(token).ConfigureAwait(false);
+            return booking;
+        },
+        cancellationToken);
+```
+
+The client is a plain typed client (section 1). The `POST` is never repeated by the kernel; the `GET` is.
+
+<!-- excerpt: tests/Shared/OutsideCallContract/Infrastructure.cs client -->
+```csharp
+public async Task<string> BookAsync(string reference, string item, CancellationToken cancellationToken)
+{
+    using var response = await http.PostAsJsonAsync("bookings", new { reference, item }, cancellationToken).ConfigureAwait(false);
+    await response.EnsureSuccessOrThrowAsync(cancellationToken).ConfigureAwait(false);
+    return (await response.Content.ReadFromJsonAsync<Booked>(cancellationToken).ConfigureAwait(false))!.Number;
+}
+
+public async Task<string?> FindAsync(string reference, CancellationToken cancellationToken)
+{
+    using var response = await http.GetAsync(new Uri("bookings/" + Uri.EscapeDataString(reference), UriKind.Relative), cancellationToken).ConfigureAwait(false);
+    if (response.StatusCode == HttpStatusCode.NotFound)
+    {
+        return null;
+    }
+
+    await response.EnsureSuccessOrThrowAsync(cancellationToken).ConfigureAwait(false);
+    return (await response.Content.ReadFromJsonAsync<Booked>(cancellationToken).ConfigureAwait(false))!.Number;
+}
+```
+
+A success answer that cannot be read (a body that is not what is expected) throws like any bug: the booking stays in flight and the job settles it.
+
+#### What is left in flight: a job
+
+A booking stays `InFlight` when no answer came, and when the process stopped between the call and the second commit: nothing claims success, and a second request does not call again. A job asks the supplier with the reference and settles what it learns. It leaves alone a booking sent less than five minutes ago, which may still be on its way.
+
+<!-- excerpt: tests/Shared/OutsideCallContract/SettleBookingsJob.cs job -->
+```csharp
+public async Task RunAsync(JobContext context, CancellationToken cancellationToken)
+{
+    var unanswered = 0;
+    foreach (var booking in await store.InFlightSinceAsync(time.GetUtcNow() - SettleAfter, 100, cancellationToken).ConfigureAwait(false))
+    {
+        string? number;
+        try
+        {
+            number = await supplier.FindAsync(booking.Reference!, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OutgoingCallException failure)
+        {
+            // The supplier cannot be asked: nothing is known, so nothing changes.
+            unanswered++;
+            await ReportAsync(booking, cancellationToken).ConfigureAwait(false);
+            if (failure.Kind is OutgoingCallFailureKind.NotConfigured or OutgoingCallFailureKind.CircuitOpen)
+            {
+                break; // the next call would fare no better
+            }
+
+            continue;
+        }
+
+        // "No booking with this reference", asked long after the call, means that it never arrived.
+        var answer = number is null
+            ? new SupplierAnswer(SupplierOutcome.NotBooked)
+            : new SupplierAnswer(SupplierOutcome.Booked, number);
+        await BookingAnswers.RecordAsync(retry, booking.Id, booking.Sending, answer, cancellationToken).ConfigureAwait(false);
+    }
+
+    if (unanswered > 0)
+    {
+        // The run fails, so the scheduler retries it and it shows among the failed runs.
+        throw new EolentUnavailableException("The supplier could not be asked about every booking in flight.");
+    }
+}
+```
+
+- **"No booking with this reference" opens the booking again.** This is safe only because the supplier books one reference once: should the first call still arrive, or a person send the booking again, there is one booking. With a supplier that does not promise that, do not reopen it: leave it in flight and give a person an action that settles it.
+- **When the supplier cannot be asked,** nothing changes. The run fails, so the scheduler retries it and it shows among the failed runs; after a day the booking publishes `bookings.booking.unsettled`, once, for a person to look at. With a supplier that offers no way to ask, there is no job to write: publish that event when the answer is missing and let a person settle it.
+
+The module declares the events and the job, and registers it with `services.AddEolentJob<SettleBookingsJob>("Bookings.Jobs.Settle")`:
+
+<!-- excerpt: tests/Shared/OutsideCallContract/BookingsModule.cs manifest -->
+```csharp
+private const string Manifest = """
+    {
+      "manifestVersion": "0.2",
+      "name": "bookings",
+      "version": "0.1.0",
+      "entities": [{ "name": "Booking" }],
+      "events": [
+        { "name": "bookings.booking.confirmed", "direction": "publishes", "entity": "Booking" },
+        { "name": "bookings.booking.refused", "direction": "publishes", "entity": "Booking" },
+        { "name": "bookings.booking.unsettled", "direction": "publishes", "entity": "Booking" }
+      ],
+      "jobs": [{ "name": "Bookings.Jobs.Settle", "tenancy": "perTenant", "schedule": { "cron": "*/5 * * * *" } }]
+    }
+    """;
+```
+
+#### What it leaves behind
+
+A confirmed booking leaves an audit entry for its creation, one for the change to `InFlight`, one for the change to `Confirmed`, each with the properties that changed, and one event, `bookings.booking.confirmed`, committed in the same transaction as the change (`refused` and `unsettled` likewise). Reopening a booking is an audited change with no event.
+
+#### On an endpoint
+
+The use case returns the booking: answer `200` when it is `Confirmed` or `Refused` and `202` when it is `InFlight`; a supplier that could not be reached at all is `503 Eolent.Unavailable`, and the booking is `Open`. Add `.Idempotent()` to the operation too, so a client that repeats its request with the same `Idempotency-Key` gets the first answer back; the state of the row is what protects the supplier.
 
 ## 2. Credentials are secret settings
 
