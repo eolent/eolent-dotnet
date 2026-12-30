@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
 using Eolent.Kernel.Identifiers;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 
@@ -108,7 +109,8 @@ public sealed class EventEnvelopeFactory
         var (traceParent, traceState) = Trace();
         return new EventEnvelope
         {
-            Id = id ?? _ids.NewId(),
+            // An event made inside a load is dropped, so it must not use up an identifier that belongs to a loaded record.
+            Id = id ?? (LoadScope.IsActive ? Guid.CreateVersion7() : _ids.NewId()),
             Source = "urn:eolent:module:" + module.Name,
             Type = type,
             Time = _time.GetUtcNow(),

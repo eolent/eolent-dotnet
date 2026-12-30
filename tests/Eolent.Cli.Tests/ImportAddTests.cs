@@ -200,6 +200,33 @@ public sealed class ImportAddTests : IDisposable
         Assert.Equal(before, Read(root, "Octo.Shop.Api/module.json"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_department_of_an_owned_entity_is_named_by_a_row(bool withEntity)
+    {
+        var root = await ShopAsync();
+        string[] claim = ["entity", "add", "Claim", "--module", "Shop", "--field", "subject:string:required", "--owned", "department"];
+        if (withEntity)
+        {
+            Assert.True(await RunAsync(root, [.. claim, "--import"]) == 0, _output.ToString());
+        }
+        else
+        {
+            Assert.Equal(0, await RunAsync(root, claim));
+            Assert.True(await RunAsync(root, "import", "add", "--entity", "Claim", "--module", "Shop") == 0, _output.ToString());
+        }
+
+        Assert.Contains("ImportReferences.Department(\"shop.Claim\"),", Read(root, "Octo.Shop.Api/ClaimImport.cs"), StringComparison.Ordinal);
+        var tests = File.ReadAllText(Tests(root, "ClaimImportTests.cs"));
+        Assert.Contains("row[\"department\"] = \" alpha \";", tests, StringComparison.Ordinal);
+        Assert.DoesNotContain("[\"departmentId\"]", tests, StringComparison.Ordinal);
+        var host = File.ReadAllText(Tests(root, "ShopApiHost.cs"));
+        Assert.Contains("class Departments : IDepartmentMembership, IDepartmentNames", host, StringComparison.Ordinal);
+        Assert.Contains("AddSingleton<IDepartmentNames, Departments>();", host, StringComparison.Ordinal);
+        Assert.DoesNotContain("by its id", _output.ToString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_dry_run_writes_nothing()
     {
