@@ -44,7 +44,8 @@ internal sealed record ImportKeyShape(EntityField Field, EntityField? Parent, bo
 /// <param name="Links">The properties that hold the id of a record of the module.</param>
 /// <param name="Secrets">The properties that are secrets.</param>
 /// <param name="Notes">What could not be read, for the person who runs the command.</param>
-internal sealed record ImportShape(string Entity, string Plural, IReadOnlyList<EntityField> Fields, ImportKeyShape? Key, IReadOnlyList<ImportLink> Links, IReadOnlyList<string> Secrets, IReadOnlyList<string> Notes)
+/// <param name="Department">For an entity owned by a department, its name as the record access rules know it (<c>module.Entity</c>), else null.</param>
+internal sealed record ImportShape(string Entity, string Plural, IReadOnlyList<EntityField> Fields, ImportKeyShape? Key, IReadOnlyList<ImportLink> Links, IReadOnlyList<string> Secrets, IReadOnlyList<string> Notes, string? Department)
 {
     private static Regex Pattern(string pattern) => new(pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
@@ -124,13 +125,20 @@ internal sealed record ImportShape(string Entity, string Plural, IReadOnlyList<E
             links.Add(new ImportLink(property, target, name, string.Equals(target, entity, StringComparison.Ordinal)));
         }
 
-        if (fields.Any(static f => f.Name == "DepartmentId") && !links.Any(static l => l.Property == "DepartmentId"))
+        // An entity owned by a department: its service chooses the department, and names the entity as the record access rules know it.
+        var department = !links.Any(static l => l.Property == "DepartmentId") && fields.Any(static f => f.Name == "DepartmentId") && DepartmentChoice().Match(service) is { Success: true } choice
+            ? choice.Groups["entity"].Value
+            : null;
+        if (department is not null && fields.Any(static f => f.Name == "Department"))
         {
-            notes.Add("departmentId: a row names a department by its id (departments belong to the identity module); a person of one department may leave it out");
+            department = null;
+            notes.Add("departmentId: the entity has a field department of its own, so a row gives the department's id");
         }
 
-        return (new ImportShape(entity, plural, fields, key, links, [.. fields.Where(static f => f.IsSecret).Select(static f => f.Name)], notes), null);
+        return (new ImportShape(entity, plural, fields, key, links, [.. fields.Where(static f => f.IsSecret).Select(static f => f.Name)], notes, department), null);
     }
+
+    private static Regex DepartmentChoice() => Pattern(@"ChooseDepartmentAsync\(\s*_departments,\s*""(?<entity>[^""]+)""");
 
     private static bool HasKeyWithin(string? store) => store is not null && UniqueIndex().Match(store).Groups["parent"].Success;
 

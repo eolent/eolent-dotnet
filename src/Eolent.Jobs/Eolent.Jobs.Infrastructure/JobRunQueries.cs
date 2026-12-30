@@ -7,6 +7,7 @@ using Eolent.Jobs.Application;
 using Eolent.Jobs.Domain;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Jobs;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 
@@ -121,6 +122,12 @@ public sealed class EfJobRunWriter : IJobRunWriter
     public void AddRun(JobRun run, string? idempotencyKey = null)
     {
         ArgumentNullException.ThrowIfNull(run);
+        // A load queues no job (spec/load.md section 6).
+        if (LoadScope.IsActive)
+        {
+            return;
+        }
+
         var row = EfJobRunStore.Row(run);
         row.IdempotencyKey = idempotencyKey;
         _context.Add(row);

@@ -8,6 +8,7 @@ using System.Threading;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Identifiers;
+using Eolent.Kernel.Loading;
 
 namespace Eolent.Kernel.Audit;
 
@@ -249,12 +250,17 @@ public sealed class AuditEntryFactory
     public EventEnvelope CreateImport(string resourceType, Guid? tenantId, int count)
         => Create(AuditKind.Action, resourceType, resourceId: null, tenantId, [], "import", count);
 
+    /// <summary>Creates the one entry of a load of <paramref name="count"/> records of an entity (spec/load.md section 7.1): <c>kind</c> <c>action</c>, <c>action</c> <c>load</c>, no resource id.</summary>
+    public EventEnvelope CreateLoad(string resourceType, Guid? tenantId, int count)
+        => Create(AuditKind.Action, resourceType, resourceId: null, tenantId, [], "load", count);
+
     private EventEnvelope Create(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string? action, int? count)
     {
         ArgumentException.ThrowIfNullOrEmpty(resourceType);
         ArgumentNullException.ThrowIfNull(changes);
         var context = _context.Current;
-        var id = _ids.NewId();
+        // As for events: an entry made inside a load is dropped.
+        var id = LoadScope.IsActive ? Guid.CreateVersion7() : _ids.NewId();
 
         // The tenant of an entry is the tenant of the changed entity, never a guess from the context: an entry that belongs to a tenant must reach that tenant's log, and one that
         // names another tenant than its event would be filed under the wrong one.
