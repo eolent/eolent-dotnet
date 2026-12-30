@@ -62,7 +62,7 @@ public sealed class LoadScope
         return new Exit();
     }
 
-    // The next identifiers of this item: the record's own first, then further ones that are derived from it too.
+    // The next identifiers of this item: the record's own first, then further ones that are derived from it too. The callback counts them from 1, because 0 is the record itself (LoadKey.IdOf).
     // A record that exists already keeps its id, so every identifier asked for is a further one.
     internal IDisposable Item(Guid recordId, Func<int, Guid> further, bool exists = false)
     {

@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Loading;
@@ -40,5 +43,33 @@ public sealed class LoadScopeTests
 
     [Fact]
     public void The_only_way_in_is_not_public()
-        => Assert.DoesNotContain(typeof(LoadScope).GetMethods(), static m => m.IsStatic && m.ReturnType == typeof(IDisposable));
+    {
+        var ways = typeof(LoadScope).GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Where(static m => m.ReturnType == typeof(IDisposable));
+
+        var way = Assert.Single(ways);
+        Assert.True(way.IsAssembly);
+    }
+
+    [Fact]
+    public void The_first_id_is_the_records_own_and_the_further_ones_are_counted_from_1()
+    {
+        using var scope = LoadScope.Enter();
+        var own = Guid.CreateVersion7();
+        var asked = new List<int>();
+        var load = LoadScope.Current!;
+        using (load.Item(own, further =>
+        {
+            asked.Add(further);
+            return Guid.CreateVersion7();
+        }))
+        {
+            Assert.Equal(own, load.NextId());
+            Assert.NotEqual(own, load.NextId());
+            load.NextId();
+        }
+
+        // 0 stands for the record itself where the ids are derived, so a further row never asks for it.
+        Assert.Equal([1, 2], asked);
+        Assert.Null(load.NextId());
+    }
 }
