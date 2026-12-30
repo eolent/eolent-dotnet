@@ -177,22 +177,37 @@ public sealed class WebhookAdministration
         return new WebhookDeliveryPage([.. rows.Take(limit).Select(View)], rows.Count > limit);
     }
 
-    /// <summary>Queues a delivery again, with the same <c>webhook-id</c>; its retry period starts again.</summary>
+    /// <summary>
+    /// Queues a delivery again, with the same <c>webhook-id</c>; its retry period starts again. During an attempt the delivery stays <c>delivering</c> and is queued when that attempt ends or is
+    /// taken over, whatever its outcome; more resends during one attempt add one delivery.
+    /// </summary>
     public async Task<WebhookDeliveryView> ResendAsync(bool host, Guid id, CancellationToken cancellationToken)
     {
         var key = Key(host);
-        var row = await _context.Set<WebhookDeliveryRow>().FirstOrDefaultAsync(d => d.Id == id && d.TenantKey == key, cancellationToken).ConfigureAwait(false)
-            ?? throw EolentException.NotFound();
-        if (row.Status != WebhookDeliveryStatus.Delivering)
+        var rows = _context.Set<WebhookDeliveryRow>().Where(d => d.Id == id && d.TenantKey == key);
+        var now = _time.GetUtcNow();
+        if (_context.Database.IsRelational())
         {
-            var now = _time.GetUtcNow();
-            row.Status = WebhookDeliveryStatus.Pending;
-            row.NextAttemptAt = now;
-            row.FirstAttemptAt = null;
-            row.HeldUntil = null;
+            // One statement, so it falls before the end of an attempt or after it, never between. During an attempt the row stays with that attempt and only records the wish: no time of a
+            // first attempt, which every claimed delivery has. The dispatcher reads it when the attempt ends.
+            await rows.ExecuteUpdateAsync(
+                s => s.SetProperty(d => d.Status, d => d.Status == WebhookDeliveryStatus.Delivering ? d.Status : WebhookDeliveryStatus.Pending)
+                    .SetProperty(d => d.HeldUntil, d => d.Status == WebhookDeliveryStatus.Delivering ? d.HeldUntil : null)
+                    .SetProperty(d => d.NextAttemptAt, now)
+                    .SetProperty(d => d.FirstAttemptAt, (DateTimeOffset?)null),
+                cancellationToken).ConfigureAwait(false);
+        }
+        else if (await rows.FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false) is { } tracked)
+        {
+            // The in-memory provider of tests has no set-based update, and no dispatcher either (its claims are set-based), so nothing is ever in flight.
+            tracked.Status = WebhookDeliveryStatus.Pending;
+            tracked.NextAttemptAt = now;
+            tracked.FirstAttemptAt = null;
+            tracked.HeldUntil = null;
             await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        var row = await rows.AsNoTracking().FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? throw EolentException.NotFound();
         return View(row);
     }
 
