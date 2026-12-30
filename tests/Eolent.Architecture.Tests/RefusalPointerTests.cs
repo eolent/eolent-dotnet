@@ -125,7 +125,7 @@ public sealed partial class RefusalPointerTests
     [GeneratedRegex(@"\$?""[^""]*""")]
     private static partial Regex Literal();
 
-    // An item made without its type, a pointer set afterwards, a method group, and a text without "/" given to a helper or a variable.
-    [GeneratedRegex(@"\bBodyPath\s*=(?!=|\s*null\b)|\bValidationItem\??\s+\w+\s*=\s*new\s*\(|ValidationItem\.(?:Invalid|Required)\b(?!\()|(?<![\w.])(?:Invalid\(|\w*[Pp]ointer = )\$?""(?!/|\{\w*[Pp]ointer\}/)[^""]*""")]
+    // An item made without its type (kept in a variable, or anywhere when its pointer has no "/"), a pointer set afterwards that is not one, a method group, and a text without "/" given to a helper or a variable.
+    [GeneratedRegex(@"\bBodyPath\s*=(?!=|\s*null\b|\s*\$?""/)|\bnew\s*\(\s*""\w+(?:\.\w+)+"",\s*\$?""(?!/|\{\w*[Pp]ointer\}/)[^""]*""|\bValidationItem\??\s+\w+\s*=\s*new\s*\(|ValidationItem\.(?:Invalid|Required)\b(?!\()|(?<![\w.])(?:Invalid\(|\w*[Pp]ointer = )\$?""(?!/|\{\w*[Pp]ointer\}/)[^""]*""")]
     private static partial Regex Unread();
 }
