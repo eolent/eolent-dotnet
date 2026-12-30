@@ -407,7 +407,7 @@ public sealed class DbImportGenerateTests : IDisposable
         var report = Report();
         report.Entities.RemoveAt(0);
         report.Tables.RemoveAt(0);
-        report.Tables[0].Columns[4].References = new ReportReference { Table = "categories", Module = "Catalog", Entity = "Category" };
+        report.Tables[0].Columns[4].References = new ReportReference { Table = "categories", Module = "Catalog", Entity = "Category", Enforced = true };
         await SaveAsync(report);
 
         Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
@@ -441,12 +441,42 @@ public sealed class DbImportGenerateTests : IDisposable
             Assert.Equal("Catalog", referred.Value.GetProperty("module").GetString());
         }
 
-        Assert.Contains("ICategoryLookup", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Infrastructure", "ProductStore.cs")), StringComparison.Ordinal);
+        var store = await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Infrastructure", "ProductStore.cs"));
+        Assert.Contains("ICategoryLookup", store, StringComparison.Ordinal);
+        // The other module may not answer a record, although the database holds the key.
+        Assert.Contains("r1.TryGetValue(kr1, out var ir1)", store, StringComparison.Ordinal);
+        Assert.DoesNotContain("r1[", store, StringComparison.Ordinal);
         Assert.Contains("Acme.Catalog.Contracts.csproj", await File.ReadAllTextAsync(Path.Combine(infrastructure, "Acme.Shop.Infrastructure.csproj")), StringComparison.Ordinal);
         Assert.Contains("Eolent.Kernel.Testing.Data.PostgreSql", await File.ReadAllTextAsync(Path.Combine(tests, "Acme.Shop.Tests.csproj")), StringComparison.Ordinal);
         // The other module has no report here, so its tables are not known and there are no store tests.
         Assert.False(File.Exists(Path.Combine(tests, "StoreTests.cs")));
         Assert.Contains("new CatalogModule()", await File.ReadAllTextAsync(Path.Combine(tests, "ManifestOperationsTests.cs")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_create_requires_a_reference_into_another_module_where_the_column_must_hold_a_value(bool nullable)
+    {
+        var report = Report();
+        report.Entities.RemoveAt(0);
+        report.Tables.RemoveAt(0);
+        report.Tables[0].Columns[4].References = new ReportReference { Table = "categories", Module = "Catalog", Entity = "Category", Enforced = true };
+        report.Tables[0].Columns[4].Nullable = nullable;
+        SwitchOn(report.Entities[0]);
+        await SaveAsync(report);
+        var categories = Path.Combine(_root, "src", "Acme.Catalog", "entities");
+        Directory.CreateDirectory(categories);
+        await File.WriteAllTextAsync(Path.Combine(categories, "Category.json"), """{ "plural": "Categories", "apiPath": "categories", "idParam": "categoryId", "fields": [{ "name": "name", "type": "string", "required": true }] }""");
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        Assert.Contains("Guid? CategoryId", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Application", "Product.cs")), StringComparison.Ordinal);
+        using var definition = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "entities", "Product.json")));
+        Assert.Equal(!nullable, definition.RootElement.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "categoryId").GetProperty("required").GetBoolean());
+        var requests = await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Application", "ProductInput.cs"));
+        Assert.Equal(!nullable, requests.Contains("public required Guid CategoryId", StringComparison.Ordinal));
     }
 
     [Fact]

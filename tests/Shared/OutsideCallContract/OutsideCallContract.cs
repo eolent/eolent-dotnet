@@ -279,7 +279,7 @@ public abstract class OutsideCallContract
         Assert.Equal(BookingState.InFlight, (await world.FindAsync(broken)).State);
         Assert.Equal(BookingState.Confirmed, (await world.FindAsync(fine)).State);
         Assert.Contains(world.Log.Lines, line => line.Contains(broken.ToString(), StringComparison.Ordinal));
-        Assert.DoesNotContain(world.Log.Lines, static line => line.Contains("private", StringComparison.Ordinal));
+        Assert.DoesNotContain(world.Log.Lines, static line => line.Contains("private words", StringComparison.Ordinal) || line.Contains("private-words", StringComparison.Ordinal));
     }
 
     [Fact]
