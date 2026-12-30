@@ -559,7 +559,7 @@ public sealed class EntityAddTests : IDisposable
         Assert.DoesNotContain("Customers.Create", endpoints, StringComparison.Ordinal);
         Assert.Contains("MapPatch", endpoints, StringComparison.Ordinal);
         Assert.Contains("using System.Text.Json;", endpoints, StringComparison.Ordinal);
-        Assert.Contains("public async Task<Customer> CreateAsync(", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
+        Assert.Contains("public Task<Customer> CreateAsync(", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
         var manifest = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "module.json"));
         Assert.DoesNotContain("Billing.Customers.Create", manifest, StringComparison.Ordinal);
         Assert.Contains("Billing.Customers.Update", manifest, StringComparison.Ordinal);

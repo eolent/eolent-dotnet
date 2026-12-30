@@ -63,6 +63,14 @@ public sealed class LoadRequest
 
     /// <summary>A run on a closed load is refused without it (spec/load.md section 9.5); with it the load is open again.</summary>
     public bool Reopen { get; init; }
+
+    /// <summary>
+    /// How long the audit log of the deployment keeps entries: an older change of the history is not written, and is listed (spec/load.md section 7.2). Null when entries are not removed.
+    /// </summary>
+    public TimeSpan? HistoryRetention { get; init; }
+
+    /// <summary>The folder of the mapping file, which the folders of "files" are relative to; the current directory when null.</summary>
+    public string? MappingFolder { get; init; }
 }
 
 /// <summary>What <c>--overwrite</c> and <c>--delete-gone</c> would do (spec/load.md section 9.2).</summary>
@@ -126,6 +134,7 @@ public static partial class LoadRunner
             var prepared = prepare();
             await CheckTenantAsync(services, tenantId, cancellationToken).ConfigureAwait(false);
             using var tenant = AmbientTenantContext.Use(tenantId);
+            using var once = CommitOnce.Enter();
             using var records = AmbientRecordScope.UseSystem();
             using var actor = AmbientEventContext.Use(new EventContext(tenantId, ActorType.System, null)
             {
@@ -285,6 +294,7 @@ public static partial class LoadRunner
 
     private sealed partial class Run(IServiceProvider services, LoadRequest request, LoadPlan plan, ILogger logger)
     {
+        private readonly HashSet<string> _entities = plan.Entries.Select(static e => e.Entity).ToHashSet(StringComparer.Ordinal);
         private readonly List<LoadRejection> _rejected = [];
         private readonly List<LoadListed> _listed = [];
         private readonly List<LoadMarked> _marked = [];
@@ -292,7 +302,7 @@ public static partial class LoadRunner
         private readonly HashSet<string> _unmatched = new(StringComparer.Ordinal);
         private Dictionary<string, Guid?>? _users;
         // The keys of the rows each entry read and keeps: what is in the map and not here is gone.
-        private readonly Dictionary<PlanEntry, HashSet<string>> _seen = [];
+        private readonly Dictionary<PlanEntry, HashSet<UInt128>> _seen = [];
         private LoadConfirmation _confirmed = new(0, 0);
         private int _overwritten;
         private int _deletedGone;
@@ -302,8 +312,13 @@ public static partial class LoadRunner
             var snapshot = await request.Source.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using (snapshot.ConfigureAwait(false))
             {
-                var canWrite = await snapshot.CanWriteAsync([.. plan.Entries.SelectMany(static e => e.Mapping.Join.Select(static j => j.Table).Prepend(e.Mapping.From)).Distinct(StringComparer.Ordinal)], cancellationToken).ConfigureAwait(false);
+                var canWrite = await snapshot.CanWriteAsync([.. plan.Entries.SelectMany(static e => e.Mapping.Join.Select(static j => j.Table).Prepend(e.Mapping.From)).Concat(plan.History.Select(static h => h.Mapping.From)).Concat(plan.Files.Select(static f => f.Mapping.From)).Distinct(StringComparer.Ordinal)], cancellationToken).ConfigureAwait(false);
                 var results = new List<LoadEntryResult>();
+                if (PlanFiles.Missing(services, plan.Files, request.MappingFolder).ToList() is { Count: > 0 } missing)
+                {
+                    throw new LoadRefusedException(missing);
+                }
+
                 if (request.Mapping.Users is { } users)
                 {
                     _users = await LoadUsers.ResolveAsync(snapshot, users, request.Mapping.SecretColumns, request.UsersFile!, services, cancellationToken).ConfigureAwait(false);
@@ -345,6 +360,9 @@ public static partial class LoadRunner
                 }
 
                 await GoneAsync(cancellationToken).ConfigureAwait(false);
+                // After the records, the merges and what is gone: the history of a row is of the record that holds it now.
+                await CarryHistoryAsync(snapshot, cancellationToken).ConfigureAwait(false);
+                await AddFilesAsync(snapshot, cancellationToken).ConfigureAwait(false);
 
                 // What the last passes wrote is in the read models too.
                 foreach (var module in plan.Entries.Where(e => e.Mapping.Later.Count > 0 || _deletedGone > 0).Select(static e => e.Writer.Module).Distinct(StringComparer.Ordinal))
@@ -356,6 +374,8 @@ public static partial class LoadRunner
                     ReadAt = snapshot.ReadAt,
                     SourceUserCanWrite = canWrite,
                     Entries = results,
+                    History = _history,
+                    Files = _files,
                     Rejected = _rejected,
                     Listed = _listed,
                     UnconfirmedGroups = _unfinished,
@@ -371,13 +391,13 @@ public static partial class LoadRunner
         private async Task LoadAsync(ILoadSnapshot snapshot, PlanEntry entry, LoadEntryResult result, CancellationToken cancellationToken)
         {
             var batch = new List<PreparedRow>(request.BatchSize);
-            var seen = _seen[entry] = new HashSet<string>(StringComparer.Ordinal);
+            var seen = _seen[entry] = [];
             await foreach (var (row, rows) in ReadRowsAsync(snapshot, entry, result, cancellationToken).ConfigureAwait(false))
             {
                 Notice(entry, row);
                 if (row.LegacyKey is { } key)
                 {
-                    seen.Add(key);
+                    seen.Add(LegacyIds.ShortOfKey(key));
                 }
 
                 if (row.LegacyId is { } legacyId)
@@ -521,10 +541,10 @@ public static partial class LoadRunner
                 // Without versions nobody can tell whether a person changed the record, so it is never written again.
                 var versioned = record.Version is not null && known.Version is not null;
                 var changedRow = known.Hash != row.Hash;
-                var changedRecord = versioned && record.Version != known.Version;
+                var changedRecord = ChangedSinceLoad(record, known);
                 if (changedRecord)
                 {
-                    if (entry.Writer.CanUpdate && request.Overwrite.Contains(entry.Entity) && _overwritten < _confirmed.Overwritten)
+                    if (MayOverwrite(entry) && _overwritten < _confirmed.Overwritten)
                     {
                         _overwritten++;
                         work.Add(new Work(row, known, record.Version, true));
@@ -690,7 +710,7 @@ public static partial class LoadRunner
                     return await WriteBatchAsync(scope, db, unit, load, entry, rows, alone: false, () => failedSaves, cancellationToken).ConfigureAwait(false);
                 }
 #pragma warning disable CA1031 // Whatever failed, the second pass finds the row or fails with what stops the run.
-                catch (Exception exception) when (exception is not (OperationCanceledException or LoadRefusedException))
+                catch (Exception exception) when (exception is not (OperationCanceledException or LoadRefusedException or CommitUnknownException))
 #pragma warning restore CA1031
                 {
                     db.ChangeTracker.Clear();
@@ -824,7 +844,7 @@ public static partial class LoadRunner
             // Further ids of an update are not those of the create, nor those of another update.
             using var item = load.Item(id, further => request.Key.IdOf(request.TenantId, entry.Entity, legacyId + "\n" + row.Hash, further), exists: true);
             load.Audited = audited;
-            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal) };
+            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal), Entities = _entities };
             await entry.Writer.UpdateAsync(scope, body, record, cancellationToken).ConfigureAwait(false);
             if (db.ChangeTracker.HasChanges())
             {
@@ -860,7 +880,7 @@ public static partial class LoadRunner
             var id = request.Key.IdOf(request.TenantId, entry.Entity, legacyId);
             var body = Bind(entry, row);
             using var item = load.Item(id, further => request.Key.IdOf(request.TenantId, entry.Entity, legacyId, further));
-            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal) };
+            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal), Entities = _entities };
             var created = await entry.Writer.CreateAsync(scope, body, record, cancellationToken).ConfigureAwait(false);
             if (created != id)
             {
@@ -906,6 +926,8 @@ public static partial class LoadRunner
             DbUpdateConcurrencyException => null,
             DbUpdateException { InnerException: DbException { IsTransient: false } } => new(LoadRowException.Invalid),
             ArgumentException => new(LoadRowException.Invalid),
+            // What PostgreSQL checks only at the commit is checked at the end of the row and arrives as the database's own exception: an integrity rule (class 23) or a trigger that raises.
+            DbException { IsTransient: false, SqlState: { } state } when state.StartsWith("23", StringComparison.Ordinal) || state == "P0001" => new(LoadRowException.Invalid),
             _ => null,
         };
 

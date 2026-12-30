@@ -1,0 +1,127 @@
+# Loading the data of an old application
+
+A load moves the records of an application that is being replaced into an Eolent application (hub `spec/load.md`, ADR 0045). The records go in through the modules of the application: through their loading operations, else their creates, so the rules of a module hold; a second run updates what changed; a check compares the old data with the new; a close ends it.
+
+The load is a program of its own, `src/<App>.Load`, that registers what the host registers and one writer per entity. The web host never references `Eolent.Kernel.Load`.
+
+## Start
+
+1. Describe the old database: `eolent db import --module <Name> [--describe names.json]` writes `import/<Name>.import.json` from a PostgreSQL or SQL Server database, read-only. Edit it where it asks.
+2. `eolent load add [--source <name>]` makes the load project and `load/mapping.json`, and makes the load key in `load/load-key.env`. Without a report it reads `--describe <names.json>` alone, which names tables and columns and no more.
+3. Read `load/gaps.md`: every table, column and required field the command could not fill in. Finish the mapping by hand; add the writers that are missing to `Program.cs`.
+4. `eolent migrations add AddLoadMap` and apply it: the application owns the tables of the load.
+
+`load add` keeps every file that exists. The generated mapping assumes the time zone UTC, maps columns to fields of the same name, turns a foreign key into a `ref`, and writes a count per entity and a sum per decimal field, by month where the record has a date. A column of numbers or text that goes into a field with fixed values gets a `map`, with the codes the report read, and `gaps.md` says what is left to fill in: each `"?"`. It is a first draft: the checks are what the person accepts the load by, so read them.
+
+It does not fill in users (`"users"` needs an `ILoadUserDirectory` of the application), number series, merge rules, joins of a record that lies over several tables, or transforms.
+
+## The loading operation of a module
+
+`eolent entity add` and `module add` write for every entity, except a mirror, a column `legacyId`, a request `Load<Entity>`, the methods `LoadAsync` and `ReloadAsync` of its service and a class `<Entity>BusinessRules`. `load add` then writes a writer that calls them.
+
+A load goes the same way as a create: one private method of the service does both, so what you add to it holds for a load too. A rule that the old data may break belongs into `<Entity>BusinessRules.Check`, with a code of its own. A create and a change refuse a record that breaks it. A load refuses it too, until you add the code to `LoadMayMark`: then the record is written as it is and marked, and the report lists it. What a load does differently:
+
+- It writes the fields that only the module writes (`--server`), the old `createdAt` and `updatedAt`, and `legacyId`.
+- A department is taken as the old record has it, when it is an active one; there is no caller whose departments could be asked. A record without an owner or department is marked `no-owner`.
+- It can only be called by a load: elsewhere the method throws.
+
+An entity that was generated before has no loading operation. It is loaded by its create, which refuses every row that breaks a rule, and a changed old row is listed as `not-updatable`. To give it one, run `entity add` with the same definition in a scratch folder and copy the parts over; `legacyId` needs a migration.
+
+A `--server` field that the mapping leaves out stays as a create would write it.
+
+`legacyId` is compared exactly on both databases: keys that differ only in case are two records. A generated `LegacyId` says so with `HasExactText()`, which gives the column a binary collation on SQL Server. One thing remains on SQL Server: two keys that differ only in spaces at their end count as one, and the second row is rejected as a duplicate.
+
+## Variables
+
+| Variable | What |
+|---|---|
+| `APP_CONNECTION` | The database of the application that is loaded. |
+| `EOLENT_LOAD_SOURCE` | The old PostgreSQL database. Give the load a user that only reads. `--folder <folder>` reads `<table>.json` files instead. |
+| `EOLENT_LOAD_KEY` | The load key, for a run: `set -a; . load/load-key.env; set +a`. The ids of the loaded records come from it: keep a copy outside the repository, never commit it. |
+| `EOLENT_LOAD_TENANT` | The tenant, or `--tenant <id>`; a single-tenant application needs neither. |
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `eolent load plan` | Reads and transforms everything, writes nothing, and says what would be rejected, marked, merged and left out, which entities have no `"import"` in their manifest, and whether the source user can write. |
+| `eolent load duplicates` | Writes `load/merge.csv`: groups of duplicates by the mapping's `merge` rules. A person confirms them in the file. |
+| `eolent load run` | Loads. `--overwrite <Module.Entity>` and `--delete-gone` change or delete what a second run would otherwise keep; without a terminal they also need `--confirm-changes`. |
+| `eolent load check` | Compares old and new, and writes `load/report/report.html` and `report.json`. A difference fails until it is accepted in `load/accepted.json` with its amount and a reason. |
+| `eolent load close` | Ends the load after a passed check; asks for a yes, or `--confirm`. A later run needs `--reopen`. |
+
+Each takes `--json`; `--dry-run` writes nothing (`run --dry-run` is a plan; a dry check does not count for a close). The `eolent` command passes no terminal on, so it cannot ask: run the project itself (`dotnet run --project src/<App>.Load -- close`) to be asked.
+
+A run that stops goes on when it is started again. When the connection is lost while a batch is committed, the load does not write that batch again, because it may have arrived: the run stops, and the next one finds what did.
+
+An agent passes `--confirm` or `--confirm-changes` only with the consent of the person whose data it is.
+
+## Old change history
+
+`history` in the mapping names a table of old changes, one change in a row. Each becomes an entry of the audit log of the loaded record, with the time it happened and `x-component` `load`, so it cannot pass for something the application did itself. It needs the audit module, and an entity with auditing.
+
+```json
+"history": [
+  { "entity": "Sales.Invoice", "table": "invoices", "from": "invoice_changes", "key": ["id"], "record": ["invoice_id"],
+    "at": "changed_at", "user": "changed_by", "kind": { "column": "action", "map": { "I": "create", "U": "update" } },
+    "changes": [{ "field": "status", "old": "old_value", "new": "new_value", "when": [{ "column": "field_name", "equals": "state" }] }] }
+]
+```
+
+`table` is the name of the entry that loads the records. The log is read by more people than the records are, so it holds little:
+
+- A secret, a property in `sensitiveProperties`, a reference or any id is recorded as changed, without values.
+- A text has its values only when its change says `"confirmed": true`: confirm a field only when it cannot name a person.
+- A value that cannot be read as the field's type is left out.
+- `user` gives `x-sourceUserId` only when the column holds a whole number or a UUID. A column of names or addresses gives none.
+
+`eolent load plan` says for each table which fields would be in the log with values. Read it before the run: **an entry cannot be taken back**, and an old row that is changed later is not carried again. So try a load on a database that you throw away.
+
+If the deployment removes audit entries after some time, say so with `--history-retention-days <n>`: older changes are not written, and the report lists them. History of an erased or deleted record is not carried.
+
+## Old files
+
+`files` in the mapping names a table of old files, one file in a row, and the folder that holds them. Each is added to the loaded record through the files module, with its rules for names, types, sizes and scanning.
+
+```json
+"files": [
+  { "entity": "Sales.Invoice", "table": "invoices", "from": "invoice_scans", "record": ["invoice_id"],
+    "path": "file_path", "name": "title", "folder": "old-files" }
+]
+```
+
+The load program needs the files module, its settings and `AddRecordFiles<T>` for the entity, as the host has them. A `folder` that is not absolute starts at the folder of the mapping file. A path cannot leave the folder, also not through a link.
+
+- A missing or refused file is listed (`missing-file`, `refused-file`) with the old key of its record, and the run goes on. `eolent load plan` counts the missing ones and the ones outside the folder; it does not check type, size or scan.
+- A repeat adds nothing twice: the same path with the same content on the same record is remembered, also after a person removed the file. A changed file is added as a further file.
+- A file goes when its record goes: with a delete (`--delete-gone` too) or an erasure by the module. An old row that is gone leaves the file.
+
+## Personal data
+
+`load/users.csv`, `load/merge.csv` and `load/report/` hold personal data: they are readable by their owner only and `load add` puts them in `.gitignore`. The load writes no value of an old record to a log.
+
+## Large databases
+
+Measured on PostgreSQL with `build/measure-load.sh`: a test application with customers and ten times as many invoices, four fifths of them with a paid date. The machine was a laptop with 10 processor cores, busy with other work, and PostgreSQL in a container with 8 GB. Memory is the peak of the whole process, the runtime included.
+
+| Command | 11,000 rows: time, memory | 220,000 rows: time, memory |
+|---|---|---|
+| `plan` | 0.9 s, 197 MB | 4.5 s, 226 MB |
+| `run`, the first | 58 s, 252 MB | 8 min 40 s, 275 MB |
+| `run` again, nothing changed | 0.4 s, 249 MB | 12 s, 295 MB |
+| `check` | 0.4 s, 250 MB | 4.8 s, 259 MB |
+| `duplicates` | under 0.1 s, 233 MB | 0.2 s, 239 MB |
+| the counting pass of `run` with overwrite | 0.2 s, 249 MB | 3.6 s, 271 MB |
+
+- The first run takes its time in the database, not in the tool: every record is created by the application's own create, one row at a time. It loaded about 400 rows a second here, so a million rows would take about 40 minutes (not measured).
+- A run reads a table of the old database up to three times (for the number series, for what a confirmation asks about, and to load), and asks once for each user and each series. None of this showed in the times above.
+- Memory grows little with the rows: the tool keeps a short key of each row, not the row and not the load map.
+- What does grow: `duplicates` keeps the rows of the entities that have a merge rule, about 400 MB for a million of them, and the report and `check` keep the rows that were marked or rejected.
+
+## Nobody writes during a check
+
+`check` reads the new data in many statements, not in one state of the database. Keep the application closed to writes from the start of the check to the close: a report holds only if nobody wrote meanwhile, and says so. A record written during a check can be missed or counted in one check and not in another.
+
+## What only a run shows
+
+`plan` does not write, so unique values, references the database enforces and the rules of the modules show only in a run. Rehearse into a database that is thrown away.

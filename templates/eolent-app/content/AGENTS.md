@@ -51,6 +51,8 @@ Keep a module's own text in its `AGENTS.md` (outside the block the tool writes, 
 
 Write the PRD and the ERD of a module before its code (the hub's `docs/prd/` and `docs/erd/` show how) and name tests after the PRD requirement they check.
 
+Data of the application this one replaces is loaded with `eolent load`, never your own script: [docs/agents/load.md](docs/agents/load.md).
+
 ## Health, logs and telemetry
 
 `/health/live` (the process answers) and `/health/ready` (the database answers and no migration is pending) need no token and show only a status and reason codes. In Production the console logs JSON (`appsettings.Production.json`) and every line written during a request carries its `TraceId`, the one the problem details quote. Telemetry is off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set (then traces and metrics of requests, outgoing HTTP calls and the database are exported over OTLP; `OTEL_SERVICE_NAME` renames the service).

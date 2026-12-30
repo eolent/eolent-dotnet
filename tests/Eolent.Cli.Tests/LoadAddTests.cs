@@ -1,0 +1,300 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+
+namespace Eolent.Cli.Tests;
+
+/// <summary><c>eolent load add</c> and the load commands, on a small application with invented data.</summary>
+public sealed class LoadAddTests : IDisposable
+{
+    private const string HostProgram = """
+        using Acme.Sales.Api;
+        using Eolent.Kernel.Data;
+
+        var builder = WebApplication.CreateBuilder(args);
+        var connection = builder.Configuration["APP_CONNECTION"];
+        builder.Services.AddEolent(modules =>
+        {
+            modules.AddModule(new SalesModule());
+        });
+        builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+        {
+            options.Audience = "x";
+        });
+        builder.Services.AddEolentData<HostContext>((_, options) => options.UseEolentPostgreSql(connection));
+        builder.Services.AddEolentAudit();
+
+        var app = builder.Build();
+        app.Run();
+        """;
+
+    private const string Report = """
+        { "formatVersion": 1, "module": "Sales", "database": "postgresql", "schema": "public",
+          "entities": [
+            { "name": "OrderLine", "plural": "OrderLines", "root": "order_line" },
+            { "name": "Order", "plural": "Orders", "root": "orders" },
+            { "name": "AuditNote", "plural": "AuditNotes", "root": "audit_note" }
+          ],
+          "tables": [
+            { "table": "order_line", "key": { "column": "id" }, "columns": [
+                { "column": "id", "use": "key" },
+                { "column": "order_id", "use": "reference", "property": "OrderId", "references": { "table": "orders" } },
+                { "column": "amount", "property": "Amount" } ] },
+            { "table": "orders", "key": { "column": "id" }, "columns": [
+                { "column": "id", "use": "key" },
+                { "column": "number", "property": "Number" },
+                { "column": "placed_on", "property": "PlacedOn" },
+                { "column": "state", "property": "State", "codes": [ { "value": "1", "name": "Open" } ] },
+                { "column": "fax", "property": "Fax" },
+                { "column": "portal_password", "use": "secret" } ] },
+            { "table": "audit_note", "key": { "column": "id" }, "columns": [] }
+          ] }
+        """;
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-load-" + Guid.NewGuid().ToString("N"));
+    private readonly Runner _runner = new();
+    private readonly StringWriter _output = new();
+
+    public LoadAddTests()
+    {
+        Write("Acme.slnx", "<Solution />");
+        Write("Directory.Packages.props", "<Project>\n  <ItemGroup>\n    <PackageVersion Include=\"Eolent.Audit\" Version=\"$(EolentVersion)\" />\n  </ItemGroup>\n</Project>\n");
+        Write(".gitignore", "bin/\n");
+        Write("src/Acme.Host/Acme.Host.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\">\n</Project>\n");
+        Write("src/Acme.Host/Program.cs", HostProgram);
+        Write("tests/Acme.Architecture.Tests/ArchitectureTests.cs", "class A { object Options = new() { HostProjects = [\"Acme.Host\"] }; }\n");
+        Write("src/Acme.Sales/Acme.Sales.Api/module.json", "{ \"name\": \"sales\" }");
+        Entity("Order", "string Number, DateOnly PlacedOn, string State, string? Note");
+        Entity("OrderLine", "Guid OrderId, decimal Amount");
+    }
+
+    public void Dispose() => Directory.Delete(_root, true);
+
+    private void Entity(string name, string fields)
+    {
+        Write($"src/Acme.Sales/Acme.Sales.Application/{name}Rules.cs", $"namespace Acme.Sales.Application;\n\npublic sealed record Create{name}({fields});\n");
+        Write($"src/Acme.Sales/Acme.Sales.Application/{name}Service.cs", $"namespace Acme.Sales.Application;\n\npublic sealed class {name}Service;\n");
+    }
+
+    private void Write(string path, string text)
+    {
+        var full = Path.Combine(_root, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, text);
+    }
+
+    private string Read(string path) => File.ReadAllText(Path.Combine(_root, path));
+
+    private Task<int> RunAsync(params string[] words) => new CliApp(_runner, _output).RunAsync(words, _root);
+
+    [Fact]
+    public async Task Codes_for_a_field_of_fixed_values_are_drafted_as_a_map_and_listed_as_gaps()
+    {
+        string[] names = ["State", "Priority", "Channel", "Kind", "Done"];
+        Entity("Order", string.Join(", ", names.Select(static n => "string " + n)));
+        var lists = string.Concat(names.Select(static n => $"    public static readonly IReadOnlyList<string> {n}Values = [\"Open\", \"Paid\"];\n"));
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderValidators.cs", "namespace Acme.Sales.Application;\n\npublic sealed class CreateOrderValidator\n{\n" + lists + "}\n");
+        Write("import/Sales.import.json", """
+            { "formatVersion": 1, "module": "Sales", "schema": "public", "entities": [ { "name": "Order", "plural": "Orders", "root": "orders" } ],
+              "tables": [ { "table": "orders", "key": { "column": "id" }, "columns": [
+                { "column": "state", "type": "int", "codes": [ { "value": "1", "name": "Open" }, { "value": "2", "name": null } ] },
+                { "column": "priority", "type": "int" },
+                { "column": "channel", "type": "string" },
+                { "column": "kind", "type": "string", "codes": [ { "value": "Paid" }, { "value": "x", "name": "Void" } ] },
+                { "column": "done", "type": "string", "codes": [ { "value": "o", "name": "Open" } ] } ] } ] }
+            """);
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
+        var fields = mapping.RootElement.GetProperty("entities")[0].GetProperty("fields");
+        string Map(string field) => JsonSerializer.Serialize(fields.GetProperty(field).GetProperty("map"));
+        Assert.Equal("""{"1":"Open","2":"?"}""", Map("state"));
+        Assert.Equal("""{"?":"?"}""", Map("priority"));
+        Assert.Equal("""{"Open":"Open","Paid":"Paid"}""", Map("channel"));
+        Assert.Equal("""{"Paid":"Paid","x":"Void"}""", Map("kind"));
+        Assert.Equal("""{"o":"Open"}""", Map("done"));
+        Assert.Equal(
+            [
+                "- column orders.state holds codes and Sales.Order.state takes only Open, Paid: fill in each \"?\" of its \"map\" with one of these.",
+                "- column orders.priority holds numbers and Sales.Order.priority takes only Open, Paid: no codes were read, so replace the \"?\" of its \"map\" by an entry for each old value.",
+                "- column orders.channel goes into Sales.Order.channel, which takes only Open, Paid, and no codes were read: its \"map\" passes these values as they are; add every other old value to it.",
+                "- column orders.kind: its codes are named Void, which Sales.Order.kind does not take (it takes only Open, Paid): change them in its \"map\".",
+            ],
+            Read("load/gaps.md").Split('\n').Where(static l => l.StartsWith("- column ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task The_load_project_and_its_mapping_come_from_the_report_and_every_gap_is_listed()
+    {
+        Write("import/Sales.import.json", Report);
+
+        Assert.Equal(0, await RunAsync("load", "add", "--source", "oldshop"));
+
+        using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
+        var entities = mapping.RootElement.GetProperty("entities").EnumerateArray().ToList();
+        // The order before its lines, whatever the report's order is.
+        Assert.Equal(["Sales.Order", "Sales.OrderLine"], entities.Select(static e => e.GetProperty("target").GetString()));
+        Assert.Equal("Open", entities[0].GetProperty("fields").GetProperty("state").GetProperty("map").GetProperty("1").GetString());
+        Assert.Equal("Sales.Order", entities[1].GetProperty("fields").GetProperty("orderId").GetProperty("ref").GetString());
+        Assert.Equal("orders.portal_password", mapping.RootElement.GetProperty("secretColumns")[0].GetString());
+        Assert.Equal(
+            ["Sales.Order count", "Sales.OrderLine count", "Sales.OrderLine amount"],
+            mapping.RootElement.GetProperty("checks").EnumerateArray().Select(static c => c.GetProperty("id").GetString()));
+        var gaps = Read("load/gaps.md");
+        Assert.Contains("table audit_note: the application has no entity AuditNote", gaps, StringComparison.Ordinal);
+        Assert.Contains("column orders.fax is not loaded", gaps, StringComparison.Ordinal);
+        Assert.Contains("Sales.Order.note has no column.", gaps, StringComparison.Ordinal);
+        Assert.Contains("orders.portal_password is a secret", gaps, StringComparison.Ordinal);
+        Assert.Contains("timeZone", gaps, StringComparison.Ordinal);
+
+        var program = Read("src/Acme.Load/Program.cs");
+        Assert.Contains("modules.AddModule(new SalesModule());", program, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddEolentData<HostContext>(", program, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddEolentLoad();", program, StringComparison.Ordinal);
+        Assert.Contains("new LoadWriter<Acme.Sales.Application.CreateOrderLine>", program, StringComparison.Ordinal);
+        Assert.Contains("Module = \"sales\",", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("AddAuthentication", program, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddEolentLoadMap();", Read("src/Acme.Host/Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("InternalsVisibleTo Include=\"Acme.Load\"", Read("src/Acme.Host/Acme.Host.csproj"), StringComparison.Ordinal);
+        Assert.Contains("\"Acme.Host\", \"Acme.Load\"", Read("tests/Acme.Architecture.Tests/ArchitectureTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("Eolent.Kernel.Load", Read("Directory.Packages.props"), StringComparison.Ordinal);
+        Assert.Contains("load/load-key.env", Read(".gitignore"), StringComparison.Ordinal);
+        Assert.Contains(_runner.Commands, static c => c.StartsWith("dotnet sln ", StringComparison.Ordinal));
+
+        // The key is in its file only.
+        var key = Read("load/load-key.env").Trim()["EOLENT_LOAD_KEY=".Length..];
+        Assert.Equal(32, Convert.FromBase64String(key).Length);
+        Assert.StartsWith("EOLENT_LOAD_KEY=", Read("load/load-key.env"), StringComparison.Ordinal);
+        Assert.DoesNotContain(key, _output.ToString(), StringComparison.Ordinal);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(_root, "load", "load-key.env")));
+        }
+    }
+
+    [Fact]
+    public async Task A_repeat_keeps_what_a_person_changed_and_a_dry_run_writes_nothing()
+    {
+        Write("import/Sales.import.json", Report);
+        Assert.Equal(0, await RunAsync("load", "add", "--dry-run"));
+        Assert.False(Directory.Exists(Path.Combine(_root, "load")));
+        Assert.Empty(_runner.Commands);
+        Assert.Equal(HostProgram, Read("src/Acme.Host/Program.cs"));
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+        var key = Read("load/load-key.env");
+        Write("load/mapping.json", "mine");
+        _runner.Commands.Clear();
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        Assert.Equal("mine", Read("load/mapping.json"));
+        Assert.Equal(key, Read("load/load-key.env"));
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task A_description_file_alone_names_the_tables_and_what_it_cannot_say_is_a_gap()
+    {
+        Write("names.json", """{ "tables": { "bestellung": { "entity": "Order", "columns": { "nummer": { "property": "Number" } } } } }""");
+
+        Assert.Equal(0, await RunAsync("load", "add", "--describe", "names.json"));
+
+        Assert.Contains("\"column\": \"nummer\"", Read("load/mapping.json"), StringComparison.Ordinal);
+        var gaps = Read("load/gaps.md");
+        Assert.Contains("\"id\" is assumed", gaps, StringComparison.Ordinal);
+        Assert.Contains("Sales.Order.placedOn has no column and the create requires it", gaps, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Parentheses_in_the_parameters_of_a_create_are_read_and_what_cannot_be_used_is_named_with_the_reason()
+    {
+        Write("import/Sales.import.json", Report);
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderRules.cs", """
+            namespace Acme.Sales.Application;
+
+            /// <summary>An order (record CreateIgnored(int x) in a comment is not one).</summary>
+            public sealed record CreateOrder(
+                [property: StringLength(20, MinimumLength = (1))] string Number, // the number (as printed)
+                DateOnly PlacedOn = default(DateOnly),
+                string State = "a, (b",
+                Dictionary<string, int>? Note = null);
+
+            public sealed class CreateOrderValidator : AbstractValidator<CreateOrder>;
+            """);
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderLineRules.cs", "public sealed record CreateOrderLine\n{\n    public Guid OrderId { get; init; }\n}\n");
+        Write("src/Acme.Sales/Acme.Sales.Application/AuditNoteRules.cs", "public sealed record CreateAuditNote(string Body);\n");
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        var mapping = Read("load/mapping.json");
+        Assert.Contains("\"number\"", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"placedOn\"", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"state\"", mapping, StringComparison.Ordinal);
+        var gaps = Read("load/gaps.md");
+        Assert.Contains("table order_line: Sales.OrderLine cannot be loaded: CreateOrderLine has no parameters in parentheses", gaps, StringComparison.Ordinal);
+        Assert.Contains("table audit_note: Sales.AuditNote cannot be loaded: there is no AuditNoteService.cs", gaps, StringComparison.Ordinal);
+        Assert.Contains("Sales.Order.note has no column.", gaps, StringComparison.Ordinal);
+        Assert.DoesNotContain("has no entity", gaps, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_module_with_a_loading_operation_is_written_through_it_and_the_mapping_may_name_what_only_it_takes()
+    {
+        Write("import/Sales.import.json", Report);
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderRules.cs", "public sealed record CreateOrder(string Number);\n");
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderService.cs", "public sealed class OrderService\n{\n    public void LoadAsync(LoadOrder request) { }\n    public void ReloadAsync(LoadOrder request) { }\n}\n");
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderLoad.cs", "public sealed record LoadOrder(string Number, DateOnly? PlacedOn = null);\npublic static class OrderBusinessRules;\n");
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        var program = Read("src/Acme.Load/Program.cs");
+        Assert.Contains("new LoadWriter<Acme.Sales.Application.LoadOrder>", program, StringComparison.Ordinal);
+        Assert.Contains("MayMark = Acme.Sales.Application.OrderBusinessRules.LoadMayMark,", program, StringComparison.Ordinal);
+        Assert.Contains("LoadAsync(request, record.LegacyId, record.Mark, cancellationToken)", program, StringComparison.Ordinal);
+        Assert.Contains("ReloadAsync(record.Id, request, record.Mark, cancellationToken)", program, StringComparison.Ordinal);
+        Assert.Contains("\"placedOn\"", Read("load/mapping.json"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_a_description_it_says_how_to_make_one()
+    {
+        Assert.Equal(1, await RunAsync("load", "add"));
+
+        Assert.Contains("eolent db import", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_load_commands_are_those_of_the_load_project()
+    {
+        Assert.Equal(1, await RunAsync("load", "plan"));
+        Assert.Contains("eolent load add", _output.ToString(), StringComparison.Ordinal);
+        Write("src/Acme.Load/Acme.Load.csproj", "<Project />");
+
+        Assert.Equal(0, await RunAsync("load", "run", "--overwrite", "Sales.Order", "--dry-run", "--json"));
+
+        Assert.StartsWith("dotnet build ", _runner.Commands[0], StringComparison.Ordinal);
+        Assert.EndsWith("Acme.Load.csproj -- run --overwrite Sales.Order --dry-run --json", _runner.Commands[1], StringComparison.Ordinal);
+        _runner.Exit = 1;
+        Assert.Equal(1, await RunAsync("load", "check"));
+    }
+
+    private sealed class Runner : IProcessRunner
+    {
+        public List<string> Commands { get; } = [];
+
+        public int Exit { get; set; }
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory)
+        {
+            Commands.Add(file + " " + string.Join(' ', arguments));
+            return Task.FromResult((arguments[0] == "run" ? Exit : 0, "answer"));
+        }
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)
+            => RunAsync(file, arguments, workingDirectory);
+    }
+}

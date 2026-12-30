@@ -32,6 +32,9 @@ internal static class LoadReportHtml
         ["unmatched-user"] = "an old user has no user here",
         ["inexact-time"] = "a time did not exist or existed twice in the time zone",
         ["outside-series"] = "a number does not have the shape of its series",
+        ["expired-history"] = "an old change is older than the audit log keeps entries, and was not carried",
+        ["missing-file"] = "an old file is not in the folder",
+        ["refused-file"] = "an old file was not taken: its type, size, name, content or path",
         ["unused-acceptance"] = "an accepted difference that no longer matches anything",
         ["trimmed"] = "spaces at the ends removed",
         ["blank"] = "a text of spaces became empty",
@@ -47,6 +50,7 @@ internal static class LoadReportHtml
             .Append(".failed{color:#a00}.passed{color:#060}tr{page-break-inside:avoid}.sign{margin-top:4em}</style></head><body>\n");
         var passed = report.Verdict == "passed";
         page.Append(CultureInfo.InvariantCulture, $"<h1 class=\"{report.Verdict}\">{(passed ? "PASSED: the old and the new data agree" : "NOT PASSED: the old and the new data do not agree yet")}</h1>\n");
+        page.Append(CultureInfo.InvariantCulture, $"<p><strong>{report.HoldsIf}</strong></p>\n");
         page.Append("<p><strong>This report holds personal data.</strong> Keep it where only those who need it can read it.</p>\n");
         Table(page, "What was compared", ["", ""],
         [

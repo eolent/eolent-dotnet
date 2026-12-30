@@ -8,6 +8,7 @@ using Eolent.Kernel.Domain;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Idempotency;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -301,7 +302,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
                     kept = keep(answer);
                     if (kept)
                     {
-                        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                        await CommitBatchAsync(transaction, cancellationToken).ConfigureAwait(false);
                         _idempotency?.ForgetTakenClaims();
                     }
                     else
@@ -334,6 +335,19 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
         }
 
         return result;
+    }
+
+    // Under CommitOnce a commit that failed without the database saying no is not repeated, neither by the execution strategy nor by the caller.
+    private static async Task CommitBatchAsync(IDbContextTransaction transaction, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (CommitOnce.IsOn && exception is not OperationCanceledException && !RefusedCommits.Is(exception))
+        {
+            throw new CommitUnknownException(exception);
+        }
     }
 
     private sealed class Batch(EfUnitOfWork<TContext> unit, IDbContextTransaction transaction) : IUnitOfWorkBatch

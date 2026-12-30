@@ -66,8 +66,17 @@ public abstract partial class LoadContract
                 .ExecuteUpdateAsync(set => set.SetProperty(p => p.Title, "person").SetProperty(p => p.Version, "theirs"));
         };
 
+        // The delete of the module itself succeeds: inside its transaction the row is gone. The version is compared after it, and the row is taken back.
+        var deleted = new List<bool>();
+        host.Switches.AfterDelete = async (services, id) =>
+        {
+            using var records = AmbientRecordScope.UseSystem();
+            deleted.Add(!await services.GetRequiredService<LoadContext>().Projects.AsNoTracking().AnyAsync(p => p.Id == id));
+        };
+
         var result = await DeleteGoneAsync(this, host, Projects);
 
+        Assert.Equal([true, true], deleted);
         Assert.Equal(1, result.DeletedGone);
         Assert.Equal(["projects:2 gone"], Listed(result));
         Assert.Equal(["person"], await ProjectsAsync(host));
