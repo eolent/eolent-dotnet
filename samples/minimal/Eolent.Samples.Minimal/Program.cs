@@ -53,12 +53,15 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new RegistersModule());
     modules.AddModule(new NotesModule());
     modules.AddModule(new ContractsModule());
+    modules.AddModule(new SalesModule());
     if (bench)
     {
         modules.AddModule(new GadgetsModule());
     }
 });
 builder.Services.AddEolentTenancy();
+// The most lines of one order, quote or visit (500 without it); the conformance run sets a small one.
+builder.Services.AddEolentLineLimit(builder.Configuration.GetValue("Eolent:Lines:MaxPerRecord", Eolent.Kernel.Lines.LineLimit.Default));
 // The kernel's default is OFF. The sample turns the option on only because the conformance fixtures have an operator who reads a tenant's data once it acts within it (its host-level role names tenant
 // permissions). WARNING: such a permission passes in EVERY tenant that operator switches into; do not copy this line unless you mean to give operators that reach.
 builder.Services.AddEolentAuthorization(options =>
@@ -119,6 +122,7 @@ app.MapEolentWidgets();
 app.MapEolentRegisters();
 app.MapEolentNotes();
 app.MapEolentContracts();
+app.MapEolentSales();
 SoftDeleteConformance.Map(app, app.Environment);
 if (bench)
 {

@@ -124,6 +124,7 @@ public abstract class EolentDbContext : DbContext
         configurationBuilder.Conventions.Add(_ => new BoundTenantModelConvention(this, _catalog));
         var sqlServer = Database.ProviderName?.Contains("SqlServer", StringComparison.Ordinal) == true;
         configurationBuilder.Conventions.Add(_ => new ExactTextMapping.Convention(sqlServer));
+        configurationBuilder.Conventions.Add(_ => new LinesModelConvention(_catalog));
     }
 
     // Work that needs the numbers of the save (an event whose data carries a document number): run once the counters are taken and before the rows are written, in the same transaction.
@@ -142,6 +143,7 @@ public abstract class EolentDbContext : DbContext
     {
         SilenceLoad();
         ApplySoftDeletes();
+        LineRecords.Touch(this);
         EnforceAppendOnly();
         EnforceTenancy();
         EnforceBoundTenant();
@@ -179,6 +181,7 @@ public abstract class EolentDbContext : DbContext
     {
         SilenceLoad();
         ApplySoftDeletes();
+        LineRecords.Touch(this);
         EnforceAppendOnly();
         EnforceTenancy();
         EnforceBoundTenant();

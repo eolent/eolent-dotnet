@@ -112,6 +112,17 @@ public sealed class SqlServerSoftDeleteTests(SqlServerFixture fixture) : SoftDel
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The lines of a record on a real SQL Server.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerRecordLinesTests(SqlServerFixture fixture) : RecordLinesContract
+{
+    // The contract opens the same database several times; it is created once, empty, for the model of the contract.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
+}
+
 /// <summary>A deleted row keeps its unique key, on a real SQL Server.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

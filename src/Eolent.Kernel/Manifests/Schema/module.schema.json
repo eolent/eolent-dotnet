@@ -218,6 +218,11 @@
           "type": "boolean",
           "default": false
         },
+        "linesOf": {
+          "description": "The entity is the lines of this entity of the same module, written as the module's PascalCase name, a dot and the entity name. Its records are written only through the parent's create and update; it has a list and no other operation and no permissions of its own (spec/lines.md, ADR 0046). Implementations that do not support it must refuse to load a manifest that sets it.",
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)+$"
+        },
         "auditing": { "type": "boolean", "default": true },
         "auditReads": {
           "description": "Record successful reads of this entity in the audit log (spec/audit.md). Requires auditing. Implementations that do not support it must refuse to load a manifest that sets it.",
