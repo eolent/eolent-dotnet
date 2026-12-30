@@ -128,6 +128,7 @@ public abstract class UniqueViolationContract : TransactionContractBase
         second.ServiceProvider.GetRequiredService<BillingContext>().Accounts.Add(new Account { Code = "A-1" });
         var error = await Assert.ThrowsAsync<UniqueViolationException>(() => second.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
         Assert.Contains("Code", error.ConstraintName, StringComparison.Ordinal);
+        Assert.Equal(["Code"], error.Properties);
         Assert.IsAssignableFrom<DbUpdateException>(error.InnerException);
     }
 }

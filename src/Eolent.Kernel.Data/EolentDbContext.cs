@@ -9,6 +9,7 @@ using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Numbering;
+using Eolent.Kernel.Persistence;
 using Eolent.Kernel.RecordAccess;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
@@ -135,7 +136,7 @@ public abstract class EolentDbContext : DbContext
         }
         catch (DbUpdateException exception) when (UniqueViolations.Read(exception) is { } violation)
         {
-            throw violation;
+            throw Named(violation, exception);
         }
         finally
         {
@@ -175,12 +176,33 @@ public abstract class EolentDbContext : DbContext
         catch (DbUpdateException exception) when (UniqueViolations.Read(exception) is { } violation)
         {
             // Another request got there first: a typed error, so the application can answer with the message of its own check.
-            throw violation;
+            throw Named(violation, exception);
         }
         finally
         {
             AfterNumbering.Clear();
         }
+    }
+
+    // The properties of the index or key the database named, looked up in the model: the rows of the save first, so that a name two tables share is read from the table that was written.
+    private UniqueViolationException Named(UniqueViolationException violation, DbUpdateException exception)
+    {
+        if (violation.ConstraintName is not { } name)
+        {
+            return violation;
+        }
+
+        var properties = exception.Entries.Select(static entry => entry.Metadata).Concat(Model.GetEntityTypes())
+            .Select(type => type.GetIndexes().FirstOrDefault(index => index.GetDatabaseName() == name)?.Properties
+                ?? type.GetKeys().FirstOrDefault(key => key.GetName() == name)?.Properties)
+            .FirstOrDefault(static found => found is not null);
+        return properties is null
+            ? violation
+            : new UniqueViolationException(violation.Message, violation.InnerException!)
+            {
+                ConstraintName = name,
+                Properties = [.. properties.Select(static property => property.Name).Where(static property => property != nameof(ITenantScoped.TenantId))],
+            };
     }
 
     // What a batch of the unit of work must undo outside the database when it rolls back; null outside a batch.

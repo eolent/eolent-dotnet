@@ -82,6 +82,12 @@ public sealed class UniqueViolationException : Exception
 
     /// <summary>The unique index or constraint that rejected the save; null when the database did not say.</summary>
     public string? ConstraintName { get; init; }
+
+    /// <summary>
+    /// The properties of that index or constraint, by their names in the model and without the tenant, so that an application can say which value is taken; empty when the database did not name it or the model
+    /// has no index or key of that name (one added by hand in a migration). The names only, never a value.
+    /// </summary>
+    public IReadOnlyList<string> Properties { get; init; } = [];
 }
 
 /// <summary>
