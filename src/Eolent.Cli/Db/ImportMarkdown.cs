@@ -36,10 +36,17 @@ internal static class ImportMarkdown
         }
 
         Line();
-        if (ImportModel.Unreachable(report) is { Count: > 0 } unreachable)
+        var unreachable = ImportModel.Unreachable(report);
+        var leftOut = report.Problems.Where(ImportPlanner.IsLeftOut).ToList();
+        if (unreachable.Count > 0 || leftOut.Count > 0)
         {
             Line("## Left out of the module");
             Line();
+            foreach (var line in leftOut)
+            {
+                Line($"- {line}. Nothing is generated for it.");
+            }
+
             foreach (var (column, table) in unreachable)
             {
                 Line($"- {column} refers to the table {table}, which has no entity: the module has no property for it. Import that table, or leave it so.");
@@ -168,7 +175,7 @@ internal static class ImportMarkdown
 
     private static IEnumerable<string> Open(ImportReport report)
     {
-        foreach (var problem in report.Problems)
+        foreach (var problem in report.Problems.Where(p => !ImportPlanner.IsLeftOut(p)))
         {
             yield return problem;
         }

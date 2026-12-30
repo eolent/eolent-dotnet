@@ -48,10 +48,28 @@ internal static class ImportPlanner
     // The reasons the reader itself gives for leaving a table or column out: they go when they no longer hold.
     private static readonly string[] AutomaticReasons = ["no primary key", "a composite primary key", "its primary key", "imported by the module", "the type ", "foreign key to ", "a partitioned table", "a foreign table", "a temporal table", "a memory-optimized table", "an external table"];
 
+    private const string NotChosen = "not chosen (--tables)";
+
+    /// <summary>An entity that lost a table is said, not asked: nothing is generated for it, and the rest is.</summary>
+    public static bool IsLeftOut(string problem) => problem.StartsWith("the entity ", StringComparison.Ordinal) && problem.Contains(LeftOut, StringComparison.Ordinal);
+
+    private const string LeftOut = " is left out: ";
+
     public static ImportReport Plan(PlanInput input)
     {
-        var auto = Propose(input with { Description = null, Previous = null });
-        var described = input.Description is null ? auto : Propose(input with { Previous = null });
+        // Without --tables a repeat proposes nothing for the tables that an earlier choice left out.
+        var proposal = input;
+        if (input is { Chosen: null, Previous: { } previous })
+        {
+            var outside = previous.Tables.Where(t => t.Decision == "skip" && t.Reason == NotChosen).Select(t => t.Table).ToHashSet(StringComparer.Ordinal);
+            if (outside.Count > 0)
+            {
+                proposal = input with { Chosen = [.. input.Schema.Tables.Select(t => t.Name).Where(t => !outside.Contains(t))] };
+            }
+        }
+
+        var auto = Propose(proposal with { Description = null, Previous = null });
+        var described = input.Description is null ? auto : Propose(proposal with { Previous = null });
         if (input.Description is not null)
         {
             Describe(described, input.Description);
@@ -101,7 +119,7 @@ internal static class ImportPlanner
             var reason = WhyNot(schema, table, django);
             if (reason is null && input.Chosen is not null && !input.Chosen.Contains(table.Name))
             {
-                reason = "not chosen (--tables)";
+                reason = NotChosen;
             }
 
             if (reason is null && input.Earlier.TryGetValue(table.Name, out var earlier))
@@ -746,7 +764,7 @@ internal static class ImportPlanner
             var gone = entity.AllTables().Where(t => report.Table(t)?.Decision != "import").ToList();
             if (gone.Count > 0)
             {
-                problems.Add($"the entity {entity.Name} is left out: {string.Join(", ", gone)} is not imported");
+                problems.Add($"the entity {entity.Name}{LeftOut}{string.Join(", ", gone)} is not imported");
             }
         }
 

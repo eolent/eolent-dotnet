@@ -81,7 +81,7 @@ internal static class ImportModel
     /// <summary>What keeps a module from being generated, in the order of the report; empty when the report is answered.</summary>
     public static IReadOnlyList<string> Open(ImportReport report)
     {
-        var open = new List<string>(report.Problems);
+        var open = report.Problems.Where(p => !ImportPlanner.IsLeftOut(p)).ToList();
         open.AddRange(report.Compatibility.Where(q => q.Answer is null).Select(q => $"compatibility.{q.Id} (safe or breaks): {q.Question}"));
         var entities = report.Usable().ToList();
         if (entities.Count == 0)

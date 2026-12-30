@@ -318,6 +318,7 @@ public abstract class DbImportContract
         var without = folder.Read("Shop.import.json");
         Assert.DoesNotContain("products", folder.Read($"Shop.adopt.{database.Provider}.sql"), StringComparison.Ordinal);
         Assert.Contains(folder.Report().Problems, p => p.StartsWith("the entity Product is left out", StringComparison.Ordinal));
+        Assert.DoesNotContain(ImportModel.Open(folder.Report()), line => line.Contains("is left out", StringComparison.Ordinal));
         await folder.ImportAsync(database);
         Assert.Equal(without, folder.Read("Shop.import.json"));
 
@@ -373,6 +374,20 @@ public abstract class DbImportContract
         {
             File.Delete(description);
         }
+    }
+
+    [Fact]
+    public async Task A_repeat_without_tables_keeps_the_choice_and_asks_nothing_of_the_tables_left_out()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database, "--tables", "categories");
+        var chosen = folder.Read("Shop.import.json");
+
+        await folder.ImportAsync(database);
+
+        Assert.Equal(chosen, folder.Read("Shop.import.json"));
+        Assert.Empty(folder.Report().Problems);
     }
 
     [Fact]
