@@ -193,7 +193,7 @@ internal static partial class LoadAdd
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            using var writer = new StreamWriter(path, Encoding.UTF8, options);
+            using var writer = new StreamWriter(path, new UTF8Encoding(false), options);
             writer.Write("EOLENT_LOAD_KEY=" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)) + "\n");
         }
 
