@@ -720,6 +720,15 @@
           "Microsoft.Extensions.Http.Resilience": "[10.11.1, )"
         }
       },
+      "eolent.kernel.load": {
+        "type": "Project",
+        "dependencies": {
+          "Eolent.Kernel.Data": "[0.2.0-alpha.20, )",
+          "Microsoft.Extensions.DependencyInjection": "[11.0.0, )",
+          "Microsoft.Extensions.Logging": "[10.0.16, )",
+          "Npgsql": "[10.0.4, )"
+        }
+      },
       "eolent.kernel.testing.data.postgresql": {
         "type": "Project",
         "dependencies": {

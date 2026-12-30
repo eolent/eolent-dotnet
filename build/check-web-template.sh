@@ -154,6 +154,10 @@ grep -rq "<RecordSection<" src/modules --include='*.tsx' && expected=$((expected
 grep -rq "useSoftDeleteAccess" src/modules --include='*.tsx' && expected=$((expected + 12))
 # a kit whose generated list has a search box (a definition that says "search") writes one more for each entity: what is typed goes to the list as q
 expected=$((expected + $( (grep -rl "searches the list for what is typed" src/modules --include='*.test.tsx' || true) | wc -l )))
+# a kit that writes _Import from Excel_ writes three more for each entity with a create: Priority, Ticket, Comment and Entry
+imports=$(find src/modules -name '*.import.tsx' | wc -l)
+[[ $imports -eq 0 || $imports -eq 4 ]] || { echo "Screens to import are written for $imports entities instead of the four with a create."; exit 1; }
+expected=$((expected + 3 * imports))
 sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +$expected passed" || { echo "Expected $expected passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of six entities: the Priority lookup; two with every operation, the second with the two tests of the remove action; one without a create, one without an update, one with only a read and a remove; and the three tests of the section of the comments on the ticket's page and the two each of a reference's name in the tickets' and the comments' lists (a link, or the id for a person who cannot read the referred entity), which @eolent/web writes from definitions of version 2)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."

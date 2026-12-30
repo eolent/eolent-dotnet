@@ -1,4 +1,5 @@
 using System;
+using Eolent.Kernel.Loading;
 using Microsoft.EntityFrameworkCore;
 
 namespace Eolent.Kernel.Data;
@@ -7,7 +8,7 @@ namespace Eolent.Kernel.Data;
 /// The outbox table: one row per event, written in the same transaction as the change that caused it. It is not tenant-scoped
 /// as a table (the dispatcher runs with no tenant); each row carries the tenant id of its event.
 /// </summary>
-public sealed class OutboxRow
+public sealed class OutboxRow : IOutboundRow
 {
     /// <summary>The event id.</summary>
     public Guid Id { get; set; }

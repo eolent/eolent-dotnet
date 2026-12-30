@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Domain;
 using Eolent.Kernel.Events;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Outbox;
 
 namespace Eolent.Kernel.Persistence;
@@ -44,6 +44,12 @@ public interface IUnitOfWork
     /// <param name="cancellationToken">Cancels the work.</param>
     Task<T> ExecuteBatchAsync<T>(Func<IUnitOfWorkBatch, CancellationToken, Task<T>> work, Func<T, bool> keep, CancellationToken cancellationToken)
         => throw new NotSupportedException("This unit of work cannot run a batch: it has no transaction to keep or to roll back.");
+}
+
+// For a load (spec/load.md): items without a savepoint each. An item that fails can then not be undone alone, so the whole batch is lost and the caller runs it again with savepoints.
+internal interface IBatchWithoutSavepoints
+{
+    bool SkipItemSavepoints { set; }
 }
 
 /// <summary>The items of a batch (<see cref="IUnitOfWork.ExecuteBatchAsync{T}"/>).</summary>
@@ -201,17 +207,31 @@ public abstract class UnitOfWorkBase : IUnitOfWork
             await _domainEvents.DispatchAsync(TrackedAggregates, cancellationToken).ConfigureAwait(false);
             await BeforeSaveAsync(cancellationToken).ConfigureAwait(false);
             var messages = new List<OutboxMessage>();
-            foreach (var envelope in _outbox.Pending)
+            List<DeferredEvent> deferred = [];
+            // A load publishes nothing (spec/load.md section 6): the events of the module are dropped, and no audit entry per record is made. The load records its own entry outside the scope.
+            if (!LoadScope.IsActive)
             {
-                messages.Add(OutboxMessage.For(envelope, Now));
+                foreach (var envelope in _outbox.Pending)
+                {
+                    messages.Add(OutboxMessage.For(envelope, Now));
+                }
+
+                foreach (var envelope in ChangeEvents())
+                {
+                    messages.Add(OutboxMessage.For(envelope, Now));
+                }
+
+                deferred = [.. _outbox.Deferred];
+            }
+            else if (LoadScope.Current!.Audited)
+            {
+                // A change a load makes over a person's record has its audit entry, and nothing else.
+                foreach (var envelope in ChangeEvents())
+                {
+                    messages.Add(OutboxMessage.For(envelope, Now));
+                }
             }
 
-            foreach (var envelope in ChangeEvents())
-            {
-                messages.Add(OutboxMessage.For(envelope, Now));
-            }
-
-            var deferred = _outbox.Deferred.ToList();
             await SaveAsync(messages, deferred, cancellationToken).ConfigureAwait(false);
             _outbox.Clear();
             if (!HoldsSignal && (messages.Count > 0 || deferred.Count > 0))

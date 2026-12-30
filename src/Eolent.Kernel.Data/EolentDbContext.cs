@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Errors;
+using Eolent.Kernel.Jobs;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Numbering;
@@ -14,9 +16,12 @@ using Eolent.Kernel.RecordAccess;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Data;
 
@@ -70,6 +75,25 @@ public abstract class EolentDbContext : DbContext
     public bool SeesAll(string entity) => AmbientRecordScope.Current?.SeesAll(entity) == true;
 #pragma warning restore CA1822
 
+    /// <summary>Whether the current tenant is the bound tenant of <paramref name="module"/>; with no tenant established it throws. Public because EF evaluates the filter through it.</summary>
+    public bool SeesBoundRows(string module) => CurrentTenantId == BoundTenantOf(module);
+
+    // The provider of the application, from the services the context was registered in; with none (a context made by hand) no tenant is the bound one, so nothing is shown.
+    private Guid? BoundTenantOf(string module)
+        => this.GetService<IDbContextOptions>().FindExtension<CoreOptionsExtension>()?.ApplicationServiceProvider?.GetService<IBoundTenantProvider>()?.BoundTenantOf(module);
+
+    // A row of a bound-tenant table is written only in the bound tenant (spec/tenancy.md section 4); in another one the request is refused like any it has no permission for.
+    private void EnforceBoundTenant()
+    {
+        foreach (var entry in ChangeTracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
+        {
+            if (entry.Metadata.FindAnnotation(BoundTenantModelExtensions.Module)?.Value is string module && !SeesBoundRows(module))
+            {
+                throw EolentException.Forbidden();
+            }
+        }
+    }
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -97,6 +121,7 @@ public abstract class EolentDbContext : DbContext
         configurationBuilder.Conventions.Add(_ => new RecordAccessModelConvention(this, _catalog));
         configurationBuilder.Conventions.Add(static _ => new SoftDeleteModelConvention());
         configurationBuilder.Conventions.Add(static _ => new VersionModelConvention());
+        configurationBuilder.Conventions.Add(_ => new BoundTenantModelConvention(this, _catalog));
     }
 
     // Work that needs the numbers of the save (an event whose data carries a document number): run once the counters are taken and before the rows are written, in the same transaction.
@@ -113,12 +138,15 @@ public abstract class EolentDbContext : DbContext
     /// <inheritdoc />
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        SilenceLoad();
         ApplySoftDeletes();
         EnforceAppendOnly();
         EnforceTenancy();
+        EnforceBoundTenant();
         RecordAccessChecks.Enforce(this, _catalog);
         EnforceMoneyScale();
         StampVersions();
+        CheckLoadedRecords();
         if (NumberRequests().Count > 0)
         {
             // The counters are taken inside an asynchronous transaction with the save; a synchronous save would have to block on it.
@@ -147,12 +175,15 @@ public abstract class EolentDbContext : DbContext
     /// <inheritdoc />
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        SilenceLoad();
         ApplySoftDeletes();
         EnforceAppendOnly();
         EnforceTenancy();
+        EnforceBoundTenant();
         RecordAccessChecks.Enforce(this, _catalog);
         EnforceMoneyScale();
         StampVersions();
+        CheckLoadedRecords();
         return SaveWithMappedRetryAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
@@ -196,15 +227,32 @@ public abstract class EolentDbContext : DbContext
             .Select(type => (Type: type, Properties: type.GetIndexes().FirstOrDefault(index => index.GetDatabaseName() == name)?.Properties
                 ?? type.GetKeys().FirstOrDefault(key => key.GetName() == name)?.Properties))
             .FirstOrDefault(static found => found.Properties is not null);
-        return rule.Properties is null
-            ? violation
-            : new UniqueViolationException(violation.Message, violation.InnerException!)
-            {
-                ConstraintName = name,
-                Properties = [.. rule.Properties.Select(static property => property.Name).Where(static property => property != nameof(ITenantScoped.TenantId))],
-                AcrossTenants = typeof(ITenantScoped).IsAssignableFrom(rule.Type.ClrType) && !rule.Properties.Any(static property => property.Name == nameof(ITenantScoped.TenantId)),
-            };
+        if (rule.Properties is null)
+        {
+            // The model does not know this rule (an index added by hand in a migration), so it is not known to leave the tenant out: a 409 that names nothing (spec/error-format.md section 4a).
+            return violation;
+        }
+
+        // The keys that tie a table an entity owns beside its own (an owned collection, the link table of a many-to-many) to the tenant-scoped row: such a table has no tenant column, and a rule of it
+        // that holds the key of an owning row is a rule of that row. Without one it is judged as a rule of the entity's own table without the tenant.
+        var owners = Owners(rule.Type).Where(static key => IsTenantData(key.PrincipalEntityType)).ToList();
+        var held = owners.Where(key => key.Properties.All(rule.Properties.Contains)).SelectMany(static key => key.Properties).ToList();
+        var tenantData = typeof(ITenantScoped).IsAssignableFrom(rule.Type.ClrType) || owners.Count > 0;
+        return new UniqueViolationException(violation.Message, violation.InnerException!)
+        {
+            ConstraintName = name,
+            Properties = [.. rule.Properties.Where(property => property.Name != nameof(ITenantScoped.TenantId) && !held.Contains(property)).Select(static property => property.Name)],
+            AcrossTenants = tenantData && held.Count == 0 && !rule.Properties.Any(static property => property.Name == nameof(ITenantScoped.TenantId)),
+        };
     }
+
+    private static IEnumerable<IReadOnlyForeignKey> Owners(IReadOnlyEntityType type)
+        => type.FindOwnership() is { } ownership
+            ? [ownership]
+            : type.GetForeignKeys().Where(key => key.PrincipalEntityType.GetSkipNavigations().Any(navigation => navigation.JoinEntityType == type));
+
+    private static bool IsTenantData(IReadOnlyEntityType type)
+        => typeof(ITenantScoped).IsAssignableFrom(type.ClrType) || (type.FindOwnership() is { } ownership && IsTenantData(ownership.PrincipalEntityType));
 
     // What a batch of the unit of work must undo outside the database when it rolls back; null outside a batch.
     internal List<Func<Task>>? UndoOnRollback { get; set; }
@@ -395,6 +443,110 @@ public abstract class EolentDbContext : DbContext
         }
     }
 
+    // Inside a load nothing is saved that would leave the process (spec/load.md section 6), whoever added it.
+    private void SilenceLoad()
+    {
+        if (!LoadScope.IsActive)
+        {
+            return;
+        }
+
+        var audited = LoadScope.Current!.Audited;
+        foreach (var entry in ChangeTracker.Entries<IOutboundRow>().Where(static e => e.State == EntityState.Added).ToList())
+        {
+            if (audited && entry.Entity is OutboxRow { Type: Eolent.Kernel.Audit.AuditEntryFactory.EntryEvent })
+            {
+                continue;
+            }
+
+            entry.State = EntityState.Detached;
+        }
+    }
+
+    // What a load has to check before a row is written: a database rounds a decimal with too many places without a word, a number from a series would be a new one in place of the old one,
+    // and the load map needs the version that the record got.
+    private void CheckLoadedRecords()
+    {
+        if (LoadScope.Current is not { } load)
+        {
+            return;
+        }
+
+        if (NumberRequests().Count > 0)
+        {
+            throw new InvalidOperationException("The create assigns a number from a series. A loaded record keeps its old number, so such an entity is not loaded by its normal create (spec/load.md section 5.3).");
+        }
+
+        // A record that is removed for good: its version before, so a delete over a change that was made meanwhile is seen.
+        foreach (var entry in ChangeTracker.Entries<Eolent.Kernel.Domain.IVersioned>().Where(static e => e.State == EntityState.Deleted))
+        {
+            if (load.RecordId is { } removed && entry.Metadata.FindPrimaryKey() is { Properties: [var key] } && entry.Property(key.Name).CurrentValue is Guid value && value == removed)
+            {
+                load.RecordBefore ??= entry.Property(nameof(Eolent.Kernel.Domain.IVersioned.Version)).OriginalValue as string;
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified))
+        {
+            CheckDecimals("", entry.Properties, entry.ComplexProperties);
+
+            if (load.RecordId is { } record && entry.Metadata.FindPrimaryKey() is { Properties: [var id] } && entry.Property(id.Name).CurrentValue is Guid recordKey && recordKey == record)
+            {
+                load.Unowned = entry.Entity is IOwnedByPerson or IOwnedByDepartment
+                    && entry.Entity is not IOwnedByPerson { OwnerUserId: not null } && entry.Entity is not IOwnedByDepartment { DepartmentId: not null };
+            }
+
+            if (entry.Entity is Eolent.Kernel.Domain.IVersioned versioned && entry.Metadata.FindPrimaryKey() is { Properties: [var key] } && entry.Property(key.Name).CurrentValue is Guid own)
+            {
+                if (own == load.RecordId)
+                {
+                    if (entry.State == EntityState.Modified)
+                    {
+                        load.RecordBefore ??= entry.Property(nameof(Eolent.Kernel.Domain.IVersioned.Version)).OriginalValue as string;
+                    }
+
+                    load.RecordVersion = versioned.Version;
+                }
+                else if (entry.State == EntityState.Modified && entry.Property(nameof(Eolent.Kernel.Domain.IVersioned.Version)).OriginalValue is string before)
+                {
+                    load.Change(own, before, versioned.Version);
+                }
+            }
+        }
+    }
+
+    // A decimal with more places than its column keeps would be rounded by the database without a word. A decimal has 28 places at most, so a column that keeps more needs no check. Money has a check of its own (CheckMoney).
+    private static void CheckDecimals(string path, IEnumerable<Microsoft.EntityFrameworkCore.ChangeTracking.PropertyEntry> properties, IEnumerable<Microsoft.EntityFrameworkCore.ChangeTracking.ComplexPropertyEntry> nested)
+    {
+        static string PointerOf(string path, string name) => path + "/" + char.ToLowerInvariant(name[0]) + name[1..];
+        foreach (var property in properties)
+        {
+            if (property.CurrentValue is decimal value && ScaleOf(property.Metadata) is { } scale and <= 28 && decimal.Round(value, scale) != value)
+            {
+                throw new EolentValidationException([new ValidationItem("Eolent.Validation.Invalid", PointerOf(path, property.Metadata.Name))]);
+            }
+        }
+
+        foreach (var part in nested.Where(static p => p.Metadata.ClrType != typeof(Eolent.Kernel.Monetary.Money)))
+        {
+            CheckDecimals(PointerOf(path, part.Metadata.Name), part.Properties, part.ComplexProperties);
+        }
+    }
+
+    // The decimal places the column keeps, from the type it was mapped to; null when the column keeps them all.
+    internal static int? ScaleOf(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyProperty property)
+    {
+        var type = property.FindRelationalTypeMapping()?.StoreType;
+        var open = type?.IndexOf('(', StringComparison.Ordinal) ?? -1;
+        if (open < 0)
+        {
+            return property.GetScale();
+        }
+
+        var parts = type![(open + 1)..type!.IndexOf(')', open)].Split(',');
+        return parts.Length == 2 ? int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture) : 0;
+    }
+
     // Every added or changed row of a versioned entity gets a new version, which is the value the next change must name in If-Match. The old value stays as the original value of the
     // concurrency token, so the UPDATE only matches a row nobody else changed in the meantime.
     private void StampVersions()
@@ -495,9 +647,10 @@ internal static class ManifestTenancy
             {
                 problems.Add($"{type.FullName} is tenantScoped in the manifest of \"{manifest.Name}\" but does not implement ITenantScoped, so its rows would not be isolated by tenant");
             }
-            else if (entity.Tenancy == Tenancy.None && scoped)
+            else if (entity.Tenancy != Tenancy.TenantScoped && scoped)
             {
-                problems.Add($"{type.FullName} has tenancy none in the manifest of \"{manifest.Name}\" but implements ITenantScoped");
+                var declared = entity.Tenancy == Tenancy.None ? "none" : "boundTenant";
+                problems.Add($"{type.FullName} has tenancy {declared} in the manifest of \"{manifest.Name}\" but implements ITenantScoped");
             }
         }
 

@@ -190,6 +190,14 @@ public sealed class SqlServerAcrossTenantsViolationTests(SqlServerFixture fixtur
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The contract of a unique rule of a table an entity owns beside its own, on a real SQL Server.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerOwnedTableViolationTests(SqlServerFixture fixture) : OwnedTableViolationContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
 /// <summary>The AfterNumbering contract on a real SQL Server.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
@@ -258,4 +266,24 @@ public sealed class SqlServerRecordAccessTests(SqlServerFixture fixture) : Recor
 public sealed class SqlServerBatchTests(SqlServerFixture fixture) : BatchContract
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
+/// <summary>The example of a call to another system between two commits (docs/integrations.md), on a real SqlServer.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerOutsideCallTests(SqlServerFixture fixture) : Eolent.Bookings.DataContract.OutsideCallContract
+{
+    protected override string EmptyDatabase() => fixture.EmptyConnectionString(System.Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentSqlServer(connectionString);
+}
+
+/// <summary>The load of old data (spec/load.md) on a real SqlServer.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerLoadTests(SqlServerFixture fixture) : Eolent.Kernel.Data.LoadContract.LoadContract
+{
+    protected override string NewDatabase() => fixture.EmptyConnectionString(System.Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentSqlServer(connectionString);
 }

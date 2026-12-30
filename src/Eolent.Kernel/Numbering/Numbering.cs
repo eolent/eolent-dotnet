@@ -29,6 +29,13 @@ public interface ISequenceAdmin
 
     /// <summary>The counter that was handed out last, or null if the sequence does not exist or nothing was handed out yet. Informational: another request may take the next one at any moment.</summary>
     Task<long?> LastAsync(string key, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Raises the series of the current tenant so that the next counter is above <paramref name="last"/>, and creates it when it does not exist. A series is never lowered. It is what a load of old records, which
+    /// keep their numbers, does with the highest of them (spec/load.md section 9.5).
+    /// </summary>
+    Task RaiseAsync(string key, long last, CancellationToken cancellationToken)
+        => throw new NotSupportedException("This store of series cannot raise one.");
 }
 
 /// <summary>Limits of sequence keys.</summary>

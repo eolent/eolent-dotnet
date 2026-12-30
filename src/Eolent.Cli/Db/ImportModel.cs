@@ -1,0 +1,266 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+namespace Eolent.Cli.Db;
+
+/// <summary>A column of a row class of the generated module.</summary>
+internal sealed record GenColumn(ReportColumn Source, string Member, string Clr, bool Nullable)
+{
+    public string Declared => Clr + (Nullable ? "?" : "");
+}
+
+/// <summary>A table of the generated module: the row class that maps it. A table may belong to several entities, the class is one.</summary>
+internal sealed record GenTable(ReportTable Source, string Class, string KeyColumn, string KeyClr, string IdentifierMember, IReadOnlyList<GenColumn> Columns, string? VersionMember, string? VersionClr, string? VersionColumn)
+{
+    /// <summary>The key is the identifier of the API (a UUID primary key): there is one property for both.</summary>
+    public bool IdentifierIsKey => IdentifierMember == "Key";
+
+    public GenColumn? Find(string column) => Columns.FirstOrDefault(c => c.Source.Column == column);
+}
+
+/// <summary>A table of an entity and the name of its range variable in the entity's query.</summary>
+internal sealed record GenPart(GenTable Table, string Alias, bool Optional);
+
+/// <summary>One property of an entity's answer.</summary>
+internal sealed record GenProperty(string Name, string Wire, string Type, bool Nullable, bool Omit, GenPart Part, GenColumn Column)
+{
+    public string Declared => Type + (Nullable ? "?" : "");
+}
+
+/// <summary>A reference to a record: its API identifier is read with the record (same module) or asked of the other module's contracts (an earlier one).</summary>
+internal sealed record GenReference(GenProperty Property, string Alias, GenTable? Target, string? Module, string? Entity);
+
+internal sealed record GenEntity(ReportEntity Source, IReadOnlyList<GenPart> Parts, IReadOnlyList<GenProperty> Properties, IReadOnlyList<GenReference> References, GenProperty? Created, GenProperty? Updated, GenProperty? Display)
+{
+    /// <summary>The schema of the entity's tables.</summary>
+    public required string Schema { get; init; }
+
+    public string Name => Source.Name;
+
+    public string Plural => Source.Plural;
+
+    public GenTable Root => Parts[0].Table;
+
+    /// <summary>Whether every table of the record has a version, so the record has one.</summary>
+    public bool Versioned => Parts.All(p => p.Table.VersionMember is not null);
+
+    public bool Zoned => new[] { Created, Updated }.Concat(Properties).Any(p => p is not null && p.Column.Source.Zone is not null);
+}
+
+/// <summary>What the generator writes a module from: an answered report.</summary>
+internal sealed record GenModule(ImportReport Report, IReadOnlyList<GenTable> Tables, IReadOnlyList<GenEntity> Entities)
+{
+    public string Name => Report.Module;
+
+    public string Key => Report.Module.ToLowerInvariant();
+
+    public IEnumerable<string> OtherModules => Entities.SelectMany(e => e.References).Select(r => r.Module).OfType<string>().Distinct().Order(StringComparer.Ordinal);
+
+    public bool Zoned => Entities.Any(e => e.Zoned);
+}
+
+/// <summary>Reads an answered report into the model of a module; <see cref="Open"/> names what has to be answered before.</summary>
+internal static class ImportModel
+{
+    private static readonly string[] Reserved = ["Key", "Id", "Version", "CreatedAt", "UpdatedAt", "Equals", "GetHashCode", "ToString", "GetType"];
+
+    /// <summary>What keeps a module from being generated, in the order of the report; empty when the report is answered.</summary>
+    public static IReadOnlyList<string> Open(ImportReport report)
+    {
+        var open = new List<string>(report.Problems);
+        open.AddRange(report.Compatibility.Where(q => q.Answer is null).Select(q => $"compatibility.{q.Id} (safe or breaks): {q.Question}"));
+        var entities = report.Usable().ToList();
+        if (entities.Count == 0)
+        {
+            open.Add("no entity has all its tables imported");
+        }
+
+        foreach (var table in entities.SelectMany(e => e.AllTables()).Distinct().Select(t => report.Table(t)!))
+        {
+            open.AddRange(table.Columns.Where(c => c.Timestamp is { Confirmed: null }).Select(c => $"{table.Table}.{c.Column}: is it the time of {(c.Timestamp!.As == "createdAt" ? "create" : "change")} (timestamp.confirmed: true or false)?"));
+        }
+
+        return open;
+    }
+
+    public static GenModule Build(ImportReport report)
+    {
+        var entities = report.Usable().ToList();
+        var tables = new Dictionary<string, GenTable>(StringComparer.Ordinal);
+        foreach (var name in entities.SelectMany(e => e.AllTables()).Distinct(StringComparer.Ordinal))
+        {
+            tables[name] = Table(report.Table(name)!, report.Database);
+        }
+
+        var built = entities.Select(e => Entity(e, entities, tables, report.Schema)).ToList();
+        return new GenModule(report, [.. tables.Values.OrderBy(t => t.Class, StringComparer.Ordinal)], built);
+    }
+
+    /// <summary>References to a table that no entity covers: the module has no property for them, so the import and the command name each one.</summary>
+    public static IReadOnlyList<(string Column, string Table)> Unreachable(ImportReport report)
+    {
+        var covered = report.Entities.SelectMany(static e => e.AllTables()).ToHashSet(StringComparer.Ordinal);
+        return report.Tables.Where(t => covered.Contains(t.Table))
+            .SelectMany(static t => t.Columns.Where(static c => c.Use == "reference" && c.References is { Module: null }).Select(c => (Column: t.Table + "." + c.Column, c.References!.Table)))
+            .Where(r => !covered.Contains(r.Table))
+            .ToList();
+    }
+
+    private static GenTable Table(ReportTable table, string database)
+    {
+        var adoption = table.Adoption!;
+        var key = table.Columns.First(c => c.Use == "key");
+        var keyClr = Clr(table.Key!.Type, key.DatabaseType, key.Zone);
+        // A part has no identifier; a UUID key is the identifier.
+        var identifier = adoption.Identifier == "key" ? "Key" : adoption.Identifier == "none" ? "" : "Id";
+        var columns = new List<GenColumn>();
+        var reused = adoption.Version.StartsWith("reuse:", StringComparison.Ordinal) ? adoption.Version[6..] : null;
+        foreach (var column in table.Columns.Where(c => c.Use is "field" or "readOnly" or "reference" || c.Column == reused))
+        {
+            var clr = column.Use == "reference" ? OfDatabase(column.DatabaseType) : Clr(column.Type ?? "datetime", column.DatabaseType, column.Zone);
+            var member = column.Property is null ? "Stamp" : Pascal(column.Property);
+            if (column.Use == "reference")
+            {
+                // The column holds the key of another record, of the type the database gives the column.
+                member = (member.EndsWith("Id", StringComparison.Ordinal) ? member[..^2] : member) + "Key";
+            }
+            else if (Reserved.Contains(member))
+            {
+                member = "Source" + member;
+            }
+
+            columns.Add(new GenColumn(column, member, clr, column.Nullable));
+        }
+
+        var doubled = columns.GroupBy(static c => c.Member, StringComparer.Ordinal).FirstOrDefault(static g => g.Count() > 1);
+        if (doubled is not null)
+        {
+            throw new ImportException($"{table.Table}: the columns {string.Join(" and ", doubled.Select(static c => c.Source.Column))} would both be named {doubled.Key}: give one another property name");
+        }
+
+        var (versionMember, versionClr, versionColumn) = adoption.Version switch
+        {
+            "xmin" => ("xmin", "uint", "xmin"),
+            "add" => ("eolent_version", "byte[]", "eolent_version"),
+            "absent" => ((string?)null, (string?)null, (string?)null),
+            _ => (columns.First(c => c.Source.Column == reused).Member, columns.First(c => c.Source.Column == reused).Clr, reused),
+        };
+        return new GenTable(table, Naming.Pascal(Naming.Words(table.Table)) + "Row", key.Column, keyClr, identifier, columns, versionMember, versionClr, versionColumn);
+    }
+
+    private static GenEntity Entity(ReportEntity entity, List<ReportEntity> all, Dictionary<string, GenTable> tables, string schema)
+    {
+        var parts = new List<GenPart> { new(tables[entity.Root], "root", false) };
+        parts.AddRange(entity.RequiredParts.Select((t, i) => new GenPart(tables[t], "p" + (i + 1).ToString(CultureInfo.InvariantCulture), false)));
+        parts.AddRange(entity.OptionalParts.Select((t, i) => new GenPart(tables[t.Table], "o" + (i + 1).ToString(CultureInfo.InvariantCulture), true)));
+
+        var properties = new List<GenProperty>();
+        var references = new List<GenReference>();
+        GenProperty? created = null, updated = null;
+        foreach (var part in parts)
+        {
+            foreach (var column in part.Table.Columns.Where(c => c.Source.Property is not null))
+            {
+                var source = column.Source;
+                var type = source.Use == "reference" ? "Guid" : source.Codes is not null ? "string" : ApiClr(source.Type!);
+                // Without a foreign key that the database enforces, a row may name a record that is gone; a record of another
+                // module may be one that the module does not answer.
+                var nullable = column.Nullable || part.Optional || source is { Use: "reference", References.Enforced: not true } or { Use: "reference", References.Module: not null };
+                var name = Pascal(source.Property!);
+                if (name == entity.Name || Reserved.Contains(name))
+                {
+                    name += "Value";
+                }
+
+                var property = new GenProperty(name, char.ToLowerInvariant(name[0]) + name[1..], type, nullable, part.Optional, part, column);
+                if (source.Timestamp is { Confirmed: true } stamp)
+                {
+                    if (stamp.As == "createdAt")
+                    {
+                        created ??= property;
+                    }
+                    else
+                    {
+                        updated ??= property;
+                    }
+
+                    continue;
+                }
+
+                if (source.Use != "reference")
+                {
+                    properties.Add(property);
+                    continue;
+                }
+
+                var alias = "r" + (references.Count + 1).ToString(CultureInfo.InvariantCulture);
+                if (source.References!.Module is { } module)
+                {
+                    references.Add(new GenReference(property, alias, null, module, source.References.Entity));
+                }
+                else
+                {
+                    // Every table of a record has the root's key, so a reference to a part is one to the root.
+                    var root = all.FirstOrDefault(e => e.AllTables().Contains(source.References.Table))?.Root;
+                    if (root is null)
+                    {
+                        continue;
+                    }
+
+                    // The entity the reference names: the one the referred table is a required part of, else the read-only one over the root (every row), else the first over the root.
+                    var named = all.FirstOrDefault(e => e.RequiredParts.Contains(source.References.Table))
+                        ?? all.Where(e => e.Root == root).OrderByDescending(static e => e.RootOnly).First();
+                    references.Add(new GenReference(property, alias, tables[root], null, named.Name));
+                }
+
+                properties.Add(property);
+            }
+        }
+
+        var twice = properties.Select(static p => p.Name).GroupBy(static n => n, StringComparer.Ordinal).FirstOrDefault(static g => g.Count() > 1);
+        if (twice is not null)
+        {
+            throw new ImportException($"{entity.Name} would have two properties named {twice.Key}: give one of the columns another property name");
+        }
+
+        var display = properties.FirstOrDefault(p => p.Column.Source.Property == entity.DisplayField && p.Type == "string" && !p.Part.Optional && p.Column.Source.Codes is null);
+        return new GenEntity(entity, parts, properties, references, created, updated, display) { Schema = schema };
+    }
+
+    /// <summary>The class of a column as the row holds it: narrow integers stay narrow, a time without a zone is a <c>DateTime</c>.</summary>
+    private static string Clr(string type, string databaseType, string? zone) => type switch
+    {
+        "string" => "string",
+        "int" when databaseType.StartsWith("tinyint", StringComparison.Ordinal) => "byte",
+        "int" when databaseType.StartsWith("smallint", StringComparison.Ordinal) || databaseType == "int2" => "short",
+        "datetime" => zone is null ? "DateTimeOffset" : "DateTime",
+        _ => ApiClr(type),
+    };
+
+    private static string OfDatabase(string databaseType) => databaseType.Split('(', ' ')[0] switch
+    {
+        "tinyint" => "byte",
+        "smallint" or "int2" => "short",
+        "integer" or "int" or "int4" => "int",
+        "bigint" or "int8" => "long",
+        "uuid" or "uniqueidentifier" => "Guid",
+        _ => "string",
+    };
+
+    private static string ApiClr(string type) => type switch
+    {
+        "string" => "string",
+        "int" => "int",
+        "long" => "long",
+        "decimal" => "decimal",
+        "bool" => "bool",
+        "date" => "DateOnly",
+        "datetime" => "DateTimeOffset",
+        "guid" => "Guid",
+        _ => throw new ImportException($"the report names the type {type}, which the generator does not know"),
+    };
+
+    public static string Pascal(string property) => char.ToUpperInvariant(property[0]) + property[1..];
+}

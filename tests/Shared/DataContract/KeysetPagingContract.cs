@@ -79,6 +79,54 @@ public abstract class KeysetPagingContract
         Assert.Equal(expected, seen);
     }
 
+    private sealed class Row
+    {
+        public required Invoice Root { get; init; }
+    }
+
+    /// <summary>The list of an imported entity: ordered by its own key, a text or an identifier, compared through the class that holds the rows of one record.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_list_ordered_by_a_text_or_an_identifier_alone_is_paged_by_the_database(bool text)
+    {
+        var database = Guid.NewGuid().ToString();
+        using var _ = AmbientTenantContext.Use(Tenant);
+        await using (var db = Context(database))
+        {
+            db.Invoices.AddRange("10,9,a,B,c-1,c 1".Split(',').Select(static n => new Invoice { Id = Guid.NewGuid(), Number = n }));
+            await db.SaveChangesAsync();
+        }
+
+        await using var read = Context(database);
+        var source = read.Invoices.AsNoTracking().Select(static i => new Row { Root = i });
+        var ordered = text ? source.OrderBy(static x => x.Root.Number) : source.OrderBy(static x => x.Root.Id);
+        var expected = await ordered.Select(static x => x.Root.Id).ToListAsync();
+
+        var seen = new List<Row>();
+        while (true)
+        {
+            var rows = source;
+            if (seen is [.., { Root: var last }])
+            {
+#pragma warning disable CA1309 // The database compares, by the collation that also orders the rows.
+                rows = text ? rows.Where(x => string.Compare(x.Root.Number, last.Number) > 0) : rows.Where(x => x.Root.Id.CompareTo(last.Id) > 0);
+#pragma warning restore CA1309
+            }
+
+            var page = await (text ? rows.OrderBy(static x => x.Root.Number) : rows.OrderBy(static x => x.Root.Id)).Take(4).ToListAsync();
+            if (page.Count == 0)
+            {
+                break;
+            }
+
+            seen.AddRange(page);
+        }
+
+        Assert.Equal(6, expected.Count);
+        Assert.Equal(expected, seen.Select(static x => x.Root.Id));
+    }
+
     [Theory]
     [InlineData("title", false)]
     [InlineData("title", true)]

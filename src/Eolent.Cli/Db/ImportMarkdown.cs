@@ -36,6 +36,18 @@ internal static class ImportMarkdown
         }
 
         Line();
+        if (ImportModel.Unreachable(report) is { Count: > 0 } unreachable)
+        {
+            Line("## Left out of the module");
+            Line();
+            foreach (var (column, table) in unreachable)
+            {
+                Line($"- {column} refers to the table {table}, which has no entity: the module has no property for it. Import that table, or leave it so.");
+            }
+
+            Line();
+        }
+
         Line("## Entities");
         Line();
         Line("Every entity is read-only until writing is switched on for it (`writing.enabled`), after two answers: does the other application's code keep other data up to date from these tables (balances, stock, totals)? Has it stopped writing them? **It does not check the version: a form opened there before a change here and saved after it overwrites that change without a word. One program should write a table at a time.** Changes the other application makes are not shown in the audit log.");
@@ -122,6 +134,15 @@ internal static class ImportMarkdown
         if (column.References is { } reference)
         {
             yield return "refers to " + reference.Table + (reference.Module is null ? "" : $" of the module {reference.Module}");
+            if (reference.Enforced != true)
+            {
+                yield return "no enforced foreign key: optional in the API, and a row that names a missing record shows no value";
+            }
+        }
+
+        if (column.DeclaredReference is { Answer: "yes" } declared)
+        {
+            yield return "declared, not held by the database" + (declared.RowsWithoutTarget is > 0 ? $"; rows without a target: {declared.RowsWithoutTarget}" : "");
         }
 
         if (column.ConfirmName)
@@ -169,6 +190,12 @@ internal static class ImportMarkdown
                 if (column.Required is { Needed: true, Answer: null } && column.Use != "key")
                 {
                     yield return $"{table.Table}.{column.Column}: where does its value come from on create (request, fixed, timeOfCreate, timeOfChange)? Needed to switch writing on.";
+                }
+
+                if (column.DeclaredReference is { Answer: null } asked)
+                {
+                    yield return $"{table.Table}.{column.Column}: does it hold the key of a row of `{asked.Table}`, without a foreign key that says so? Answer `declaredReference.answer` with yes or no."
+                        + (asked.RowsWithoutTarget is > 0 ? $" Rows that name no row of it: {asked.RowsWithoutTarget}." : "");
                 }
 
                 if (column.Codes is { } codes && codes.Exists(c => c.Name is null))

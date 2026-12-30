@@ -61,12 +61,6 @@ internal static class WebDefinition
     /// <summary>The definition's file of an entity in a module's folder (<c>src/Acme.Tracker</c>).</summary>
     public static string PathOf(string moduleFolder, string entity) => Path.Combine(moduleFolder, "entities", entity + ".json");
 
-    /// <summary>The API path of an entity's list under <c>/api/v1</c> (<c>workitems</c>).</summary>
-    public static string ApiPath(string plural) => plural.ToLowerInvariant();
-
-    /// <summary>The id parameter of an entity's record path (<c>workitemId</c>).</summary>
-    public static string IdParam(string entity) => entity.ToLowerInvariant() + "Id";
-
     /// <summary>
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
@@ -83,8 +77,8 @@ internal static class WebDefinition
             json.WriteString("module", module);
             json.WriteString("entity", entity.Name);
             json.WriteString("plural", entity.Plural);
-            json.WriteString("apiPath", ApiPath(entity.Plural));
-            json.WriteString("idParam", IdParam(entity.Name));
+            json.WriteString("apiPath", entity.Route.Segment);
+            json.WriteString("idParam", entity.Route.IdParam);
             json.WriteString("operationPrefix", char.ToLowerInvariant(module[0]) + module[1..] + entity.Plural);
             // Only an entity without a text field says what names its rows (its key, or id for a short id); with one, the screens choose it from the fields as before.
             if (entity.NameWithoutText is { } named)

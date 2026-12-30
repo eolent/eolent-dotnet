@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
 using Eolent.Kernel.Identifiers;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 
@@ -98,7 +99,7 @@ public sealed class EventEnvelopeFactory
         }
 
         // An entity the manifest does not declare is treated as tenant-scoped, so a mistake never drops tenantid from tenant data.
-        var tenantScoped = entity is null || entity.Tenancy == Tenancy.TenantScoped;
+        var tenantScoped = entity is null || entity.Tenancy != Tenancy.None;
         if (tenantScoped && context.TenantId is null)
         {
             throw new InvalidOperationException($"Event \"{type}\" is about tenant-scoped data but no tenant is established; events never guess a tenant.");
@@ -108,7 +109,8 @@ public sealed class EventEnvelopeFactory
         var (traceParent, traceState) = Trace();
         return new EventEnvelope
         {
-            Id = id ?? _ids.NewId(),
+            // An event made inside a load is dropped, so it must not use up an identifier that belongs to a loaded record.
+            Id = id ?? (LoadScope.IsActive ? Guid.CreateVersion7() : _ids.NewId()),
             Source = "urn:eolent:module:" + module.Name,
             Type = type,
             Time = _time.GetUtcNow(),

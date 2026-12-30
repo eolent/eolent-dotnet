@@ -435,6 +435,7 @@ public static class AuthorizationExtensions
     public static IApplicationBuilder UseEolentAuthorization(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        TenancyApplicationBuilderExtensions.RefuseLoadProgram(app);
         // Check registrations without resolving them: the stores are usually scoped, which the root provider cannot resolve.
         var registered = app.ApplicationServices.GetService<IServiceProviderIsService>()
             ?? throw new InvalidOperationException("The service provider cannot tell which services are registered.");
@@ -467,7 +468,8 @@ public static class AuthorizationExtensions
 
             // Read from the token again instead of relying on the authorization middleware having run: the endpoint answers or fails on its own terms.
             var caller = RequestCaller.Of(context, tenant) ?? throw EolentException.Unauthenticated();
-            var permissions = await services.GetRequiredService<IPermissionChecker>().GetEffectivePermissionsAsync(caller, context.RequestAborted).ConfigureAwait(false);
+            var checker = services.GetRequiredService<IPermissionChecker>();
+            var permissions = checker.Usable(caller, await checker.GetEffectivePermissionsAsync(caller, context.RequestAborted).ConfigureAwait(false));
             var features = await services.GetRequiredService<IFeatureChecker>().GetAllAsync(tenant, context.RequestAborted).ConfigureAwait(false);
             context.Response.Headers.CacheControl = "private, no-store";
 

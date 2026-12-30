@@ -171,7 +171,7 @@ internal static class ImportCode
             queries = $"\n\n    private static {entity}ImportQueries Queries(IServiceProvider services) => ActivatorUtilities.CreateInstance<{entity}ImportQueries>(services);";
         }
 
-        var path = "/api/v1/" + shape.Plural.ToLowerInvariant();
+        var path = "/api/v1/" + shape.Route.Segment;
         var head = Usings(usings) + $$"""
 
             namespace {{ns}}.Api;
@@ -207,7 +207,6 @@ internal static class ImportCode
         return Text($$"""
             using System;
             using System.Threading.Tasks;
-            using Eolent.Kernel.Audit;
             using Eolent.Kernel.Data.{{provider}};
             using DotNet.Testcontainers.Configurations;
             using Eolent.Kernel.Testing.Data.{{provider}};
@@ -243,20 +242,6 @@ internal static class ImportCode
                 public const string Name = "{{module}} import";
             }
 
-            /// <summary>Takes the audit entry of an import, in a test host that loads no audit module (which then records it instead).</summary>
-            public sealed class {{module}}ImportAuditTrail : IAuditTrail
-            {
-                /// <inheritdoc />
-                public void RecordAction(string moduleName, string entity, string? resourceId, string action)
-                {
-                }
-
-                /// <inheritdoc />
-                public void RecordImport(string moduleName, string entity, int count)
-                {
-                }
-            }
-
             /// <summary>A test that needs Docker: skipped, with the reason, on a computer where Docker is not reachable. In CI (the variable <c>CI</c> is set) it is never skipped, so it fails there.</summary>
             [AttributeUsage(AttributeTargets.Method)]
             public sealed class DockerFactAttribute : FactAttribute
@@ -279,7 +264,7 @@ internal static class ImportCode
     {
         var entity = shape.Entity;
         var host = module + "ApiHost";
-        var path = "/api/v1/" + shape.Plural.ToLowerInvariant() + "/actions/import";
+        var path = "/api/v1/" + shape.Route.Segment + "/actions/import";
         var links = shape.Links.Where(static l => !l.Self).ToList();
         var linked = links.Select(static l => l.Property).Concat(shape.Links.Where(static l => l.Self).Select(static l => l.Property)).ToHashSet(StringComparer.Ordinal);
         var values = string.Join("\n", shape.Fields.Where(f => !f.IsSecret && !linked.Contains(f.Name) && (shape.Department is null || f.Name != "DepartmentId")).Select(static f => $"        [\"{f.Wire}\"] = {f.Sample},"));

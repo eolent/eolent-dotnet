@@ -95,7 +95,7 @@ public sealed class WebDelegationTests : IDisposable
         var expected = JsonNode.Parse("""
             {
               "definitionVersion": 2, "module": "Tracker", "entity": "WorkItem", "plural": "WorkItems",
-              "apiPath": "workitems", "idParam": "workitemId", "operationPrefix": "trackerWorkItems",
+              "apiPath": "work-items", "idParam": "workItemId", "operationPrefix": "trackerWorkItems",
               "fields": [
                 { "name": "title", "type": "string", "required": true, "length": 120 },
                 { "name": "estimate", "type": "int", "required": false },
@@ -207,6 +207,20 @@ public sealed class WebDelegationTests : IDisposable
         Assert.Contains(command, _runner.Commands);
         using var definition = JsonDocument.Parse(File.ReadAllText(Definition("Customer")));
         Assert.True(definition.RootElement.GetProperty("softDelete").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Soft_delete_names_the_migration_also_when_the_screens_could_not_be_changed()
+    {
+        MakeWebProject();
+        SetEolentVersion("9.9.9-alpha.1");
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--delete", "--hard-delete", "--ui", "--json"));
+        _output.GetStringBuilder().Clear();
+        _runner.WebAnswer = (1, "{ \"ok\": false, \"steps\": [], \"error\": \"the file was edited\" }");
+
+        Assert.NotEqual(0, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
+
+        Assert.Contains("eolent migrations add SoftDeleteCustomer", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
