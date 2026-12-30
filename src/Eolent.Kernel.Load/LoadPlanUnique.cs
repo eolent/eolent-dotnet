@@ -186,9 +186,15 @@ internal sealed class PlanUnique
         }
     }
 
-    private static string Key(Rule rule, IEnumerable<string> parts)
+    // Null when the form in which the module compares leaves nothing of a part: the field is empty then.
+    private static string? Key(Rule rule, IEnumerable<string> parts)
     {
-        var compared = parts.Select(p => rule.Declared.Compare is { } compare ? compare(p) : p);
+        var compared = parts.Select(p => rule.Declared.Compare is { } compare ? compare(p) : p).ToList();
+        if (compared.Exists(string.IsNullOrEmpty))
+        {
+            return null;
+        }
+
         var key = string.Join('\u001f', compared);
         return rule.IgnoreCase ? key.ToUpperInvariant() : key;
     }
@@ -252,7 +258,11 @@ internal sealed class PlanUnique
                 { } value => Canonical(Convert.ToString(value, CultureInfo.InvariantCulture)!, value.GetType()),
                 null => string.Empty,
             }).ToList();
-            var key = Key(rule, parts);
+            if (Key(rule, parts) is not { } key)
+            {
+                continue;
+            }
+
             if (!rule.Claimed.TryGetValue(key, out var holders))
             {
                 rule.Claimed[key] = holders = [];
