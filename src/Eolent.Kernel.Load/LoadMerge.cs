@@ -288,8 +288,18 @@ public static partial class LoadRunner
                 var db = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
                 foreach (var entity in entities)
                 {
-                    var map = (await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).ToListAsync(cancellationToken).ConfigureAwait(false))
-                        .Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).ToDictionary(static r => r.LegacyId, StringComparer.Ordinal);
+                    // Only the rows that the file names and those that are merged: not the whole map of the entity.
+                    var named = confirmed.Where(c => c.Key.Entity == entity).SelectMany(static c => new[] { c.Key.LegacyId, c.Value }).Where(id => id.StartsWith(prefix, StringComparison.Ordinal))
+                        .Select(LegacyIds.Sha256).Distinct(StringComparer.Ordinal);
+                    var map = new Dictionary<string, LoadMapRow>(StringComparer.Ordinal);
+                    foreach (var keys in named.Chunk(request.BatchSize))
+                    {
+                        foreach (var row in (await MapAsync(db, entity, keys, cancellationToken).ConfigureAwait(false)).Values)
+                        {
+                            map[row.LegacyId] = row;
+                        }
+                    }
+
                     foreach (var ((_, merged), survivor) in confirmed.Where(c => c.Key.Entity == entity))
                     {
                         if (map.TryGetValue(merged, out var apart) && apart.State != "merged")
@@ -307,8 +317,19 @@ public static partial class LoadRunner
                     }
 
                     // What is merged stays merged, whatever the file says now.
-                    var creators = map.Values.Where(static r => r.State != "merged").GroupBy(static r => r.NewId).ToDictionary(static g => g.Key, static g => g.Min(r => r.LegacyId)!);
-                    foreach (var row in map.Values.Where(static r => r.State == "merged"))
+                    var already = (await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.State == "merged").ToListAsync(cancellationToken).ConfigureAwait(false))
+                        .Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+                    var creators = new Dictionary<Guid, string>();
+                    foreach (var ids in already.Select(static r => r.NewId).Distinct().Chunk(request.BatchSize))
+                    {
+                        var rows = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.State != "merged" && ids.Contains(r.NewId)).ToListAsync(cancellationToken).ConfigureAwait(false);
+                        foreach (var group in rows.Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).GroupBy(static r => r.NewId))
+                        {
+                            creators[group.Key] = group.Min(static r => r.LegacyId)!;
+                        }
+                    }
+
+                    foreach (var row in already)
                     {
                         if (creators.TryGetValue(row.NewId, out var survivor))
                         {

@@ -138,8 +138,8 @@ public static partial class LoadRunner
         var entries = new List<LoadPlanEntry>();
         var problems = new List<string>();
         // The rows that would have a record, per entity: those of this plan and those the database has.
-        var waiting = new List<(string Entity, string Field, string Target, string LegacyId)>();
-        var there = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var waiting = new List<(string Entity, string Field, string Target, UInt128 Row)>();
+        var there = new Dictionary<string, HashSet<UInt128>>(StringComparer.Ordinal);
         var unmatched = new HashSet<string>(StringComparer.Ordinal);
 
         var scope = services.CreateAsyncScope();
@@ -148,8 +148,11 @@ public static partial class LoadRunner
             var db = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
             foreach (var entity in plan.Entries.Select(static e => e.Entity).Distinct(StringComparer.Ordinal))
             {
-                there[entity] = (await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).Select(static r => r.LegacyId).ToListAsync(cancellationToken).ConfigureAwait(false))
-                    .ToHashSet(StringComparer.Ordinal);
+                var here = there[entity] = [];
+                await foreach (var legacyId in db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).Select(static r => r.LegacyId).AsAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
+                {
+                    here.Add(LegacyIds.Short(legacyId));
+                }
             }
 
             var snapshot = await request.Source.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -181,7 +184,7 @@ public static partial class LoadRunner
                     var counts = new LoadEntryResult { Entity = entry.Entity, Table = entry.Mapping.Name };
                     var (merged, refused) = (0, 0);
                     // A row is there for the entries after its own; a reference to a row of the same entry needs "later".
-                    var added = new List<string>();
+                    var added = new List<UInt128>();
                     await foreach (var (row, rows) in RowsOfAsync(snapshot, plan, source, entry, users, counts, cancellationToken).ConfigureAwait(false))
                     {
                         if (row.LegacyId is { } legacyId && rows == 1 && into.ContainsKey((entry.Entity, legacyId)))
@@ -195,16 +198,17 @@ public static partial class LoadRunner
                             row.Rejection = new LoadRowException(LoadRowException.Duplicate);
                         }
 
-                        var later = new List<(string Field, string Entity, string LegacyId)>();
+                        var later = new List<(string Field, string Entity, UInt128 Row)>();
                         foreach (var (field, target) in row.References)
                         {
                             var entity = field.Target!.Entity;
-                            if (!there[entity].Contains(into.GetValueOrDefault((entity, target), target)))
+                            var wanted = LegacyIds.Short(into.GetValueOrDefault((entity, target), target));
+                            if (!there[entity].Contains(wanted))
                             {
                                 if (entry.Mapping.Later.Contains(field.Name, StringComparer.Ordinal))
                                 {
                                     // The run fills it after every record is written, so a row further down is found too: it is counted when all rows are read.
-                                    later.Add((field.Name, entity, into.GetValueOrDefault((entity, target), target)));
+                                    later.Add((field.Name, entity, wanted));
                                 }
                                 else
                                 {
@@ -221,8 +225,8 @@ public static partial class LoadRunner
                             continue;
                         }
 
-                        added.Add(row.LegacyId!);
-                        waiting.AddRange(later.Select(l => (entry.Entity, l.Field, l.Entity, l.LegacyId)));
+                        added.Add(LegacyIds.Short(row.LegacyId!));
+                        waiting.AddRange(later.Select(l => (entry.Entity, l.Field, l.Entity, l.Row)));
                         foreach (var (code, field) in row.Marks)
                         {
                             marks[(entry.Entity, field, code)] = marks.GetValueOrDefault((entry.Entity, field, code)) + 1;
@@ -301,9 +305,9 @@ public static partial class LoadRunner
                     files.Add(new LoadPlanFiles(part.Entity, part.Mapping.From, read, missing, outside));
                 }
 
-                foreach (var (entity, field, target, legacyId) in waiting)
+                foreach (var (entity, field, target, wanted) in waiting)
                 {
-                    if (!there[target].Contains(legacyId))
+                    if (!there[target].Contains(wanted))
                     {
                         marks[(entity, field, "unresolved")] = marks.GetValueOrDefault((entity, field, "unresolved")) + 1;
                     }

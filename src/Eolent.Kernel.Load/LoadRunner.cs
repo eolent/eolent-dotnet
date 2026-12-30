@@ -301,7 +301,7 @@ public static partial class LoadRunner
         private readonly HashSet<string> _unmatched = new(StringComparer.Ordinal);
         private Dictionary<string, Guid?>? _users;
         // The keys of the rows each entry read and keeps: what is in the map and not here is gone.
-        private readonly Dictionary<PlanEntry, HashSet<string>> _seen = [];
+        private readonly Dictionary<PlanEntry, HashSet<UInt128>> _seen = [];
         private LoadConfirmation _confirmed = new(0, 0);
         private int _overwritten;
         private int _deletedGone;
@@ -390,13 +390,13 @@ public static partial class LoadRunner
         private async Task LoadAsync(ILoadSnapshot snapshot, PlanEntry entry, LoadEntryResult result, CancellationToken cancellationToken)
         {
             var batch = new List<PreparedRow>(request.BatchSize);
-            var seen = _seen[entry] = new HashSet<string>(StringComparer.Ordinal);
+            var seen = _seen[entry] = [];
             await foreach (var (row, rows) in ReadRowsAsync(snapshot, entry, result, cancellationToken).ConfigureAwait(false))
             {
                 Notice(entry, row);
                 if (row.LegacyKey is { } key)
                 {
-                    seen.Add(key);
+                    seen.Add(LegacyIds.ShortOfKey(key));
                 }
 
                 if (row.LegacyId is { } legacyId)
