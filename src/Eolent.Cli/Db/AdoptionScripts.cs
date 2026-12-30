@@ -360,20 +360,24 @@ internal static partial class AdoptionScripts
         yield return PostgreSqlLocked($"{entry.Table}: make eolent_id required (no new scan)", "NOT " + required, $"ALTER TABLE {table} ALTER COLUMN eolent_id SET NOT NULL");
         yield return PostgreSqlLocked($"{entry.Table}: drop the check, which is no longer needed", constraint, $"ALTER TABLE {table} DROP CONSTRAINT {Pg(check)}");
         yield return PostgreSqlLocked($"{entry.Table}: drop an index that a stopped run left invalid",
-            $"EXISTS (SELECT 1 FROM pg_catalog.pg_index WHERE indexrelid = to_regclass({Text(indexName)}) AND NOT indisvalid)",
+            $"{PostgreSqlOurIndex(relation, indexName)} AND EXISTS (SELECT 1 FROM pg_catalog.pg_index WHERE indexrelid = to_regclass({Text(indexName)}) AND NOT indisvalid)",
             $"DROP INDEX {indexName}");
         // CONCURRENTLY waits for older transactions without blocking anybody, so it has no timeout: one would leave an invalid index behind.
         yield return new ScriptStep($"{entry.Table}: the unique index, built while writes go on", $"CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS {Pg(index)} ON {table} (eolent_id);");
         yield return new ScriptStep($"{entry.Table}: check the index", $"""
             DO $eolent$
             BEGIN
-              IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_index WHERE indexrelid = to_regclass({Text(indexName)}) AND indrelid = {relation} AND indisvalid) THEN
-                RAISE EXCEPTION 'the unique index of eolent_id is missing or invalid: run the script again';
+              IF NOT ({PostgreSqlOurIndex(relation, indexName)} AND EXISTS (SELECT 1 FROM pg_catalog.pg_index WHERE indexrelid = to_regclass({Text(indexName)}) AND indisvalid)) THEN
+                RAISE EXCEPTION 'the unique index of eolent_id is missing or invalid: run the script again; if another index has the name %, rename it first', {Text(indexName)};
               END IF;
             END
             $eolent$;
             """);
     }
+
+    // Whether the index of the adoption's name is the one it makes: unique, on eolent_id of this table and nothing else. A name alone says nothing.
+    private static string PostgreSqlOurIndex(string relation, string indexName)
+        => $"EXISTS (SELECT 1 FROM pg_catalog.pg_index i JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] WHERE i.indexrelid = to_regclass({Text(indexName)}) AND i.indrelid = {relation} AND i.indisunique AND i.indnatts = 1 AND a.attname = 'eolent_id')";
 
     // Inside the text of an EXECUTE an apostrophe is written twice.
     private static string Quoted(string identifier) => identifier.Replace("'", "''", StringComparison.Ordinal);
@@ -391,7 +395,7 @@ internal static partial class AdoptionScripts
         var index = Pg(schema) + "." + Pg(AdoptionMarks.IndexName(DbKind.PostgreSql, name));
         return PostgreSqlLocked($"{name}: put the mark back on an eolent_id that has the names of this script",
             $"EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = {relation} AND a.attname = 'eolent_id' AND NOT a.attisdropped AND pg_catalog.col_description(a.attrelid, a.attnum) IS NULL) "
-            + $"AND (EXISTS (SELECT 1 FROM pg_catalog.pg_index WHERE indrelid = {relation} AND indexrelid = to_regclass({Text(index)})) OR EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid = {relation} AND conname = {Text(AdoptionMarks.CheckName(name))}))",
+            + $"AND ({PostgreSqlOurIndex(relation, index)} OR EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid = {relation} AND conname = {Text(AdoptionMarks.CheckName(name))}))",
             PostgreSqlMarkIt(table, module));
     }
 
@@ -401,7 +405,19 @@ internal static partial class AdoptionScripts
         var relation = $"to_regclass({Text(table)})";
         var check = AdoptionMarks.CheckName(name);
         yield return PostgreSqlRestoreMark(schema, name, module);
-        yield return new ScriptStep($"{name}: drop the unique index while writes go on", $"DROP INDEX CONCURRENTLY IF EXISTS {Pg(schema)}.{Pg(AdoptionMarks.IndexName(DbKind.PostgreSql, name))};");
+        var indexName = Pg(schema) + "." + Pg(AdoptionMarks.IndexName(DbKind.PostgreSql, name));
+        var ours = PostgreSqlOurIndex(relation, indexName);
+        yield return new ScriptStep($"{name}: name an index of the adoption's name that is not the adoption's", $"""
+            DO $eolent$
+            BEGIN
+              IF to_regclass({Text(indexName)}) IS NOT NULL AND NOT {ours} THEN
+                RAISE NOTICE 'the index % is not the one this adoption added: it is left as it is', {Text(indexName)};
+              END IF;
+            END
+            $eolent$;
+            """);
+        // Not CONCURRENTLY, which cannot be run on a condition: dropping takes the lock for a moment only, as dropping the column below does.
+        yield return PostgreSqlLocked($"{name}: drop the unique index that the adoption added", $"{ours} AND {PostgreSqlMarked(relation, module)}", $"DROP INDEX {indexName}");
         yield return PostgreSqlLocked($"{name}: drop the check", $"EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid = {relation} AND conname = {Text(check)})",
             $"ALTER TABLE {table} DROP CONSTRAINT {Pg(check)}");
         yield return PostgreSqlLocked($"{name}: drop eolent_id, if this adoption added it", PostgreSqlMarked(relation, module),
@@ -455,6 +471,8 @@ internal static partial class AdoptionScripts
           END TRY
           BEGIN CATCH
             IF @@TRANCOUNT > 0 ROLLBACK;
+            -- A statement that failed in its transaction has not come to the line that resets this.
+            SET XACT_ABORT OFF;
             IF ERROR_NUMBER() NOT IN (1222, 1205) OR @attempt >= {Attempts}
             BEGIN
               SET LOCK_TIMEOUT -1;
@@ -470,6 +488,11 @@ internal static partial class AdoptionScripts
     private static string SqlServerMarked(string schema, string table, string column, string module)
         => $"EXISTS (SELECT 1 FROM sys.extended_properties p JOIN sys.columns c ON c.object_id = p.major_id AND c.column_id = p.minor_id WHERE p.class = 1 AND p.name = N{Text(AdoptionMarks.Property)} "
             + $"AND CAST(p.value AS nvarchar(200)) = N{Text(module)} AND p.major_id = OBJECT_ID({Object(schema, table)}) AND c.name = N{Text(column)})";
+
+    // As for PostgreSQL: the index of the adoption is the unique one of its name on eolent_id, not any index of the name.
+    private static string SqlServerOurIndex(string id, string index)
+        => $"EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.index_columns k ON k.object_id = i.object_id AND k.index_id = i.index_id AND k.key_ordinal = 1 JOIN sys.columns c ON c.object_id = k.object_id AND c.column_id = k.column_id "
+            + $"WHERE i.object_id = OBJECT_ID({id}) AND i.name = N{Text(index)} AND i.is_unique = 1 AND c.name = N'eolent_id' AND (SELECT COUNT(*) FROM sys.index_columns x WHERE x.object_id = i.object_id AND x.index_id = i.index_id) = 1)";
 
     private static string SqlServerMarkIt(string schema, string table, string column, string module)
         => $"EXEC sys.sp_addextendedproperty @name = N{Text(AdoptionMarks.Property)}, @value = N{Text(module)}, @level0type = N'SCHEMA', @level0name = N{Text(schema)}, @level1type = N'TABLE', @level1name = N{Text(table)}, @level2type = N'COLUMN', @level2name = N{Text(column)}";
@@ -491,7 +514,7 @@ internal static partial class AdoptionScripts
         var id = Object(schema, name);
         return SqlServerLocked($"{name}: put the mark back on an eolent_id that has the names of this script",
             $"COL_LENGTH({id}, N'eolent_id') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.extended_properties p JOIN sys.columns c ON c.object_id = p.major_id AND c.column_id = p.minor_id WHERE p.class = 1 AND p.name = N{Text(AdoptionMarks.Property)} AND p.major_id = OBJECT_ID({id}) AND c.name = N'eolent_id') "
-            + $"AND (EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID({id}) AND name = N{Text(AdoptionMarks.IndexName(DbKind.SqlServer, name))}) "
+            + $"AND ({SqlServerOurIndex(id, AdoptionMarks.IndexName(DbKind.SqlServer, name))} "
             + $"OR EXISTS (SELECT 1 FROM sys.default_constraints WHERE parent_object_id = OBJECT_ID({id}) AND name = N{Text(AdoptionMarks.DefaultName(name))}))",
             SqlServerMarkIt(schema, name, "eolent_id", module));
     }
@@ -561,7 +584,8 @@ internal static partial class AdoptionScripts
         var table = Ms(schema.Schema) + "." + Ms(name);
         var id = Object(schema.Schema, name);
         var index = AdoptionMarks.IndexName(DbKind.SqlServer, name);
-        var condition = $"NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID({id}) AND name = N{Text(index)})";
+        // Where another index has the name, building fails and says so, rather than passing for built.
+        var condition = "NOT " + SqlServerOurIndex(id, index);
         // Not a filtered index: one would refuse the writes of every connection that does not use the SET options it needs.
         var create = $"CREATE UNIQUE NONCLUSTERED INDEX {Ms(index)} ON {table} ([eolent_id])";
         if (!schema.OnlineIndexes)
@@ -593,7 +617,7 @@ internal static partial class AdoptionScripts
             BEGIN
               SET XACT_ABORT ON;
               BEGIN TRANSACTION;
-              IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID({id}) AND name = N{Text(index)})
+              IF {SqlServerOurIndex(id, index)}
                 DROP INDEX {Ms(index)} ON {table};
               ALTER TABLE {table} ALTER COLUMN [eolent_id] uniqueidentifier NOT NULL;
               CREATE UNIQUE NONCLUSTERED INDEX {Ms(index)} ON {table} ([eolent_id]);
@@ -613,7 +637,12 @@ internal static partial class AdoptionScripts
             var fallback = AdoptionMarks.DefaultName(name);
             var marked = SqlServerMarked(schema, name, "eolent_id", module);
             yield return SqlServerRestoreMark(schema, name, module);
-            yield return SqlServerLocked($"{name}: drop the unique index", $"EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID({id}) AND name = N{Text(index)}) AND {marked}", $"DROP INDEX {Ms(index)} ON {table}");
+            var ours = SqlServerOurIndex(id, index);
+            yield return new ScriptStep($"{name}: name an index of the adoption's name that is not the adoption's", $"""
+                IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID({id}) AND name = N{Text(index)}) AND NOT {ours}
+                  PRINT N{Text("the index " + index + " is not the one this adoption added: it is left as it is")};
+                """);
+            yield return SqlServerLocked($"{name}: drop the unique index that the adoption added", $"{ours} AND {marked}", $"DROP INDEX {Ms(index)} ON {table}");
             yield return SqlServerLocked($"{name}: drop the default", $"OBJECT_ID(N{Text(Ms(schema) + "." + Ms(fallback))}, N'D') IS NOT NULL AND {marked}", $"ALTER TABLE {table} DROP CONSTRAINT {Ms(fallback)}");
             yield return SqlServerLocked($"{name}: drop eolent_id, if this adoption added it", marked, $"ALTER TABLE {table} DROP COLUMN [eolent_id]");
         }
