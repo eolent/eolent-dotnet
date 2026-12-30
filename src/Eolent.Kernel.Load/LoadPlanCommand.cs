@@ -41,7 +41,11 @@ public sealed class LoadPlanRequest
 }
 
 /// <summary>What one entry would read.</summary>
-public sealed record LoadPlanEntry(string Entity, string Table, int Read, int LeftOut, int Merged, int Rejected);
+public sealed record LoadPlanEntry(string Entity, string Table, int Read, int LeftOut, int Merged, int Rejected)
+{
+    /// <summary>How many of the rejected rows are rejected only because a row that they refer to is.</summary>
+    public int ForReferred { get; init; }
+}
 
 /// <summary>Records that would be loaded with a mark that the values alone give. Marks of a module's rules appear in a run.</summary>
 public sealed record LoadPlanMark(string Entity, string Field, string Code, int Count);
@@ -65,8 +69,8 @@ public sealed record LoadPlanFiles(string Entity, string From, int Read, int Mis
 public sealed record LoadPlanHistory(string Entity, string From, int Read, int Rejected, int Expired, IReadOnlyList<string> Values, IReadOnlyList<string> Redacted);
 
 /// <summary>
-/// What a run would do, as far as the old data, the mapping and the application's model say (spec/load.md section 1). What only the module and the database can tell, such as a unique value or a business rule, shows
-/// in a run. It names old rows, which can be personal data.
+/// What a run would do, as far as the old data, the mapping and the application's model say (spec/load.md section 1), with the unique values that the model and the writers declare. What only the module and the database
+/// can tell, such as a business rule, shows in a run. It names old rows, which can be personal data.
 /// </summary>
 public sealed class LoadPlanReport
 {
@@ -78,6 +82,9 @@ public sealed class LoadPlanReport
 
     /// <summary>Other things to look at.</summary>
     public required IReadOnlyList<LoadListed> Listed { get; init; }
+
+    /// <summary>The rows that hold one value of which only one record may.</summary>
+    public IReadOnlyList<LoadPlanRepeat> Repeated { get; init; } = [];
 
     /// <summary>What would be found of the old files.</summary>
     public IReadOnlyList<LoadPlanFiles> Files { get; init; } = [];
@@ -141,6 +148,9 @@ public static partial class LoadRunner
         var waiting = new List<(string Entity, string Field, string Target, UInt128 Row)>();
         var there = new Dictionary<string, HashSet<UInt128>>(StringComparer.Ordinal);
         var unmatched = new HashSet<string>(StringComparer.Ordinal);
+        var records = new Dictionary<string, Dictionary<UInt128, Guid>>(StringComparer.Ordinal);
+        var refusedRows = new Dictionary<string, HashSet<UInt128>>(StringComparer.Ordinal);
+        var repeated = new List<LoadPlanRepeat>();
 
         var scope = services.CreateAsyncScope();
         await using (scope.ConfigureAwait(false))
@@ -149,9 +159,13 @@ public static partial class LoadRunner
             foreach (var entity in plan.Entries.Select(static e => e.Entity).Distinct(StringComparer.Ordinal))
             {
                 var here = there[entity] = [];
-                await foreach (var legacyId in db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).Select(static r => r.LegacyId).AsAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
+                var made = records[entity] = [];
+                refusedRows[entity] = [];
+                await foreach (var row in db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).Select(static r => new { r.LegacyId, r.NewId }).AsAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
-                    here.Add(LegacyIds.Short(legacyId));
+                    var old = LegacyIds.Short(row.LegacyId);
+                    here.Add(old);
+                    made[old] = row.NewId;
                 }
             }
 
@@ -182,7 +196,8 @@ public static partial class LoadRunner
                 foreach (var entry in plan.Entries)
                 {
                     var counts = new LoadEntryResult { Entity = entry.Entity, Table = entry.Mapping.Name };
-                    var (merged, refused) = (0, 0);
+                    var (merged, refused, behind) = (0, 0, 0);
+                    var unique = await PlanUnique.ReadAsync(db, entry, request.TenantId, records, cancellationToken).ConfigureAwait(false);
                     // A row is there for the entries after its own; a reference to a row of the same entry needs "later".
                     var added = new List<UInt128>();
                     await foreach (var (row, rows) in RowsOfAsync(snapshot, plan, source, entry, users, counts, cancellationToken).ConfigureAwait(false))
@@ -199,6 +214,13 @@ public static partial class LoadRunner
                         }
 
                         var later = new List<(string Field, string Entity, UInt128 Row)>();
+                        var onlyBehind = false;
+                        var values = unique.Values(row, (field, target) =>
+                        {
+                            var entity = field.Target!.Entity;
+                            var wanted = LegacyIds.Short(into.GetValueOrDefault((entity, target), target));
+                            return (wanted, records[entity].TryGetValue(wanted, out var made) ? made : null);
+                        });
                         foreach (var (field, target) in row.References)
                         {
                             var entity = field.Target!.Entity;
@@ -212,15 +234,27 @@ public static partial class LoadRunner
                                 }
                                 else
                                 {
+                                    onlyBehind |= row.Rejection is null && refusedRows[entity].Contains(wanted);
                                     row.Rejection ??= new LoadRowException(LoadRowException.UnknownValue, field.Name);
                                 }
                             }
                         }
 
                         row.Rejection ??= Try(entry, row);
+                        if (row.Rejection is null && row.LegacyId is { } claiming && unique.Claim(values, claiming) is { } taken)
+                        {
+                            row.Rejection = new LoadRowException(taken.Code, taken.Field);
+                        }
+
                         if (row.Rejection is { } rejection)
                         {
                             refused += rows;
+                            behind += onlyBehind ? rows : 0;
+                            if (row.LegacyId is { } lost)
+                            {
+                                refusedRows[entry.Entity].Add(LegacyIds.Short(lost));
+                            }
+
                             rejected.Add(new LoadRejection(entry.Entity, row.LegacyId, rejection.Field, rejection.Code));
                             continue;
                         }
@@ -245,7 +279,8 @@ public static partial class LoadRunner
                     }
 
                     there[entry.Entity].UnionWith(added);
-                    entries.Add(new LoadPlanEntry(entry.Entity, entry.Mapping.Name, counts.Read, counts.LeftOut, merged, refused));
+                    repeated.AddRange(unique.Repeats(entry.Entity));
+                    entries.Add(new LoadPlanEntry(entry.Entity, entry.Mapping.Name, counts.Read, counts.LeftOut, merged, refused) { ForReferred = behind });
                 }
 
                 var carried = new List<LoadPlanHistory>();
@@ -318,6 +353,7 @@ public static partial class LoadRunner
                 {
                     Entries = entries,
                     Rejected = rejected,
+                    Repeated = repeated,
                     Listed = listed,
                     History = carried,
                     Files = files,

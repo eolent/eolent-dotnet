@@ -122,6 +122,22 @@ Measured on PostgreSQL with `build/measure-load.sh`: a test application with cus
 
 `check` reads the new data in many statements, not in one state of the database. Keep the application closed to writes from the start of the check to the close: a report holds only if nobody wrote meanwhile, and says so. A record written during a check can be missed or counted in one check and not in another.
 
+## Unique values
+
+`plan` names the rows that a unique rule will refuse: two old rows with one value of a property that only one record may hold, and a value that a record of the application holds already. It lists the entity, the fields, the rule and the old rows, never the value, and it counts the rows that would be rejected because the row they refer to is. There is no option that loads them anyway: merge the rows (a rule in `merge`, then `duplicates`, then confirm the groups), or map the field so that the values differ.
+
+The rules it knows are the unique indexes of the application's model over fields that a mapping sets, and the rules that a writer declares for what a module checks in its code:
+
+```csharp
+new LoadWriter<CreateCompany>
+{
+    // ...
+    Unique = [new LoadUniqueRule(["taxNumber"], "Parties.Company.TaxNumberExists") { Compare = static number => number.Replace(" ", string.Empty).ToUpperInvariant() }],
+}
+```
+
+An index with a filter is read only when the filter says "is not null" or names `IsDeleted`. Texts are compared as the database compares them: without case on SQL Server, unless the column compares exactly.
+
 ## What only a run shows
 
-`plan` does not write, so unique values, references the database enforces and the rules of the modules show only in a run. Rehearse into a database that is thrown away.
+`plan` does not write, so the rules of the modules, references the database enforces and unique values that neither the model nor a writer declares show only in a run. Rehearse into a database that is thrown away.

@@ -1,0 +1,258 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+
+namespace Eolent.Kernel.Load;
+
+/// <summary>
+/// Fields of which only one record may hold a value, where the application's model has no unique index that says it: a rule that the module checks in its code. A plan reads it to say which rows a run will refuse.
+/// </summary>
+/// <param name="Fields">The fields, as a mapping names them; together they are one value.</param>
+/// <param name="Code">The code the module refuses the second one with.</param>
+public sealed record LoadUniqueRule(IReadOnlyList<string> Fields, string Code)
+{
+    /// <summary>The form in which the module compares a value, such as a number without its spaces; without it, the value as it is.</summary>
+    public Func<string, string>? Compare { get; init; }
+}
+
+/// <summary>Old rows that hold one value of which only one record may.</summary>
+/// <param name="Entity">The entity.</param>
+/// <param name="Code">The rule.</param>
+/// <param name="Fields">The fields of the rule.</param>
+/// <param name="LegacyIds">The rows, the one a run would load first; the value itself is never named.</param>
+/// <param name="AlreadyThere">Whether a record that is in the application already holds it: then none of the rows would be loaded.</param>
+public sealed record LoadPlanRepeat(string Entity, string Code, IReadOnlyList<string> Fields, IReadOnlyList<string> LegacyIds, bool AlreadyThere);
+
+// The unique values of one entry: of the application's unique indexes and of the writer's rules.
+internal sealed class PlanUnique
+{
+    private sealed record Rule(LoadUniqueRule Declared, IReadOnlyList<PlanField> Fields, IReadOnlyList<IProperty?> Properties, bool IgnoreCase)
+    {
+        // The value, and the record that holds it: one that is there already (its id), or an old row of this plan.
+        public Dictionary<string, List<(Guid? Record, string? LegacyId)>> Claimed { get; } = new(StringComparer.Ordinal);
+    }
+
+    private readonly List<Rule> _rules = [];
+
+    // The record that a load made already, by the short form of the legacy identifier: it holds its own value.
+    private Dictionary<UInt128, Guid> _mine = new Dictionary<UInt128, Guid>();
+
+    public static async Task<PlanUnique> ReadAsync(
+        EolentDbContext db, PlanEntry entry, Guid tenantId, IReadOnlyDictionary<string, Dictionary<UInt128, Guid>> records, CancellationToken cancellationToken)
+    {
+        var unique = new PlanUnique { _mine = records.GetValueOrDefault(entry.Entity) ?? [] };
+        // Filters and collations of columns are in the model that migrations read only.
+        var type = db.GetService<IDesignTimeModel>().Model.FindEntityType(entry.Writer.RecordType);
+        var sqlServer = db.Database.ProviderName?.Contains("SqlServer", StringComparison.Ordinal) == true;
+        var fields = entry.Fields.ToDictionary(static f => f.Name, StringComparer.OrdinalIgnoreCase);
+
+        var declared = new List<LoadUniqueRule>(entry.Writer.Unique);
+        foreach (var index in type?.GetIndexes().Where(static i => i.IsUnique) ?? [])
+        {
+            // A filtered index holds for some of the rows only; which, is not read here, except "is not null" and "is not deleted".
+            var filter = index.GetFilter();
+            var names = index.Properties.Select(static p => p.Name).Where(static n => n is not ("TenantId" or "LegacyId")).ToList();
+            if (names.Count == 0 || index.Properties.Any(static p => p.Name == "LegacyId") || !names.All(fields.ContainsKey)
+                || (filter is not null && !filter.Contains("IS NOT NULL", StringComparison.OrdinalIgnoreCase) && !filter.Contains("IsDeleted", StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            var named = names.Select(n => fields[n].Name).ToList();
+            if (!declared.Any(d => d.Fields.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(named.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase)))
+            {
+                declared.Add(new LoadUniqueRule(named, LoadRowException.Duplicate));
+            }
+        }
+
+        foreach (var rule in declared)
+        {
+            if (rule.Fields.Count == 0 || !rule.Fields.All(fields.ContainsKey))
+            {
+                continue;
+            }
+
+            var mapped = rule.Fields.Select(n => fields[n]).ToList();
+            var properties = mapped.Select(f => type?.GetProperties().FirstOrDefault(p => string.Equals(p.Name, f.Name, StringComparison.OrdinalIgnoreCase))).ToList();
+            // SQL Server compares texts without case, unless the column says that it compares them exactly.
+            var ignoreCase = sqlServer && properties.Any(static p => p is { } text && text.ClrType == typeof(string) && text.GetCollation() is null);
+            var read = new Rule(rule, mapped, properties, ignoreCase);
+            if (type is not null && properties.All(static p => p is not null))
+            {
+                await (Task)typeof(PlanUnique).GetMethod(nameof(ThereAsync), BindingFlags.NonPublic | BindingFlags.Static)!
+                    .MakeGenericMethod(type.ClrType)
+                    .Invoke(null, [db, read, type, tenantId, cancellationToken])!;
+            }
+
+            unique._rules.Add(read);
+        }
+
+        return unique;
+    }
+
+    // What the row would hold, per rule; null where a part is empty, which no unique rule counts. Read before the row is bound, which changes its references.
+    public IReadOnlyList<string?> Values(PreparedRow row, Func<PlanField, string, (UInt128 Row, Guid? Record)> referred)
+    {
+        var values = new string?[_rules.Count];
+        for (var i = 0; i < _rules.Count; i++)
+        {
+            var rule = _rules[i];
+            var parts = new List<string>(rule.Fields.Count);
+            for (var j = 0; j < rule.Fields.Count; j++)
+            {
+                var field = rule.Fields[j];
+                string? part = null;
+                if (row.References.FirstOrDefault(r => r.Field.Name == field.Name) is { Field: not null } reference)
+                {
+                    var (old, record) = referred(reference.Field, reference.LegacyId);
+                    part = record?.ToString("D") ?? "row " + old.ToString(CultureInfo.InvariantCulture);
+                }
+                else if (row.Values[field.Name] is JsonValue value)
+                {
+                    part = Canonical(value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : value.ToJsonString(), rule.Properties[j]?.ClrType ?? typeof(string));
+                }
+
+                if (string.IsNullOrEmpty(part))
+                {
+                    break;
+                }
+
+                parts.Add(part);
+            }
+
+            values[i] = parts.Count == rule.Fields.Count ? Key(rule, parts) : null;
+        }
+
+        return values;
+    }
+
+    // Takes the values of the row for it, or says which rule has given one of them away.
+    public (string Code, string Field)? Claim(IReadOnlyList<string?> values, string legacyId)
+    {
+        var mine = _mine.TryGetValue(LegacyIds.Short(legacyId), out var record) ? record : (Guid?)null;
+        for (var i = 0; i < _rules.Count; i++)
+        {
+            if (values[i] is { } value && _rules[i].Claimed.TryGetValue(value, out var holders) && holders.Any(h => h.Record is null || h.Record != mine))
+            {
+                holders.Add((mine, legacyId));
+                return (_rules[i].Declared.Code, string.Join('+', _rules[i].Fields.Select(static f => f.Name)));
+            }
+        }
+
+        for (var i = 0; i < _rules.Count; i++)
+        {
+            if (values[i] is { } value)
+            {
+                if (!_rules[i].Claimed.TryGetValue(value, out var holders))
+                {
+                    _rules[i].Claimed[value] = holders = [];
+                }
+
+                holders.Add((mine, legacyId));
+            }
+        }
+
+        return null;
+    }
+
+    public IEnumerable<LoadPlanRepeat> Repeats(string entity)
+    {
+        foreach (var rule in _rules)
+        {
+            var mine = _mine.ToDictionary(static m => m.Value, static m => m.Key);
+            foreach (var holders in rule.Claimed.Values)
+            {
+                // The row whose record holds it comes first, as it is the one that stays.
+                var rows = holders.Where(static h => h.LegacyId is not null).OrderBy(static h => h.Record is null).Select(static h => h.LegacyId!).ToList();
+                // A record that the application holds and that is not one of these rows.
+                var already = holders.Any(h => h.LegacyId is null && !(mine.TryGetValue(h.Record!.Value, out var old) && rows.Any(r => LegacyIds.Short(r) == old)));
+                if (rows.Count > 1 || (rows.Count == 1 && already))
+                {
+                    yield return new LoadPlanRepeat(entity, rule.Declared.Code, [.. rule.Fields.Select(static f => f.Name)], rows, already);
+                }
+            }
+        }
+    }
+
+    private static string Key(Rule rule, IEnumerable<string> parts)
+    {
+        var compared = parts.Select(p => rule.Declared.Compare is { } compare ? compare(p) : p);
+        var key = string.Join('\u001f', compared);
+        return rule.IgnoreCase ? key.ToUpperInvariant() : key;
+    }
+
+    private static string Canonical(string text, Type type)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        var invariant = CultureInfo.InvariantCulture;
+        if ((type == typeof(decimal) || type == typeof(int) || type == typeof(long)) && decimal.TryParse(text, NumberStyles.Float, invariant, out var number))
+        {
+            return number.ToString("G29", invariant);
+        }
+
+        if (type == typeof(Guid) && Guid.TryParse(text, out var id))
+        {
+            return id.ToString("D");
+        }
+
+        if (type == typeof(DateOnly) && DateOnly.TryParse(text, invariant, out var day))
+        {
+            return day.ToString("yyyy-MM-dd", invariant);
+        }
+
+        if (type == typeof(DateTimeOffset) && DateTimeOffset.TryParse(text, invariant, DateTimeStyles.AssumeUniversal, out var moment))
+        {
+            return moment.UtcDateTime.ToString("O", invariant);
+        }
+
+        return text.Trim();
+    }
+
+    private static async Task ThereAsync<T>(EolentDbContext db, Rule rule, IEntityType type, Guid tenantId, CancellationToken cancellationToken)
+        where T : class
+    {
+        // A deleted record still holds its value; the tenant is named here because its filter goes with the others.
+        var rows = db.Set<T>().IgnoreQueryFilters().AsNoTracking();
+        if (type.FindProperty("TenantId") is { } tenant)
+        {
+            rows = tenant.ClrType == typeof(Guid) ? rows.Where(e => EF.Property<Guid>(e, "TenantId") == tenantId) : rows.Where(e => EF.Property<Guid?>(e, "TenantId") == tenantId);
+        }
+
+        var names = rule.Properties.Select(static p => p!.Name).ToArray();
+        foreach (var name in names)
+        {
+            rows = rows.Where(e => EF.Property<object>(e, name) != null);
+        }
+
+        // One column at a time would lose which values go together, so whole records are read, without tracking them.
+        var id = type.FindPrimaryKey()!.Properties[0].PropertyInfo!;
+        var properties = rule.Properties.Select(static p => p!.PropertyInfo!).ToArray();
+        await foreach (var record in rows.AsAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            var parts = properties.Select(p => p.GetValue(record) switch
+            {
+                DateOnly day => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                DateTimeOffset moment => moment.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                { } value => Canonical(Convert.ToString(value, CultureInfo.InvariantCulture)!, value.GetType()),
+                null => string.Empty,
+            }).ToList();
+            var key = Key(rule, parts);
+            if (!rule.Claimed.TryGetValue(key, out var holders))
+            {
+                rule.Claimed[key] = holders = [];
+            }
+
+            holders.Add(((Guid)id.GetValue(record)!, null));
+        }
+    }
+}

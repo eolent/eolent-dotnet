@@ -73,6 +73,9 @@ public abstract class LoadWriter
     /// </summary>
     public IReadOnlyList<string> MayMark { get; init; } = [];
 
+    /// <summary>Unique values that the module checks in its code and the application's model does not say. The unique indexes of the model need no rule here.</summary>
+    public IReadOnlyList<LoadUniqueRule> Unique { get; init; } = [];
+
     /// <summary>For a module that fills a read model from its events: builds it, after the module's entities are loaded (spec/load.md section 6).</summary>
     public Func<IServiceProvider, CancellationToken, Task>? Rebuild { get; init; }
 
