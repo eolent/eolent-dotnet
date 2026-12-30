@@ -140,6 +140,11 @@ internal static class ImportMarkdown
             }
         }
 
+        if (column.DeclaredReference is { Answer: "yes" } declared)
+        {
+            yield return "declared, not held by the database" + (declared.RowsWithoutTarget is > 0 ? $"; rows without a target: {declared.RowsWithoutTarget}" : "");
+        }
+
         if (column.ConfirmName)
         {
             yield return "confirm the name (abbreviation)";
@@ -185,6 +190,12 @@ internal static class ImportMarkdown
                 if (column.Required is { Needed: true, Answer: null } && column.Use != "key")
                 {
                     yield return $"{table.Table}.{column.Column}: where does its value come from on create (request, fixed, timeOfCreate, timeOfChange)? Needed to switch writing on.";
+                }
+
+                if (column.DeclaredReference is { Answer: null } asked)
+                {
+                    yield return $"{table.Table}.{column.Column}: does it hold the key of a row of `{asked.Table}`, without a foreign key that says so? Answer `declaredReference.answer` with yes or no."
+                        + (asked.RowsWithoutTarget is > 0 ? $" Rows that name no row of it: {asked.RowsWithoutTarget}." : "");
                 }
 
                 if (column.Codes is { } codes && codes.Exists(c => c.Name is null))

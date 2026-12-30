@@ -309,6 +309,27 @@ public abstract class DbImportContract
         Assert.Equal("imported by the module Catalog", report.Table("party_persons")!.Reason);
     }
 
+    [Fact]
+    public async Task A_table_that_an_earlier_module_holds_in_no_entity_is_not_said_to_be_imported()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        Assert.Equal(0, await folder.RunAsync(database, "--module", "Catalog", "--tables", "parties,party_companies,party_customers,party_persons,party_suppliers"));
+        folder.Change(report => report.Entities.RemoveAll(e => e.RequiredParts is ["party_persons"]), "Catalog");
+
+        await folder.ImportAsync(database);
+
+        var reason = folder.Report().Table("party_persons")!.Reason!;
+        Assert.DoesNotContain("imported by", reason, StringComparison.Ordinal);
+        Assert.Contains("the module Catalog, which holds it in no entity", reason, StringComparison.Ordinal);
+        Assert.Equal("imported by the module Catalog", folder.Report().Table("parties")!.Reason);
+
+        // What the reason tells the owner to do works.
+        folder.Change(report => report.Table("party_persons")!.Decision = "skip", "Catalog");
+        await folder.ImportAsync(database);
+        Assert.Equal("import", folder.Report().Table("party_persons")!.Decision);
+    }
+
     [Theory]
     [InlineData("party_persons")]
     [InlineData("party_companies,party_persons")]
@@ -461,12 +482,178 @@ public abstract class DbImportContract
         Assert.Equal(["new", "old"], tickets.Column("status")!.Codes);
         Assert.All(actors, a => Assert.Null(tickets.Column(a)!.Codes));
         Assert.Equal(2, whole.RowsWithoutPart["tickets"]);
-        Assert.DoesNotContain(whole.Unchecked, u => u.StartsWith("ticket", StringComparison.Ordinal));
+        Assert.DoesNotContain(whole.Unchecked, u => u.Text.StartsWith("ticket", StringComparison.Ordinal));
 
         var limited = await ReadAsync(2);
         Assert.False(limited.RowsWithoutPart.ContainsKey("tickets"));
         Assert.Empty(limited.SharedKeys.Single(s => s.Child == "ticket_notes").SeenWith);
-        Assert.Equal(2, limited.Unchecked.Count(u => u.StartsWith("ticket", StringComparison.Ordinal)));
+        Assert.Equal(2, limited.Unchecked.Count(u => u.Text.StartsWith("ticket", StringComparison.Ordinal)));
+    }
+
+    // Two tables that keep a category's key without a foreign key; one row of each names no category.
+    private protected async Task<ImportDatabase> LabelsAsync()
+    {
+        var database = await ShopAsync();
+        var s = database.Schema;
+        await database.ExecuteAsync($"CREATE TABLE {s}.labels (id int PRIMARY KEY, category_id int NOT NULL, main int, code varchar(20))");
+        var category = $"(SELECT MIN(category_id) FROM {s}.categories)";
+        await database.ExecuteAsync($"INSERT INTO {s}.labels (id, category_id, main) SELECT 1, {category}, {category}");
+        await database.ExecuteAsync($"INSERT INTO {s}.labels (id, category_id, main) VALUES (2, 999999, 999999)");
+        return database;
+    }
+
+    [Fact]
+    public async Task A_reference_without_a_foreign_key_is_asked_about_and_holds_only_after_a_yes()
+    {
+        var database = await LabelsAsync();
+        using var folder = new ImportFolder();
+
+        await folder.ImportAsync(database);
+
+        var asked = Column(folder.Report(), "labels", "category_id");
+        Assert.Equal(("field", "categories", null, 1L), (asked.Use, asked.DeclaredReference!.Table, asked.DeclaredReference.Answer, asked.DeclaredReference.RowsWithoutTarget));
+        Assert.Null(asked.References);
+        Assert.Null(Column(folder.Report(), "labels", "main").DeclaredReference);
+        Assert.Contains("does it hold the key of a row of `categories`", folder.Read("Shop.import.md"), StringComparison.Ordinal);
+
+        // The name suggests nothing for this one; the owner says it.
+        folder.Change(r =>
+        {
+            Column(r, "labels", "category_id").DeclaredReference!.Answer = "yes";
+            Column(r, "labels", "main").DeclaredReference = new ReportDeclaredReference { Table = "categories", Answer = "yes" };
+        });
+        await folder.ImportAsync(database);
+
+        foreach (var (name, property) in new[] { ("category_id", "categoryId"), ("main", "mainId") })
+        {
+            var column = Column(folder.Report(), "labels", name);
+            Assert.Equal(("reference", property, "guid", "categories"), (column.Use, column.Property, column.Type, column.References!.Table));
+            Assert.Equal(1L, column.DeclaredReference!.RowsWithoutTarget);
+        }
+
+        Assert.DoesNotContain("does it hold the key", folder.Read("Shop.import.md"), StringComparison.Ordinal);
+        Assert.Contains("declared, not held by the database; rows without a target: 1", folder.Read("Shop.import.md"), StringComparison.Ordinal);
+        var written = folder.Read("Shop.import.json");
+        await folder.ImportAsync(database);
+        Assert.Equal(written, folder.Read("Shop.import.json"));
+
+        folder.Change(r => Column(r, "labels", "category_id").DeclaredReference!.Answer = "no");
+        await folder.ImportAsync(database);
+        var refused = Column(folder.Report(), "labels", "category_id");
+        Assert.Equal(("field", "categoryId", "no"), (refused.Use, refused.Property, refused.DeclaredReference!.Answer));
+        Assert.Null(refused.References);
+        Assert.Equal("int", refused.Type);
+    }
+
+    [Fact]
+    public async Task A_skipped_table_takes_the_references_to_it_and_gives_them_back()
+    {
+        var database = await LabelsAsync();
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        folder.Change(r =>
+        {
+            Column(r, "labels", "category_id").DeclaredReference!.Answer = "yes";
+            Column(r, "products", "category_id").Property = "group";
+        });
+        folder.Change(r => Assert.Equal("categoryId", Column(r, "labels", "category_id").Property));
+        await folder.ImportAsync(database);
+
+        folder.Change(r => r.Table("categories")!.Decision = "skip");
+        await folder.ImportAsync(database);
+
+        var report = folder.Report();
+        foreach (var (table, reason) in new[] { ("labels", "the reference to categories is declared"), ("products", "foreign key to categories:") })
+        {
+            var column = Column(report, table, "category_id");
+            Assert.Equal("skip", column.Use);
+            Assert.StartsWith(reason, column.Reason, StringComparison.Ordinal);
+            Assert.Null(column.References);
+        }
+
+        Assert.Equal("yes", Column(report, "labels", "category_id").DeclaredReference!.Answer);
+        await folder.ImportAsync(database);
+        Assert.Equal("skip", Column(folder.Report(), "labels", "category_id").Use);
+
+        folder.Change(r => r.Table("categories")!.Decision = "import");
+        await folder.ImportAsync(database);
+
+        foreach (var table in new[] { "labels", "products" })
+        {
+            var column = Column(folder.Report(), table, "category_id");
+            Assert.Equal(("reference", table == "products" ? "group" : "categoryId", "categories"), (column.Use, column.Property, column.References!.Table));
+        }
+    }
+
+    [Fact]
+    public async Task A_declared_reference_to_a_table_of_an_earlier_module_names_its_entity()
+    {
+        var database = await LabelsAsync();
+        using var folder = new ImportFolder();
+        Assert.Equal(0, await folder.RunAsync(database, "--module", "Catalog", "--tables", "categories"));
+
+        await folder.ImportAsync(database);
+        folder.Change(r => Column(r, "labels", "category_id").DeclaredReference!.Answer = "yes");
+        await folder.ImportAsync(database);
+
+        var reference = Column(folder.Report(), "labels", "category_id").References!;
+        Assert.Equal(("categories", "Catalog", "Category"), (reference.Table, reference.Module, reference.Entity));
+    }
+
+    [Theory]
+    [InlineData("code", "categories", "does not fit the key")]
+    [InlineData("main", "nothing", "which the schema does not have")]
+    [InlineData("id", "categories", "cannot hold a declared reference")]
+    public async Task A_declaration_that_cannot_hold_is_refused(string column, string target, string why)
+    {
+        var database = await LabelsAsync();
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        folder.Change(r => Column(r, "labels", column).DeclaredReference = new ReportDeclaredReference { Table = target, Answer = "yes" });
+
+        Assert.Equal(1, await folder.RunAsync(database, "--module", "Shop"));
+
+        Assert.Contains("labels." + column, folder.Output, StringComparison.Ordinal);
+        Assert.Contains(why, folder.Output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("nokey", "code int")]
+    [InlineData("pairs", "a int NOT NULL, b int NOT NULL, PRIMARY KEY (a, b)")]
+    public async Task A_declared_reference_to_a_table_without_a_key_of_one_column_leaves_the_column_out(string target, string columns)
+    {
+        var database = await LabelsAsync();
+        await using (var connection = await database.OpenAsync())
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"CREATE TABLE {database.Schema}.{target} ({columns})";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        folder.Change(r => Column(r, "labels", "main").DeclaredReference = new ReportDeclaredReference { Table = target, Answer = "yes" });
+
+        await folder.ImportAsync(database);
+
+        var column = Column(folder.Report(), "labels", "main");
+        Assert.Equal(("skip", "yes", null), (column.Use, column.DeclaredReference!.Answer, column.DeclaredReference.RowsWithoutTarget));
+        Assert.StartsWith($"the reference to {target} is declared, but", column.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_rows_without_a_target_are_not_counted_in_a_large_table()
+    {
+        var database = await LabelsAsync();
+        await using var connection = await database.OpenAsync();
+        var kind = database.Provider == "postgresql" ? DbKind.PostgreSql : DbKind.SqlServer;
+        var reader = SchemaReader.Create(kind, connection, database.Schema, 2);
+        var schema = await reader.ReadAsync(System.Threading.CancellationToken.None);
+
+        await reader.CountMissingTargetsAsync(schema, [("labels", "category_id", "categories")], System.Threading.CancellationToken.None);
+
+        Assert.Empty(schema.MissingTargets);
+        Assert.Contains(schema.Unchecked, u => u.Text.StartsWith("labels.category_id: too many rows", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -518,6 +705,36 @@ public abstract class DbImportContract
         {
             File.Delete(description);
         }
+    }
+
+    [Fact]
+    public async Task A_foreign_key_to_another_unique_column_is_no_reference_also_across_modules()
+    {
+        var database = await ShopAsync();
+        await using (var connection = await database.OpenAsync())
+        {
+            foreach (var sql in new[]
+            {
+                $"CREATE TABLE {database.Schema}.countries (id int PRIMARY KEY, code varchar(2) NOT NULL UNIQUE)",
+                $"CREATE TABLE {database.Schema}.places (id int PRIMARY KEY, country_id int NOT NULL REFERENCES {database.Schema}.countries (id), country_code varchar(2) NOT NULL REFERENCES {database.Schema}.countries (code))",
+            })
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                await command.ExecuteNonQueryAsync();
+            }
+        }
+
+        using var folder = new ImportFolder();
+        Assert.Equal(0, await folder.RunAsync(database, "--module", "Geo", "--tables", "countries"));
+
+        await folder.ImportAsync(database, "--tables", "places");
+
+        var byKey = Column(folder.Report(), "places", "country_id");
+        Assert.Equal(("reference", "Geo"), (byKey.Use, byKey.References!.Module));
+        var byCode = Column(folder.Report(), "places", "country_code");
+        Assert.Equal(("skip", null), (byCode.Use, byCode.References));
+        Assert.StartsWith("foreign key to countries: it refers to a column that is not the primary key", byCode.Reason, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -28,14 +28,15 @@ public sealed class LoadMapping
 
     internal IReadOnlyList<MappingEntry> Entities { get; init; } = [];
 
+    internal MappingUsers? Users { get; init; }
+
+    internal IReadOnlyList<MappingSeries> Series { get; init; } = [];
+
     // Parts that a run would have to act on and this version does not.
-    internal JsonElement? Users { get; init; }
 
     internal JsonElement? Files { get; init; }
 
     internal JsonElement? History { get; init; }
-
-    internal JsonElement? Series { get; init; }
 
     internal JsonElement? Merge { get; init; }
 
@@ -71,10 +72,10 @@ public sealed class LoadMapping
             TimeZone = root.GetProperty("timeZone").GetString()!,
             SecretColumns = Read<List<string>>("secretColumns", []),
             Entities = Read<List<MappingEntry>>("entities", []),
-            Users = Part("users"),
+            Users = Read<MappingUsers?>("users", null),
             Files = Part("files"),
             History = Part("history"),
-            Series = Part("series"),
+            Series = Read<List<MappingSeries>>("series", []),
             Merge = Part("merge"),
             Checks = Part("checks"),
         };
@@ -104,6 +105,12 @@ internal sealed class MappingEntry
     // The name in legacy identifiers.
     public string Name => Alias ?? From;
 }
+
+internal sealed record MappingUsers(string From, string Key, string? SignInName, string Email, string? Active);
+
+internal sealed record MappingSeries(string Shape, IReadOnlyList<MappingSeriesField> Fields);
+
+internal sealed record MappingSeriesField(string Entity, string Field);
 
 internal sealed record MappingJoin(string Table, string Column, [property: JsonPropertyName("equals")] string Of);
 
