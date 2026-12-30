@@ -151,15 +151,27 @@ internal static partial class LoadAdd
         WriteKey(session, Path.Combine(root, "load", "load-key.env"));
         if (created && !session.Failed)
         {
-            var solution = Directory.EnumerateFiles(root).First(static f => f.EndsWith(".slnx", StringComparison.Ordinal) || f.EndsWith(".sln", StringComparison.Ordinal));
-            await session.RunAsync(root, "dotnet", "sln", solution, "add", csproj).ConfigureAwait(false);
+            var solution = Directory.EnumerateFiles(root).FirstOrDefault(static f => f.EndsWith(".slnx", StringComparison.Ordinal) || f.EndsWith(".sln", StringComparison.Ordinal));
+            if (solution is null)
+            {
+                session.Skip("run", csproj, "no .slnx or .sln in the application's folder: add the load project to your solution by hand");
+            }
+            else
+            {
+                await session.RunAsync(root, "dotnet", "sln", solution, "add", csproj).ConfigureAwait(false);
+            }
         }
 
         session.Gaps.AddRange(draft.Gaps);
-        session.Hint($"Read load/gaps.md ({draft.Gaps.Count}) and finish load/mapping.json and its checks");
-        session.Hint("`eolent migrations add AddLoadMap`, then apply it to the database of the application");
-        session.Hint("Set the variables: APP_CONNECTION (the application's database), EOLENT_LOAD_SOURCE (the old one, a user that only reads), and for a run `set -a; . load/load-key.env; set +a` (keep a copy of the key outside the repository)");
-        session.Hint("Then `eolent load plan`");
+        // After a step that failed there is nothing to apply or to plan yet.
+        if (!session.Failed)
+        {
+            session.Next.Add($"Read load/gaps.md ({draft.Gaps.Count}) and finish load/mapping.json and its checks");
+            session.Next.Add("`eolent migrations add AddLoadMap`, then apply it to the database of the application");
+            session.Next.Add("Set the variables: APP_CONNECTION (the application's database), EOLENT_LOAD_SOURCE (the old one, a user that only reads), and for a run `set -a; . load/load-key.env; set +a` (keep a copy of the key outside the repository)");
+            session.Next.Add("Then `eolent load plan`");
+        }
+
         return null;
     }
 
@@ -168,7 +180,7 @@ internal static partial class LoadAdd
     [GeneratedRegex("^[a-z][a-z0-9-]{0,30}$")]
     private static partial Regex SourceName();
 
-    private static string AddLoadMap(string program)
+    internal static string AddLoadMap(string program)
     {
         if (program.Contains("AddEolentLoadMap()", StringComparison.Ordinal))
         {
@@ -182,8 +194,25 @@ internal static partial class LoadAdd
             throw new InvalidOperationException("no line builder.Services.AddEolentData<...>: add builder.Services.AddEolentLoadMap(); where the host registers its services.");
         }
 
-        lines.Insert(at + 1, "// The tables of a load from an old system (spec/load.md): in this application's migrations.\nbuilder.Services.AddEolentLoadMap();");
+        // After the whole statement: the registration may go over several lines.
+        lines.Insert(StatementEnd(lines, at) + 1, "// The tables of a load from an old system (spec/load.md): in this application's migrations.\nbuilder.Services.AddEolentLoadMap();");
         return string.Join('\n', lines);
+    }
+
+    // The line that ends the statement starting at `start`: one that closes it, outside any block it opened.
+    private static int StatementEnd(IReadOnlyList<string> lines, int start)
+    {
+        var depth = 0;
+        for (var i = start; i < lines.Count; i++)
+        {
+            depth += lines[i].Count(static c => c is '(' or '{') - lines[i].Count(static c => c is ')' or '}');
+            if (depth <= 0 && lines[i].TrimEnd().EndsWith(';'))
+            {
+                return i;
+            }
+        }
+
+        return start;
     }
 
     // A file the person has not got yet; one that exists is theirs.
@@ -661,16 +690,12 @@ internal static partial class LoadAdd
             }
 
             // A statement ends with a line that closes it, outside any block it opened.
-            var depth = 0;
-            for (; i < lines.Length; i++)
+            for (var end = StatementEnd(lines, i); i <= end; i++)
             {
                 text.Append("        ").Append(lines[i]).Append('\n');
-                depth += lines[i].Count(static c => c is '(' or '{') - lines[i].Count(static c => c is ')' or '}');
-                if (depth <= 0 && lines[i].TrimEnd().EndsWith(';'))
-                {
-                    break;
-                }
             }
+
+            i--;
         }
 
         return string.Join('\n', text.ToString().Split('\n').Select(static l => l.TrimEnd()));

@@ -6,8 +6,8 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
 using Eolent.Kernel.Numbering;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Data.LoadContract;
 

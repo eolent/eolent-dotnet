@@ -95,7 +95,7 @@ public sealed class WebDelegationTests : IDisposable
         var expected = JsonNode.Parse("""
             {
               "definitionVersion": 2, "module": "Tracker", "entity": "WorkItem", "plural": "WorkItems",
-              "apiPath": "workitems", "idParam": "workitemId", "operationPrefix": "trackerWorkItems",
+              "apiPath": "work-items", "idParam": "workItemId", "operationPrefix": "trackerWorkItems",
               "fields": [
                 { "name": "title", "type": "string", "required": true, "length": 120 },
                 { "name": "estimate", "type": "int", "required": false },
@@ -192,6 +192,131 @@ public sealed class WebDelegationTests : IDisposable
         Assert.Contains("web/src/modules/billing/customer.tsx", steps);
         Assert.Contains(report.RootElement.GetProperty("next").EnumerateArray(), static n => n.GetString()!.StartsWith("eolent web sync", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Soft_delete_changes_the_screens_of_an_entity_that_was_added_with_a_hard_delete()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--delete", "--hard-delete", "--ui", "--json"));
+        _runner.Commands.Clear();
+
+        Assert.Equal(0, await RunAsync("entity", "soft-delete", "Billing", "Customer", "--json"));
+
+        var command = $"{Npx} --yes --package @eolent/web@9.9.9-alpha.1 eolent-web soft-delete --definition {Definition("Customer")} --web {Web} --json";
+        Assert.Contains(command, _runner.Commands);
+        using var definition = JsonDocument.Parse(File.ReadAllText(Definition("Customer")));
+        Assert.True(definition.RootElement.GetProperty("softDelete").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Soft_delete_names_the_migration_also_when_the_screens_could_not_be_changed()
+    {
+        MakeWebProject();
+        SetEolentVersion("9.9.9-alpha.1");
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--delete", "--hard-delete", "--ui", "--json"));
+        _output.GetStringBuilder().Clear();
+        _runner.WebAnswer = (1, "{ \"ok\": false, \"steps\": [], \"error\": \"the file was edited\" }");
+
+        Assert.NotEqual(0, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
+
+        Assert.Contains("eolent migrations add SoftDeleteCustomer", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Soft_delete_says_that_the_screens_of_an_older_application_are_not_changed()
+    {
+        MakeWebProject();
+        SetEolentVersion("0.2.0-alpha.20");
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--delete", "--hard-delete", "--ui", "--json"));
+        _runner.Commands.Clear();
+        _output.GetStringBuilder().Clear();
+
+        Assert.Equal(0, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
+
+        Assert.DoesNotContain(_runner.Commands, static c => c.Contains("eolent-web", StringComparison.Ordinal));
+        Assert.Contains("still say that a removed record is gone for good", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ui_of_a_soft_deleted_entity_is_refused_for_a_kit_that_would_write_the_hard_delete_screens()
+    {
+        MakeWebProject();
+        SetEolentVersion("0.2.0-alpha.17");
+
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--delete", "--ui"));
+
+        Assert.Contains("gone for good", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+        Assert.False(File.Exists(Definition("Customer")));
+    }
+
+    [Fact]
+    public async Task Long_text_is_marked_in_the_definition_and_names_no_row()
+    {
+        MakeWebProject();
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "notes:text:required", "--ui", "--json"));
+
+        using var definition = JsonDocument.Parse(File.ReadAllText(Definition("Customer")));
+        var notes = definition.RootElement.GetProperty("fields")[0];
+        Assert.Equal(("string", 20000, true), (notes.GetProperty("type").GetString(), notes.GetProperty("length").GetInt32(), notes.GetProperty("long").GetBoolean()));
+        Assert.Equal("id", definition.RootElement.GetProperty("display").GetString());
+    }
+
+    [Theory]
+    [InlineData("entity", "add", "Customer", "--module", "Billing")]
+    [InlineData("module", "add", "Sales", "--entity", "Customer")]
+    public async Task Ui_of_long_text_is_refused_for_a_kit_that_would_list_it(params string[] command)
+    {
+        MakeWebProject();
+        SetEolentVersion("0.2.0-alpha.20");
+
+        Assert.Equal(2, await RunAsync([.. command, "--field", "notes:text", "--ui", "--prefix", "Acme"]));
+
+        Assert.Contains("long text", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task Fields_of_one_group_title_are_a_group_of_the_definition()
+    {
+        MakeWebProject();
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "street:string:group=Billing address",
+            "--field", "vat:string:group=Tax", "--field", "city:string:group=billing address", "--ui", "--json"));
+
+        var written = JsonNode.Parse(File.ReadAllText(Definition("Customer")))!;
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
+            [
+              { "name": "billingAddress", "title": { "en": "Billing address" }, "fields": ["street", "city"] },
+              { "name": "tax", "title": { "en": "Tax" }, "fields": ["vat"] }
+            ]
+            """), written["groups"]), written.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("street:string:group=")]
+    [InlineData("street:string:group=A, B")]
+    [InlineData("street:string:server:group=Address")]
+    public async Task A_group_that_cannot_work_is_refused(string field)
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", field));
+        Assert.Contains("group", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ui_with_groups_is_refused_for_a_kit_that_would_ignore_them()
+    {
+        MakeWebProject();
+        SetEolentVersion("0.2.0-alpha.20");
+
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "street:string:group=Address", "--ui"));
+
+        Assert.Empty(_runner.Commands);
+    }
+
+    private void SetEolentVersion(string version)
+        => File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), $"<Project><PropertyGroup><EolentVersion>{version}</EolentVersion></PropertyGroup></Project>");
 
     [Fact]
     public async Task Action_add_collection_ui_runs_eolent_web_collection_action_after_the_action_is_written()

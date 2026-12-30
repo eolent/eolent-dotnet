@@ -7,6 +7,19 @@ namespace Eolent.Kernel.Load;
 // A file that holds personal data: only its owner can read it, and it is never seen half written.
 internal static class LoadFiles
 {
+    // A folder that is made here is its owner's only; one that exists stays as the operator made it.
+    public static void MakeFolder(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(path);
+        }
+        else
+        {
+            Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
     public static void Write(string path, string text)
     {
         var temporary = path + ".new";
