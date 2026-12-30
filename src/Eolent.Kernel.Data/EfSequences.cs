@@ -55,6 +55,33 @@ public sealed class EfSequenceAdmin<TContext> : ISequenceAdmin
     }
 
     /// <inheritdoc />
+    public async Task RaiseAsync(string key, long last, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(last);
+        ArgumentOutOfRangeException.ThrowIfEqual(last, long.MaxValue);
+        var provider = _context.Database.ProviderName ?? string.Empty;
+        var inMemory = provider.Contains("InMemory", StringComparison.Ordinal);
+        if (!inMemory && !provider.Contains("Npgsql", StringComparison.Ordinal) && !provider.Contains("SqlServer", StringComparison.Ordinal))
+        {
+            throw new NotSupportedException($"A series cannot be raised with the database provider {provider}.");
+        }
+
+        await EnsureAsync(key, last + 1, cancellationToken).ConfigureAwait(false);
+        if (inMemory)
+        {
+            // The databases write at once, so this does too.
+            var row = _context.ChangeTracker.Entries<SequenceRow>().Select(static e => e.Entity).FirstOrDefault(r => r.Key == key)
+                ?? await _context.Set<SequenceRow>().SingleAsync(r => r.Key == key, cancellationToken).ConfigureAwait(false);
+            row.Current = Math.Max(row.Current, last);
+            await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        // One statement, so a number that is being taken at the same moment cannot be lost.
+        await _context.Set<SequenceRow>().Where(r => r.Key == key && r.Current < last).ExecuteUpdateAsync(set => set.SetProperty(r => r.Current, last), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async Task<long?> LastAsync(string key, CancellationToken cancellationToken)
     {
         ValidateKey(key);

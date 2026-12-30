@@ -353,6 +353,27 @@ public sealed partial class CliApp
         session.Edit(project, "reference " + package, xml => HostWiring.AddPackageReference(xml, package));
     }
 
+    // The names of settings do not depend on upper and lower case, as in the application itself.
+    private static bool TryGetSetting(JsonElement parent, string name, out JsonElement value)
+    {
+        value = default;
+        if (parent.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (var property in parent.EnumerateObject())
+        {
+            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // What a multi-tenant application still has to say: whose the records are. A single-tenant application has its built-in tenant.
     private static string? BoundTenantStep(string? host, string module)
     {
@@ -363,17 +384,17 @@ public sealed partial class CliApp
             try
             {
                 using var document = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-                if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("Eolent", out var eolent))
+                if (document.RootElement.ValueKind != JsonValueKind.Object || !TryGetSetting(document.RootElement, "Eolent", out var eolent))
                 {
                     continue;
                 }
 
-                if (eolent.TryGetProperty("BoundTenants", out var bound) && bound.TryGetProperty(module, out var tenant) && !string.IsNullOrEmpty(tenant.GetString()))
+                if (TryGetSetting(eolent, "BoundTenants", out var bound) && TryGetSetting(bound, module, out var tenant) && !string.IsNullOrEmpty(tenant.GetString()))
                 {
                     return null;
                 }
 
-                single |= eolent.TryGetProperty("Tenancy", out var tenancy) && tenancy.TryGetProperty("Mode", out var mode)
+                single |= TryGetSetting(eolent, "Tenancy", out var tenancy) && TryGetSetting(tenancy, "Mode", out var mode)
                     && (mode.GetString()?.StartsWith("Single", StringComparison.OrdinalIgnoreCase) ?? false);
             }
             catch (Exception exception) when (exception is JsonException or InvalidOperationException)
