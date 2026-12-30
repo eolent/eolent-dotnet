@@ -97,6 +97,7 @@ with `internal sealed record LoginRequest(string Email, string Password);` at th
 ## 9. Run it
 
 ```bash
+(cd web && npm install)                                # before `web sync`, which uses what it installs
 eolent web sync                                        # types the web project's client; needs no running host
 export TRIAL_PASSWORD='<choose one>'
 ASPNETCORE_URLS=http://localhost:5080 dotnet run --project src/Shop.Host
@@ -106,7 +107,6 @@ and in another terminal:
 
 ```bash
 cd web
-npm install
 EOLENT_API_URL=http://localhost:5080 npm run dev       # http://localhost:5173
 ```
 
