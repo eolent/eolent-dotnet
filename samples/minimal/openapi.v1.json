@@ -2719,6 +2719,10 @@
                           "queue": {
                             "type": "boolean",
                             "default": false
+                          },
+                          "canRetry": {
+                            "type": "boolean",
+                            "default": false
                           }
                         },
                         "required": [
@@ -2855,6 +2859,10 @@
                       "type": "boolean"
                     },
                     "queue": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "canRetry": {
                       "type": "boolean",
                       "default": false
                     }
@@ -3000,6 +3008,10 @@
                       "type": "boolean"
                     },
                     "queue": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "canRetry": {
                       "type": "boolean",
                       "default": false
                     }
@@ -6468,6 +6480,10 @@
                           "queue": {
                             "type": "boolean",
                             "default": false
+                          },
+                          "canRetry": {
+                            "type": "boolean",
+                            "default": false
                           }
                         },
                         "required": [
@@ -6616,6 +6632,10 @@
                     "queue": {
                       "type": "boolean",
                       "default": false
+                    },
+                    "canRetry": {
+                      "type": "boolean",
+                      "default": false
                     }
                   },
                   "required": [
@@ -6759,6 +6779,10 @@
                       "type": "boolean"
                     },
                     "queue": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "canRetry": {
                       "type": "boolean",
                       "default": false
                     }

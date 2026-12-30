@@ -57,7 +57,8 @@ public sealed record JobResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? NextOccurrenceAt,
     bool Paused,
     bool CanBeStarted,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Queue = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Queue = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanRetry = false);
 
 /// <summary>The jobs (all of them on one page).</summary>
 public sealed record JobListResponse(IReadOnlyList<JobResponse> Items, string? NextCursor);
@@ -331,7 +332,8 @@ public static class JobsEndpoints
         view.NextOccurrenceAt,
         view.Paused,
         view.Job.Manifest.RunPermission is not null && !view.Job.IsQueue,
-        view.Job.IsQueue);
+        view.Job.IsQueue,
+        view.CanRetry);
 
     private static HolidayResponse Show(Holiday holiday) => new(
         holiday.Id,

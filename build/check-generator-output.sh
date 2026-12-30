@@ -66,6 +66,8 @@ run job add Supply Offers.Refresh --cron '0 * * * *'
 grep -q 'AddEolentJobs' src/Octo.Host/Program.cs || { echo "The first job did not wire the jobs module into the host."; exit 1; }
 grep -q '| Eolent.Jobs |' THIRD-PARTY.md || { echo "The jobs module is not in THIRD-PARTY.md."; exit 1; }
 grep -q 'Idempotency-Key' "$work/step.json" || { echo "The answer of job add does not name the Idempotency-Key header."; exit 1; }
+run job add Supply Offers.Send --queue
+grep -q '"queue": true' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The manifest has no queued job."; exit 1; }
 run client add Supply Catalog --base-address https://catalog.example.com --auth key
 run entity add Memo --module Supply --plural Memos --field title:string:required --owned person
 grep -q 'IOwnedByPerson' src/Octo.Supply/Octo.Supply.Domain/Memo.cs || { echo "Memo is not owned by a person."; exit 1; }

@@ -534,7 +534,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         return RunCliAsync(words, dryRun, cancellationToken);
     }
 
-    [Description("Adds a background job to a module (spec/jobs.md): its class in the Application layer (a loop over items that goes on past a failed item and fails the run at the end), a test that builds its JobContext, its registration and its manifest entry, with a run permission that lets a person start it; the first job also wires the jobs module into the host (package, module, scheduler, operations, licence list). The answer's next steps name the migration, the run endpoint with its Idempotency-Key header and the endpoint that reads a run. The job's work is then written in the class: through the module's services, safe to run again for the same occurrence.")]
+    [Description("Adds a background job to a module (spec/jobs.md): its class in the Application layer (a loop over items that goes on past a failed item and fails the run at the end), a test that builds its JobContext, its registration and its manifest entry, with a run permission that lets a person start it; the first job also wires the jobs module into the host (package, module, scheduler, operations, licence list). The answer's next steps name the migration, the run endpoint with its Idempotency-Key header and the endpoint that reads a run. The job's work is then written in the class: through the module's services, safe to run again for the same occurrence. With queue, a queued job instead (spec/jobs.md section 9): code adds an entry with a key in the unit of work of a change (IJobEntries), each entry is one run of the class, with its own attempts, and a person holding the run permission runs a failed entry, or all failed entries of the job, again.")]
     private Task<CallToolResult> AddJob(
         [Description("The module to add the job to.")] string module,
         [Description("The job's name: PascalCase segments separated by dots, for example Cnb.Load; the module prefix is added when it is not given.")] string name,
@@ -543,6 +543,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The IANA time zone the cron fields are read in, for example Europe/Prague; UTC when omitted.")] string? timeZone = null,
         [Description("A working-day calendar: workingDays, workingDays:CZ, workingDays:US or one the application registers. An occurrence on another day is skipped.")] string? calendar = null,
         [Description("Declare the run permission (<Module>.Jobs.Run, or <Module>.HostJobs.Run for a host job) so a person holding it can start the job; false for a job nobody starts by hand.")] bool runPermission = true,
+        [Description("A queued job: one run per entry that code adds, with a key. It takes no cron, timeZone or calendar, its tenancy is perTenant or boundTenant, and runPermission stays true.")] bool queue = false,
         [Description("The prefix of the module's projects, when two modules share a name.")] string? prefix = null,
         [Description("List the steps without doing them.")] bool dryRun = false,
         CancellationToken cancellationToken = default)
@@ -555,6 +556,11 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         if (!runPermission)
         {
             words.Add("--no-run-permission");
+        }
+
+        if (queue)
+        {
+            words.Add("--queue");
         }
 
         return RunCliAsync(words, dryRun, cancellationToken);
