@@ -257,6 +257,10 @@ public static partial class LoadRunner
                 }
 
                 var ids = await TargetsAsync(db, waiting, cancellationToken).ConfigureAwait(false);
+                var name = entry.Entity;
+                var recordIds = waiting.Select(r => map[r.LegacyKey!].NewId).ToList();
+                var open = (await db.Set<LoadMarkRow>().AsNoTracking().Where(m => m.Entity == name && m.Code == "unresolved" && recordIds.Contains(m.RecordId)).ToListAsync(cancellationToken).ConfigureAwait(false))
+                    .ToLookup(static m => m.RecordId, static m => m.Field);
                 var ready = new List<PreparedRow>();
                 foreach (var row in waiting)
                 {
@@ -279,7 +283,9 @@ public static partial class LoadRunner
                         }
                     }
 
-                    if (!missing)
+                    // A row whose references still have no target waits on, and its record is not written again for nothing.
+                    var unresolved = row.Marks.Where(static m => m.Code == "unresolved").Select(static m => m.Field).ToHashSet();
+                    if (!missing && (unresolved.Count == 0 || !unresolved.SetEquals(open[map[row.LegacyKey!].NewId])))
                     {
                         ready.Add(row);
                     }
@@ -290,7 +296,7 @@ public static partial class LoadRunner
                 var done = await unit.ExecuteBatchAsync(
                     async (batch, token) =>
                     {
-                        var written = new List<(PreparedRow Row, LoadRowException? Rejection)>();
+                        var written = new List<(PreparedRow Row, LoadRowException? Rejection, bool Changed)>();
                         var changed = new Dictionary<Guid, (string From, string To)>();
                         foreach (var row in ready)
                         {
@@ -304,17 +310,25 @@ public static partial class LoadRunner
                                         var entity = entry.Entity;
                                         var id = known.NewId;
                                         var key = row.LegacyKey!;
-                                        // The marks of the first pass stay; this pass adds its own.
+                                        // The marks of the first pass stay; this pass adds its own, and a reference that has its target now loses its mark.
                                         var had = await db.Set<LoadMarkRow>().AsNoTracking().Where(m => m.Entity == entity && m.RecordId == id).ToListAsync(item).ConfigureAwait(false);
                                         var more = row.Marks.Where(static m => m.Code == "unresolved").Concat(record.Marks.Select(static m => (Code: m.Rule, m.Field))).Distinct()
                                             .Where(m => !had.Any(h => h.Code == m.Code && h.Field == m.Field));
                                         db.Set<LoadMarkRow>().AddRange(more.Select(m => new LoadMarkRow { Entity = entity, RecordId = id, Code = m.Code, Field = m.Field }));
                                         await unit.CommitAsync(item).ConfigureAwait(false);
+                                        foreach (var solved in had.Where(h => h.Code == "unresolved" && !row.Marks.Any(m => m.Code == h.Code && m.Field == h.Field)))
+                                        {
+                                            var field = solved.Field;
+                                            await db.Set<LoadMarkRow>().Where(m => m.Entity == entity && m.RecordId == id && m.Code == "unresolved" && m.Field == field).ExecuteDeleteAsync(item).ConfigureAwait(false);
+                                        }
+
+                                        // A reference without a target waits for a run that brings it.
+                                        var state = row.Marks.Any(static m => m.Code == "unresolved") ? "pending" : "created";
                                         await db.Set<LoadMapRow>().Where(r => r.Entity == entity && r.LegacyKey == key)
-                                            .ExecuteUpdateAsync(set => set.SetProperty(r => r.Version, version).SetProperty(r => r.State, "created"), item).ConfigureAwait(false);
+                                            .ExecuteUpdateAsync(set => set.SetProperty(r => r.Version, version).SetProperty(r => r.State, state), item).ConfigureAwait(false);
                                     },
                                     token).ConfigureAwait(false);
-                                written.Add((row, null));
+                                written.Add((row, null, false));
                                 foreach (var (id, (from, to)) in load.Changed)
                                 {
                                     changed[id] = (changed.TryGetValue(id, out var earlier) ? earlier.From : from, to);
@@ -322,11 +336,12 @@ public static partial class LoadRunner
                             }
                             catch (Exception exception) when (exception is LoadChangedSinceException or ConcurrencyConflictException or DbUpdateConcurrencyException)
                             {
-                                // A person got there first: the next run lists the record.
+                                // A person got there first: the record is kept and listed.
+                                written.Add((row, null, true));
                             }
                             catch (Exception exception) when (Rejection(exception) is { } rejection)
                             {
-                                written.Add((row, rejection));
+                                written.Add((row, rejection, false));
                             }
                         }
 
@@ -336,7 +351,7 @@ public static partial class LoadRunner
                     static _ => true,
                     cancellationToken).ConfigureAwait(false);
 
-                foreach (var (row, rejection) in done)
+                foreach (var (row, rejection, changedByPerson) in done)
                 {
                     var id = request.Key.IdOf(request.TenantId, entry.Entity, row.LegacyId!);
                     if (rejection is not null)
@@ -344,6 +359,11 @@ public static partial class LoadRunner
                         // The record is there without the field, and the row waits for the next run; its counts are those of the first pass.
                         _rejected.Add(new LoadRejection(entry.Entity, row.LegacyId, rejection.Field, rejection.Code));
                         LogRejected(logger, entry.Entity, rejection.Code, rejection.Field, id);
+                    }
+                    else if (changedByPerson)
+                    {
+                        // Counted by the first pass; the row waits, and the next run finds the record changed.
+                        _listed.Add(new LoadListed(entry.Entity, row.LegacyId!, "kept") { Conflict = true });
                     }
                     else
                     {

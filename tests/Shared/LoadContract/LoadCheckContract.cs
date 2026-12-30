@@ -201,7 +201,7 @@ public abstract partial class LoadContract
     [Fact]
     public async Task A_check_in_code_is_judged_like_any_other()
     {
-        await using var host = await HostAsync(more: static services => services.AddEolentLoadCheck("Stored balance", static (_, _, _) => Task.FromResult<IReadOnlyList<LoadCheckSum>>([new("north", 10m, 12.5m)])));
+        await using var host = await HostAsync(configure: static services => services.AddEolentLoadCheck("Stored balance", static (_, _, _) => Task.FromResult<IReadOnlyList<LoadCheckSum>>([new("north", 10m, 12.5m)])));
         Write("clients", Clients(1));
         Write("bills", [OneBill()]);
         await RunAsync(host, mapping: Checked);
