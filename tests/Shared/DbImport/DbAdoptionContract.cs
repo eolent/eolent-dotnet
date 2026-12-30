@@ -217,6 +217,29 @@ public abstract class DbAdoptionContract(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task The_rollback_leaves_an_index_of_the_same_name_on_another_column()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        await using var connection = await database.OpenAsync();
+        var messages = Listen(connection);
+        await RunAsync(connection, Steps(folder, database, "adopt"));
+        var index = AdoptionMarks.IndexName(Postgres(database) ? DbKind.PostgreSql : DbKind.SqlServer, "categories");
+        await database.ExecuteAsync(Postgres(database) ? $"DROP INDEX shop.\"{index}\"" : $"DROP INDEX [{index}] ON shop.categories");
+        await database.ExecuteAsync($"CREATE INDEX {index} ON shop.categories (name)");
+
+        await RunAsync(connection, Steps(folder, database, "rollback"));
+
+        Assert.Contains(await SchemaAsync(database), line => line.Contains(index, StringComparison.Ordinal));
+        Assert.DoesNotContain(await SchemaAsync(database), line => line.Contains("categories.eolent_id", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains(index, StringComparison.Ordinal) && m.Contains("left as it is", StringComparison.Ordinal));
+    }
+
+    /// <summary>What the server says to the person who runs a script.</summary>
+    private protected abstract List<string> Listen(DbConnection connection);
+
+    [Fact]
     public async Task A_rollback_script_with_steps_is_not_replaced_by_one_without()
     {
         var database = await ShopAsync();
