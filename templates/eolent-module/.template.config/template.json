@@ -85,7 +85,7 @@
       "generator": "regex",
       "parameters": {
         "source": "plural",
-        "steps": [{ "regex": "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "replacement": "-" }]
+        "steps": [{ "regex": "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])(?![A-Z]s(?![a-z]))", "replacement": "-" }]
       }
     },
     "pluralPath": {
@@ -102,7 +102,7 @@
       "generator": "regex",
       "parameters": {
         "source": "entity",
-        "steps": [{ "regex": "^(.+?)(?:(?:(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])).*)?$", "replacement": "$1" }]
+        "steps": [{ "regex": "^(.+?)(?:(?:(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])(?![A-Z]s(?![a-z]))).*)?$", "replacement": "$1" }]
       }
     },
     "idHead": {
@@ -119,7 +119,7 @@
       "generator": "regex",
       "parameters": {
         "source": "entity",
-        "steps": [{ "regex": "^.+?(?=(?:(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))|$)", "replacement": "" }]
+        "steps": [{ "regex": "^.+?(?=(?:(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])(?![A-Z]s(?![a-z])))|$)", "replacement": "" }]
       },
       "replaces": "idtail"
     },
