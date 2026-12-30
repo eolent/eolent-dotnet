@@ -13,6 +13,8 @@
 
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol" />
+    <!-- `eolent db import` reads PostgreSQL with it. There is deliberately no SQL Server driver here: the tool loads the application's (Db/SqlServerDriver.cs, hub ADR 0005). -->
+    <PackageReference Include="Npgsql" />
   </ItemGroup>
 
   <!-- The release workflow builds with EolentHubPath set to a checkout of the hub (eolent/eolent): its documents travel in the tool, under docs/, so that search_docs answers from the version that is installed. -->
@@ -60,6 +62,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Eolent.Cli.Tests" />
+    <InternalsVisibleTo Include="Eolent.Kernel.Data.PostgreSql.Tests" />
+    <InternalsVisibleTo Include="Eolent.Kernel.Data.SqlServer.Tests" />
   </ItemGroup>
 
 </Project>

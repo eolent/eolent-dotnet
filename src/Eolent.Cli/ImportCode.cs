@@ -264,7 +264,7 @@ internal static class ImportCode
                 /// <summary>Skips the test when <see cref="Missing"/> gives a reason.</summary>
                 public DockerFactAttribute() => Skip = Missing;
 
-                /// <summary>Why the tests that need Docker do not run here, or null when they run.</summary>
+                /// <summary>Why the tests that need Docker do not run here, or null when they run. Testcontainers asks every Docker endpoint it knows for an answer; the property below is null when none gave one.</summary>
                 public static string? Missing { get; } =
                     string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI")) && TestcontainersSettings.OS.DockerEndpointAuthConfig is null
                         ? "Docker is not reachable, so this test did not run: start Docker to run it (in CI it fails instead)."

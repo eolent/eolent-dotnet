@@ -44,6 +44,42 @@ Everything the commands write or edit is in the layout of `dotnet format --verif
 Every command takes `--json` (one JSON report on stdout, for agents) and `--dry-run` (changes nothing, lists the steps). Commands are idempotent: a step that is already done is reported as `skipped`.
 Exit codes: 0 done, 1 a step failed, 2 the command line is wrong.
 
+## Reading an existing database
+
+`eolent db import` is the first step of putting screens over the tables of a database that another application keeps using (hub [ADR 0018](https://github.com/eolent/eolent/blob/main/docs/adr/0018-imported-entities.md)). It reads one schema of PostgreSQL or SQL Server and **never changes the database**. It does not generate a module yet.
+
+```bash
+export EOLENT_DB_CONNECTION='Host=localhost;Database=shop;Username=reader;Password=...'
+eolent db import --module Shop --schema shop --dry-run   # reads, writes nothing, lists the files
+eolent db import --module Shop --schema shop             # the report
+eolent db import --module Shop --provider sqlserver --driver src/Shop.Host/bin/Debug/net10.0/Shop.Host.dll
+```
+
+- **The connection string** comes from an environment variable (`EOLENT_DB_CONNECTION`, or the one `--connection` names) or is asked for without echo. It is never an argument and is in no file, message or report. Read with a user that may only read: the reader sends `SELECT` statements only, in a read-only transaction on PostgreSQL (SQL Server has none), with a statement and a lock timeout.
+- **What is read of the rows:** counts, and the distinct values of short code columns (up to 12 values of at most 10 characters that repeat), for you to name. Columns that look like a name, an address, an e-mail address, free text or a secret are never read.
+- **SQL Server** needs the driver of a built application that references `Eolent.Kernel.Data.SqlServer` (found below the current folder, or `--driver`); the tool itself does not carry it.
+- **Files:** `import/Shop.import.json` is the report a person edits; `import/Shop.import.md` shows the same and lists what is still to answer. A repeated import keeps your answers, and on an unchanged database changes nothing.
+- **Not imported:** views, tables without a primary key, composite primary keys, partitioned, temporal and foreign tables, Django's and migration tools' own tables. Columns of other types than text, whole numbers, decimal, boolean, date, date and time and UUID are left out, and so are columns that look secret.
+
+What you edit in the JSON report:
+
+| Where | What |
+|---|---|
+| `tables[].decision` | `skip` leaves a table out |
+| `tables[].columns[]` | `property` (the field's name), `use` (`skip` to leave a column out, `readOnly`), `codes[].name`, `timestamp.confirmed`, `required.answer` (`request`, `fixed` with `value`, `timeOfCreate`, `timeOfChange`) |
+| `entities[]` | names, `requiredParts` and `optionalParts` (`chosenBy`, `value`) of a record over several tables, `writing`, `delete`, `displayField` |
+| `compatibility[].answer` | `safe` or `breaks` |
+| `tables[].adoption.version` | on SQL Server, `absent` declines the `eolent_version` column (no `ETag` then) |
+
+`--describe <file>` takes names and the meaning of codes from a description, without touching what you changed:
+
+```json
+{ "tables": {
+  "parties": { "columns": { "kind": { "codes": { "P": "Person", "C": "Company" } } } },
+  "party_persons": { "partOf": { "chosenBy": "kind", "value": "P" } },
+  "party_customers": { "entity": "Buyer" } } }
+```
+
 ## Signing in at a Console
 
 ```bash

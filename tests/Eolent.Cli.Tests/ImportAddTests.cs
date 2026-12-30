@@ -161,6 +161,22 @@ public sealed class ImportAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_link_that_only_the_definition_tells_is_found_when_the_service_was_changed_by_hand()
+    {
+        var root = await ShopAsync();
+        Assert.Equal(0, await RunAsync(root, "entity", "add", "Line", "--module", "Shop", "--field", "partnerId:guid:required:ref=Partner", "--field", "text:string:required"));
+        var service = Path.Combine(root, "src", "Octo.Shop", "Octo.Shop.Application", "LineService.cs");
+        var code = await File.ReadAllTextAsync(service);
+        var changed = code.Replace("request.PartnerId is { } ", "request.PartnerId is Guid ", StringComparison.Ordinal);
+        Assert.NotEqual(code, changed);
+        await File.WriteAllTextAsync(service, changed);
+
+        Assert.Equal(0, await RunAsync(root, "import", "add", "--entity", "Line", "--module", "Shop"));
+
+        Assert.Contains("Partner", Read(root, "Octo.Shop.Infrastructure/LineImportQueries.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_linked_record_with_a_guid_key_is_named_by_it_although_its_rows_are_shown_by_a_short_id()
     {
         var root = await ShopAsync();
