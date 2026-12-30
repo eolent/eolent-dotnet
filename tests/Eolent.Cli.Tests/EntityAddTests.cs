@@ -503,6 +503,13 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("var referredCustomerId = await AddCustomerAsync(host, tenant);", order, StringComparison.Ordinal);
         Assert.Contains("A_customerId_of_another_tenant_is_refused_at_its_pointer", order, StringComparison.Ordinal);
         Assert.Equal(1, File.ReadAllText(project).Split("Eolent.Kernel.Testing").Length - 1);
+
+        // An entity of two words: every call of its tests, the search too, goes to the path its endpoints serve.
+        Assert.Equal(0, await RunAsync("entity", "add", "PaymentTerm", "--module", "Billing", "--field", "name:string:required"));
+        var term = File.ReadAllText(Path.Combine(tests, "PaymentTermApiTests.cs"));
+        Assert.Contains("MapGet(\"/api/v1/payment-terms\"", File.ReadAllText(Api("PaymentTermEndpoints.cs")), StringComparison.Ordinal);
+        Assert.Contains("var search = \"/api/v1/payment-terms?limit=2", term, StringComparison.Ordinal);
+        Assert.DoesNotContain("paymentterms", term, StringComparison.Ordinal);
     }
 
     [Fact]
