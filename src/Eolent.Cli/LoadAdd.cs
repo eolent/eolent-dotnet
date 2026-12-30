@@ -556,7 +556,7 @@ internal static partial class LoadAdd
     private static string ProgramFile(string app, string hostProgram, IReadOnlyList<AppEntity> writers)
     {
         var usings = hostProgram.ReplaceLineEndings("\n").Split('\n').Where(static l => l.StartsWith("using ", StringComparison.Ordinal) && l.EndsWith(';') && !l.Contains('('))
-            .Concat([$"using {app}.Host;", "using Eolent.Kernel.Load;", "using System;", "using System.Threading.Tasks;", "using Microsoft.Extensions.DependencyInjection;", "using Microsoft.Extensions.Logging;", "using Microsoft.Extensions.Configuration;", "using Microsoft.AspNetCore.Builder;"])
+            .Concat([$"using {app}.Host;", "using Eolent.Kernel.Load;", "using System;", "using System.Threading.Tasks;", "using Microsoft.Extensions.DependencyInjection;", "using Microsoft.Extensions.Logging;", "using Microsoft.Extensions.Logging.Console;", "using Microsoft.Extensions.Configuration;", "using Microsoft.AspNetCore.Builder;"])
             .Distinct(StringComparer.Ordinal);
         var registrations = Registrations(hostProgram);
         var entries = string.Concat(writers.DistinctBy(static w => w.Full).Select(static w => string.Create(CultureInfo.InvariantCulture, $$"""
@@ -587,7 +587,9 @@ internal static partial class LoadAdd
                     if (Array.IndexOf(args, "--json") < 0)
                     {
                         builder.Logging.AddSimpleConsole();
-                        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+                        // The host's appsettings.json does not decide what a load prints.
+                        builder.Logging.AddFilter<ConsoleLoggerProvider>(null, LogLevel.Warning);
+                        builder.Logging.AddFilter<ConsoleLoggerProvider>("Eolent.Kernel.Load", LogLevel.Information);
                     }
 
             {{registrations.TrimEnd('\n')}}
