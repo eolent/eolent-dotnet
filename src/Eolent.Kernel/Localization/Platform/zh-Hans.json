@@ -12,6 +12,7 @@
   "Eolent.MethodNotAllowed.Title": "不允许使用此方法",
   "Eolent.NotAcceptable.Title": "无法接受",
   "Eolent.PreconditionFailed.Title": "前置条件未满足",
+  "Eolent.RefusedByDatabase.Title": "现有数据库拒绝了该记录；未写入任何内容",
   "Eolent.PayloadTooLarge.Title": "请求正文过大",
   "Eolent.UnsupportedMediaType.Title": "不支持的媒体类型",
   "Eolent.IdempotencyKeyReuse.Title": "该幂等键已用于另一个不同的请求",

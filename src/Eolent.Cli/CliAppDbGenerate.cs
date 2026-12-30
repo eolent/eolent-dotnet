@@ -116,6 +116,23 @@ public sealed partial class CliApp
             return null;
         }
 
+        // The screens are asked for: the web project and Node are there before anything is written.
+        string? web = null;
+        if (args.Flag("ui"))
+        {
+            web = WebProject(root, session.WorkingDirectory, args.Get("web"), out var webProblem);
+            if (webProblem is not null)
+            {
+                return webProblem;
+            }
+
+            if (!session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
+            {
+                session.Fail(nodeProblem);
+                return null;
+            }
+        }
+
         var first = model.Entities[0];
         // Only what this run makes is ever removed.
         var placeholders = Placeholders(projectFolder, tests, prefix + "." + module, first.Name).Where(static f => !File.Exists(f)).ToList();
@@ -128,6 +145,19 @@ public sealed partial class CliApp
 
         WriteModule(session, files, Target, placeholders, Path.Combine(projectFolder, $"{prefix}.{module}.Api", "module.json"));
         SortUsings(session, [projectFolder, tests]);
+        if (model.Writes)
+        {
+            var api = Path.Combine(projectFolder, $"{prefix}.{module}.Api", $"{prefix}.{module}.Api.csproj");
+            if (File.Exists(api))
+            {
+                session.Edit(api, "embed the texts of the module", EmbedTexts);
+            }
+            else
+            {
+                session.Skip("edit", api, "the template creates this file; embed the texts of the module");
+            }
+        }
+
         foreach (var other in model.OtherModules)
         {
             var infrastructure = Path.Combine(projectFolder, $"{prefix}.{module}.Infrastructure", $"{prefix}.{module}.Infrastructure.csproj");
@@ -184,6 +214,18 @@ public sealed partial class CliApp
             }
 
             session.Next.Add($"dotnet test tests/{prefix}.{module}.Tests   (needs Docker; this command did not build or test what it generated)");
+        }
+
+        if (web is not null && !session.Failed)
+        {
+            foreach (var entity in model.Entities)
+            {
+                await AddWebScreensAsync(session, root, web, projectFolder, entity.Name).ConfigureAwait(false);
+                if (session.Failed)
+                {
+                    break;
+                }
+            }
         }
 
         return null;

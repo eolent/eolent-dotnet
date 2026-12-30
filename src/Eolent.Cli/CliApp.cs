@@ -81,9 +81,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             Reads an existing database, without changing it, and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md and the adoption and rollback
             scripts, which a person reviews and runs. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
             echo; it is never an argument. --dry-run writes nothing and lists the files. SQL Server uses the driver of the built application (one that references Eolent.Kernel.Data.SqlServer).
-        eolent db import --module <Name> --generate [--prefix <Prefix>] [--external] [--host <Host.csproj>]
-            Generates, from the answered report alone, the module over the tables: read-only entities with their lists, lookups and screen definitions. Nothing is generated while the report has open
-            questions, and a module that exists is never rewritten.
+        eolent db import --module <Name> --generate [--prefix <Prefix>] [--external] [--host <Host.csproj>] [--ui] [--web <folder>]
+            Generates, from the answered report alone, the module over the tables: entities with their lists, lookups and screen definitions, read-only unless the report switches writing on. Nothing is
+            generated while the report has open questions, and a module that exists is never rewritten. --ui also writes the screens of the entities into the web project (web/, or --web <folder>).
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
@@ -755,7 +755,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
                     WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
                 }
 
-                await AddWebScreensAsync(session, root, web, projectFolder, first).ConfigureAwait(false);
+                await AddWebScreensAsync(session, root, web, projectFolder, first.Name).ConfigureAwait(false);
             }
         }
 

@@ -207,6 +207,10 @@ internal sealed class ReportKey
     public string DatabaseType { get; set; } = "";
 
     public bool Generated { get; set; }
+
+    /// <summary>The database gives the key by a default (a sequence, a function), not as an identity column.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FromDefault { get; set; }
 }
 
 internal sealed class ReportAdoption
