@@ -23,6 +23,7 @@ tests/AppPrefix.Architecture.Tests/   the architecture rules applied to this sol
 | `eolent module add <Name> --entity <Entity> [--field ...] [--ui]` | `add_module` (`fields` for the first entity's fields) |
 | `eolent entity add <Entity> --module <Module> [--field ...] [--ui]` | `add_entity` |
 | `eolent import add --entity <Entity> --module <Module>` (import of rows; a new entity with `--ui` has it, or `--import`; not with `--no-import`) | `add_import` (`import` of `add_entity`, `add_module`) |
+| `eolent bulk add <Module> <Entity>` (delete, change and restore several records in one request; `--bulk` for a new entity) | `add_bulk` (`bulk` of `add_entity`) |
 | `eolent attachments add <Module> <Entity>` (files on its records; `--attachments` for a new entity) | `add_attachments` (`attachments` of `add_entity`) |
 | `eolent migrations add <Name>` | `add_migration` |
 | `eolent migrations apply` | `apply_migrations`, **only** when the server is started with `eolent mcp --allow-database` (off by default: without it the tool is not in the list; ask the person to run the command) |
