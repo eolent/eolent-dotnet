@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Cli.Db;
@@ -41,6 +43,36 @@ public sealed class SqlServerDbAdoptionTests(SqlServerFixture fixture, ITestOutp
     {
         var factory = SqlServerDriver.Load(Application);
         return Task.FromResult(new ImportDatabase("sqlserver", fixture.EmptyConnectionString(Guid.NewGuid().ToString("N")), "shop", () => factory.CreateConnection()!, ["--driver", Application]));
+    }
+
+    // SqlClient's message event, without this project knowing the driver at compile time.
+    private protected override List<string> Listen(DbConnection connection)
+    {
+        var messages = new List<string>();
+        var message = connection.GetType().GetEvent("InfoMessage")!;
+        Action<object, EventArgs> handler = (_, e) => messages.Add((string)e.GetType().GetProperty("Message")!.GetValue(e)!);
+        message.AddEventHandler(connection, Delegate.CreateDelegate(message.EventHandlerType!, handler.Target, handler.Method));
+        return messages;
+    }
+
+    [Fact]
+    public async Task A_step_that_fails_in_its_transaction_leaves_XACT_ABORT_off()
+    {
+        var database = await EmptyDatabaseAsync();
+        await database.LoadAsync(DbImportContract.Script("sample-shop.sqlserver.sql"));
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        await using var connection = await database.OpenAsync();
+        await RunAsync(connection, AdoptionScripts.Parse(folder.Read("Shop.adopt.sqlserver.sql")));
+        // A row without an identifier makes the required column fail.
+        await database.ExecuteAsync("UPDATE TOP (1) shop.categories SET eolent_id = NULL");
+        var required = AdoptionScripts.Parse(folder.Read("Shop.adopt-window.sqlserver.sql")).Single(s => s.Title.StartsWith("categories: optional", StringComparison.Ordinal));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(connection, [required]));
+
+        await using var options = connection.CreateCommand();
+        options.CommandText = "SELECT @@OPTIONS & 16384";
+        Assert.Equal(0, await options.ExecuteScalarAsync());
     }
 
     [Fact]

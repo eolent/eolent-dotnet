@@ -57,10 +57,11 @@ eolent db import --module Shop --generate                # the module, from the 
 ```
 
 - **The connection string** comes from an environment variable (`EOLENT_DB_CONNECTION`, or the one `--connection` names) or is asked for without echo. It is never an argument and is in no file, message or report. Read with a user that may only read: the reader sends `SELECT` statements only, in a read-only transaction on PostgreSQL (SQL Server has none), with a statement and a lock timeout.
-- **What is read of the rows:** counts, and the distinct values of short code columns (up to 12 values of at most 10 characters that repeat), for you to name. Columns that look like a name, an address, an e-mail address, free text or a secret are never read.
+- **What is read of the rows:** counts, and the distinct values of short code columns (up to 12 values of at most 10 characters that repeat), for you to name. Columns that look like a name, an address, an e-mail address, free text, a secret, or who did something or whose a row is (`owner`, `created_by`, `sales_rep`) are never read. A table of 2,000,000 rows or more is not counted or read through; the report says what was left unchecked.
 - **SQL Server** needs the driver of a built application that references `Eolent.Kernel.Data.SqlServer` (found below the current folder, or `--driver`); the tool itself does not carry it.
-- **Files:** `import/Shop.import.json` is the report a person edits; `import/Shop.import.md` shows the same and lists what is still to answer. A repeated import keeps your answers, and on an unchanged database changes nothing.
-- **Not imported:** views, tables without a primary key, composite primary keys, partitioned, temporal and foreign tables, Django's and migration tools' own tables. Columns of other types than text, whole numbers, decimal, boolean, date, date and time and UUID are left out, and so are columns that look secret.
+- **Files:** `import/Shop.import.json` is the report a person edits; `import/Shop.import.md` shows the same and lists what is still to answer. A repeated import keeps your answers, and on an unchanged database changes nothing. A table that is left out keeps them for when it is imported again. The key cannot be left out, and a column the database computes or generates cannot be a `field`: the import stops and names it.
+- **Not imported:** views, tables without a primary key, composite primary keys, partitioned, temporal and foreign tables, Django's and migration tools' own tables. Columns of other types than text, whole numbers, decimal, boolean, date, date and time and UUID are left out, and so are columns that look secret. Tables whose primary keys refer to each other get no entity, and the report says so.
+- **Row-level security (PostgreSQL):** where it applies to the user that reads, the counts and codes are of the rows that user sees. The report says so for each such table; read with a user that sees every row. SQL Server's security policies are not detected.
 
 ### The generated module
 
@@ -90,6 +91,7 @@ eolent db import --module Shop --generate                # the module, from the 
 - On SQL Server, `Shop.adopt-window.sqlserver.sql` holds what **blocks** the table while it runs (the `rowversion` column, the optional `NOT NULL`, which builds the unique index again on every edition, and that index itself on editions that cannot build one online): for a maintenance window.
 - The fill writes every row: update triggers fire and every row gets a new version.
 - A column the script adds is marked as added by it (a column comment on PostgreSQL, the extended property `eolent_adoption` on SQL Server). So an import without its earlier report still writes a rollback that removes it. A column `eolent_id` or `eolent_version` without the mark is somebody else's: the report says so and no rollback touches it. A rollback script with steps is never replaced by one without.
+- The rollback drops the unique index only when it is the one the adoption made, on `eolent_id`; another index of that name stays, and the script names it. On PostgreSQL the index is dropped with a short lock, not concurrently.
 
 What you edit in the JSON report:
 

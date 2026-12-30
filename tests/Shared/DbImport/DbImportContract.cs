@@ -287,6 +287,189 @@ public abstract class DbImportContract
     }
 
     [Fact]
+    public async Task A_reference_to_a_root_of_an_earlier_module_names_the_entity_over_it()
+    {
+        var database = await ShopAsync();
+        await database.ExecuteAsync($"CREATE TABLE {database.Schema}.addresses (address_id int NOT NULL PRIMARY KEY, party_id int NOT NULL REFERENCES {database.Schema}.parties (party_id))");
+        using var folder = new ImportFolder();
+        Assert.Equal(0, await folder.RunAsync(database, "--module", "Catalog", "--tables", "parties,party_companies,party_customers,party_persons,party_suppliers"));
+        // An optional part has no entity of its own; it is still the earlier module's table.
+        folder.Change(
+            report =>
+            {
+                report.Entities.RemoveAll(e => e.RequiredParts is ["party_persons"]);
+                report.Entities.Single(e => e.RequiredParts is ["party_customers"]).OptionalParts = [new() { Table = "party_persons", ChosenBy = "kind", Value = "P" }];
+            },
+            "Catalog");
+
+        await folder.ImportAsync(database);
+
+        var report = folder.Report();
+        Assert.Equal(("Catalog", "Party"), (Column(report, "addresses", "party_id").References!.Module, Column(report, "addresses", "party_id").References!.Entity));
+        Assert.Equal("imported by the module Catalog", report.Table("party_persons")!.Reason);
+    }
+
+    [Theory]
+    [InlineData("party_persons")]
+    [InlineData("party_companies,party_persons")]
+    public async Task A_table_described_as_a_part_stays_with_an_entity(string parts)
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        var names = parts.Split(',');
+        var description = Path.Combine(Path.GetTempPath(), "eolent-describe-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllTextAsync(description, "{ \"tables\": { " + string.Join(", ", names.Select(n => $"\"{n}\": {{ \"partOf\": {{ \"chosenBy\": \"kind\", \"value\": \"{n[6]}\" }} }}")) + " } }");
+        try
+        {
+            await folder.ImportAsync(database, "--tables", "parties," + parts, "--describe", description);
+
+            var entity = Assert.Single(folder.Report().Entities);
+            Assert.Equal(("Party", "parties", false), (entity.Name, entity.Root, entity.RootOnly));
+            Assert.Empty(entity.RequiredParts);
+            Assert.Equal(names, entity.OptionalParts.Select(p => p.Table).ToArray());
+            Assert.All(entity.OptionalParts, p => Assert.NotNull(p.Value));
+        }
+        finally
+        {
+            File.Delete(description);
+        }
+    }
+
+    [Fact]
+    public async Task A_table_that_tables_leaves_out_keeps_the_owners_answers()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        folder.Change(report =>
+        {
+            Column(report, "products", "sku").Use = "skip";
+            Column(report, "products", "name").Property = "title";
+            Column(report, "products", "name").Required!.Answer = "request";
+        });
+        await folder.ImportAsync(database, "--tables", "categories");
+        await folder.ImportAsync(database, "--tables", "categories");
+
+        await folder.ImportAsync(database, "--tables", "categories,products");
+
+        var report = folder.Report();
+        Assert.Equal("import", report.Table("products")!.Decision);
+        Assert.Equal(("skip", "title", "request"), (Column(report, "products", "sku").Use, Column(report, "products", "name").Property, Column(report, "products", "name").Required!.Answer));
+    }
+
+    [Fact]
+    public async Task Tables_whose_keys_refer_to_each_other_are_reported()
+    {
+        var database = await EmptyDatabaseAsync();
+        await database.ExecuteAsync($"CREATE SCHEMA {database.Schema}");
+        foreach (var sql in new[]
+        {
+            "CREATE TABLE shop.a_side (id int NOT NULL PRIMARY KEY)",
+            "CREATE TABLE shop.b_side (id int NOT NULL PRIMARY KEY REFERENCES shop.a_side (id))",
+            "ALTER TABLE shop.a_side ADD FOREIGN KEY (id) REFERENCES shop.b_side (id)",
+            "CREATE TABLE shop.c_below (id int NOT NULL PRIMARY KEY REFERENCES shop.b_side (id))",
+            "CREATE TABLE shop.d_note (id int NOT NULL PRIMARY KEY, a_id int NOT NULL REFERENCES shop.a_side (id))",
+        })
+        {
+            await database.ExecuteAsync(sql);
+        }
+
+        using var folder = new ImportFolder();
+
+        await folder.ImportAsync(database);
+
+        var report = folder.Report();
+        var problem = Assert.Single(report.Problems);
+        Assert.StartsWith("a_side and b_side: their primary keys refer to each other", problem, StringComparison.Ordinal);
+        Assert.Contains("c_below", problem, StringComparison.Ordinal);
+        Assert.Equal(["d_note"], report.Entities.Select(e => e.Root).ToArray());
+        Assert.Equal("skip", Column(report, "d_note", "a_id").Use);
+
+        folder.Change(r =>
+        {
+            foreach (var table in r.Tables.Where(t => t.Table != "d_note"))
+            {
+                table.Decision = "skip";
+            }
+        });
+        await folder.ImportAsync(database);
+        Assert.Empty(folder.Report().Problems);
+    }
+
+    [Theory]
+    [InlineData("total", "field")]
+    [InlineData("seq", "field")]
+    [InlineData("id", "skip")]
+    [InlineData("id", "field")]
+    public async Task What_the_database_decides_cannot_be_answered_otherwise(string column, string use)
+    {
+        var database = await EmptyDatabaseAsync();
+        await database.ExecuteAsync($"CREATE SCHEMA {database.Schema}");
+        await database.ExecuteAsync(database.Provider == "postgresql"
+            ? "CREATE TABLE shop.things (id int PRIMARY KEY, price int NOT NULL, seq int GENERATED ALWAYS AS IDENTITY, total int GENERATED ALWAYS AS (price * 2) STORED)"
+            : "CREATE TABLE shop.things (id int NOT NULL PRIMARY KEY, price int NOT NULL, seq int IDENTITY, total AS (price * 2))");
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        folder.Change(report => Column(report, "things", column).Use = use);
+        var edited = folder.Read("Shop.import.json");
+
+        Assert.Equal(1, await folder.RunAsync(database, "--module", "Shop"));
+
+        Assert.Contains("things." + column, folder.Output, StringComparison.Ordinal);
+        Assert.Equal(edited, folder.Read("Shop.import.json"));
+    }
+
+    [Fact]
+    public async Task An_index_of_the_adoptions_name_on_another_column_does_not_make_eolent_id_the_adoptions()
+    {
+        var database = await ShopAsync();
+        var type = database.Provider == "postgresql" ? "uuid" : "uniqueidentifier";
+        var index = AdoptionMarks.IndexName(database.Provider == "postgresql" ? DbKind.PostgreSql : DbKind.SqlServer, "categories");
+        await database.ExecuteAsync($"ALTER TABLE {database.Schema}.categories ADD eolent_id {type} NULL");
+        await database.ExecuteAsync($"CREATE UNIQUE INDEX {index} ON {database.Schema}.categories (name)");
+        using var folder = new ImportFolder();
+
+        Assert.Equal(1, await folder.RunAsync(database, "--module", "Shop"));
+
+        Assert.Contains("no mark of this adoption", folder.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Who_did_something_is_not_read_for_codes_and_a_large_table_is_not_read_through()
+    {
+        var database = await ShopAsync();
+        string[] actors = ["owner", "created_by", "assigned_to", "sales_rep", "agent"];
+        await database.ExecuteAsync($"CREATE TABLE {database.Schema}.tickets (id int PRIMARY KEY, status varchar(3) NOT NULL, {string.Join(", ", actors.Select(a => a + " varchar(3) NOT NULL"))})");
+        await database.ExecuteAsync($"CREATE TABLE {database.Schema}.ticket_notes (id int PRIMARY KEY REFERENCES {database.Schema}.tickets (id))");
+        foreach (var (id, status) in new[] { (1, "new"), (2, "new"), (3, "old"), (4, "old") })
+        {
+            await database.ExecuteAsync($"INSERT INTO {database.Schema}.tickets (id, status, {string.Join(", ", actors)}) VALUES ({id}, '{status}', {string.Join(", ", actors.Select(_ => "'jd'"))})");
+        }
+
+        await database.ExecuteAsync($"INSERT INTO {database.Schema}.ticket_notes (id) VALUES (1)");
+        await database.ExecuteAsync($"INSERT INTO {database.Schema}.ticket_notes (id) VALUES (2)");
+
+        async Task<DbSchema> ReadAsync(long limit)
+        {
+            await using var connection = await database.OpenAsync();
+            var kind = database.Provider == "postgresql" ? DbKind.PostgreSql : DbKind.SqlServer;
+            return await SchemaReader.Create(kind, connection, database.Schema, limit).ReadAsync(System.Threading.CancellationToken.None);
+        }
+
+        var whole = await ReadAsync(SchemaReader.ExactCountBelow);
+        var tickets = whole.Tables.Single(t => t.Name == "tickets");
+        Assert.Equal(["new", "old"], tickets.Column("status")!.Codes);
+        Assert.All(actors, a => Assert.Null(tickets.Column(a)!.Codes));
+        Assert.Equal(2, whole.RowsWithoutPart["tickets"]);
+        Assert.DoesNotContain(whole.Unchecked, u => u.StartsWith("ticket", StringComparison.Ordinal));
+
+        var limited = await ReadAsync(2);
+        Assert.False(limited.RowsWithoutPart.ContainsKey("tickets"));
+        Assert.Empty(limited.SharedKeys.Single(s => s.Child == "ticket_notes").SeenWith);
+        Assert.Equal(2, limited.Unchecked.Count(u => u.StartsWith("ticket", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task A_dry_run_writes_nothing_and_says_what_it_would_write()
     {
         var database = await ShopAsync();

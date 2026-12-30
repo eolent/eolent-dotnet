@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 namespace Eolent.Cli.Db;
 
 /// <summary>Reads a PostgreSQL schema from the system catalogue, in one read-only transaction.</summary>
-internal sealed class PostgreSqlSchemaReader(DbConnection connection, string schema) : SchemaReader(connection, schema)
+internal sealed class PostgreSqlSchemaReader(DbConnection connection, string schema, long exactCountBelow) : SchemaReader(connection, schema, exactCountBelow)
 {
     private const string InSchema = "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = @schema";
 
@@ -51,9 +51,9 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
         }
 
         var tables = new Dictionary<string, DbTable>(StringComparer.Ordinal);
-        foreach (var (name, kind, estimate, comment, partition) in await QueryAsync(
-            "SELECT c.relname, c.relkind::text, c.reltuples::float8, pg_catalog.obj_description(c.oid, 'pg_class'), c.relispartition FROM pg_catalog.pg_class c " + InSchema + " AND c.relkind IN ('r', 'v', 'm', 'p', 'f') ORDER BY c.relname",
-            r => (r.GetString(0), r.GetString(1), r.GetDouble(2), Text(r, 3), r.GetBoolean(4)),
+        foreach (var (name, kind, estimate, comment, partition, rowSecurity) in await QueryAsync(
+            "SELECT c.relname, c.relkind::text, c.reltuples::float8, pg_catalog.obj_description(c.oid, 'pg_class'), c.relispartition, pg_catalog.row_security_active(c.oid) FROM pg_catalog.pg_class c " + InSchema + " AND c.relkind IN ('r', 'v', 'm', 'p', 'f') ORDER BY c.relname",
+            r => (r.GetString(0), r.GetString(1), r.GetDouble(2), Text(r, 3), r.GetBoolean(4), r.GetBoolean(5)),
             cancellationToken).ConfigureAwait(false))
         {
             if (partition)
@@ -67,7 +67,7 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
                 continue;
             }
 
-            var table = new DbTable { Name = name, Rows = (long)Math.Max(estimate, -1), Comment = comment, Unsupported = kind == "p" ? "a partitioned table" : kind == "f" ? "a foreign table" : null };
+            var table = new DbTable { Name = name, Rows = (long)Math.Max(estimate, -1), Comment = comment, RowSecurity = rowSecurity, Unsupported = kind == "p" ? "a partitioned table" : kind == "f" ? "a foreign table" : null };
             tables.Add(name, table);
             result.Tables.Add(table);
         }
