@@ -240,6 +240,11 @@ public sealed class DbImportGenerateTests : IDisposable
     {
         var report = Report();
         SwitchOn(report.Entities[1]);
+        // The module writes this one itself, so no request gives it.
+        var changed = Column("changed_on", "field", "changedOn", "datetime", "timestamp without time zone");
+        changed.Zone = "configured (UTC by default)";
+        changed.Required = new ReportRequired { Answer = "timeOfChange" };
+        report.Tables[1].Columns.Add(changed);
         await SaveAsync(report);
 
         Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
@@ -258,6 +263,14 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Contains("audit.RecordCreate(\"shop\", \"Product\"", writer, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(folder, "Acme.Shop.Infrastructure", "CategoryWriter.cs")));
         Assert.Contains("\"create\": true", Read("entities/Product.json"), StringComparison.Ordinal);
+        // Another application writes the tables too, and the answers have no createdAt of their own; a column a request cannot give is read-only for the screens.
+        using var definition = JsonDocument.Parse(Read("entities/Product.json"));
+        Assert.True(definition.RootElement.GetProperty("externalChanges").GetBoolean());
+        Assert.False(definition.RootElement.GetProperty("listFilters").GetBoolean());
+        // The other application's table says when a row was created only where a column was confirmed to be that.
+        Assert.False(definition.RootElement.TryGetProperty("createdAt", out _));
+        var readOnly = definition.RootElement.GetProperty("fields").EnumerateArray().Where(static f => f.TryGetProperty("readOnly", out _)).Select(static f => f.GetProperty("name").GetString()).ToList();
+        Assert.Equal(["changedOn"], readOnly);
         Assert.Contains("Product_refuses_a_version", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Shop.Tests", "WriteTests.cs")), StringComparison.Ordinal);
     }
 

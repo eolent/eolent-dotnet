@@ -201,7 +201,7 @@ internal static class ImportGenerator
 
         if (entity.Versioned)
         {
-            members.Add("    /// <summary>The version of the record, from the versions of its rows; also the <c>ETag</c>.</summary>\n    public string Version { get; set; } = string.Empty;\n");
+            members.Add("    /// <summary>The version of the record, from the versions of its rows; also the <c>ETag</c>.</summary>\n    [JsonRequired]\n    public string Version { get; set; } = string.Empty;\n");
         }
 
         var coded = entity.Properties.Where(x => x.Column.Source.Codes is { } codes && (entity.Writable || codes.Exists(c => c.Name is not null))).ToList();
@@ -242,7 +242,7 @@ internal static class ImportGenerator
             usings.Add("Eolent.Kernel.Domain");
         }
 
-        if (entity.Properties.Any(x => x.Omit && x.Nullable))
+        if (entity.Versioned || entity.Properties.Any(x => x.Omit && x.Nullable))
         {
             usings.Add("System.Text.Json.Serialization");
         }
@@ -635,6 +635,7 @@ internal static class ImportGenerator
         var requiredToCreate = entity.Writable
             ? ImportWriteGenerator.Fields(entity).Where(static f => f.Required && !f.Part.Optional).Select(static f => f.Name).ToHashSet(StringComparer.Ordinal)
             : null;
+        var written = entity.Writable ? ImportWriteGenerator.Fields(entity).Select(static f => f.Name).ToHashSet(StringComparer.Ordinal) : null;
         var fields = entity.Properties.Select(x =>
         {
             var source = x.Column.Source;
@@ -653,7 +654,7 @@ internal static class ImportGenerator
             var reference = entity.References.FirstOrDefault(r => r.Property == x);
             var required = requiredToCreate?.Contains(x.Name) ?? (!x.Nullable && source.Use != "readOnly" && !x.Column.Defaulted);
             return new EntityField(x.Name, type, required, type == FieldType.String ? source.Length ?? 0 : 0, source.Precision ?? 0, source.Scale ?? 0,
-                reference?.Entity, values is { Count: > 0 } ? values : null);
+                reference?.Entity, values is { Count: > 0 } ? values : null, ReadOnly: written is not null && !written.Contains(x.Name));
         }).ToList();
         var targets = new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal);
         foreach (var reference in entity.References)
@@ -673,7 +674,7 @@ internal static class ImportGenerator
         }
 
         var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Create: entity.Writable, Update: entity.Writable);
-        return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets));
+        return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets, imported: true, createdAt: entity.Created is not null));
     }
 
     private static GenFile Manifest(string p, GenModule module, string version)

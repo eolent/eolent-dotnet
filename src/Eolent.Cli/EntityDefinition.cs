@@ -35,7 +35,8 @@ internal enum FieldType
 /// Whether only the module writes the field (<c>server</c>): it is left out of the create and change requests, their validators, the generated tests' sample bodies and the screens' forms,
 /// and it is in the answer (a booking's status, a supplier's reference, the last error).
 /// </param>
-internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false)
+/// <param name="ReadOnly">The API answers the value and takes none (a column of an imported table that the module or the other application writes): the web definition says so, and the screens show it and leave it off their forms.</param>
+internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool ReadOnly = false)
 {
     /// <summary>Whether a client writes the field: it is in the create and change requests.</summary>
     public bool Client => !Server;
