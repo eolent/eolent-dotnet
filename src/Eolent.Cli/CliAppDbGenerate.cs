@@ -145,6 +145,19 @@ public sealed partial class CliApp
 
         WriteModule(session, files, Target, placeholders, Path.Combine(projectFolder, $"{prefix}.{module}.Api", "module.json"));
         SortUsings(session, [projectFolder, tests]);
+        if (model.Writes)
+        {
+            var api = Path.Combine(projectFolder, $"{prefix}.{module}.Api", $"{prefix}.{module}.Api.csproj");
+            if (File.Exists(api))
+            {
+                session.Edit(api, "embed the texts of the module", EmbedTexts);
+            }
+            else
+            {
+                session.Skip("edit", api, "the template creates this file; embed the texts of the module");
+            }
+        }
+
         foreach (var other in model.OtherModules)
         {
             var infrastructure = Path.Combine(projectFolder, $"{prefix}.{module}.Infrastructure", $"{prefix}.{module}.Infrastructure.csproj");

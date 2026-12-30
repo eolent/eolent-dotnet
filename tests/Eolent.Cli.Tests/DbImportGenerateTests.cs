@@ -263,6 +263,9 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Contains("precondition(before);", writer, StringComparison.Ordinal);
         Assert.Contains("audit.RecordCreate(\"shop\", \"Product\"", writer, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(folder, "Acme.Shop.Infrastructure", "CategoryWriter.cs")));
+        // The refusal of a unique index has a text, or a person reads its key.
+        Assert.Equal("Shop.Product.Duplicate", manifest.RootElement.GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Contains("\"Shop.Product.Duplicate.Title\"", Read("Acme.Shop.Api/i18n/en.json"), StringComparison.Ordinal);
         Assert.Contains("\"create\": true", Read("entities/Product.json"), StringComparison.Ordinal);
         // Another application writes the tables too, and the answers have no createdAt of their own; a column a request cannot give is read-only for the screens.
         using var definition = JsonDocument.Parse(Read("entities/Product.json"));

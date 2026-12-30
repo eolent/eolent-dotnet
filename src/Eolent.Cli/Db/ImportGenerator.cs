@@ -54,6 +54,10 @@ internal static class ImportGenerator
         files.Add(ModuleClass(p, module));
         files.Add(ModuleEndpoints(p, module));
         files.Add(Manifest(p, module, version));
+        if (module.Writes)
+        {
+            files.Add(Texts(p, module));
+        }
         files.Add(Notes(p, module));
         files.Add(OperationsTest(prefix, p, module, installed));
         if (others is not null)
@@ -678,6 +682,18 @@ internal static class ImportGenerator
         return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets, imported: true, createdAt: entity.Created is not null));
     }
 
+    // The texts of the refusals that the module's own code gives.
+    private static GenFile Texts(string p, GenModule module)
+    {
+        var texts = new JsonObject();
+        foreach (var entity in module.Entities.Where(static e => e.Writable))
+        {
+            texts[$"{module.Name}.{entity.Name}.Duplicate.Title"] = "Another record has one of these values, and it must be unique; nothing was written";
+        }
+
+        return new GenFile($"{p}.Api/i18n/en.json", texts.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = "\n" }) + "\n");
+    }
+
     private static GenFile Manifest(string p, GenModule module, string version)
     {
         var permissions = new JsonArray();
@@ -732,6 +748,17 @@ internal static class ImportGenerator
         manifest["permissions"] = permissions;
         manifest["entities"] = entities;
         manifest["operations"] = operations;
+        if (module.Writes)
+        {
+            manifest["errors"] = new JsonArray([.. module.Entities.Where(static e => e.Writable).Select(e => (JsonNode)new JsonObject
+            {
+                ["code"] = $"{module.Name}.{e.Name}.Duplicate",
+                ["status"] = 409,
+                ["description"] = $"A unique index of the database refuses the {e.Name}: another record has one of its values.",
+            })]);
+            manifest["localization"] = new JsonObject { ["defaultCulture"] = "en", ["resources"] = new JsonArray("i18n/en.json") };
+        }
+
         return new GenFile($"{p}.Api/module.json", manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = "\n" }) + "\n");
     }
 
