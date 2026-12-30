@@ -174,6 +174,7 @@ public sealed partial class CliApp
 
         if (await WebTool.RunAsync(session, root, WebTool.ApplicationVersion(root), "sync", "--openapi", description, "--web", web).ConfigureAwait(false))
         {
+            await AddImportButtonsAsync(session, root).ConfigureAwait(false);
             session.Next.Add("cd web && npm run typecheck");
         }
 

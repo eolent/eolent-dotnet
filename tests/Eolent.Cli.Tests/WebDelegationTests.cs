@@ -598,6 +598,53 @@ public sealed class WebDelegationTests : IDisposable
         Assert.Contains(steps, static s => s.GetProperty("target").GetString() == "eolent-web screens (@eolent/web@9.9.9-alpha.1)" && s.GetProperty("status").GetString() == "planned");
     }
 
+    [Fact]
+    public async Task Import_add_and_web_sync_put_the_button_into_a_screen_that_was_written_before_the_import()
+    {
+        MakeWebProject();
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui", "--no-import", "--json"));
+        var screens = Path.Combine(Web, "src", "modules", "billing");
+        Directory.CreateDirectory(screens);
+        File.WriteAllText(Path.Combine(screens, "customer.tsx"), "// the screen\n");
+        var command = $"{Npx} --yes --package @eolent/web@9.9.9-alpha.1 eolent-web import --definition {Definition("Customer")} --web {Web} --json";
+
+        _runner.Commands.Clear();
+        Assert.True(await RunAsync("import", "add", "--module", "Billing", "--entity", "Customer") == 0, _output.ToString());
+        Assert.Contains(command, _runner.Commands);
+        Assert.Contains("eolent web sync", _output.ToString(), StringComparison.Ordinal);
+
+        var host = Path.Combine(_root, "src", "Acme.Host");
+        Directory.CreateDirectory(host);
+        File.WriteAllText(Path.Combine(host, "Acme.Host.csproj"), "<Project />");
+        Directory.CreateDirectory(Path.Combine(Web, "node_modules", "openapi-typescript"));
+        _runner.Commands.Clear();
+        Assert.True(await RunAsync("web", "sync") == 0, _output.ToString());
+        Assert.Contains(command, _runner.Commands);
+
+        // A screen that has the import's file is left alone, also when the person took the button away.
+        File.WriteAllText(Path.Combine(screens, "customer.import.tsx"), "// the import\n");
+        _runner.Commands.Clear();
+        Assert.Equal(0, await RunAsync("web", "sync"));
+        Assert.Equal(0, await RunAsync("import", "add", "--module", "Billing", "--entity", "Customer"));
+        Assert.DoesNotContain(_runner.Commands, static c => c.Contains("eolent-web import", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Import_add_says_that_an_older_web_tool_cannot_add_the_button()
+    {
+        MakeWebProject();
+        SetEolentVersion("0.2.0-alpha.20");
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui", "--no-import", "--json"));
+        Directory.CreateDirectory(Path.Combine(Web, "src", "modules", "billing"));
+        File.WriteAllText(Path.Combine(Web, "src", "modules", "billing", "customer.tsx"), "// the screen\n");
+        _runner.Commands.Clear();
+
+        Assert.True(await RunAsync("import", "add", "--module", "Billing", "--entity", "Customer") == 0, _output.ToString());
+
+        Assert.DoesNotContain(_runner.Commands, static c => c.Contains("eolent-web", StringComparison.Ordinal));
+        Assert.Contains("has no Import from Excel button", _output.ToString(), StringComparison.Ordinal);
+    }
+
     private sealed class Recorder : IProcessRunner
     {
         public List<string> Commands { get; } = [];
