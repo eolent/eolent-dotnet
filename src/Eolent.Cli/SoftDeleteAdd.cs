@@ -19,7 +19,7 @@ public sealed partial class CliApp
     /// </summary>
     private static async Task<string?> EntitySoftDeleteAsync(Session session, Args args)
     {
-        var problem = Check(args, ["prefix"], 4);
+        var problem = Check(args, ["prefix", "web"], 4);
         if (problem is not null)
         {
             return problem;
@@ -42,6 +42,13 @@ public sealed partial class CliApp
         if (moduleProblem is not null)
         {
             return moduleProblem;
+        }
+
+        // The application's web project, if it has one: its screens say what a delete does, so they change with it.
+        var web = WebProject(root, session.WorkingDirectory, args.Get("web"), out var webProblem);
+        if (webProblem is not null && args.Get("web") is not null)
+        {
+            return webProblem;
         }
 
         var ns = prefix + "." + module;
@@ -89,6 +96,13 @@ public sealed partial class CliApp
             }
         }
 
+        var screens = web is not null && File.Exists(WebDefinition.PathOf(moduleFolder, entity)) && WebTool.CanConvertScreens(WebTool.ApplicationVersion(root));
+        if (screens && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
+        {
+            session.Fail(nodeProblem);
+            return null;
+        }
+
         var already = edits.Where(static e => File.Exists(e.Path)).All(static e => e.Change(File.ReadAllText(e.Path)) == File.ReadAllText(e.Path));
         if (!already)
         {
@@ -113,6 +127,18 @@ public sealed partial class CliApp
             return null;
         }
 
+        if (screens)
+        {
+            // The code is written by now: a failure here is in the report, and the hints below are said all the same.
+            await ConvertScreensAsync(session, root, web!, moduleFolder, entity).ConfigureAwait(false);
+        }
+        else if (web is not null)
+        {
+            session.Next.Add(File.Exists(WebDefinition.PathOf(moduleFolder, entity))
+                ? $"the screens of {entity} still say that a removed record is gone for good: this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot change them; raise EolentVersion to {WebTool.FirstSoftDeleteScreensRelease} or later and run this command again"
+                : $"{entity} has no definition for the web project ({WebDefinition.PathOf(moduleFolder, entity)}), so screens of it were not changed: check that none says that a removed record is gone for good");
+        }
+
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
 
         // The hints say what the entity is now, not what this run changed: a repeat (after a failed test run, say) names the migration again, and a failed test run does not hide it.
@@ -121,6 +147,17 @@ public sealed partial class CliApp
         session.Next.Add($"the unique index of {entity} keeps a deleted row's key: a new record with it is refused until the deleted one is purged (the retention period is the setting Jobs.SoftDelete.RetentionDays)");
 
         return null;
+    }
+
+    /// <summary>Brings the screens written while the delete was for good to the soft delete, with <c>@eolent/web soft-delete</c> (which keeps what was edited).</summary>
+    private static async Task ConvertScreensAsync(Session session, string root, string web, string moduleFolder, string entity)
+    {
+        var definition = WebDefinition.PathOf(moduleFolder, entity);
+        if (await WebTool.RunAsync(session, root, WebTool.ApplicationVersion(root), "soft-delete", "--definition", definition, "--web", web).ConfigureAwait(false))
+        {
+            session.Next.Add("eolent web sync   (the screens call restore and purge, which the host's API description must have)");
+            session.Next.Add("cd web && npm run typecheck && npm test");
+        }
     }
 
     private sealed record SoftEdit(string Path, string Description, Func<string, string> Change, bool Required = true);
@@ -271,7 +308,26 @@ public sealed partial class CliApp
         }
 
         code = code.Insert(record.Groups[1].Index + record.Groups[1].Length, ", DateTimeOffset? DeletedAt, Guid? DeletedBy");
-        code = ReplaceOnce(code, "entity.UpdatedAt);\n", "entity.UpdatedAt, entity.DeletedAt, entity.DeletedBy);\n", $"the Show of {entity}: add entity.DeletedAt, entity.DeletedBy to its end");
+
+        // An entity with long text has an item of its own for its lists, and a second method that makes it: both get the two values too.
+        const string Shown = "entity.UpdatedAt);\n";
+        const string ShownDeleted = "entity.UpdatedAt, entity.DeletedAt, entity.DeletedBy);\n";
+        var listItem = Regex.Match(code, @"(public sealed record " + entity + @"ListItem\([^\r\n]*UpdatedAt)\);", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        if (listItem.Success)
+        {
+            code = code.Insert(listItem.Groups[1].Index + listItem.Groups[1].Length, ", DateTimeOffset? DeletedAt, Guid? DeletedBy");
+            if (code.Split(Shown).Length != 3)
+            {
+                throw new InvalidOperationException($"the Show and the Item of {entity}: add entity.DeletedAt, entity.DeletedBy to the end of both by hand");
+            }
+
+            code = code.Replace(Shown, ShownDeleted, StringComparison.Ordinal);
+        }
+        else
+        {
+            code = ReplaceOnce(code, Shown, ShownDeleted, $"the Show of {entity}: add entity.DeletedAt, entity.DeletedBy to its end");
+        }
+
 
         // The list: the deleted filter, the deleted rows.
         var filterable = Regex.Match(code, @"Filterable = \[[^\r\n]*\],", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
