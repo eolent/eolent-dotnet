@@ -11,8 +11,8 @@ namespace Eolent.Cli;
 /// <param name="IdParam">The name of the id in the path of a record.</param>
 internal sealed partial record ApiRoute(string Segment, string IdParam)
 {
-    // Where a word of a PascalCase name begins: after a small letter or a digit, and before the last capital of an abbreviation (VATRate is VAT and Rate). The module template has the same expression.
-    [GeneratedRegex("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")]
+    // Where a word of a PascalCase name begins: after a small letter or a digit, and before the last capital of an abbreviation (VATRate is VAT and Rate), whose plural stays with it (APIs is one word). The module template has the same expression.
+    [GeneratedRegex("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])(?![A-Z]s(?![a-z]))")]
     private static partial Regex Boundary();
 
     [GeneratedRegex("Map(?:Get|Post|Patch|Put|Delete)\\(\\s*\"/api/v1/(?<segment>[a-z0-9-]+)(?:/\\{(?<id>[A-Za-z0-9]+)\\})?")]

@@ -33,11 +33,17 @@ internal sealed class DbSchema
     public Dictionary<string, long> RowsWithoutPart { get; } = new(System.StringComparer.Ordinal);
 
     /// <summary>What the reader could not read (no right, a timeout).</summary>
-    public List<string> Notes { get; } = [];
+    public List<DbNote> Notes { get; } = [];
 
     /// <summary>What the reader did not look at, because a table has too many rows to be read through.</summary>
-    public List<string> Unchecked { get; } = [];
+    public List<DbNote> Unchecked { get; } = [];
+
+    /// <summary>The rows of a column that name no row of the table it is said to refer to.</summary>
+    public Dictionary<(string Table, string Column, string Target), long> MissingTargets { get; } = [];
 }
+
+/// <summary>A sentence for the report about a table; it is not said when the table is left out.</summary>
+internal sealed record DbNote(string Table, string Text);
 
 internal sealed record DbView(string Name);
 
@@ -111,7 +117,11 @@ internal sealed class DbColumn
     public string? DefaultName { get; set; }
 }
 
-internal sealed record DbForeignKey(string Name, IReadOnlyList<string> Columns, string Schema, string Table, IReadOnlyList<string> ReferencedColumns);
+internal sealed record DbForeignKey(string Name, IReadOnlyList<string> Columns, string Schema, string Table, IReadOnlyList<string> ReferencedColumns)
+{
+    /// <summary>The database holds every row to it: it is validated and not switched off.</summary>
+    public bool Enforced { get; init; } = true;
+}
 
 internal sealed record DbUnique(string Name, IReadOnlyList<string> Columns, bool Valid);
 

@@ -136,7 +136,10 @@ public sealed class BoundTenantTests
 
         Assert.True(await checker.HasAsync(caller, "Shop.Products", CancellationToken.None));
         Assert.Equal(bound, await checker.HasAsync(caller, "Shop.Products.Create", CancellationToken.None));
-        // The grants are unchanged: only the check refuses.
-        Assert.Contains("Shop.Products.Create", await checker.GetEffectivePermissionsAsync(caller, CancellationToken.None));
+        // The grants are unchanged: only the check refuses, and the access endpoint lists what passes.
+        var effective = await checker.GetEffectivePermissionsAsync(caller, CancellationToken.None);
+        Assert.Contains("Shop.Products.Create", effective);
+        Assert.Equal(bound, checker.Usable(caller, effective).Contains("Shop.Products.Create"));
+        Assert.Contains("Shop.Products", checker.Usable(caller, effective));
     }
 }
