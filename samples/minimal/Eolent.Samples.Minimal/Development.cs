@@ -72,6 +72,17 @@ internal static class Development
         ("EOLENT_TOKEN_LN_AUDITOR", new TestPrincipal("linesAuditor", Guid.Parse("0192f000-0000-7000-8000-000000000205"), ConformanceFixture.TenantA)),
     ];
 
+    /// <summary>The people of tenant A in the "many rows" category (hub spec/many-rows.md): three each lack one kind of permission on notes, and three keep tickets of their own, one of them with ReadAll; the fixtures' <c>bulk.principals</c> and <c>bulk.owned.principals</c>.</summary>
+    public static readonly IReadOnlyList<(string Variable, TestPrincipal Principal)> BulkPrincipals =
+    [
+        ("EOLENT_TOKEN_BK_NOMANY", new TestPrincipal("bulkNoMany", Guid.Parse("0192f000-0000-7000-8000-000000000301"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_BK_NOSINGLE", new TestPrincipal("bulkNoSingle", Guid.Parse("0192f000-0000-7000-8000-000000000302"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_BK_NORESTORE", new TestPrincipal("bulkNoRestore", Guid.Parse("0192f000-0000-7000-8000-000000000303"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_BK_OWNER", new TestPrincipal("bulkOwner", Guid.Parse("0192f000-0000-7000-8000-000000000304"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_BK_OTHER", new TestPrincipal("bulkOther", Guid.Parse("0192f000-0000-7000-8000-000000000305"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_BK_AUDITOR", new TestPrincipal("bulkAuditor", Guid.Parse("0192f000-0000-7000-8000-000000000306"), ConformanceFixture.TenantA)),
+    ];
+
     private static TestPrincipal RecordAccessPrincipal(string name, string suffix) => new(name, Guid.Parse("0192f000-0000-7000-8000-0000000000" + suffix), ConformanceFixture.TenantA);
 
     /// <summary>
@@ -135,7 +146,8 @@ internal static class Development
     {
         var external = !string.IsNullOrEmpty(permissionService);
         // The soft delete category: tenants A and B hold everything of notes and stamps (Restore and Purge included); the three people of tenant A hold the ordinary permissions and, one each, Restore or Purge.
-        string[] notesEverything = ["Notes.Notes", "Notes.Notes.Read", "Notes.Notes.Create", "Notes.Notes.Update", "Notes.Notes.Delete", "Notes.Notes.Restore", "Notes.Notes.Purge", "Notes.Stamps", "Notes.Stamps.Read", "Notes.Stamps.Create", "Notes.Stamps.Delete"];
+        string[] notesEverything = ["Notes.Notes", "Notes.Notes.Read", "Notes.Notes.Create", "Notes.Notes.Update", "Notes.Notes.Delete", "Notes.Notes.Restore", "Notes.Notes.Purge", "Notes.Stamps", "Notes.Stamps.Read", "Notes.Stamps.Create", "Notes.Stamps.Delete",
+            "Notes.Notes.DeleteMany", "Notes.Notes.ChangeMany", "Notes.Stamps.Update", "Notes.Stamps.DeleteMany", "Notes.Stamps.ChangeMany"];
         string[] notesOrdinary = ["Notes.Notes", "Notes.Notes.Read", "Notes.Notes.Create", "Notes.Notes.Update", "Notes.Notes.Delete"];
         string[] contracts = ["Contracts.Contracts", "Contracts.Contracts.Read", "Contracts.Contracts.Create", "Contracts.Contracts.Import", "Contracts.Partners", "Contracts.Partners.Create"];
         // The lines category: tenants A and B hold everything of sales (ReadAll and WriteAll of visits included).
@@ -147,6 +159,9 @@ internal static class Development
         string[] own = ["Registers.Registers", "Registers.Registers.Read", "Registers.Registers.Create", "Registers.Registers.Update", "Registers.Tickets", "Registers.Tickets.Read", "Registers.Tickets.Create", "Registers.Tickets.Update"];
         string[] reads = [.. own, "Registers.Registers.ReadAll", "Registers.Tickets.ReadAll"];
         string[] auditing = ["Registers.Registers", "Registers.Registers.Read", "Registers.Registers.Create", "Audit.AuditLogs", "Audit.AuditLogs.Read"];
+        // The many rows category (hub spec/many-rows.md).
+        string[] Without(params string[] suffixes) => [.. notesEverything.Where(p => !suffixes.Any(s => p.EndsWith(s, StringComparison.Ordinal)))];
+        string[] tickets = ["Registers.Tickets", "Registers.Tickets.Read", "Registers.Tickets.Create", "Registers.Tickets.Update", "Registers.Tickets.Delete", "Registers.Tickets.DeleteMany", "Registers.Tickets.ChangeMany"];
         var ra = RecordAccessPrincipals.Select(static p => p.Principal).ToArray();
         var settings = new Dictionary<string, string?>(IdentitySeedSettings.Build(
             (ra[0], "ra-admin@alpha.example", true, []),
@@ -155,6 +170,12 @@ internal static class Development
             (ra[3], "ra-outsider@alpha.example", false, own),
             (ra[4], "ra-reader@alpha.example", false, reads),
             (ra[5], "ra-auditor@alpha.example", false, auditing),
+            (BulkPrincipals[0].Principal, "bk-nomany@alpha.example", false, Without(".DeleteMany", ".ChangeMany")),
+            (BulkPrincipals[1].Principal, "bk-nosingle@alpha.example", false, Without(".Delete", ".Update")),
+            (BulkPrincipals[2].Principal, "bk-norestore@alpha.example", false, Without(".Restore")),
+            (BulkPrincipals[3].Principal, "bk-owner@alpha.example", false, tickets),
+            (BulkPrincipals[4].Principal, "bk-other@alpha.example", false, tickets),
+            (BulkPrincipals[5].Principal, "bk-auditor@alpha.example", false, [.. tickets, "Registers.Tickets.ReadAll"]),
             (ImportPrincipals[0].Principal, "im-creator@alpha.example", false, ["Contracts.Contracts.Create"]),
             (ImportPrincipals[1].Principal, "im-importer@alpha.example", false, ["Contracts.Contracts.Import"]),
             (SoftDeletePrincipals[0].Principal, "sd-restorer@alpha.example", false, [.. notesOrdinary, "Notes.Notes.Restore"]),
@@ -211,6 +232,7 @@ internal static class Development
         File.WriteAllLines(path, issuer.ConformanceTokens().Select(static pair => $"{pair.Key}={pair.Value}")
             .Concat(RecordAccessPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(SoftDeletePrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
+            .Concat(BulkPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(LinesPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(ImportPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(SignInResetPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))

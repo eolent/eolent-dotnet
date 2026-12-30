@@ -2,5 +2,6 @@
   "Notes.Notes.Title": "ノート",
   "Notes.Stamps.Title": "スタンプ",
   "Notes.Notes.CodeTaken.Title": "ノートのコードは既に使われています",
-  "Notes.Notes.CodeTaken.Detail": "コード {code} のノートはこのテナントに既に存在します (削除済みの場合があります)。"
+  "Notes.Notes.CodeTaken.Detail": "コード {code} のノートはこのテナントに既に存在します (削除済みの場合があります)。",
+  "Notes.Notes.Locked.Title": "locked ラベルの付いたメモは変更も削除もできません"
 }
