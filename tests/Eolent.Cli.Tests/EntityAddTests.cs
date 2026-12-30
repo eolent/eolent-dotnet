@@ -317,9 +317,10 @@ public sealed class EntityAddTests : IDisposable
     [InlineData("--sortable", "due", "add :required")]
     [InlineData("--filterable", "note", "cannot be filterable")]
     [InlineData("--filterable", "nothing", "names no field of the entity")]
+    [InlineData("--filterable", "story", "does not fit into an index")]
     public async Task A_sort_or_filter_that_cannot_work_is_refused(string option, string field, string reason)
     {
-        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "note:text", "--field", "apiToken:secret", "--field", "done:bool:required", "--field", "due:date", option, field));
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "note:text", "--field", "apiToken:secret", "--field", "done:bool:required", "--field", "due:date", "--field", "story:string:600", option, field));
         Assert.Contains(reason, _output.ToString(), StringComparison.Ordinal);
     }
 
