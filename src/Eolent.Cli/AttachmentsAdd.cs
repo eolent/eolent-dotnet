@@ -28,6 +28,9 @@ public sealed partial class CliApp
     /// <param name="Soft">Whether that delete keeps the row (restore and purge): the files then stay, hidden with the record, until a purge.</param>
     private sealed record FilesOwner(string Prefix, string Module, string Entity, string Plural, bool Delete, bool Soft = false)
     {
+        /// <summary>What a row of the files tests sets besides its id, so that rows of an entity with a key differ: <c>Code = ..., </c> or nothing.</summary>
+        public string RowKey { get; init; } = string.Empty;
+
         public string Ns => Prefix + "." + Module;
 
         public string ClassName => Entity + "FilesEndpoints";
@@ -105,6 +108,7 @@ public sealed partial class CliApp
 
         var owner = new FilesOwner(prefix, module, entity, plural, text.Contains($"MapDelete(\"/api/v1/{plural.ToLowerInvariant()}/{{", StringComparison.Ordinal), text.Contains("MapSoftDeleteActions(", StringComparison.Ordinal));
         WriteApiTestSupport(session, root, moduleFolder, prefix, module, new EntityDefinition(entity, plural, []));
+        owner = owner with { RowKey = RowKey(moduleFolder, ns, entity) };
         var wired = AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
         {
@@ -119,6 +123,24 @@ public sealed partial class CliApp
         AttachmentsNext(session, root, owner, wired);
 
         return null;
+    }
+
+    // The key of an entity that exists, read from its unique index and its class; a lookup's code is a key too, but its rows are left as they are.
+    private static string RowKey(string moduleFolder, string ns, string entity)
+    {
+        var store = Path.Combine(moduleFolder, ns + ".Infrastructure", entity + "Store.cs");
+        var domain = Path.Combine(moduleFolder, ns + ".Domain", entity + ".cs");
+        var rules = Path.Combine(moduleFolder, ns + ".Application", entity + "Rules.cs");
+        var service = Path.Combine(moduleFolder, ns + ".Application", entity + "Service.cs");
+        if (!File.Exists(store) || !File.Exists(domain) || (File.Exists(service) && File.ReadAllText(service).Contains("CodeTakenAsync(", StringComparison.Ordinal))
+            || ImportShape.KeyProperty(File.ReadAllText(store)) is not { } key)
+        {
+            return string.Empty;
+        }
+
+        var type = Regex.Match(File.ReadAllText(domain), $@"public (?<type>string|int|long|Guid)\?? {key} \{{", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Groups["type"].Value;
+        var length = File.Exists(rules) ? Regex.Match(File.ReadAllText(rules), $@"\bint {key}Length = (?<n>\d+);", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)) : Match.Empty;
+        return type.Length == 0 ? string.Empty : $"{key} = {EntityGenerator.DistinctValue(type == "string" ? FieldType.String : type == "Guid" ? FieldType.Guid : FieldType.Int, length.Success ? int.Parse(length.Groups["n"].Value, System.Globalization.CultureInfo.InvariantCulture) : 100)}, ";
     }
 
     /// <summary>What stops files in this solution before anything is written, or null.</summary>
@@ -525,7 +547,7 @@ public sealed partial class CliApp
                 {
                     var id = Guid.CreateVersion7();
                     var now = DateTimeOffset.UtcNow;
-                    await host.InTenantAsync(tenant, context => context.Set<{{owner.Entity}}>().Add(new {{owner.Entity}} { Id = id, CreatedAt = now, UpdatedAt = now }));
+                    await host.InTenantAsync(tenant, context => context.Set<{{owner.Entity}}>().Add(new {{owner.Entity}} { Id = id, {{owner.RowKey}}CreatedAt = now, UpdatedAt = now }));
                     return id;
                 }
 
