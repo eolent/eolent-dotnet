@@ -42,24 +42,24 @@ public static class EntityNameEndpoints
     public static IEndpointRouteBuilder MapEntityNameOperations(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
-        endpoints.MapGet("/api/v1/entityplural", (Func<HttpContext, EntityNameService, ListCursorCodec, Task<IResult>>)ListAsync)
+        endpoints.MapGet("/api/v1/entitypath", (Func<HttpContext, EntityNameService, ListCursorCodec, Task<IResult>>)ListAsync)
             .RequirePermission("ModuleName.EntityPlural.Read")
             .EolentOperation(Module, "modulekeyEntityPluralList", Tenancy.TenantScoped, "EntityName", "The EntityPlural of the current tenant.")
             .EolentList(Spec)
             .Produces<EntityNameListResponse>(StatusCodes.Status200OK);
-        endpoints.MapPost("/api/v1/entityplural", (Func<HttpContext, EntityNameService, Task<IResult>>)CreateAsync)
+        endpoints.MapPost("/api/v1/entitypath", (Func<HttpContext, EntityNameService, Task<IResult>>)CreateAsync)
             .RequirePermission("ModuleName.EntityPlural.Create")
             .EolentOperation(Module, "modulekeyEntityPluralCreate", Tenancy.TenantScoped, "EntityName", "Create a EntityName.")
             .Idempotent()
             .Accepts<CreateEntityName>("application/json")
             .EmitsETag()
             .Produces<EntityNameResponse>(StatusCodes.Status201Created);
-        endpoints.MapGet("/api/v1/entityplural/{entitynameId}", (Func<string, HttpContext, EntityNameService, Task<IResult>>)GetAsync)
+        endpoints.MapGet("/api/v1/entitypath/{idheadidtailId}", (Func<string, HttpContext, EntityNameService, Task<IResult>>)GetAsync)
             .RequirePermission("ModuleName.EntityPlural.Read")
             .EolentOperation(Module, "modulekeyEntityPluralGet", Tenancy.TenantScoped, "EntityName", "One EntityName of the current tenant.")
             .EmitsETag()
             .Produces<EntityNameResponse>(StatusCodes.Status200OK);
-        endpoints.MapPatch("/api/v1/entityplural/{entitynameId}", (Func<string, HttpContext, EntityNameService, Task<IResult>>)UpdateAsync)
+        endpoints.MapPatch("/api/v1/entitypath/{idheadidtailId}", (Func<string, HttpContext, EntityNameService, Task<IResult>>)UpdateAsync)
             .RequirePermission("ModuleName.EntityPlural.Update")
             .EolentOperation(Module, "modulekeyEntityPluralUpdate", Tenancy.TenantScoped, "EntityName", "Change a EntityName (JSON Merge Patch).")
             .Accepts<UpdateEntityName>("application/merge-patch+json", "application/json")
@@ -77,19 +77,19 @@ public static class EntityNameEndpoints
         var request = await context.Request.ReadJsonBodyAsync<CreateEntityName>(context.RequestAborted).ConfigureAwait(false);
         var entity = await service.CreateAsync(request, context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(entity);
-        return Results.Created($"/api/v1/entityplural/{entity.Id}", Show(entity));
+        return Results.Created($"/api/v1/entitypath/{entity.Id}", Show(entity));
     }
 
-    private static async Task<IResult> GetAsync(string entitynameId, HttpContext context, EntityNameService service)
+    private static async Task<IResult> GetAsync(string idheadidtailId, HttpContext context, EntityNameService service)
     {
-        var entity = await service.GetRequiredAsync(ParseId(entitynameId), context.RequestAborted).ConfigureAwait(false);
+        var entity = await service.GetRequiredAsync(ParseId(idheadidtailId), context.RequestAborted).ConfigureAwait(false);
         context.Response.SetETag(entity);
         return Results.Ok(Show(entity));
     }
 
-    private static async Task<IResult> UpdateAsync(string entitynameId, HttpContext context, EntityNameService service)
+    private static async Task<IResult> UpdateAsync(string idheadidtailId, HttpContext context, EntityNameService service)
     {
-        var entity = await service.GetRequiredAsync(ParseId(entitynameId), context.RequestAborted).ConfigureAwait(false);
+        var entity = await service.GetRequiredAsync(ParseId(idheadidtailId), context.RequestAborted).ConfigureAwait(false);
 
         // The precondition comes before the body is looked at: a stale or missing If-Match is 412 or 428 whatever the body says.
         context.Request.CheckIfMatch(entity);
