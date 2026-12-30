@@ -29,7 +29,7 @@ public sealed class Args
             {
                 Set(name[..eq], name[(eq + 1)..]);
             }
-            else if (i + 1 < words.Count && !words[i + 1].StartsWith("--", StringComparison.Ordinal) && name is not ("json" or "dry-run" or "help" or "here" or "lookup" or "attachments" or "import" or "no-import" or "no-wait" or "no-create" or "include-large" or "confirm-migrations" or "generate"))
+            else if (i + 1 < words.Count && !words[i + 1].StartsWith("--", StringComparison.Ordinal) && name is not ("json" or "dry-run" or "help" or "here" or "lookup" or "attachments" or "import" or "no-import" or "no-wait" or "no-create" or "include-large" or "confirm-migrations" or "queue" or "generate"))
             {
                 Set(name, words[++i]);
             }

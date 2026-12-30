@@ -25,6 +25,19 @@ public sealed class PostgreSqlImportedTableTests(PostgreSqlFixture fixture) : Im
         "CREATE TABLE product_stock (product_id int PRIMARY KEY, count int NOT NULL)",
     ];
 
+    protected override IReadOnlyList<string> Rules =>
+    [
+        "ALTER TABLE product_stock ADD CONSTRAINT product_stock_count CHECK (count >= 0)",
+        "CREATE FUNCTION refuse_name() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name LIKE 'refused%' THEN RAISE EXCEPTION 'no % here', NEW.name; END IF; RETURN NEW; END $$",
+        "CREATE TRIGGER products_refuse BEFORE INSERT ON products FOR EACH ROW EXECUTE FUNCTION refuse_name()",
+    ];
+
+    protected override IReadOnlyList<string> RulesAtCommit =>
+    [
+        "CREATE FUNCTION refuse_count() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.count = 13 THEN RAISE EXCEPTION 'not 13'; END IF; RETURN NEW; END $$",
+        "CREATE CONSTRAINT TRIGGER stock_later AFTER INSERT ON product_stock DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_count()",
+    ];
+
     protected override IReadOnlyList<string> BreakIndex =>
     [
         "INSERT INTO products (name) VALUES ('same'), ('same')",

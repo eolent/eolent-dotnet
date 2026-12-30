@@ -52,11 +52,11 @@ internal sealed class LoadAccepted
         return accepted;
     }
 
-    public LoadReportSum Judge(string check, string? group, decimal source, decimal target, string? expected)
+    public LoadReportSum Judge(string check, string? group, decimal source, decimal target, string? expected, decimal merged = 0)
     {
         var difference = target - source;
         var line = difference == 0 ? null : _lines.FirstOrDefault(l => l.Check == check && l.Group == group && l.Difference == difference);
-        return new LoadReportSum(check, group, Text(source), Text(target), Text(difference), Use(line), line?.Reason, expected);
+        return new LoadReportSum(check, group, Text(source), Text(target), Text(difference), Use(line), line?.Reason, expected, Text(merged));
     }
 
     public LoadReportRow Judge(string entity, string legacyId, string? field, string code)

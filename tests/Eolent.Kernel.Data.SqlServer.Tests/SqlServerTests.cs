@@ -214,6 +214,14 @@ public sealed class SqlServerJobsTests(SqlServerFixture fixture) : Eolent.Jobs.D
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The Kafka module on a real SqlServer: stored messages, the claim of source and id, the two jobs.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerKafkaTests(SqlServerFixture fixture) : Eolent.Kafka.DataContract.KafkaDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
 /// <summary>The settings store on a real SQL Server: levels, tenants, protected secrets and their re-encryption.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

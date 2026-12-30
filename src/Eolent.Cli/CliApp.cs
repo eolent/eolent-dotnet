@@ -73,17 +73,21 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         eolent action add <Module> <Entity> <verb> [--collection [--ui [--web <folder>]]] [--request name:type[:required|:<length>],...] [--response entity|<Record>] [--prefix <Prefix>]
             Adds POST /api/v1/<plural>/{id}/actions/<verb> to an entity: its request and answer, the permission <Module>.<Plural>.<Verb> after the entity's own, the use case <Entity><Verb>Action to fill in,
             its registration and mapping, and a test with and without the permission; then runs the module's tests so module.json gets the operation. The answer is the entity unless --response names a record.
-        eolent job add <Module> <Name> [--tenancy perTenant|host|boundTenant] [--cron "<minute hour day month weekday>" [--time-zone <IANA zone>] [--calendar <name>]] [--no-run-permission] [--prefix <Prefix>]
+        eolent job add <Module> <Name> [--tenancy perTenant|host|boundTenant] [--cron "<minute hour day month weekday>" [--time-zone <IANA zone>] [--calendar <name>]] [--no-run-permission] [--queue] [--prefix <Prefix>]
             Adds a background job to a module (spec/jobs.md): its class in the Application layer (<Name> without dots + Job, implementing IJob), its registration and its manifest entry, with the run permission
             <Module>.Jobs.Run (<Module>.HostJobs.Run for a host job) that lets a person start it, unless --no-run-permission. <Name> is PascalCase segments, the module prefix added (Cnb.Load gives <Module>.Cnb.Load).
             Without --cron the job runs only when started. Calendars: workingDays, workingDays:CZ, workingDays:US or one the application registers. The host needs the jobs module (the command says so).
+            --queue makes it a queued job (spec/jobs.md section 9): code adds entries with IJobEntries.Add(job, key) and each entry is one run. It takes no schedule, its tenancy is perTenant or boundTenant, and it has the run permission, which runs a failed entry again.
+        eolent add kafka
+            Adds the optional Kafka module (spec/kafka.md) to the host, with the jobs module it needs: the Eolent.Kafka package and its licence row, a development broker in compose.dev.yaml, Eolent:Kafka in
+            appsettings.Development.json (the events of the application's modules go to the topic "events") and, in the template's Dockerfile, the SASL library the client needs. Reading a topic is configured by hand.
         eolent db import --module <Name> [--provider postgresql|sqlserver] [--schema <schema>] [--connection <ENV_VARIABLE>] [--tables a,b,c] [--describe <names.json>] [--driver <Host.dll>]
             Reads an existing database, without changing it, and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md and the adoption and rollback
             scripts, which a person reviews and runs. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
             echo; it is never an argument. --dry-run writes nothing and lists the files. SQL Server uses the driver of the built application (one that references Eolent.Kernel.Data.SqlServer).
-        eolent db import --module <Name> --generate [--prefix <Prefix>] [--external] [--host <Host.csproj>]
-            Generates, from the answered report alone, the module over the tables: read-only entities with their lists, lookups and screen definitions. Nothing is generated while the report has open
-            questions, and a module that exists is never rewritten.
+        eolent db import --module <Name> --generate [--prefix <Prefix>] [--external] [--host <Host.csproj>] [--ui] [--web <folder>]
+            Generates, from the answered report alone, the module over the tables: entities with their lists, lookups and screen definitions, read-only unless the report switches writing on. Nothing is
+            generated while the report has open questions, and a module that exists is never rewritten. --ui also writes the screens of the entities into the web project (web/, or --web <folder>).
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
@@ -154,6 +158,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             "entity soft-delete" => await EntitySoftDeleteAsync(session, args).ConfigureAwait(false),
             "client add" => ClientAdd(session, args),
             "job add" => JobAdd(session, args),
+            "add kafka" => KafkaAdd(session, args),
             "import add" => await ImportAddAsync(session, args).ConfigureAwait(false),
             "attachments add" => await AttachmentsAddAsync(session, args).ConfigureAwait(false),
             "action add" => await ActionAddAsync(session, args).ConfigureAwait(false),
@@ -749,7 +754,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
                     WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
                 }
 
-                await AddWebScreensAsync(session, root, web, projectFolder, first).ConfigureAwait(false);
+                await AddWebScreensAsync(session, root, web, projectFolder, first.Name).ConfigureAwait(false);
             }
         }
 

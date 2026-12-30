@@ -126,11 +126,31 @@ internal sealed class InMemoryJobRunStore : IJobRunStore
         lock (_gate)
         {
             return Task.FromResult<IReadOnlyList<JobRun>>([.. _runs.Values
-                .Where(r => r.Status is JobRunStatus.Queued or JobRunStatus.RetryWaiting && r.NextAttemptAt <= now && jobs.Contains(r.Job))
+                .Where(r => r.Status is JobRunStatus.Queued or JobRunStatus.RetryWaiting && r.Trigger != JobTrigger.Queue && r.NextAttemptAt <= now && jobs.Contains(r.Job))
                 .OrderBy(static r => r.NextAttemptAt)
                 .Take(limit)]);
         }
     }
+
+    public Task<IReadOnlyList<Guid>> GetDueEntryTenantsAsync(DateTimeOffset now, IReadOnlyCollection<string> jobs, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<Guid>>([.. DueEntries(now, jobs).Select(static r => r.TenantKey).Distinct()]);
+        }
+    }
+
+    public Task<IReadOnlyList<JobRun>> GetDueEntriesAsync(Guid tenantKey, DateTimeOffset now, int limit, IReadOnlyCollection<string> jobs, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<JobRun>>([.. DueEntries(now, jobs).Where(r => r.TenantKey == tenantKey).OrderBy(static r => r.NextAttemptAt).ThenBy(static r => r.Id).Take(limit)]);
+        }
+    }
+
+    private IEnumerable<JobRun> DueEntries(DateTimeOffset now, IReadOnlyCollection<string> jobs) => _runs.Values.Where(r =>
+        r.Status is JobRunStatus.Queued or JobRunStatus.RetryWaiting && r.Trigger == JobTrigger.Queue && r.NextAttemptAt <= now && jobs.Contains(r.Job)
+        && !(_schedules.TryGetValue((r.Job, r.TenantKey), out var state) && state.Paused));
 
     public Task<IReadOnlyList<JobRun>> GetRunningAsync(CancellationToken cancellationToken)
     {
@@ -198,7 +218,7 @@ internal sealed class InMemoryJobRunStore : IJobRunStore
                 Attempt = outcome.GivesAttemptBack ? run.Attempt - 1 : run.Attempt,
             };
             _runs[run.Id] = updated;
-            if (final)
+            if (final && run.Trigger != JobTrigger.Queue)
             {
                 _locks.Remove((run.Job, run.TenantKey));
             }
