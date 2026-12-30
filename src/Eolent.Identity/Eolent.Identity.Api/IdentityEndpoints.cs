@@ -447,7 +447,7 @@ public static class IdentityEndpoints
         {
             JsonValueKind.String => value.GetString(),
             JsonValueKind.Null => string.Empty,
-            _ => throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed", name)]),
+            _ => throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed", "/" + name)]),
         };
     }
 

@@ -154,8 +154,7 @@ public sealed partial class CliApp
             foreach (string key in parts.Keys)
             {
                 var value = Convert.ToString(parts[key], CultureInfo.InvariantCulture) ?? "";
-                var secret = key.Contains("password", StringComparison.OrdinalIgnoreCase) || key.Contains("pwd", StringComparison.OrdinalIgnoreCase);
-                values.AddRange(value.Split(',').Append(value).Where(v => v.Length >= (secret ? 1 : 3)));
+                values.AddRange(value.Split(',').Append(value).Where(v => v.Length >= (IsSecret(key) ? 1 : 3)));
             }
         }
         catch (ArgumentException)
@@ -163,10 +162,14 @@ public sealed partial class CliApp
             // Not a connection string: its pieces are removed below.
         }
 
-        values.AddRange((connectionString ?? "").Split(';')
-            .Select(part => part[(part.IndexOf('=', StringComparison.Ordinal) + 1)..].Trim().Trim('"', '\''))
-            .SelectMany(value => value.Split(',').Append(value))
-            .Where(value => value.Length >= 3));
+        foreach (var part in (connectionString ?? "").Split(';'))
+        {
+            var equals = part.IndexOf('=', StringComparison.Ordinal);
+            var value = part[(equals + 1)..].Trim().Trim('"', '\'');
+            values.AddRange(value.Split(',').Append(value).Where(v => v.Length >= (equals >= 0 && IsSecret(part[..equals]) ? 1 : 3)));
+        }
+
+        static bool IsSecret(string key) => key.Contains("password", StringComparison.OrdinalIgnoreCase) || key.Contains("pwd", StringComparison.OrdinalIgnoreCase);
         return values.Distinct().OrderByDescending(value => value.Length).Aggregate(message, (text, value) => text.Replace(value, "***", StringComparison.OrdinalIgnoreCase));
     }
 

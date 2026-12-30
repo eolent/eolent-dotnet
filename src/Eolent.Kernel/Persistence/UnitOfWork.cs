@@ -60,6 +60,12 @@ public interface IUnitOfWork
         => throw new NotSupportedException("This unit of work cannot run a batch: it has no transaction to keep or to roll back.");
 }
 
+// For a load (spec/load.md): items without a savepoint each. An item that fails can then not be undone alone, so the whole batch is lost and the caller runs it again with savepoints.
+internal interface IBatchWithoutSavepoints
+{
+    bool SkipItemSavepoints { set; }
+}
+
 /// <summary>The items of a batch (<see cref="IUnitOfWork.ExecuteBatchAsync{T}"/>).</summary>
 public interface IUnitOfWorkBatch
 {
