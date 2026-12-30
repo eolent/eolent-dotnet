@@ -173,6 +173,38 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task Parentheses_in_the_parameters_of_a_create_are_read_and_what_cannot_be_used_is_named_with_the_reason()
+    {
+        Write("import/Sales.import.json", Report);
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderRules.cs", """
+            namespace Acme.Sales.Application;
+
+            /// <summary>An order (record CreateIgnored(int x) in a comment is not one).</summary>
+            public sealed record CreateOrder(
+                [property: StringLength(20, MinimumLength = (1))] string Number, // the number (as printed)
+                DateOnly PlacedOn = default(DateOnly),
+                string State = "a, (b",
+                Dictionary<string, int>? Note = null);
+
+            public sealed class CreateOrderValidator : AbstractValidator<CreateOrder>;
+            """);
+        Write("src/Acme.Sales/Acme.Sales.Application/OrderLineRules.cs", "public sealed record CreateOrderLine\n{\n    public Guid OrderId { get; init; }\n}\n");
+        Write("src/Acme.Sales/Acme.Sales.Application/AuditNoteRules.cs", "public sealed record CreateAuditNote(string Body);\n");
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        var mapping = Read("load/mapping.json");
+        Assert.Contains("\"number\"", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"placedOn\"", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"state\"", mapping, StringComparison.Ordinal);
+        var gaps = Read("load/gaps.md");
+        Assert.Contains("table order_line: Sales.OrderLine cannot be loaded: CreateOrderLine has no parameters in parentheses", gaps, StringComparison.Ordinal);
+        Assert.Contains("table audit_note: Sales.AuditNote cannot be loaded: there is no AuditNoteService.cs", gaps, StringComparison.Ordinal);
+        Assert.Contains("Sales.Order.note has no column.", gaps, StringComparison.Ordinal);
+        Assert.DoesNotContain("has no entity", gaps, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Without_a_description_it_says_how_to_make_one()
     {
         Assert.Equal(1, await RunAsync("load", "add"));

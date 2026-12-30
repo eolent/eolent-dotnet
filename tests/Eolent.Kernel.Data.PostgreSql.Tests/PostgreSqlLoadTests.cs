@@ -40,6 +40,38 @@ public sealed class PostgreSqlLoadTests(PostgreSqlFixture fixture) : LoadContrac
 
     protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentPostgreSql(connectionString);
 
+    // A batch is first written without a savepoint per row. What PostgreSQL checks only at the commit fails that commit, and the pass that follows must still find the row: a unique rule, a reference and a
+    // trigger of the owner's database, each deferred.
+    [Fact]
+    public async Task A_rule_that_is_checked_only_at_the_commit_rejects_its_row_alone()
+    {
+        await using var host = await HostAsync();
+        await ReadAsync(host, TenantA, static db => db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE "Customers" ADD CONSTRAINT customer_name_once UNIQUE ("Name") DEFERRABLE INITIALLY DEFERRED;
+            CREATE TABLE allowed_codes (code text PRIMARY KEY);
+            INSERT INTO allowed_codes SELECT 'C00' || i FROM generate_series(1, 8) i WHERE i <> 4;
+            ALTER TABLE "Customers" ADD CONSTRAINT customer_code_allowed FOREIGN KEY ("Code") REFERENCES allowed_codes (code) DEFERRABLE INITIALLY DEFERRED;
+            CREATE FUNCTION refuse_customer() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."Code" = 'C006' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NULL; END $$;
+            CREATE CONSTRAINT TRIGGER customer_checked AFTER INSERT ON "Customers" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_customer();
+            """));
+        var clients = Clients(8);
+        clients[1]["last"] = clients[0]["last"];
+        Write("clients", clients);
+        Write("bills", []);
+
+        var result = await RunAsync(host);
+
+        Assert.Equal(
+            [
+                "oldshop:clients:2 Eolent.Validation.Duplicate",
+                "oldshop:clients:4 Eolent.Validation.Invalid",
+                "oldshop:clients:6 Eolent.Validation.Invalid",
+            ],
+            result.Rejected.Select(static r => $"{r.LegacyId} {r.Code}").Order(StringComparer.Ordinal));
+        var rows = await RowsAsync(host);
+        Assert.Equal((5, 5), (rows["Customers"], rows["eolent_load_map"]));
+    }
+
     // Nothing unless build/measure-load.sh asks: time and memory of check and duplicates over a large load.
     [Fact]
     public async Task A_large_load_is_measured_when_asked_for()

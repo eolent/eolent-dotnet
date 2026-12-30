@@ -906,6 +906,8 @@ public static partial class LoadRunner
             DbUpdateConcurrencyException => null,
             DbUpdateException { InnerException: DbException { IsTransient: false } } => new(LoadRowException.Invalid),
             ArgumentException => new(LoadRowException.Invalid),
+            // What PostgreSQL checks only at the commit is checked at the end of the row and arrives as the database's own exception: an integrity rule (class 23) or a trigger that raises.
+            DbException { IsTransient: false, SqlState: { } state } when state.StartsWith("23", StringComparison.Ordinal) || state == "P0001" => new(LoadRowException.Invalid),
             _ => null,
         };
 

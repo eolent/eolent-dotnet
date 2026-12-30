@@ -42,6 +42,21 @@ An agent passes `--confirm` or `--confirm-changes` only with the consent of the 
 
 `load/users.csv`, `load/merge.csv` and `load/report/` hold personal data: they are readable by their owner only and `load add` puts them in `.gitignore`. The load writes no value of an old record to a log.
 
+## Large databases
+
+Measured on PostgreSQL with 1,000,000 records (`build/measure-load.sh`, a laptop, process memory including the runtime):
+
+| Command | Time | Memory |
+|---|---|---|
+| `check` | about 35 s | about 250 MB, whatever the size |
+| `duplicates` | about 4 s | about 620 MB at its peak; it grows by about 400 MB per million old rows |
+| `plan` | not measured | not measured; it keeps the identifiers of the rows in memory, so it grows with them |
+| `run` | not measured | not measured |
+
+## Nobody writes during a check
+
+`check` reads the new data in many statements, not in one state of the database. Keep the application closed to writes from the start of the check to the close: a report holds only if nobody wrote meanwhile, and says so. A record written during a check can be missed or counted in one check and not in another.
+
 ## What only a run shows
 
 `plan` does not write, so unique values, references the database enforces and the rules of the modules show only in a run. Rehearse into a database that is thrown away.

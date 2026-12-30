@@ -33,12 +33,18 @@ internal static partial class LoadAdd
     {
         public string Wire => JsonNamingPolicy.CamelCase.ConvertName(Name);
 
-        public bool Required => !Type.EndsWith('?');
+        // A default in the record: the create does not need the value.
+        public bool HasDefault { get; init; }
+
+        public bool Required => !HasDefault && !Type.EndsWith('?');
     }
+
+    // A Create record that the load cannot use.
+    internal sealed record Unreadable(string Module, string Entity, string Reason);
 
     internal sealed record Draft(string Mapping, IReadOnlyList<AppEntity> Writers, IReadOnlyList<string> Gaps);
 
-    [GeneratedRegex(@"public\s+(?:sealed\s+)?record\s+Create(?<name>[A-Z][A-Za-z0-9]*)\s*\((?<fields>[^()]*)\)")]
+    [GeneratedRegex(@"public\s+(?:(?:sealed|partial)\s+)*(?:record(?:\s+(?:class|struct))?|class)\s+Create(?<name>[A-Z][A-Za-z0-9]*)\s*(?<open>[^\s])")]
     private static partial Regex CreateRecord();
 
     public static async Task<string?> RunAsync(Session session, Args args)
@@ -84,14 +90,16 @@ internal static partial class LoadAdd
         }
 
         var app = Path.GetFileName(host)[..^".Host.csproj".Length];
-        var entities = AppEntities(root);
+        var (entities, unreadable) = AppEntities(root);
         if (entities.Count == 0)
         {
-            session.Fail("the application's modules have no Create<Entity> record: add the entities first (`eolent module add`, `eolent entity add`).");
+            session.Fail(unreadable.Count == 0
+                ? "the application's modules have no Create<Entity> record: add the entities first (`eolent module add`, `eolent entity add`)."
+                : "no Create<Entity> record of the application's modules can be used: " + string.Join("; ", unreadable.Select(static u => u.Reason)) + ".");
             return null;
         }
 
-        var draft = Fill(source, parsed.Count > 0 ? parsed : [FromDescription(names!)], entities, parsed.Count == 0);
+        var draft = Fill(source, parsed.Count > 0 ? parsed : [FromDescription(names!)], entities, unreadable, parsed.Count == 0);
         if (draft.Writers.Count == 0)
         {
             session.Fail("no table of the description matches an entity of the application: name the entities in the description file (--describe). " + string.Join(" ", draft.Gaps.Take(5)));
@@ -212,10 +220,12 @@ internal static partial class LoadAdd
         session.Record("create", path, "a new load key");
     }
 
-    internal static List<AppEntity> AppEntities(string root)
+    // The entities the load can write, and the ones that have a Create record it cannot use, with the reason.
+    internal static (List<AppEntity> Entities, List<Unreadable> Unreadable) AppEntities(string root)
     {
         var src = Path.Combine(root, "src");
         var found = new List<AppEntity>();
+        var unreadable = new List<Unreadable>();
         foreach (var folder in Directory.EnumerateDirectories(src, "*.Application", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
         {
             var ns = Path.GetFileName(folder)[..^".Application".Length];
@@ -224,27 +234,106 @@ internal static partial class LoadAdd
             var manifest = File.Exists(json) ? (string?)JsonNode.Parse(File.ReadAllText(json))?["name"] : null;
             foreach (var file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
             {
-                var text = File.ReadAllText(file);
-                foreach (Match match in CreateRecord().Matches(text))
+                var code = WithoutComments(File.ReadAllText(file));
+                foreach (Match match in CreateRecord().Matches(code))
                 {
                     var name = match.Groups["name"].Value;
                     // The service of the same name is what a writer calls.
-                    if (!Directory.EnumerateFiles(folder, name + "Service.cs", SearchOption.AllDirectories).Any())
+                    var service = Directory.EnumerateFiles(folder, name + "Service.cs", SearchOption.AllDirectories).Any();
+                    if (match.Groups["open"].Value != "(")
                     {
-                        continue;
+                        // Something else named Create..., such as a validator, unless a service of the entity says it is the request.
+                        if (service)
+                        {
+                            unreadable.Add(new Unreadable(module, name, $"Create{name} has no parameters in parentheses, which is the only form that is read"));
+                        }
                     }
-
-                    var fields = match.Groups["fields"].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                        .Select(static p => p.Split('=')[0].Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                        .Where(static p => p.Length >= 2)
-                        .Select(static p => new AppField(p[^2], p[^1]));
-                    found.Add(new AppEntity(module, name, ns, [.. fields]) { Manifest = manifest ?? module.ToLowerInvariant() });
+                    else if (!service)
+                    {
+                        unreadable.Add(new Unreadable(module, name, $"there is no {name}Service.cs beside Create{name}"));
+                    }
+                    else if (Fields(code, match.Index + match.Length) is not { } fields)
+                    {
+                        unreadable.Add(new Unreadable(module, name, $"the parameters of Create{name} could not be read"));
+                    }
+                    else
+                    {
+                        found.Add(new AppEntity(module, name, ns, fields) { Manifest = manifest ?? module.ToLowerInvariant() });
+                    }
                 }
             }
         }
 
-        return found;
+        return (found, unreadable);
     }
+
+    // The code with its comments blanked; a string or a character literal is kept whole, whatever it holds.
+    private static string WithoutComments(string code) => CommentOrLiteral().Replace(code, static m => m.Value.StartsWith('/') ? " " : m.Value);
+
+    // The parameters from after the opening parenthesis to the one that closes it. A default, an attribute or a generic type may hold parentheses, brackets and commas of its own.
+    private static List<AppField>? Fields(string code, int from)
+    {
+        // The literals go, so that nothing inside one is counted.
+        var text = CommentOrLiteral().Replace(code[from..], "0");
+        var parts = new List<string>();
+        var part = new StringBuilder();
+        var depth = 0;
+        foreach (var c in text)
+        {
+            if (depth == 0 && c is ',' or ')')
+            {
+                parts.Add(part.ToString());
+                part.Clear();
+                if (c == ')')
+                {
+                    return Parse(parts);
+                }
+
+                continue;
+            }
+
+            depth += c is '(' or '[' or '<' or '{' ? 1 : c is ')' or ']' or '>' or '}' ? -1 : 0;
+            part.Append(c);
+        }
+
+        return null;
+
+        static List<AppField>? Parse(List<string> parts)
+        {
+            var fields = new List<AppField>();
+            foreach (var each in parts.Where(static p => !string.IsNullOrWhiteSpace(p)))
+            {
+                var parameter = Attributes().Replace(each.Trim(), string.Empty);
+                var equals = parameter.IndexOf('=', StringComparison.Ordinal);
+                var declared = (equals < 0 ? parameter : parameter[..equals]).Trim();
+                var space = declared.LastIndexOfAny([' ', '\n', '\t', '\r']);
+                if (space < 0)
+                {
+                    return null;
+                }
+
+                var name = declared[(space + 1)..].TrimStart('@');
+                if (!Identifier().IsMatch(name))
+                {
+                    return null;
+                }
+
+                fields.Add(new AppField(declared[..space].Trim(), name) { HasDefault = equals >= 0 });
+            }
+
+            return fields;
+        }
+    }
+
+    [GeneratedRegex(@"//[^\n]*|/\*.*?\*/|@""(?:[^""]|"""")*""|""(?:\\.|[^""\\\n])*""|'(?:\\.|[^'\\\n])+'", RegexOptions.Singleline)]
+    private static partial Regex CommentOrLiteral();
+
+    // The attributes in front of a parameter, brackets within them included.
+    [GeneratedRegex(@"^(?:\[(?>[^\[\]]+|\[(?<d>)|\](?<-d>))*(?(d)(?!))\]\s*)+")]
+    private static partial Regex Attributes();
+
+    [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
+    private static partial Regex Identifier();
 
     private static string Plain(string name) => string.Concat(name.Where(char.IsLetterOrDigit)).ToUpperInvariant();
 
@@ -277,9 +366,10 @@ internal static partial class LoadAdd
 
     private sealed record Entry(AppEntity Target, ReportTable Table, string Key, List<(AppField Field, JsonObject Rule, string? RefTarget, ReportColumn Column)> Fields);
 
-    internal static Draft Fill(string source, IReadOnlyList<ImportReport> reports, IReadOnlyList<AppEntity> app, bool namesOnly)
+    internal static Draft Fill(string source, IReadOnlyList<ImportReport> reports, IReadOnlyList<AppEntity> app, IReadOnlyList<Unreadable> unreadable, bool namesOnly)
     {
-        var gaps = new List<string>();
+        // Named whether or not a table of the description is theirs: such an entity must not be silently missing.
+        var gaps = unreadable.Select(static u => $"{u.Module}.{u.Entity} is not loaded: {u.Reason}.").ToList();
         var entries = new List<Entry>();
         var secrets = new SortedSet<string>(StringComparer.Ordinal);
         // Table of the old database, with its schema where that is not the default one, and the entity it becomes.
@@ -296,6 +386,12 @@ internal static partial class LoadAdd
 
                 var matches = app.Where(a => Plain(a.Name) == Plain(entity.Name)).ToList();
                 var target = matches.Find(a => a.Module == report.Module) ?? (matches.Count == 1 ? matches[0] : null);
+                if (target is null && unreadable.FirstOrDefault(u => Plain(u.Entity) == Plain(entity.Name)) is { } known)
+                {
+                    gaps.Add($"table {table.Table}: {known.Module}.{known.Entity} cannot be loaded: {known.Reason}.");
+                    continue;
+                }
+
                 if (target is null)
                 {
                     gaps.Add($"table {table.Table}: {(matches.Count == 0 ? $"the application has no entity {entity.Name} with a create" : $"more than one module has an entity {entity.Name}")}; it is not loaded.");
