@@ -92,7 +92,7 @@ internal static class LoadUsers
             return lines;
         }
 
-        var records = Parse(File.ReadAllText(path, Encoding.UTF8));
+        var records = LoadCsv.Parse(File.ReadAllText(path, Encoding.UTF8));
         if (records.Count == 0 || !records[0].SequenceEqual(Header))
         {
             throw new LoadRefusedException($"The users file does not begin with \"{string.Join(',', Header)}\"; it is left as it is.");
@@ -111,77 +111,13 @@ internal static class LoadUsers
 
     private static void Write(string path, List<string[]> rows)
     {
-        var text = new StringBuilder().AppendJoin(',', Header).Append('\n');
+        var text = new StringBuilder(LoadCsv.Line(Header));
         foreach (var row in rows)
         {
-            text.AppendJoin(',', row.Select(Quote)).Append('\n');
+            // The id and the user are read back, so they stay as they are.
+            text.Append(LoadCsv.Line(row.Select(static (value, column) => column is 1 or 2 ? LoadCsv.Guard(value) : value)));
         }
 
         LoadFiles.Write(path, text.ToString());
-    }
-
-    // A value that a spreadsheet would run as a formula is held back by an apostrophe, except in the columns that are read back.
-    private static string Quote(string value, int column)
-    {
-        if (column is 1 or 2 && value.Length > 0 && value[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
-        {
-            value = "'" + value;
-        }
-
-        return value.AsSpan().IndexOfAny(",\"\r\n") < 0 ? value : "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
-    }
-
-    // RFC 4180; a spreadsheet may add a byte order mark and end lines with CR LF.
-    private static List<string[]> Parse(string text)
-    {
-        var records = new List<string[]>();
-        var values = new List<string>();
-        var value = new StringBuilder();
-        var quoted = false;
-        for (var i = text.StartsWith('\uFEFF') ? 1 : 0; i < text.Length; i++)
-        {
-            var c = text[i];
-            if (quoted)
-            {
-                if (c != '"')
-                {
-                    value.Append(c);
-                }
-                else if (i + 1 < text.Length && text[i + 1] == '"')
-                {
-                    value.Append(text[++i]);
-                }
-                else
-                {
-                    quoted = false;
-                }
-            }
-            else if (c == '"')
-            {
-                quoted = true;
-            }
-            else if (c is ',' or '\n')
-            {
-                values.Add(value.ToString());
-                value.Clear();
-                if (c == '\n')
-                {
-                    records.Add([.. values]);
-                    values.Clear();
-                }
-            }
-            else if (c != '\r')
-            {
-                value.Append(c);
-            }
-        }
-
-        if (value.Length > 0 || values.Count > 0)
-        {
-            values.Add(value.ToString());
-            records.Add([.. values]);
-        }
-
-        return [.. records.Where(static r => r is not [""])];
     }
 }

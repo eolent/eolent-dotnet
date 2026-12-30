@@ -58,6 +58,9 @@ public sealed class LoadRequest
     /// </summary>
     public Func<LoadConfirmation, CancellationToken, Task<bool>>? Confirm { get; init; }
 
+    /// <summary>The path of <c>load/merge.csv</c>, which <see cref="LoadRunner.DuplicatesAsync"/> writes and a person completes: its confirmed groups are merged. Null, or no such file, merges nothing new.</summary>
+    public string? MergeFile { get; init; }
+
     /// <summary>A run on a closed load is refused without it (spec/load.md section 9.5); with it the load is open again.</summary>
     public bool Reopen { get; init; }
 }
@@ -246,8 +249,10 @@ public static partial class LoadRunner
                     _users = await LoadUsers.ResolveAsync(snapshot, users, request.Mapping.SecretColumns, request.UsersFile!, services, cancellationToken).ConfigureAwait(false);
                 }
 
+                await PlanMergesAsync(cancellationToken).ConfigureAwait(false);
+
                 // Read before anything is written: a number that would exist twice refuses the whole run.
-                var highest = await LoadSeriesNumbers.CheckAsync(snapshot, plan, request, services, _users, _listed, cancellationToken).ConfigureAwait(false);
+                var highest = await LoadSeriesNumbers.CheckAsync(snapshot, plan, request, services, _users, _into, _listed, cancellationToken).ConfigureAwait(false);
                 await ConfirmAsync(snapshot, cancellationToken).ConfigureAwait(false);
                 // From here on the database is written: an earlier check no longer says anything about it.
                 await BeginAsync(cancellationToken).ConfigureAwait(false);
@@ -261,6 +266,8 @@ public static partial class LoadRunner
                     var rest = plan.Entries.Skip(i + 1).ToList();
                     if (!rest.Any(e => e.Entity == entry.Entity))
                     {
+                        // Before the entries of other entities: their references point to the survivors.
+                        await MergeAsync(entry.Entity, cancellationToken).ConfigureAwait(false);
                         await CountAsync(entry, cancellationToken).ConfigureAwait(false);
                     }
 
@@ -310,6 +317,21 @@ public static partial class LoadRunner
                 if (row.LegacyKey is { } key)
                 {
                     seen.Add(key);
+                }
+
+                if (row.LegacyId is { } legacyId)
+                {
+                    if (rows == 1 && _into.ContainsKey((entry.Entity, legacyId)))
+                    {
+                        // Written after the rows of the entity, when its survivor has its record.
+                        _merging.Add((entry, row, result));
+                        continue;
+                    }
+
+                    if (_survivors.ContainsKey((entry.Entity, legacyId)))
+                    {
+                        _survivors[(entry.Entity, legacyId)] = row;
+                    }
                 }
 
                 // Rows with one key: a key that is not unique, or a joined table with more than one row for it. All of them are one rejection.
@@ -550,15 +572,17 @@ public static partial class LoadRunner
         private async Task<Dictionary<(string Entity, string LegacyKey), Guid>> TargetsAsync(EolentDbContext db, IEnumerable<PreparedRow> rows, CancellationToken cancellationToken)
         {
             var ids = new Dictionary<(string Entity, string LegacyKey), Guid>();
-            foreach (var target in rows.SelectMany(static r => r.References).GroupBy(static r => r.Field.Target!.Entity, static r => LegacyIds.Sha256(r.LegacyId)))
+            foreach (var target in rows.SelectMany(static r => r.References).GroupBy(static r => r.Field.Target!.Entity, static r => r.LegacyId))
             {
-                var found = await MapAsync(db, target.Key, target, cancellationToken).ConfigureAwait(false);
+                // A reference to a merged row points to the record of its survivor.
+                var asked = target.Distinct(StringComparer.Ordinal).ToDictionary(static id => LegacyIds.Sha256(id), id => LegacyIds.Sha256(_into.GetValueOrDefault((target.Key, id), id)), StringComparer.Ordinal);
+                var found = await MapAsync(db, target.Key, asked.Values, cancellationToken).ConfigureAwait(false);
                 var type = plan.Entries.First(e => e.Entity == target.Key).Writer.RecordType;
                 var records = await LoadRecords.ReadAsync(db, type, [.. found.Values.Select(static r => r.NewId)], cancellationToken).ConfigureAwait(false);
-                foreach (var (key, row) in found)
+                foreach (var (key, lookup) in asked)
                 {
                     // A reference to a record that is deleted has nothing to point to (spec/load.md section 5.1).
-                    if (records.TryGetValue(row.NewId, out var record) && !record.Deleted)
+                    if (found.TryGetValue(lookup, out var row) && records.TryGetValue(row.NewId, out var record) && !record.Deleted)
                     {
                         ids[(target.Key, key)] = row.NewId;
                     }

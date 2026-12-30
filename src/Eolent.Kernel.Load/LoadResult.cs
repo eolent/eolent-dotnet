@@ -69,6 +69,10 @@ public sealed class LoadEntryResult
     [JsonInclude]
     public int Erased { get; internal set; }
 
+    /// <summary>The rows merged into the record of another row (spec/load.md section 10).</summary>
+    [JsonInclude]
+    public int Merged { get; internal set; }
+
     /// <summary>The rows that were not written.</summary>
     [JsonInclude]
     public int Rejected { get; internal set; }
