@@ -130,6 +130,12 @@ public abstract class KafkaDataContract
             Message(Guid.NewGuid()),
             Message(Suspended),
             Message(TenantA, source: "urn:eolent:module:identity"),
+            Message(TenantA, source: "URN:Eolent:module:identity"),
+            Message(TenantA, source: "urn:eolent%3Amodule%3Aidentity"),
+            Message(TenantA, source: "urn%3Aeolent%3Amodule:identity"),
+            Message(TenantA, source: "%55rn:%45olent:module:identity"),
+            With(Message(TenantA), "data_base64", "eyJtYXJrZXIiOiJtIn0="),
+            With(Without(Message(TenantA), "data"), "data_base64", "eyJtYXJrZXIiOiJtIn0="),
             Message(TenantA, type: "shop.thing.changed"),
             Message(TenantA, id: ""),
             Encoding.UTF8.GetBytes("not json"),
@@ -183,6 +189,20 @@ public abstract class KafkaDataContract
         }
 
         return JsonSerializer.SerializeToUtf8Bytes(message);
+    }
+
+    private static byte[] With(byte[] message, string name, string value)
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(message)!.AsObject();
+        node[name] = value;
+        return Encoding.UTF8.GetBytes(node.ToJsonString());
+    }
+
+    private static byte[] Without(byte[] message, string name)
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(message)!.AsObject();
+        node.Remove(name);
+        return Encoding.UTF8.GetBytes(node.ToJsonString());
     }
 
     private static EventEnvelope Envelope(Guid? tenant, string type, string? subject) => new()

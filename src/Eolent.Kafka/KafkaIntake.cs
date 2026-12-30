@@ -72,7 +72,8 @@ internal sealed class KafkaIntake(KafkaOptions options, IServiceScopeFactory sco
         }
 
         // What the application says about itself cannot be said from outside.
-        if (source.StartsWith("urn:eolent:", StringComparison.OrdinalIgnoreCase))
+        // In any letter case, and as a URI reads it: with its percent-encoded characters decoded.
+        if (Uri.UnescapeDataString(source).StartsWith("urn:eolent:", StringComparison.OrdinalIgnoreCase))
         {
             return Refused("its source is the application's own");
         }
@@ -85,6 +86,12 @@ internal sealed class KafkaIntake(KafkaOptions options, IServiceScopeFactory sco
         if (message.TryGetPropertyValue("data", out var data) && data is not (null or JsonObject))
         {
             return Refused("its data is not a JSON object");
+        }
+
+        // A binary payload has no place in an event of the application; taking the message without it would lose it unseen.
+        if (message.TryGetPropertyValue("data_base64", out var encoded) && encoded is not null)
+        {
+            return Refused("it carries data_base64");
         }
 
         var named = message.TryGetPropertyValue("tenantid", out var given) && given is not null;
