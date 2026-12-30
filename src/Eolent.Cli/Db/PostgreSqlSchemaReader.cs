@@ -158,7 +158,7 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
               ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY AS u(n, o) JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n ORDER BY u.o),
               fn.nspname, f.relname,
               ARRAY(SELECT a.attname::text FROM unnest(k.confkey) WITH ORDINALITY AS u(n, o) JOIN pg_catalog.pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.n ORDER BY u.o),
-              pg_catalog.pg_get_constraintdef(k.oid)
+              pg_catalog.pg_get_constraintdef(k.oid), k.convalidated
             FROM pg_catalog.pg_constraint k
             JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
             LEFT JOIN pg_catalog.pg_class f ON f.oid = k.confrelid
@@ -166,7 +166,7 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
             """;
         foreach (var row in await QueryAsync(
             Sql + " " + InSchema + " AND k.contype IN ('p', 'f', 'c') ORDER BY c.relname, k.conname",
-            r => (Table: r.GetString(0), Name: r.GetString(1), Type: r.GetString(2), Columns: r.GetFieldValue<string[]>(3), Schema: Text(r, 4), Target: Text(r, 5), Referenced: r.GetFieldValue<string[]>(6), Definition: r.GetString(7)),
+            r => (Table: r.GetString(0), Name: r.GetString(1), Type: r.GetString(2), Columns: r.GetFieldValue<string[]>(3), Schema: Text(r, 4), Target: Text(r, 5), Referenced: r.GetFieldValue<string[]>(6), Definition: r.GetString(7), Validated: r.GetBoolean(8)),
             cancellationToken).ConfigureAwait(false))
         {
             if (!tables.TryGetValue(row.Table, out var table))
@@ -180,7 +180,7 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
                     table.PrimaryKey.AddRange(row.Columns);
                     break;
                 case "f":
-                    table.ForeignKeys.Add(new DbForeignKey(row.Name, row.Columns, row.Schema!, row.Target!, row.Referenced));
+                    table.ForeignKeys.Add(new DbForeignKey(row.Name, row.Columns, row.Schema!, row.Target!, row.Referenced) { Enforced = row.Validated });
                     break;
                 default:
                     table.Checks.Add(new DbCheck(row.Name, row.Definition, row.Columns));

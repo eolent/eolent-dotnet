@@ -260,6 +260,35 @@ internal static class ImportStoreTests
             version.Append("\n    });");
         }
 
+        var dangling = new StringBuilder();
+        foreach (var property in entity.Properties.Where(static x => x.Column.Source is { Use: "reference", References.Enforced: not true }))
+        {
+            var table = property.Part.Table;
+            var key = table.Source.Columns.First(c => c.Use == "key");
+            string Set(int row) => Literal($"UPDATE {Quote(entity.Schema, sqlServer)}.{Quote(table.Source.Table, sqlServer)} SET {Quote(property.Column.Source.Column, sqlServer)} = {Value(property.Column.Source, row, sqlServer)} WHERE {Quote(table.KeyColumn, sqlServer)} = {Value(key, 1, sqlServer)}");
+            dangling.Append($$"""
+
+
+                    [Fact]
+                    public Task {{name}}_is_shown_when_{{property.Name}}_names_a_record_that_is_gone() => InTenantAsync(Bound, async services =>
+                    {
+                        var store = services.GetRequiredService<I{{name}}Store>();
+                        var database = services.GetRequiredService<TestContext>().Database;
+                        var first = (await store.ListAsync(1, null, null, null, CancellationToken.None))!.Items[0];
+                        await database.ExecuteSqlRawAsync({{Set(9)}});
+                        try
+                        {
+                            Assert.Null((await store.GetAsync(first.Id, CancellationToken.None))!.{{property.Name}});
+                            Assert.Equal({{Rows}}, (await store.ListAsync(10, null, null, null, CancellationToken.None))!.Items.Count);
+                        }
+                        finally
+                        {
+                            await database.ExecuteSqlRawAsync({{Set(1)}});
+                        }
+                    });
+                """);
+        }
+
         return $$"""
 
 
@@ -275,7 +304,7 @@ internal static class ImportStoreTests
                     Assert.Equal({{Rows}}, first.Items.Concat(second.Items).Select(static r => r.Id).Distinct().Count());
                     var record = (await store.GetAsync(first.Items[0].Id, CancellationToken.None))!;
                     Assert.Equal(first.Items[0].Id, record.Id);{{parts}}{{search}}
-                });{{version}}
+                });{{version}}{{dangling}}
 
                 [Fact]
                 public async Task {{name}}_is_not_seen_in_another_tenant()

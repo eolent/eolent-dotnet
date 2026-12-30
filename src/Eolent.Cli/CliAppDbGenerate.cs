@@ -38,25 +38,13 @@ public sealed partial class CliApp
             return null;
         }
 
-        GenModule model;
-        try
+        // Everything is read, checked and built before anything is written: a failure after the template has run would leave a half module that a repeat refuses to touch.
+        if (await ReadReportAsync(session, file).ConfigureAwait(false) is not { } model)
         {
-            var report = ImportReport.Parse(await File.ReadAllTextAsync(file).ConfigureAwait(false), file);
-            var open = ImportModel.Open(report);
-            if (open.Count > 0)
-            {
-                session.Fail($"nothing is generated while the report has open questions (answer them in {file}, then run the import again):\n  " + string.Join("\n  ", open));
-                return null;
-            }
-
-            model = ImportModel.Build(report);
-            NameUnreachable(session, report);
-        }
-        catch (ImportException exception)
-        {
-            session.Fail(exception.Message);
             return null;
         }
+
+        NameUnreachable(session, model.Report);
 
         string? hostProblem = null;
         var host = args.Get("host") is { } given ? Path.GetFullPath(given, session.WorkingDirectory) : HostWiring.FindHostProject(root, out hostProblem);
@@ -92,7 +80,45 @@ public sealed partial class CliApp
             return null;
         }
 
+        var tests = Path.Combine(root, "tests", prefix + "." + module + ".Tests");
+        if (Installed(session, root, prefix, model.OtherModules) is not { } installed)
+        {
+            return null;
+        }
+
+        var (others, readable) = await ModelsAsync(session, Path.Combine(session.WorkingDirectory, "import"), installed).ConfigureAwait(false);
+        if (!readable)
+        {
+            return null;
+        }
+
+        IReadOnlyList<GenFile> files;
+        try
+        {
+            files = ImportGenerator.Files(prefix, model, VersionToken,
+                (other, entity) => WebDefinition.Target(Path.Combine(root, "src", prefix + "." + other), entity), installed, others);
+        }
+        catch (ImportException exception)
+        {
+            session.Fail($"{file}: {exception.Message}");
+            return null;
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException or NullReferenceException or ArgumentException)
+        {
+            session.Fail($"{file} is damaged ({exception.Message}): run the import again or correct it");
+            return null;
+        }
+
+        string Target(GenFile generated) => Path.GetFullPath(Path.Combine(generated.Test ? tests : projectFolder, generated.Path));
+        if (files.Select(Target).FirstOrDefault(File.Exists) is { } there)
+        {
+            session.Fail($"{there} exists, and generated code is never rewritten: move it away, or import into another --module");
+            return null;
+        }
+
         var first = model.Entities[0];
+        // Only what this run makes is ever removed.
+        var placeholders = Placeholders(projectFolder, tests, prefix + "." + module, first.Name).Where(static f => !File.Exists(f)).ToList();
         await session.RunAsync(root, "dotnet", "new", "eolent-module", "-n", module, "--entity", first.Name, "--plural", first.Plural, "--prefix", prefix, "--external", external ? "true" : "false").ConfigureAwait(false);
         if (session.Failed)
         {
@@ -100,10 +126,7 @@ public sealed partial class CliApp
             return null;
         }
 
-        var tests = Path.Combine(root, "tests", prefix + "." + module + ".Tests");
-        var installed = Installed(root, prefix, model.OtherModules);
-        var others = Models(session, Path.Combine(session.WorkingDirectory, "import"), installed);
-        WriteModule(session, projectFolder, tests, prefix, model, first.Name, installed, others);
+        WriteModule(session, files, Target, placeholders, Path.Combine(projectFolder, $"{prefix}.{module}.Api", "module.json"));
         SortUsings(session, [projectFolder, tests]);
         foreach (var other in model.OtherModules)
         {
@@ -166,28 +189,62 @@ public sealed partial class CliApp
         return null;
     }
 
-    private static void WriteModule(Session session, string projectFolder, string tests, string prefix, GenModule model, string placeholder, IReadOnlyList<string> installed, IReadOnlyList<GenModule>? others)
+    private const string VersionToken = "0.0.0-of-the-template";
+
+    // The entity the template makes, which the generated files replace.
+    private static IEnumerable<string> Placeholders(string projectFolder, string tests, string p, string entity)
+        => new[] { $"Domain/{entity}.cs", $"Application/{entity}Service.cs", $"Application/{entity}Store.cs", $"Application/{entity}Rules.cs", $"Contracts/{entity}Lookup.cs", $"Infrastructure/{entity}Store.cs", $"Api/{entity}Endpoints.cs" }
+            .Select(path => Path.Combine(projectFolder, $"{p}.{path}"))
+            .Append(Path.Combine(tests, entity + "ServiceTests.cs"))
+            .Append(Path.Combine(tests, entity + "StoreTests.cs"));
+
+    private static void WriteModule(Session session, IReadOnlyList<GenFile> files, Func<GenFile, string> target, IReadOnlyList<string> placeholders, string manifest)
     {
-        var p = prefix + "." + model.Name;
-        foreach (var path in new[] { $"Domain/{placeholder}.cs", $"Application/{placeholder}Service.cs", $"Application/{placeholder}Store.cs", $"Application/{placeholder}Rules.cs", $"Contracts/{placeholder}Lookup.cs", $"Infrastructure/{placeholder}Store.cs", $"Api/{placeholder}Endpoints.cs" })
+        foreach (var path in placeholders)
         {
-            Remove(session, Path.Combine(projectFolder, $"{p}.{path}"));
+            Remove(session, path);
         }
 
-        Remove(session, Path.Combine(tests, placeholder + "ServiceTests.cs"));
-        Remove(session, Path.Combine(tests, placeholder + "StoreTests.cs"));
-        foreach (var file in ImportGenerator.Files(prefix, model, ModuleVersion(Path.Combine(projectFolder, p + ".Api", "module.json")),
-            (other, entity) => WebDefinition.Target(Path.Combine(Path.GetDirectoryName(projectFolder)!, prefix + "." + other), entity), installed, others))
+        var version = ModuleVersion(manifest);
+        foreach (var file in files)
         {
-            // The template wrote some of these a moment ago, for this run alone (a module that was there before is refused): they are replaced.
-            var path = Path.GetFullPath(Path.Combine(file.Test ? tests : projectFolder, file.Path));
+            // The template wrote some of these a moment ago (a file that was there before is refused): they are replaced.
+            var path = target(file);
             Remove(session, path);
-            session.WriteFile(path, file.Text);
+            session.WriteFile(path, file.Text.Replace(VersionToken, version, StringComparison.Ordinal));
         }
     }
 
-    // The models of the modules it needs, from their reports: the store tests make their tables too. Null when one has no report here.
-    private static List<GenModule>? Models(Session session, string folder, IReadOnlyList<string> modules)
+    // The model of an answered report; null, and the reason with the file, when it cannot be generated from.
+    private static async Task<GenModule?> ReadReportAsync(Session session, string file)
+    {
+        try
+        {
+            var report = ImportReport.Parse(await File.ReadAllTextAsync(file).ConfigureAwait(false), file);
+            var open = ImportModel.Open(report);
+            if (open.Count > 0)
+            {
+                session.Fail($"nothing is generated while the report has open questions (answer them in {file}, then run the import again):\n  " + string.Join("\n  ", open));
+                return null;
+            }
+
+            return ImportModel.Build(report);
+        }
+        catch (ImportException exception)
+        {
+            session.Fail(exception.Message.Contains(file, StringComparison.Ordinal) ? exception.Message : $"{file}: {exception.Message}");
+            return null;
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException or NullReferenceException or ArgumentException)
+        {
+            // Valid JSON that no import writes: a table or a column that another part of the report names is gone.
+            session.Fail($"{file} is damaged ({exception.Message}): run the import again or correct it");
+            return null;
+        }
+    }
+
+    // The models of the modules it needs, from their reports: the store tests make their tables too. No models when one has no report here; not readable when one cannot be generated from.
+    private static async Task<(List<GenModule>? Models, bool Readable)> ModelsAsync(Session session, string folder, IReadOnlyList<string> modules)
     {
         var models = new List<GenModule>();
         foreach (var name in modules)
@@ -196,13 +253,18 @@ public sealed partial class CliApp
             if (!File.Exists(file))
             {
                 session.Skip("create", "StoreTests.cs", $"there is no {file}, so the tables of the module {name} are not known: write the store tests by hand");
-                return null;
+                return (null, true);
             }
 
-            models.Add(ImportModel.Build(ImportReport.Parse(File.ReadAllText(file), file)));
+            if (await ReadReportAsync(session, file).ConfigureAwait(false) is not { } model)
+            {
+                return (null, false);
+            }
+
+            models.Add(model);
         }
 
-        return models;
+        return (models, true);
     }
 
     private static void AddPackage(Session session, string project, string package)
@@ -270,7 +332,7 @@ public sealed partial class CliApp
     }
 
     // The modules of the application that these need, and those they need in turn (a module of a package is not among them).
-    private static List<string> Installed(string root, string prefix, IEnumerable<string> modules)
+    private static List<string>? Installed(Session session, string root, string prefix, IEnumerable<string> modules)
     {
         var source = Path.Combine(root, "src");
         var folders = Directory.Exists(source) ? Directory.GetDirectories(source, prefix + ".*").Select(Path.GetFileName).Select(f => f![(prefix.Length + 1)..]).ToList() : [];
@@ -287,13 +349,21 @@ public sealed partial class CliApp
             var manifest = Path.Combine(root, "src", $"{prefix}.{folder}", $"{prefix}.{folder}.Api", "module.json");
             if (File.Exists(manifest))
             {
-                using var document = JsonDocument.Parse(File.ReadAllText(manifest));
-                if (document.RootElement.TryGetProperty("dependencies", out var dependencies))
+                try
                 {
-                    foreach (var dependency in dependencies.EnumerateArray())
+                    using var document = JsonDocument.Parse(File.ReadAllText(manifest));
+                    if (document.RootElement.TryGetProperty("dependencies", out var dependencies))
                     {
-                        open.Enqueue(dependency.GetProperty("name").GetString()!);
+                        foreach (var dependency in dependencies.EnumerateArray())
+                        {
+                            open.Enqueue(dependency.GetProperty("name").GetString()!);
+                        }
                     }
+                }
+                catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException)
+                {
+                    session.Fail($"{manifest} cannot be read ({exception.Message}): correct it first");
+                    return null;
                 }
             }
         }
@@ -320,7 +390,11 @@ public sealed partial class CliApp
             return;
         }
 
-        File.Delete(path);
-        session.Record(new ReportStep("delete", path, "done"));
+        if (!session.DryRun)
+        {
+            File.Delete(path);
+        }
+
+        session.Record(new ReportStep("delete", path, session.DryRun ? "planned" : "done"));
     }
 }

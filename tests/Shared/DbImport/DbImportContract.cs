@@ -171,6 +171,28 @@ public abstract class DbImportContract
     }
 
     [Fact]
+    public async Task A_reference_is_marked_enforced_only_when_the_database_holds_every_row_to_it()
+    {
+        var database = await EmptyDatabaseAsync();
+        await database.ExecuteAsync("CREATE SCHEMA shop");
+        await database.ExecuteAsync("CREATE TABLE shop.kinds (kind_id int PRIMARY KEY)");
+        await database.ExecuteAsync("CREATE TABLE shop.things (thing_id int PRIMARY KEY, kind_id int NOT NULL CONSTRAINT held REFERENCES shop.kinds, old_kind_id int NOT NULL)");
+        await database.ExecuteAsync("INSERT INTO shop.things (thing_id, kind_id, old_kind_id) SELECT 1, 1, 1 WHERE 1 = 0");
+        // A key that was added without looking at the rows there are: they may name a record that is gone.
+        await database.ExecuteAsync(database.Provider == "postgresql"
+            ? "ALTER TABLE shop.things ADD CONSTRAINT unchecked FOREIGN KEY (old_kind_id) REFERENCES shop.kinds (kind_id) NOT VALID"
+            : "ALTER TABLE shop.things WITH NOCHECK ADD CONSTRAINT unchecked FOREIGN KEY (old_kind_id) REFERENCES shop.kinds (kind_id)");
+        using var folder = new ImportFolder();
+
+        await folder.ImportAsync(database);
+
+        var report = folder.Report();
+        Assert.True(Column(report, "things", "kind_id").References!.Enforced);
+        Assert.Null(Column(report, "things", "old_kind_id").References!.Enforced);
+        Assert.Contains("no enforced foreign key", folder.Read("Shop.import.md"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_import_changes_nothing_in_the_database()
     {
         var database = await ShopAsync();

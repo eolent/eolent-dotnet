@@ -248,7 +248,7 @@ internal static class ImportGenerator
         foreach (var part in entity.Parts)
         {
             var member = part.Alias == "root" ? "Root" : ImportModel.Pascal(part.Alias);
-            source.Append($"        public {part.Table.Class}{(part.Optional ? "?" : "")} {member} {{ get; set; }}{(part.Optional ? "" : " = null!;")}\n\n");
+            source.Append($"        public {(part.Optional ? "" : "required ")}{part.Table.Class}{(part.Optional ? "?" : "")} {member} {{ get; set; }}\n\n");
             init.Add($"{member} = {part.Alias}");
             if (part.Alias != "root")
             {
@@ -274,7 +274,7 @@ internal static class ImportGenerator
                 var part = entity.Parts[i];
                 var clr = part.Table.VersionClr!;
                 var declared = part.Optional && clr is not ("byte[]" or "string") ? clr + "?" : part.Optional ? clr + "?" : clr;
-                source.Append($"        public {declared} V{i} {{ get; set; }}{(!part.Optional ? Initialised(clr, false) : "")}\n\n");
+                source.Append($"        public {(part.Optional ? "" : "required ")}{declared} V{i} {{ get; set; }}\n\n");
                 var read = $"EF.Property<{clr}>({part.Alias}, {Quote(part.Table.VersionMember!)})";
                 init.Add($"V{i} = " + (part.Optional ? $"{part.Alias} == null ? null : ({declared}){read}" : read));
                 versions.Add($"x.V{i}");
@@ -387,7 +387,8 @@ internal static class ImportGenerator
                 public async Task<IReadOnlyDictionary<{{keyType}}, Guid>> IdsOfKeysAsync(IReadOnlyCollection<{{keyType}}> keys, CancellationToken cancellationToken)
                 {
                     var wanted = keys.ToList();
-                    return await Query().Where(x => wanted.Contains(x.Root.Key)).ToDictionaryAsync(static x => x.Root.Key, static x => x.Root.{{root.IdentifierMember}}, cancellationToken).ConfigureAwait(false);
+                    // By the root table alone, as a reference within the module: a record that lacks a part is still the one referred to.
+                    return await context.Set<{{root.Class}}>().AsNoTracking().Where(r => wanted.Contains(r.Key)).ToDictionaryAsync(static r => r.Key, static r => r.{{root.IdentifierMember}}, cancellationToken).ConfigureAwait(false);
                 }
 
             {{(lookups.Count == 0
@@ -416,7 +417,7 @@ internal static class ImportGenerator
                 return "x." + ImportModel.Pascal(reference.Alias) + (property.Nullable ? "" : "!.Value");
             }
 
-            return column.Nullable || missing
+            return property.Nullable
                 ? $"{access} is {{ }} k{reference.Alias} && {reference.Alias}.TryGetValue(k{reference.Alias}, out var i{reference.Alias}) ? i{reference.Alias} : null"
                 : $"{reference.Alias}[{access}]";
         }
@@ -661,6 +662,8 @@ internal static class ImportGenerator
             - The records belong to one tenant: set `Eolent:BoundTenants:{module.Key}` to its id (a single-tenant deployment needs no setting).
             - The key of a table never leaves the server: the API names a row by `eolent_id` (or by its UUID key).
             - A column that looks like a secret, and one of a type that is not supported, is not in the module.
+            - A reference that no foreign key enforces is optional: a row that names a record that is gone is shown without it.
+            - `auditing` in `module.json` is for what the API writes, and this module writes nothing, so the history of its records stays empty. The row classes (`…Row`) are not the entities of the manifest: code of yours that saves one records nothing unless it says so with `IAuditTrail`.
 
             """);
 

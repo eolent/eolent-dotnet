@@ -92,6 +92,7 @@ public sealed partial class CliApp
 
             var schema = await ReadSchemaAsync(kind, driver, connectionString, schemaName).ConfigureAwait(false);
             var report = ImportPlanner.Plan(new PlanInput(module, schema, chosen, previous, description, Earlier(folder, module, schema)));
+            ReferenceEnforcement.Mark(report, schema);
             WriteOutput(session, file, report.ToJson());
             WriteOutput(session, Path.Combine(folder, module + ".import.md"), ImportMarkdown.Render(report));
             NameUnreachable(session, report);
