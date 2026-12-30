@@ -42,7 +42,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--no-create] [--no-update] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui] [--import|--no-import]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project. --no-create / --no-update make its first entity without the native create or update, as for `entity add` (a mirror that a sync writes).
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--attachments] [--owned person|department] [--import|--no-import]
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--sortable <field>]... [--filterable <field>]... [--attachments] [--owned person|department] [--import|--no-import]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, text (long text, up to 40000 characters, default 20000), int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
             (default: name:string:required). group=Title puts a field into a section of that title on the form and the record page (group=Billing address, quoted in a shell; fields of one title are one group, the rest come first). A row is named in lookups by the first required string field, else the first optional one, else the --key when it is a number, else a short id (the last 8 hex digits of its id). Does not create a migration.
             values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is a lookup: --lookup makes an entity with the fields name, code and sortOrder, a list that sorts by sortOrder and starting rows (--row Low --row 'Urgent=Very urgent', sortOrder 10, 20, ...) that the module adds to every tenant, and a ref= to it is a select of all its rows.
@@ -449,7 +449,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
 
     private static async Task<string?> ModuleAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row", "no-create", "no-update", "key", "key-within", "server", "import", "no-import"], 3);
+        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row", "no-create", "no-update", "key", "key-within", "server", "sortable", "filterable", "import", "no-import"], 3);
         if (problem is not null)
         {
             return problem;
@@ -499,6 +499,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return fieldProblem;
         }
 
+        (fields, fieldProblem) = EntityDefinition.MarkQueried(fields, args.GetAll("sortable"), args.GetAll("filterable"));
+        if (fieldProblem is not null)
+        {
+            return fieldProblem;
+        }
+
         var (key, keyWithin, keyProblem) = EntityDefinition.CheckKey(fields, args.Get("key"), args.Get("key-within"), lookup);
         if (keyProblem is not null)
         {
@@ -510,7 +516,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return serverProblem;
         }
 
-        if (args.GetAll("server").Count > 0 || key is not null)
+        if (args.GetAll("server").Count > 0 || args.GetAll("sortable").Count > 0 || args.GetAll("filterable").Count > 0 || key is not null)
         {
             // These shape the generated entity, as --field does: they count as given.
             givenFields = [.. givenFields, "server-or-key"];
