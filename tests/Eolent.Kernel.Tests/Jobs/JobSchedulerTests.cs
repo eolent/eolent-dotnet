@@ -516,6 +516,75 @@ public sealed class JobSchedulerTests
         Assert.Equal(TenantA, Assert.Single(harness.Store.Runs).TenantKey);
     }
 
+    private const string Send = """{ "name": "Sched.Tenant.Send", "tenancy": "perTenant", "queue": true, "runPermission": "Sched.Run" }""";
+
+    [Fact]
+    public async Task Entries_of_a_queued_job_run_each_once_in_their_tenant_with_their_key_and_no_lock_between_them()
+    {
+        await using var harness = new Harness(Send, services => services.AddSingleton<IActiveTenantList>(new StubTenants(TenantA, TenantB)));
+        var one = harness.Scheduler("one");
+        var two = harness.Scheduler("two");
+        var ids = new[] { harness.Entry("Sched.Tenant.Send", TenantA, "a1"), harness.Entry("Sched.Tenant.Send", TenantA, "a1"), harness.Entry("Sched.Tenant.Send", TenantB, "b1") };
+
+        await Task.WhenAll(one.TickAsync(CancellationToken.None), two.TickAsync(CancellationToken.None));
+        await one.WhenIdleAsync();
+        await two.WhenIdleAsync();
+
+        Assert.All(ids, id => Assert.Equal((JobRunStatus.Succeeded, 1), (harness.Store.Run(id).Status, harness.Store.Run(id).Attempt)));
+        Assert.Equal(ids.Order(), harness.Journal.Calls.Select(static c => c.RunId).Order());
+    }
+
+    [Fact]
+    public async Task The_tenants_take_turns_and_waiting_entries_leave_the_share_of_other_runs_alone()
+    {
+        await using var harness = new Harness(Send, services => services.AddSingleton<IActiveTenantList>(new StubTenants(TenantA, TenantB))) { Entries = 1 };
+        var scheduler = harness.Scheduler("one");
+        var a = Enumerable.Range(0, 5).Select(i => harness.Entry("Sched.Tenant.Send", TenantA, "a" + i)).ToList();
+        harness.Time.Advance(TimeSpan.FromSeconds(1));
+        var b = harness.Entry("Sched.Tenant.Send", TenantB, "b");
+
+        await Harness.TickAsync(scheduler);
+        await Harness.TickAsync(scheduler);
+
+        Assert.Equal(JobRunStatus.Succeeded, harness.Store.Run(b).Status);
+        Assert.Equal(1, a.Count(id => harness.Store.Run(id).Status == JobRunStatus.Succeeded));
+    }
+
+    [Fact]
+    public async Task Entries_wait_while_their_job_is_paused_or_their_tenant_is_not_active()
+    {
+        await using var harness = new Harness(Send, services => services.AddSingleton<IActiveTenantList>(new StubTenants(TenantA)));
+        var scheduler = harness.Scheduler("one");
+        harness.Store.SetSchedule(new JobScheduleState("Sched.Tenant.Send", TenantA, harness.Time.GetUtcNow(), null, true));
+        var paused = harness.Entry("Sched.Tenant.Send", TenantA, "a");
+        var suspended = harness.Entry("Sched.Tenant.Send", TenantB, "b");
+
+        await Harness.TickAsync(scheduler);
+        Assert.All([paused, suspended], id => Assert.Equal(JobRunStatus.Queued, harness.Store.Run(id).Status));
+
+        harness.Store.SetSchedule(new JobScheduleState("Sched.Tenant.Send", TenantA, harness.Time.GetUtcNow(), null, false));
+        await Harness.TickAsync(scheduler);
+        Assert.Equal(JobRunStatus.Succeeded, harness.Store.Run(paused).Status);
+        Assert.Equal(JobRunStatus.Queued, harness.Store.Run(suspended).Status);
+    }
+
+    [Fact]
+    public async Task An_entry_fails_after_its_last_attempt_and_the_others_go_on()
+    {
+        await using var harness = new Harness(
+            """{ "name": "Sched.Tenant.Refused", "tenancy": "perTenant", "queue": true, "retry": { "maxAttempts": 2, "backoff": "PT1S" }, "runPermission": "Sched.Run" }""",
+            services => services.AddSingleton<IActiveTenantList>(new StubTenants(TenantA)));
+        var scheduler = harness.Scheduler("one");
+        var id = harness.Entry("Sched.Tenant.Refused", TenantA, "a");
+
+        await Harness.TickAsync(scheduler);
+        harness.Time.Advance(TimeSpan.FromSeconds(1));
+        await Harness.TickAsync(scheduler);
+
+        Assert.Equal((JobRunStatus.Failed, 2), (harness.Store.Run(id).Status, harness.Store.Run(id).Attempt));
+        Assert.Equal("a", Assert.Single(harness.Store.Failed).Key);
+    }
+
     private static Action<IServiceCollection> Single(Guid builtIn) => services =>
     {
         var options = new TenancyOptions { Mode = TenancyMode.SingleTenant, BuiltInTenantId = builtIn };
@@ -611,6 +680,8 @@ internal sealed class Harness : IAsyncDisposable
         ["Fail"] = typeof(FailJob),
         ["Slow"] = typeof(SlowJob),
         ["Hang"] = typeof(HangJob),
+        ["Send"] = typeof(CountJob),
+        ["Refused"] = typeof(FailJob),
     };
 
     private readonly ModuleManifest _manifest;
@@ -627,6 +698,8 @@ internal sealed class Harness : IAsyncDisposable
 
     public ManualClock Time { get; }
 
+    public int Entries { get; init; } = 4;
+
     public InMemoryJobRunStore Store { get; } = new();
 
     public Journal Journal { get; } = new();
@@ -640,6 +713,11 @@ internal sealed class Harness : IAsyncDisposable
             ["version"] = "0.1.0",
             ["jobs"] = new JsonArray([.. jobs.Select(static j => JsonNode.Parse(j))]),
         };
+        if (jobs.Any(static j => j.Contains("Sched.Run", StringComparison.Ordinal)))
+        {
+            json["permissions"] = new JsonArray(new JsonObject { ["name"] = "Sched.Run", ["scope"] = "tenant" });
+        }
+
         return ManifestLoader.Load(json.ToJsonString(), "sched");
     }
 
@@ -659,7 +737,11 @@ internal sealed class Harness : IAsyncDisposable
         }
 
         _configure?.Invoke(services);
-        services.AddEolentJobs(o => o.InstanceName = instance);
+        services.AddEolentJobs(o =>
+        {
+            o.InstanceName = instance;
+            o.MaxConcurrentEntries = Entries;
+        });
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validateScopes });
         _providers.Add(provider);
         return provider;
@@ -694,6 +776,26 @@ internal sealed class Harness : IAsyncDisposable
                 NextAttemptAt = Time.GetUtcNow(),
             },
             locked: true);
+        return id;
+    }
+
+    public Guid Entry(string job, Guid tenant, string key)
+    {
+        var id = Guid.CreateVersion7();
+        Store.Put(
+            new JobRun
+            {
+                Id = id,
+                Job = job,
+                TenantKey = tenant,
+                Key = key,
+                ScheduledAt = Time.GetUtcNow(),
+                Trigger = JobTrigger.Queue,
+                Status = JobRunStatus.Queued,
+                MaxAttempts = _manifest.Jobs.Single(j => j.Name == job).Retry.MaxAttempts,
+                NextAttemptAt = Time.GetUtcNow(),
+            },
+            locked: false);
         return id;
     }
 

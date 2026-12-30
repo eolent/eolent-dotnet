@@ -294,6 +294,30 @@ internal static class ManifestChecks
 
     private static void CheckJob(List<string> problems, ManifestJob job, Dictionary<string, PermissionDeclaration> permissions)
     {
+        // A queued job has no times of its own, is always of a tenant, and needs a permission to run a failed entry again (spec/jobs.md, section 9).
+        if (job.Queue)
+        {
+            if (job.Schedule is not null)
+            {
+                problems.Add($"job \"{job.Name}\" is queued and must not declare \"schedule\"");
+            }
+
+            if (job.DeclaresMissedRuns)
+            {
+                problems.Add($"job \"{job.Name}\" is queued and must not declare \"missedRuns\"");
+            }
+
+            if (job.Tenancy == JobTenancy.Host)
+            {
+                problems.Add($"job \"{job.Name}\" is queued, so its tenancy must be \"perTenant\" or \"boundTenant\"");
+            }
+
+            if (job.RunPermission is null)
+            {
+                problems.Add($"job \"{job.Name}\" is queued and must declare a \"runPermission\"");
+            }
+        }
+
         if (job.RunPermission is not null)
         {
             if (!permissions.TryGetValue(job.RunPermission, out var permission))

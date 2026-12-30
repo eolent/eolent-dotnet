@@ -4,3 +4,17 @@
 # The release workflow refuses to pack while this list holds anything but blank lines and comments (build/check-platform-pending.sh).
 auditAuditLogsGet
 auditAuditLogsList
+jobsHostJobRunsList
+jobsHostJobRunsGet
+jobsHostJobsList
+jobsHostJobsPause
+jobsHostJobsResume
+jobsHostJobsRun
+jobsJobRunsList
+jobsJobRunsGet
+jobsJobRunsRetry
+jobsJobsList
+jobsJobsPause
+jobsJobsResume
+jobsJobsRetryFailed
+jobsJobsRun

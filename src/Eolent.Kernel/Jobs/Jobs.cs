@@ -32,6 +32,9 @@ public enum JobTrigger
 
     /// <summary>By the module's own code.</summary>
     Code,
+
+    /// <summary>An entry of a queued job, added with a change (spec/jobs.md section 9).</summary>
+    Queue,
 }
 
 /// <summary>The status of a run (spec/jobs.md section 4).</summary>
@@ -66,6 +69,9 @@ public enum JobRunStatus
 /// <param name="MaxAttempts">The number of attempts the job allows.</param>
 public sealed record JobContext(string Job, Guid RunId, Guid? TenantId, DateTimeOffset ScheduledAt, JobTrigger Trigger, int Attempt, int MaxAttempts)
 {
+    /// <summary>For an entry of a queued job, what to work on (spec/jobs.md section 9); null otherwise.</summary>
+    public string? Key { get; init; }
+
     /// <summary>Whether a failure of this attempt is the run's last.</summary>
     public bool IsLastAttempt => Attempt >= MaxAttempts;
 }
@@ -131,8 +137,14 @@ public sealed class JobsOptions
     /// <summary>How often the scheduler looks for due occurrences, due attempts and stopped attempts. Default 15 seconds.</summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(15);
 
-    /// <summary>The most attempts this instance runs at the same time. Default 4.</summary>
+    /// <summary>The most attempts this instance runs at the same time, entries of queued jobs aside. Default 4.</summary>
     public int MaxConcurrentRuns { get; set; } = 4;
+
+    /// <summary>
+    /// The most entries of queued jobs this instance works on at the same time. It is a share of its own, so waiting entries never keep scheduled and manual runs from starting
+    /// (spec/jobs.md section 9). Default 4.
+    /// </summary>
+    public int MaxConcurrentEntries { get; set; } = 4;
 
     /// <summary>The longest wait between two heartbeats of an attempt; it is shorter for a job whose timeout is short (a third of the timeout). Default 30 seconds.</summary>
     public TimeSpan MaxHeartbeatInterval { get; set; } = TimeSpan.FromSeconds(30);
@@ -159,4 +171,22 @@ public interface IJobStarter
     /// </summary>
     /// <returns>The run's id.</returns>
     Task<Guid> StartAsync(string job, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Adds entries to queued jobs (spec/jobs.md section 9). The jobs module implements it. An entry is saved by the unit of work of the change that causes it: either both are committed or
+/// neither is.
+/// </summary>
+public interface IJobEntries
+{
+    /// <summary>The longest key of an entry.</summary>
+    public const int MaxKeyLength = 200;
+
+    /// <summary>
+    /// Adds an entry of the queued job <paramref name="job"/> in the current tenant; the caller's unit of work saves it. The key says what to work on, normally the id of a record; it must
+    /// not hold personal data or a secret.
+    /// </summary>
+    /// <exception cref="ArgumentException">No installed module declares the job as a queued job, or the key is empty or longer than <see cref="MaxKeyLength"/>.</exception>
+    /// <exception cref="Tenants.TenantRequiredException">There is no current tenant.</exception>
+    void Add(string job, string key);
 }

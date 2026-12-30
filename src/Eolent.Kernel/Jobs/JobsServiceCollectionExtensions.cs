@@ -54,6 +54,7 @@ public static class JobsServiceCollectionExtensions
         configure?.Invoke(options);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.PollInterval, TimeSpan.Zero, nameof(options.PollInterval));
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxConcurrentRuns, 1, nameof(options.MaxConcurrentRuns));
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxConcurrentEntries, 1, nameof(options.MaxConcurrentEntries));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaxHeartbeatInterval, TimeSpan.Zero, nameof(options.MaxHeartbeatInterval));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.RunRetention, TimeSpan.Zero, nameof(options.RunRetention));
         services.AddSingleton(options);
