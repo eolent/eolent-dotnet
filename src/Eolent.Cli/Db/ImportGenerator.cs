@@ -670,7 +670,9 @@ internal static class ImportGenerator
         return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets, imported: true, createdAt: entity.Created is not null,
             // The screens put a section of these records under a record they refer to, which filters the list by that reference.
             listFilters: entity.References.All(r => entity.Filters.Any(f => f.Reference == r)),
-            sameRecordAs: SameRecordAs(module, entity)));
+            sameRecordAs: SameRecordAs(module, entity),
+            // The screens would otherwise pick a text field of their own, also one that may be empty.
+            display: entity.Display?.Wire ?? "id"));
     }
 
     // The referred entities whose records include these under the same id: the same first table, and no table that these may lack. A sales order is the sale it is, so the lines of the sale are its lines.

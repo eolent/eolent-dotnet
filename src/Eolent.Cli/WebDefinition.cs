@@ -65,7 +65,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -80,8 +80,8 @@ internal static class WebDefinition
             json.WriteString("apiPath", entity.Route.Segment);
             json.WriteString("idParam", entity.Route.IdParam);
             json.WriteString("operationPrefix", char.ToLowerInvariant(module[0]) + module[1..] + entity.Plural);
-            // Only an entity without a text field says what names its rows (its key, or id for a short id); with one, the screens choose it from the fields as before.
-            if (entity.NameWithoutText is { } named)
+            // An imported entity says what names its rows, as its report does; else only an entity without a text field does (its key, or id for a short id), and with one the screens choose it from the fields.
+            if ((display ?? entity.NameWithoutText) is { } named)
             {
                 json.WriteString("display", named);
             }

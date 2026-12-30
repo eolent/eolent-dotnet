@@ -498,6 +498,8 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Equal("Category", promotion.RootElement.GetProperty("sameRecordAs").EnumerateArray().Single().GetString());
         using var category = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(entities, "Category.json")));
         Assert.False(category.RootElement.TryGetProperty("sameRecordAs", out _));
+        // What the report says names a row, the screens use too.
+        Assert.Equal("name", category.RootElement.GetProperty("display").GetString());
     }
 
     [Fact]
