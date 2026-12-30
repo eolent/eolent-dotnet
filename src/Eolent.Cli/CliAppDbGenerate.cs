@@ -366,7 +366,7 @@ public sealed partial class CliApp
 
         string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
         session.Next.Add($"The screens of {string.Join(", ", changed.Select(static e => e.Name))} are left as they are, although what defines them changed. To write them again, run for each "
-            + $"`npx -y {WebTool.PackageSpec(WebTool.ApplicationVersion(root))} screens --definition <definition> --web {Relative(web)}`, delete the files that it names as different and that you have not changed, and run it again. "
+            + $"`npx --yes --package {WebTool.PackageSpec(WebTool.ApplicationVersion(root))} eolent-web screens --definition <definition> --web {Relative(web)}`, delete the files that it names as different and that you have not changed, and run it again. "
             + "Definitions: " + string.Join(", ", changed.Select(e => Relative(e.Definition))));
     }
 
