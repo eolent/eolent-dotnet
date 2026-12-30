@@ -46,6 +46,11 @@
       "parent": "Notes.Notes"
     },
     {
+      "name": "Notes.Notes.PublishImages",
+      "displayName": "Publish pictures of notes",
+      "parent": "Notes.Notes"
+    },
+    {
       "name": "Notes.Stamps",
       "displayName": "Stamps"
     },
@@ -70,7 +75,8 @@
       "name": "Note",
       "tenancy": "tenantScoped",
       "auditing": true,
-      "softDelete": true
+      "softDelete": true,
+      "publicImages": true
     },
     {
       "name": "Stamp",
@@ -192,6 +198,24 @@
       "path": "/api/v1/notes/{noteId}/files/{fileId}/content",
       "description": "The content of a file of the record.",
       "permission": "Notes.Notes.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Note"
+    },
+    {
+      "operationId": "notesNoteFilesUnpublish",
+      "method": "DELETE",
+      "path": "/api/v1/notes/{noteId}/files/{fileId}/public-image",
+      "description": "Take a published picture back.",
+      "permission": "Notes.Notes.PublishImages",
+      "tenancy": "tenantScoped",
+      "entity": "Note"
+    },
+    {
+      "operationId": "notesNoteFilesPublish",
+      "method": "PUT",
+      "path": "/api/v1/notes/{noteId}/files/{fileId}/public-image",
+      "description": "Publish a picture of the record at a public address.",
+      "permission": "Notes.Notes.PublishImages",
       "tenancy": "tenantScoped",
       "entity": "Note"
     },

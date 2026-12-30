@@ -238,6 +238,17 @@ public sealed class SqlServerMailTests(SqlServerFixture fixture) : Eolent.Mail.D
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>Public pictures over HTTP on a real SqlServer.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerPublicImagesTests(SqlServerFixture fixture) : Eolent.Files.DataContract.PublicImagesContract
+{
+    // The contract opens its database once for every host.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
+}
+
 /// <summary>The files of records on a real SQL Server: added and removed in the unit of work, opened only with an audit entry, cleaned up seven days later.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]

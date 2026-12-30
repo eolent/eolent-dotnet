@@ -186,8 +186,7 @@
       "everyoneRole",
       "peopleLookup",
       "softDelete",
-      "import"
-    ],
+      "import", "publicImages"],
     "culture": "cs"
   },
   "recordAccess": {
@@ -221,5 +220,13 @@
   "mail": {
     "path": "/conformance/mail",
     "from": "noreply@example.test"
+  },
+  "publicImages": {
+    "collectionPath": "/api/v1/notes",
+    "createBody": { "title": "conformance note with a picture" },
+    "maxSide": 32,
+    "principals": {
+      "noPublish": { "tokenEnv": "EOLENT_TOKEN_SD_PLAIN" }
+    }
   }
 }

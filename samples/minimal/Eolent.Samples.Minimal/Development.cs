@@ -108,6 +108,16 @@ internal static class Development
         }
     }
 
+    /// <summary>The longest side of a published picture from <c>EOLENT_FILES_PUBLIC_MAX_SIDE</c>; the suite's "public images" fixtures name it.</summary>
+    public static async Task SeedPublicImageSideAsync(IServiceProvider services, IConfiguration configuration)
+    {
+        if (long.TryParse(configuration["EOLENT_FILES_PUBLIC_MAX_SIDE"], System.Globalization.CultureInfo.InvariantCulture, out var side))
+        {
+            await using var scope = services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ISettings>().SetAsync(PublicImages.MaxSide, SettingLevel.Global, side);
+        }
+    }
+
     /// <summary>The grants of the host: tenant principals from the identity module (its own grants, or the external source's), the host principal of the fixtures from memory.</summary>
     internal sealed class FixtureGrants(IGrantStore tenants, InMemoryGrantStore host) : IGrantStore
     {
@@ -125,7 +135,7 @@ internal static class Development
     {
         var external = !string.IsNullOrEmpty(permissionService);
         // The soft delete category: tenants A and B hold everything of notes and stamps (Restore and Purge included); the three people of tenant A hold the ordinary permissions and, one each, Restore or Purge.
-        string[] notesEverything = ["Notes.Notes", "Notes.Notes.Read", "Notes.Notes.Create", "Notes.Notes.Update", "Notes.Notes.Delete", "Notes.Notes.Restore", "Notes.Notes.Purge", "Notes.Stamps", "Notes.Stamps.Read", "Notes.Stamps.Create", "Notes.Stamps.Delete"];
+        string[] notesEverything = ["Notes.Notes", "Notes.Notes.Read", "Notes.Notes.Create", "Notes.Notes.Update", "Notes.Notes.Delete", "Notes.Notes.Restore", "Notes.Notes.Purge", "Notes.Notes.PublishImages", "Notes.Stamps", "Notes.Stamps.Read", "Notes.Stamps.Create", "Notes.Stamps.Delete"];
         string[] notesOrdinary = ["Notes.Notes", "Notes.Notes.Read", "Notes.Notes.Create", "Notes.Notes.Update", "Notes.Notes.Delete"];
         string[] contracts = ["Contracts.Contracts", "Contracts.Contracts.Read", "Contracts.Contracts.Create", "Contracts.Contracts.Import", "Contracts.Partners", "Contracts.Partners.Create"];
         string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Identity.Users.Invite", "Identity.Users.Read", "Identity.Users.Update", "Identity.Users.Disable", "Identity.Users.AssignRoles", "Identity.Roles.Read", "Identity.Roles.Create", "Identity.Roles.Update", "Identity.Roles.Delete", "Identity.Roles.Grant", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage", .. notesEverything, .. contracts];

@@ -87,6 +87,11 @@ internal static class ManifestChecks
             CheckImport(problems, manifest, entity, permissions, prefix);
         }
 
+        foreach (var entity in manifest.Entities.Where(static e => e.PublicImages))
+        {
+            CheckPublicImages(problems, manifest, entity, permissions, prefix);
+        }
+
         CheckDuplicates(problems, "permission", manifest.Permissions.Select(static p => p.Name));
         CheckDuplicates(problems, "feature", manifest.Features.Select(static f => f.Name));
         CheckDuplicates(problems, "setting", manifest.Settings.Select(static s => s.Name));
@@ -304,6 +309,20 @@ internal static class ManifestChecks
         if (!declared)
         {
             problems.Add($"entity \"{entity.Name}\" declares import but the module declares no tenant permission \"{expected ?? prefix + "<Plural>.Import"}\"");
+        }
+    }
+
+    // spec/files.md section 8.1: the permission Module.Plural.PublishImages of the entity, scope tenant. As for an import, the plural is read from the entity's create operation, when the operations are listed.
+    private static void CheckPublicImages(List<string> problems, ModuleManifest manifest, ManifestEntity entity, Dictionary<string, PermissionDeclaration> permissions, string prefix)
+    {
+        var create = manifest.Operations.FirstOrDefault(o => o.Entity == entity.Name && o.OperationId.EndsWith("Create", StringComparison.Ordinal) && o.Permission is { } p && p.EndsWith(".Create", StringComparison.Ordinal))?.Permission;
+        var expected = create is null ? null : create[..^".Create".Length] + ".PublishImages";
+        var declared = expected is null
+            ? permissions.Values.Any(p => p.Name.StartsWith(prefix, StringComparison.Ordinal) && p.Name.EndsWith(".PublishImages", StringComparison.Ordinal) && p.Scope == PermissionScope.Tenant)
+            : permissions.TryGetValue(expected, out var permission) && permission.Scope == PermissionScope.Tenant;
+        if (!declared)
+        {
+            problems.Add($"entity \"{entity.Name}\" declares publicImages but the module declares no tenant permission \"{expected ?? prefix + "<Plural>.PublishImages"}\"");
         }
     }
 

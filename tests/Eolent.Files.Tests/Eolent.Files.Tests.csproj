@@ -15,6 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Eolent.Audit\Eolent.Audit\Eolent.Audit.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Files\Eolent.Files\Eolent.Files.csproj" />
+    <ProjectReference Include="..\..\src\Eolent.Files\Eolent.Files.PublicImages\Eolent.Files.PublicImages.csproj" />
   </ItemGroup>
 
   <ItemGroup>
