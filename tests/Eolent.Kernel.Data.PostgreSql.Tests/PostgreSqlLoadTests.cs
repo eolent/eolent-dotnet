@@ -40,6 +40,17 @@ public sealed class PostgreSqlLoadTests(PostgreSqlFixture fixture) : LoadContrac
 
     protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentPostgreSql(connectionString);
 
+    // Nothing unless build/measure-load.sh asks: time and memory of check and duplicates over a large load.
+    [Fact]
+    public async Task A_large_load_is_measured_when_asked_for()
+    {
+        if (int.TryParse(Environment.GetEnvironmentVariable("EOLENT_MEASURE_ROWS"), out var rows))
+        {
+            var output = Environment.GetEnvironmentVariable("EOLENT_MEASURE_OUTPUT")!;
+            await MeasureAsync(rows, line => System.IO.File.AppendAllText(output, line + "\n"));
+        }
+    }
+
     private async Task<string> OldDatabaseAsync()
     {
         var connection = NewDatabase();
