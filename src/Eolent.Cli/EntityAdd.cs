@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import", "number"], 3);
         if (problem is not null)
         {
             return problem;
@@ -109,6 +109,32 @@ public sealed partial class CliApp
         if (EntityDefinition.CheckServerDefaults(fields, !args.Flag("no-create")) is { } serverProblem)
         {
             return serverProblem;
+        }
+
+        if (args.Flag("number"))
+        {
+            if (args.Get("number") is not { } numberName)
+            {
+                return "--number takes the name of the field that holds the number, such as --number Number";
+            }
+
+            if (lookup || args.Flag("no-create"))
+            {
+                return lookup ? "a lookup is named by its name: --number does not fit it" : "--number with --no-create: a number is given when a record is created through the module";
+            }
+
+            var (number, numberProblem) = EntityDefinition.NumberFieldOf(numberName);
+            if (numberProblem is not null)
+            {
+                return numberProblem;
+            }
+
+            if (fields.Any(f => string.Equals(f.Name, number!.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return $"--number {number!.Name} adds the field {number.Name} itself: remove the --field {number.Name} of your own";
+            }
+
+            fields = [number!, .. fields];
         }
 
         if (fields.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
@@ -226,6 +252,12 @@ public sealed partial class CliApp
         if (web is not null && fields.FirstOrDefault(static f => f.Values is not null) is { } coded && WebDefinition.VersionFor(WebTool.ApplicationVersion(root)) < 2)
         {
             return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
+        }
+
+        // An older @eolent/web ignores "readOnly" and would put the number into the create form, which no request takes.
+        if (web is not null && entity.NumberField is not null && WebTool.NumberProblem(WebTool.ApplicationVersion(root)) is { } numberedProblem)
+        {
+            return numberedProblem;
         }
 
         // An older @eolent/web ignores "long" and would give the list a column of the whole text.

@@ -54,6 +54,36 @@ public sealed class EntityAddTests : IDisposable
     private string Api(string file) => Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", file);
 
     [Fact]
+    public async Task A_numbered_entity_takes_its_number_from_a_series_and_no_request_holds_it()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "note:string", "--number", "Number"));
+        string Read(string path) => File.ReadAllText(Path.Combine(_root, "src", "Acme.Billing", path));
+
+        var domain = Read("Acme.Billing.Domain/Order.cs");
+        Assert.Contains("ITenantScoped, IVersioned, IRequiresNumber", domain, StringComparison.Ordinal);
+        Assert.Contains("NumberSeries = \"billing.order\"", domain, StringComparison.Ordinal);
+        Assert.Contains("_sequences.EnsureAsync(Order.NumberSeries, 1, cancellationToken)", Read("Acme.Billing.Application/OrderService.cs"), StringComparison.Ordinal);
+        Assert.Contains("e.Number }).IsUnique()", Read("Acme.Billing.Infrastructure/OrderStore.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain("string Number", Read("Acme.Billing.Application/OrderRules.cs"), StringComparison.Ordinal);
+        Assert.Contains("A_new_order_takes_the_next_number_of_its_tenant", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "OrderApiTests.cs")), StringComparison.Ordinal);
+        using var definition = JsonDocument.Parse(Read("entities/Order.json"));
+        Assert.Equal("number", definition.RootElement.GetProperty("display").GetString());
+        var number = definition.RootElement.GetProperty("fields")[0];
+        Assert.Equal("number", number.GetProperty("name").GetString());
+        Assert.True(number.GetProperty("readOnly").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("--number", "Note", "remove the --field Note")]
+    [InlineData("--number", "Id", "Id")]
+    [InlineData("--no-create", "--number", "--number with --no-create")]
+    public async Task A_number_that_cannot_be_given_is_refused(string first, string second, string said)
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Order", "--module", "Billing", "--field", "note:string", first, second));
+        Assert.Contains(said, _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task With_delete_the_entity_also_gets_the_delete_operation_its_permission_and_its_tests()
     {
         var code = await RunAsync("entity", "add", "Customer", "--module", "Billing", "--delete");

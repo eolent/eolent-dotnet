@@ -31,6 +31,7 @@ internal enum FieldType
 /// <param name="Reference">The entity of the same module whose id this guid field holds (<c>ref=Ticket</c>), or null: the screens then offer a picker of that entity instead of a text box.</param>
 /// <param name="Values">The codes a string field takes (<c>values=Open|InProgress|Closed</c>), a fixed list the code relies on, or null for free text.</param>
 /// <param name="Default">The value a new row takes when the create does not name one (<c>default=Open</c>): one of <paramref name="Values"/>, or null.</param>
+/// <param name="Numbered">Whether the module gives the field its value from a series when the record is created (<c>--number</c>); it is a <see cref="Server"/> field.</param>
 /// <param name="Server">
 /// Whether only the module writes the field (<c>server</c>): it is left out of the create and change requests, their validators, the generated tests' sample bodies and the screens' forms,
 /// and it is in the answer (a booking's status, a supplier's reference, the last error).
@@ -39,7 +40,7 @@ internal enum FieldType
 /// Whether it is long text (the type <c>text</c>): a string of its own limits, with a textarea on the form, that is no column of a list, never names a row and is no key.
 /// </param>
 /// <param name="Group">The title of the group of the field on the screens (<c>group=Billing address</c>), or null. Only the web definition reads it.</param>
-internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null)
+internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null, bool Numbered = false)
 {
     /// <summary>Whether a client writes the field: it is in the create and change requests.</summary>
     public bool Client => !Server;
@@ -328,10 +329,36 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     /// </summary>
     public EntityField? Display => DisplayOf(Fields);
 
+    /// <summary>The field numbered from a series (<c>--number</c>), or null.</summary>
+    public EntityField? NumberField => Fields.FirstOrDefault(static f => f.Numbered);
+
+    /// <summary>The longest number of a series.</summary>
+    public const int NumberLength = 32;
+
+    /// <summary>The field of <c>--number name</c>: a text the module writes, or what is wrong with the name.</summary>
+    public static (EntityField? Field, string? Problem) NumberFieldOf(string name)
+    {
+        var (fields, problem) = ParseFields([name + ":string:" + NumberLength.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        if (problem is not null)
+        {
+            return (null, problem);
+        }
+
+        return name.Contains(':', StringComparison.Ordinal)
+            ? (null, "--number takes the name of the field only, such as --number Number")
+            : (fields[0] with { Required = true, Server = true, Numbered = true }, null);
+    }
+
     /// <summary>The display field of a list of fields (see <see cref="Display"/>).</summary>
     public static EntityField? DisplayOf(IReadOnlyList<EntityField> fields)
     {
         ArgumentNullException.ThrowIfNull(fields);
+        // A number from a series is what people call the record.
+        if (fields.FirstOrDefault(static f => f.Numbered) is { } number)
+        {
+            return number;
+        }
+
         var strings = fields.Where(static f => f.Type == FieldType.String && f.Client && !f.Long).ToList();
         var free = strings.Where(static f => f.Values is null).ToList();
         var text = free.Count > 0 ? free : strings;

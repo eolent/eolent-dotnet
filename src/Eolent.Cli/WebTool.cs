@@ -84,6 +84,15 @@ internal static partial class WebTool
             ? $"{field} is a long text, and the screens of this application's @eolent/web ({version}) would give the list a column of it: they need {FirstLongTextWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
             : null;
 
+    /// <summary>The first @eolent/web that keeps a read-only field out of the forms.</summary>
+    internal const string FirstReadOnlyWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Why the screens of a numbered entity cannot be written with @eolent/web of <paramref name="version"/> (no <c>EOLENT_WEB_PACKAGE</c>); null when they can.</summary>
+    internal static string? NumberProblem(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstReadOnlyWebVersion)
+            ? $"--number makes a read-only field, and the screens of this application's @eolent/web ({version}) would put it into the create form: they need {FirstReadOnlyWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
+            : null;
+
     /// <summary>The first @eolent/web that shows the groups of a definition.</summary>
     internal const string FirstFieldGroupsWebVersion = "0.2.0-alpha.21";
 

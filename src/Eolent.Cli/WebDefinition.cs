@@ -85,12 +85,16 @@ internal static class WebDefinition
             {
                 json.WriteString("display", named);
             }
+            else if (entity.NumberField is { } number)
+            {
+                json.WriteString("display", number.Wire);
+            }
 
             json.WriteStartArray("fields");
             // A server field is left out: the definition (version 2) has no read-only field yet, and the screens would put it into the create and edit forms. The API still answers it.
             // Version 2: the owner's property (a department's, which the client names) is the owner block's, not one of the user's fields: the screens add a department picker from it.
             var ownerName = entity.Owned is { } ownedRule && version >= 2 ? EntityDefinition.OwnerField(ownedRule).Name : null;
-            foreach (var field in entity.ClientFields.Where(f => f.Name != ownerName))
+            foreach (var field in entity.Fields.Where(f => (f.Client || f.Numbered) && f.Name != ownerName))
             {
                 json.WriteStartObject();
                 json.WriteString("name", field.Wire);
@@ -99,6 +103,11 @@ internal static class WebDefinition
                 if (field.Type == FieldType.String)
                 {
                     json.WriteNumber("length", field.Length);
+                }
+
+                if (field.Numbered)
+                {
+                    json.WriteBoolean("readOnly", true);
                 }
 
                 if (field.Long)

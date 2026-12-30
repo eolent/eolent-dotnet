@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace Eolent.Cli;
@@ -163,6 +164,46 @@ internal static class ApiTestGenerator
 
         """;
 
+    // Numbers of a series (--number): the next one of the tenant, and a series of its own in another tenant. A second record of a tenant is left out where the sample values are a key, and another tenant
+    // where only the sample department's administrator can create one.
+    private static string NumberTest(EntityDefinition entity)
+    {
+        if (entity.NumberField is not { } number || !entity.Create)
+        {
+            return string.Empty;
+        }
+
+        var steps = new List<(string Admin, string Tenant, string Number)> { ("AdminA", "TenantA", "000001") };
+        if (entity.KeyField is null)
+        {
+            steps.Add(("AdminA", "TenantA", "000002"));
+        }
+
+        if (entity.Owned != "department")
+        {
+            steps.Add(("AdminB", "TenantB", "000001"));
+        }
+
+        var body = string.Concat(steps.Select((s, i) => $$"""
+
+                    var id{{i}} = await CreateAsync(host, @Module@ApiHost.{{s.Admin}}, @Module@ApiHost.{{s.Tenant}});
+                    using var client{{i}} = host.Client(@Module@ApiHost.{{s.Admin}}, @Module@ApiHost.{{s.Tenant}});
+                    using var read{{i}} = await client{{i}}.GetAsync(new Uri($"/api/v1/@segment@/{id{{i}}}", UriKind.Relative));
+                    Assert.Equal("{{s.Number}}", (await @Module@ApiHost.ReadAsync(read{{i}})).GetProperty("{{number.Wire}}").GetString());
+
+            """));
+        return $$"""
+
+                [Fact]
+                public async Task A_new_@entity@_takes_the_next_number_of_its_tenant()
+                {
+                    await using var host = new @Module@ApiHost();
+            {{body.TrimEnd('\n')}}
+                }
+
+            """;
+    }
+
     /// <summary>The API tests of one entity, with the template's markers (<c>@Entity@</c>, the operation blocks) still in it.</summary>
     public static string TestsFile(EntityDefinition entity)
     {
@@ -317,6 +358,7 @@ internal static class ApiTestGenerator
                     Assert.Equal(HttpStatusCode.Forbidden, create.StatusCode);
             @CreateEnd@
                 }
+            {{NumberTest(entity).TrimEnd('\n')}}
             {{foreignTest.TrimEnd('\n')}}
             {{secretTest.TrimEnd('\n')}}
             @LookupBegin@
