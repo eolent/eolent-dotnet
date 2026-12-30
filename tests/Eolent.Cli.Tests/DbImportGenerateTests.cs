@@ -450,6 +450,20 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_filter_by_a_reference_to_a_table_without_an_entity_is_named()
+    {
+        var report = Report();
+        report.Entities.RemoveAt(0);
+        report.Entities[0].FilterBy = ["categoryId"];
+        await SaveAsync(report);
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains("Product: filterBy names categoryId, which refers to a table without an entity", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
     public async Task An_existing_module_is_never_rewritten_and_the_database_options_are_refused()
     {
         await SaveAsync(Report());

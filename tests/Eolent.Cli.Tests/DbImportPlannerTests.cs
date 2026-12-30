@@ -45,6 +45,24 @@ public sealed class DbImportPlannerTests
         Assert.Equal(["customerId", "state", "total", "dueOn"], ImportPlanner.ListColumns(report, order));
     }
 
+    [Fact]
+    public void A_list_by_a_reference_to_a_table_without_an_entity_is_a_problem_of_the_report()
+    {
+        var customers = Table("customers", ("id", "int4", false, null), ("name", "varchar", false, 100));
+        var orders = Table("orders", ("id", "int4", false, null), ("customer_id", "int4", false, null));
+        orders.ForeignKeys.Add(new DbForeignKey("orders_customer", ["customer_id"], "shop", "customers", ["id"]));
+        var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
+        schema.Tables.Add(customers);
+        schema.Tables.Add(orders);
+        var earlier = new Dictionary<string, EarlierTable>(StringComparer.Ordinal);
+        var first = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, null, earlier));
+        first.Entities.RemoveAll(e => e.Root == "customers");
+
+        var again = ImportPlanner.Plan(new PlanInput("Sales", schema, null, first, null, earlier));
+
+        Assert.Contains(again.Problems, p => p.Contains("filterBy names customerId, which refers to a table without an entity", StringComparison.Ordinal));
+    }
+
     private static DbTable Table(string name, params (string Name, string Type, bool Nullable, int? Length)[] columns)
     {
         var table = new DbTable { Name = name };

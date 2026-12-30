@@ -138,6 +138,12 @@ internal static class ImportModel
     public static GenModule Build(ImportReport report)
     {
         ImportPlanner.CheckShownKeys(report);
+        // The report says it as a problem; this is for one edited after the import.
+        if (ImportPlanner.ListedWithoutEntity(report).FirstOrDefault() is { } listed)
+        {
+            throw new ImportException(listed);
+        }
+
         var entities = report.Usable().ToList();
         var writable = entities.Where(e => e.Writing.Enabled && !e.RootOnly && !ImportPlanner.AgainstWriting(report, e).Any()).ToList();
         var written = writable.SelectMany(static e => e.AllTables()).ToHashSet(StringComparer.Ordinal);

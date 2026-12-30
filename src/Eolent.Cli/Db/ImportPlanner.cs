@@ -632,8 +632,31 @@ internal static class ImportPlanner
             sort.Add("createdAt");
         }
 
-        List<string> filter = [.. all.Where(c => c.Property is not null && (c.Use == "reference" || (c.Codes is not null && c.Use is "field" or "readOnly"))).Select(static c => c.Property!)];
+        var covered = report.Entities.SelectMany(static e => e.AllTables()).ToHashSet(StringComparer.Ordinal);
+        List<string> filter = [.. all.Where(c => c.Property is not null && ((c.Use == "reference" && (c.References is not { Module: null } to || covered.Contains(to.Table)))
+            || (c.Codes is not null && c.Use is "field" or "readOnly"))).Select(static c => c.Property!)];
         return (sort, filter);
+    }
+
+    /// <summary>What a list is asked to be sorted or filtered by and cannot be: a reference to a table that no entity covers, for which the module has no property.</summary>
+    public static IEnumerable<string> ListedWithoutEntity(ImportReport report, HashSet<(string Table, string Property)>? leftOut = null)
+    {
+        var covered = report.Entities.SelectMany(static e => e.AllTables()).ToHashSet(StringComparer.Ordinal);
+        foreach (var entity in report.Usable())
+        {
+            var without = entity.AllTables().SelectMany(t => report.Table(t)!.Columns)
+                .Where(c => c.Use == "reference" && c.Property is not null && c.References is { Module: null } to && !covered.Contains(to.Table))
+                .Select(static c => c.Property!)
+                .Concat(leftOut?.Where(c => entity.AllTables().Contains(c.Table)).Select(static c => c.Property) ?? [])
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var (list, names) in new[] { ("sortBy", entity.SortBy), ("filterBy", entity.FilterBy) })
+            {
+                foreach (var name in (names ?? []).Where(without.Contains))
+                {
+                    yield return $"{entity.Name}: {list} names {name}, which refers to a table without an entity: take it out of {list}, or give the table an entity";
+                }
+            }
+        }
     }
 
     // Where the key is a whole number and no field names a record, the owner is asked whether people use the key; an answer stands.
@@ -948,7 +971,7 @@ internal static class ImportPlanner
             }
         }
 
-        SettleReferences(report, input);
+        var unheld = SettleReferences(report, input);
         SettleKeys(report);
 
         foreach (var entity in report.Usable().Where(e => e.Writing.Enabled))
@@ -967,6 +990,7 @@ internal static class ImportPlanner
             problems.AddRange(properties.Select(p => $"{entity.Name}: two columns give the property {p}; rename one"));
         }
 
+        problems.AddRange(ListedWithoutEntity(report, unheld));
         problems.AddRange(Cycles(report, auto, schema));
         problems.AddRange(schema.Tables.Where(t => t.RowSecurity && report.Table(t.Name)!.Decision == "import").OrderBy(t => t.Name, StringComparer.Ordinal)
             .Select(t => $"{t.Name}: row-level security shows this database user only some of the rows, so the counts and codes may be incomplete. Import as a user that sees every row, or leave the table out (decision: skip)"));
@@ -1008,11 +1032,13 @@ internal static class ImportPlanner
             .SelectMany(t => t.Columns.Where(c => c.Use != "skip" && c.DeclaredReference is { Answer: not "no" }).Select(c => (t.Table, c.Column, c.DeclaredReference!.Table)))];
 
     // Declared references and their questions, then every reference to a table that no entity covers is taken back.
-    private static void SettleReferences(ImportReport report, PlanInput input)
+    // Returns the columns that are left out because no entity covers the table they refer to.
+    private static HashSet<(string Table, string Property)> SettleReferences(ImportReport report, PlanInput input)
     {
         var schema = input.Schema;
         var covered = report.Usable().SelectMany(e => e.AllTables()).ToHashSet(StringComparer.Ordinal);
         var removed = new HashSet<string>(StringComparer.Ordinal);
+        var unheld = new HashSet<(string, string)>();
 
         // What a reference to a table would say; null when nothing can refer to it.
         ReportReference? To(string name) => input.Earlier.TryGetValue(name, out var earlier)
@@ -1097,6 +1123,11 @@ internal static class ImportPlanner
 
                 if (column is { Use: "reference", References: { Module: null } reference } && !covered.Contains(reference.Table))
                 {
+                    if (column.Property is { } gone)
+                    {
+                        unheld.Add((table.Table, gone));
+                    }
+
                     LeaveOut(column, prefix, $"foreign key to {reference.Table}: it refers to a table that is not imported (import that table too to get a reference); its value is the other application's key and is not shown");
                 }
             }
@@ -1106,6 +1137,8 @@ internal static class ImportPlanner
         {
             entity.DisplayField = DisplayField(report, entity);
         }
+
+        return unheld;
 
         void LeaveOut(ReportColumn column, string? prefix, string reason)
         {
