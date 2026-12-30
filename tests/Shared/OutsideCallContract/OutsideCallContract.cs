@@ -75,6 +75,7 @@ public abstract class OutsideCallContract
     [Theory]
     [InlineData(Behaviour.LoseTheAnswer)]
     [InlineData(Behaviour.FailAfterTheWork)]
+    [InlineData(Behaviour.AnswerUnreadably)]
     public async Task Without_an_answer_the_booking_stays_in_flight_and_nothing_claims_success(Behaviour behaviour)
     {
         await using var world = World.Open(this);
@@ -86,6 +87,10 @@ public abstract class OutsideCallContract
 
         Assert.Equal(1, world.Supplier.Posts);
         Assert.DoesNotContain(await world.OutboxAsync(), static type => type.StartsWith("bookings.", StringComparison.Ordinal));
+
+        world.Clock.Advance(SettleBookingsJob.SettleAfter + TimeSpan.FromSeconds(1));
+        await world.SettleAsync();
+        Assert.Equal(BookingState.Confirmed, (await world.FindAsync(id)).State);
     }
 
     [Fact]
@@ -353,6 +358,7 @@ public abstract class OutsideCallContract
         TurnAway,
         LoseTheAnswer,
         FailAfterTheWork,
+        AnswerUnreadably,
         NeverArrives,
     }
 
@@ -441,6 +447,7 @@ public abstract class OutsideCallContract
             {
                 Behaviour.LoseTheAnswer => throw new HttpRequestException("connection reset"),
                 Behaviour.FailAfterTheWork => new HttpResponseMessage(HttpStatusCode.BadGateway),
+                Behaviour.AnswerUnreadably => new HttpResponseMessage(HttpStatusCode.Created) { Content = new StringContent("<html>thank you</html>", System.Text.Encoding.UTF8, "text/html") },
                 _ => Answer(HttpStatusCode.Created, number),
             };
         }

@@ -54,6 +54,11 @@ public sealed class ConfirmBooking(IConflictRetry retry, ISupplier supplier, Tim
         {
             (answer, failed) = (SupplierAnswer.Of(failure), failure);
         }
+        catch (UnreadableAnswerException)
+        {
+            // It answered "yes" in a way nobody can read: it probably has the booking, and the job asks for the number.
+            answer = new SupplierAnswer(SupplierOutcome.Unknown);
+        }
 
         // Not the caller's token: a caller that has gone away must not lose the answer.
         booking = await BookingAnswers.RecordAsync(retry, id, booking.Sending, answer, CancellationToken.None).ConfigureAwait(false);
