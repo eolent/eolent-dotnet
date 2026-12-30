@@ -10,7 +10,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import", "history"], 3);
         if (problem is not null)
         {
             return problem;
@@ -138,6 +138,8 @@ public sealed partial class CliApp
             return attachmentsProblem;
         }
 
+        var history = args.Flag("history");
+
         string? web = null;
         if (args.Flag("ui"))
         {
@@ -157,6 +159,11 @@ public sealed partial class CliApp
         if (EntityNames.Problem(name, prefix, module) is { } unbuildable)
         {
             return unbuildable;
+        }
+
+        if (history && HistoryProblem(root) is { } historyProblem)
+        {
+            return historyProblem;
         }
 
         var ns = prefix + "." + module;
@@ -290,7 +297,21 @@ public sealed partial class CliApp
         }
 
         // The definition for the web project once the entity is wired in, so a failed edit leaves none without the backend it describes.
-        WriteDefinition(session, moduleFolder, module, entity, targets, attachments);
+        WriteDefinition(session, moduleFolder, module, entity, targets, attachments, history);
+        var historyOwner = history ? HistoryOfNew(moduleFolder, prefix, module, entity, targets) : null;
+        if (historyOwner is not null)
+        {
+            AddHistory(session, root, moduleFolder, historyOwner);
+            if (session.Failed)
+            {
+                return null;
+            }
+
+            if (WebTool.HistoryProblem(WebTool.ApplicationVersion(root)) is { } older)
+            {
+                session.Next.Add(older);
+            }
+        }
         if (shape is not null)
         {
             // The files written above are what the dry run of the import reads.
@@ -320,6 +341,11 @@ public sealed partial class CliApp
         {
             // The module's tests failed after the host was wired: a repeat finds the files module there and would not name the migration.
             AttachmentsMigration(session, wiredFiles);
+        }
+
+        if (historyOwner is not null && !session.Failed)
+        {
+            HistoryNext(session, historyOwner);
         }
 
         if (shape is not null && !session.Failed)
@@ -493,13 +519,14 @@ public sealed partial class CliApp
     /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
     /// definition now exists) replaces it; the entity's own files are what is checked for another definition.
     /// </summary>
-    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false)
+    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false, bool history = false)
     {
         var path = WebDefinition.PathOf(moduleFolder, entity.Name);
         // The module's folder is src/<Prefix>.<Module> under the application's root.
         var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(moduleFolder))) ?? moduleFolder;
         // A repeat without --attachments keeps what an earlier run said: the files are still there.
-        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path));
+        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path),
+            WebDefinition.HasHistory(path) || (history && WebTool.HistoryProblem(WebTool.ApplicationVersion(root)) is null));
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");

@@ -244,6 +244,48 @@
       }
     }
   },
+  "history": {
+    "collectionPath": "/api/v1/orders",
+    "record": {},
+    "textProperty": "title",
+    "resourceType": "Sales.Order",
+    "sensitiveProperty": "accountNumber",
+    "actorName": "Alpha User",
+    "principals": {
+      "reader": { "tokenEnv": "EOLENT_TOKEN_HS_READER" },
+      "noHistory": { "tokenEnv": "EOLENT_TOKEN_HS_NOHISTORY" },
+      "noRead": { "tokenEnv": "EOLENT_TOKEN_HS_NOREAD" },
+      "noNames": { "tokenEnv": "EOLENT_TOKEN_HS_NONAMES" },
+      "noReference": { "tokenEnv": "EOLENT_TOKEN_HS_NOREFERENCE" }
+    },
+    "reference": {
+      "idProperty": "widgetId",
+      "collectionPath": "/api/v1/widgets",
+      "createBody": {},
+      "nameProperty": "name"
+    },
+    "lines": {
+      "line": { "quantity": 3, "unitPrice": 19.99 },
+      "textProperty": "description",
+      "resourceType": "Sales.OrderLine"
+    },
+    "plain": {
+      "collectionPath": "/api/v1/quotes",
+      "record": {},
+      "textProperty": "title",
+      "resourceType": "Sales.Quote"
+    },
+    "owned": {
+      "collectionPath": "/api/v1/visits",
+      "record": {},
+      "textProperty": "title",
+      "resourceType": "Sales.Visit",
+      "principals": {
+        "owner": { "tokenEnv": "EOLENT_TOKEN_HS_OWNER" },
+        "other": { "tokenEnv": "EOLENT_TOKEN_HS_OTHER" }
+      }
+    }
+  },
   "deployment": {
     "capabilities": [
       "localization",
@@ -267,7 +309,8 @@
       "peopleLookup",
       "softDelete",
       "import",
-      "lines"
+      "lines",
+      "history"
     ],
     "culture": "cs"
   },

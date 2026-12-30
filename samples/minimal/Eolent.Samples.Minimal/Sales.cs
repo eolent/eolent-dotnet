@@ -20,6 +20,7 @@ using Eolent.Kernel.RecordAccess;
 using Eolent.Kernel.Tenants;
 using Eolent.Kernel.Validation;
 using Eolent.Sales.Domain;
+using Eolent.Widgets.Domain;
 using FluentValidation;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -42,6 +43,12 @@ namespace Eolent.Sales.Domain
         public string Title { get; set; } = string.Empty;
 
         public string? Note { get; set; }
+
+        /// <summary>Sensitive in the manifest: the audit log and a history record it as redacted.</summary>
+        public string? AccountNumber { get; set; }
+
+        /// <summary>A linked record, so that a history can give its name.</summary>
+        public Guid? WidgetId { get; set; }
 
         public decimal Total { get; set; }
 
@@ -176,6 +183,7 @@ namespace Eolent.Samples.Minimal
                 document.Property(static d => d.Id).ValueGeneratedNever();
                 document.Property(static d => d.Title).HasMaxLength(200).IsRequired();
                 document.Property(static d => d.Note).HasMaxLength(2000);
+                document.Property(static d => d.AccountNumber).HasMaxLength(40);
                 document.Property(static d => d.Total).HasPrecision(19, 4);
                 document.HasIndex(static d => new { d.TenantId, d.CreatedAt });
             });
@@ -196,21 +204,21 @@ namespace Eolent.Samples.Minimal
             });
     }
 
-    internal sealed record DocumentInput(string? Title, string? Note);
+    internal sealed record DocumentInput(string? Title, string? Note, string? AccountNumber, Guid? WidgetId);
 
     internal sealed record LineInput(string? Id, string? Description, string? Code, decimal? Quantity, decimal? UnitPrice);
 
     // What a create and a change send; for the description only, the body is read property by property.
-    internal sealed record DocumentBody(string? Title, string? Note, IReadOnlyList<LineInput>? Lines);
+    internal sealed record DocumentBody(string? Title, string? Note, string? AccountNumber, Guid? WidgetId, IReadOnlyList<LineInput>? Lines);
 
-    internal sealed record PreviewBody(string? Id, string? Title, string? Note, IReadOnlyList<LineInput>? Lines);
+    internal sealed record PreviewBody(string? Id, string? Title, string? Note, string? AccountNumber, Guid? WidgetId, IReadOnlyList<LineInput>? Lines);
 
     internal sealed record DocumentLine(Guid Id, string Description, string? Code, decimal Quantity, decimal UnitPrice, decimal Amount);
 
-    internal record DocumentItem(Guid Id, string Title, string? Note, decimal Total, long? Number, Guid? OwnerUserId, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? DeletedAt, Guid? DeletedBy);
+    internal record DocumentItem(Guid Id, string Title, string? Note, string? AccountNumber, Guid? WidgetId, decimal Total, long? Number, Guid? OwnerUserId, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? DeletedAt, Guid? DeletedBy);
 
-    internal sealed record DocumentResponse(Guid Id, string Title, string? Note, decimal Total, long? Number, Guid? OwnerUserId, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? DeletedAt, Guid? DeletedBy, IReadOnlyList<DocumentLine> Lines)
-        : DocumentItem(Id, Title, Note, Total, Number, OwnerUserId, Version, CreatedAt, UpdatedAt, DeletedAt, DeletedBy);
+    internal sealed record DocumentResponse(Guid Id, string Title, string? Note, string? AccountNumber, Guid? WidgetId, decimal Total, long? Number, Guid? OwnerUserId, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? DeletedAt, Guid? DeletedBy, IReadOnlyList<DocumentLine> Lines)
+        : DocumentItem(Id, Title, Note, AccountNumber, WidgetId, Total, Number, OwnerUserId, Version, CreatedAt, UpdatedAt, DeletedAt, DeletedBy);
 
     internal sealed record PreviewLine(decimal? Amount);
 
@@ -228,6 +236,7 @@ namespace Eolent.Samples.Minimal
         {
             RuleFor(static d => d.Title).NotEmpty().MaximumLength(200);
             RuleFor(static d => d.Note).MaximumLength(2000);
+            RuleFor(static d => d.AccountNumber).MaximumLength(40);
         }
     }
 
@@ -307,6 +316,9 @@ namespace Eolent.Samples.Minimal
             Map<Order, OrderLine, OrderLineItem>(endpoints, OrderKind, Orders);
             Map<Quote, QuoteLine, QuoteLineItem>(endpoints, QuoteKind, Records);
             Map<Visit, VisitLine, VisitLineItem>(endpoints, VisitKind, Records);
+            endpoints.MapRecordHistory(History(OrderKind));
+            endpoints.MapRecordHistory(History(QuoteKind));
+            endpoints.MapRecordHistory(History(VisitKind));
             endpoints.MapSoftDeleteActions(new SoftDeleteActions<DocumentResponse>
             {
                 Module = Module,
@@ -382,11 +394,11 @@ namespace Eolent.Samples.Minimal
 
         private static DocumentResponse Show<TLine>(SalesDocument d, IEnumerable<TLine> lines)
             where TLine : SalesLine
-            => new(d.Id, d.Title, d.Note, d.Total, (d as Order)?.Number, (d as Visit)?.OwnerUserId, d.Version, d.CreatedAt, d.UpdatedAt, (d as Order)?.DeletedAt, (d as Order)?.DeletedBy,
+            => new(d.Id, d.Title, d.Note, d.AccountNumber, d.WidgetId, d.Total, (d as Order)?.Number, (d as Visit)?.OwnerUserId, d.Version, d.CreatedAt, d.UpdatedAt, (d as Order)?.DeletedAt, (d as Order)?.DeletedBy,
                 [.. lines.OrderBy(static l => l.Position).Select(static l => new DocumentLine(l.Id, l.Description, l.Code, l.Quantity, l.UnitPrice, l.Amount))]);
 
         private static DocumentItem Item(SalesDocument d)
-            => new(d.Id, d.Title, d.Note, d.Total, (d as Order)?.Number, (d as Visit)?.OwnerUserId, d.Version, d.CreatedAt, d.UpdatedAt, (d as Order)?.DeletedAt, (d as Order)?.DeletedBy);
+            => new(d.Id, d.Title, d.Note, d.AccountNumber, d.WidgetId, d.Total, (d as Order)?.Number, (d as Visit)?.OwnerUserId, d.Version, d.CreatedAt, d.UpdatedAt, (d as Order)?.DeletedAt, (d as Order)?.DeletedBy);
 
         private static Task<List<TLine>> LinesAsync<TRecord, TLine>(SampleContext db, DocumentKind<TRecord, TLine> kind, Guid recordId, CancellationToken cancellationToken)
             where TRecord : SalesDocument, new()
@@ -502,9 +514,10 @@ namespace Eolent.Samples.Minimal
             var input = context.Request.ReadRecord<DocumentInput>(body, errors);
             var sent = context.Request.ReadLines<LineInput>(body, limit, nullIsNone: true, errors) ?? [];
             var set = Check(input, sent, Array.Empty<TLine>(), errors);
+            await CheckWidgetAsync(db, input.WidgetId, context.RequestAborted).ConfigureAwait(false);
 
             var now = time.GetUtcNow();
-            var record = new TRecord { Id = ids.NewId(), Title = input.Title!, Note = input.Note, CreatedAt = now, UpdatedAt = now };
+            var record = new TRecord { Id = ids.NewId(), Title = input.Title!, Note = input.Note, AccountNumber = input.AccountNumber, WidgetId = input.WidgetId, CreatedAt = now, UpdatedAt = now };
             if (record is Order)
             {
                 await context.RequestServices.GetRequiredService<ISequenceAdmin>().EnsureAsync(Order.Series, 1, context.RequestAborted).ConfigureAwait(false);
@@ -526,19 +539,63 @@ namespace Eolent.Samples.Minimal
             var body = await context.Request.ReadJsonBodyAsync<JsonElement>(context.RequestAborted).ConfigureAwait(false);
             var errors = new List<ValidationItem>();
             var patch = context.Request.ReadRecord<DocumentInput>(body, errors);
-            var input = new DocumentInput(body.TryGetProperty("title", out _) ? patch.Title : record.Title, body.TryGetProperty("note", out _) ? patch.Note : record.Note);
+            var input = new DocumentInput(
+                body.TryGetProperty("title", out _) ? patch.Title : record.Title,
+                body.TryGetProperty("note", out _) ? patch.Note : record.Note,
+                body.TryGetProperty("accountNumber", out _) ? patch.AccountNumber : record.AccountNumber,
+                body.TryGetProperty("widgetId", out _) ? patch.WidgetId : record.WidgetId);
             var sent = context.Request.ReadLines<LineInput>(body, limit, nullIsNone: false, errors);
             var existing = await LinesAsync(db, kind, record.Id, context.RequestAborted).ConfigureAwait(false);
             var set = Check(input, sent, existing, errors);
 
             record.Title = input.Title!;
+            if (input.WidgetId != record.WidgetId)
+            {
+                await CheckWidgetAsync(db, input.WidgetId, context.RequestAborted).ConfigureAwait(false);
+            }
+
             record.Note = input.Note;
+            record.AccountNumber = input.AccountNumber;
+            record.WidgetId = input.WidgetId;
             record.UpdatedAt = time.GetUtcNow();
             var lines = sent is null ? existing : Apply(db, record, set, ids);
             await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
             context.Response.SetETag(record);
             return Results.Ok(Show(record, lines));
         }
+
+        private static async Task CheckWidgetAsync(SampleContext db, Guid? widgetId, CancellationToken cancellationToken)
+        {
+            if (widgetId is { } id && !await db.HasRecordAsync<Widget>(id, cancellationToken).ConfigureAwait(false))
+            {
+                throw new EolentValidationException([ValidationItem.InvalidParameter("widgetId")]);
+            }
+        }
+
+        // The history of each kind (hub spec/history.md): the changes of the record and its lines, with the names of the linked widget and of the owner of a visit.
+        private static RecordHistory History<TRecord, TLine>(DocumentKind<TRecord, TLine> kind)
+            where TRecord : SalesDocument, new()
+            where TLine : SalesLine, new()
+            => new()
+            {
+                Module = Module,
+                Entity = kind.Entity,
+                RecordPath = $"{kind.Path}/{{{kind.IdParameter}}}",
+                OperationPrefix = "sales" + kind.Plural,
+                HistoryPermission = kind.Permission("ReadHistory"),
+                ReadPermission = kind.Permission("Read"),
+                Exists = static (context, id) => context.RequestServices.GetRequiredService<SampleContext>().HasRecordAsync<TRecord>(id, context.RequestAborted),
+                References =
+                [
+                    new HistoryReference
+                    {
+                        Property = "widgetId",
+                        ReadPermission = "Widgets.Widgets.Read",
+                        Names = static (context, ids, deleted) => context.RequestServices.GetRequiredService<SampleContext>().RecordNamesAsync<Widget>(ids, static w => w.Name, deleted, context.RequestAborted),
+                    },
+                ],
+                People = typeof(TRecord) == typeof(Visit) ? ["ownerUserId"] : [],
+            };
 
         // Everything that is wrong with the record and its lines, in one answer. The rules between the lines are judged on the set that the save would leave, which is the set sent.
         private static LineSet<TLine, LineInput> Check<TLine>(DocumentInput input, IReadOnlyList<LineInput?>? sent, IReadOnlyList<TLine> existing, List<ValidationItem> errors)

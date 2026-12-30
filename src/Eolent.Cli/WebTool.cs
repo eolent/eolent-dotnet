@@ -87,6 +87,15 @@ internal static partial class WebTool
     /// <summary>The first @eolent/web that shows the groups of a definition.</summary>
     internal const string FirstFieldGroupsWebVersion = "0.2.0-alpha.21";
 
+    /// <summary>The first @eolent/web that reads <c>"history": true</c> of a definition; an older one refuses a definition with a property it does not know.</summary>
+    internal const string FirstHistoryWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Why the definition of the screens of <paramref name="version"/> cannot say that an entity has a history (no <c>EOLENT_WEB_PACKAGE</c>); null when it can.</summary>
+    internal static string? HistoryProblem(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstHistoryWebVersion)
+            ? $"the definition for the web project does not say \"history\": true, because this application's @eolent/web ({version}) cannot show a history: the screens need {FirstHistoryWebVersion} or later. After you raise EolentVersion in Directory.Packages.props, run eolent history add again"
+            : null;
+
     /// <summary>Why the screens with groups of fields cannot be written with @eolent/web of <paramref name="version"/> (no <c>EOLENT_WEB_PACKAGE</c>); null when they can.</summary>
     internal static string? GroupsProblem(string version)
         => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstFieldGroupsWebVersion)

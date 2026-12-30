@@ -72,6 +72,17 @@ internal static class Development
         ("EOLENT_TOKEN_LN_AUDITOR", new TestPrincipal("linesAuditor", Guid.Parse("0192f000-0000-7000-8000-000000000205"), ConformanceFixture.TenantA)),
     ];
 
+    public static readonly IReadOnlyList<(string Variable, TestPrincipal Principal)> HistoryPrincipals =
+    [
+        ("EOLENT_TOKEN_HS_READER", new TestPrincipal("historyReader", Guid.Parse("0192f000-0000-7000-8000-000000000301"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_HS_NOHISTORY", new TestPrincipal("historyNoHistory", Guid.Parse("0192f000-0000-7000-8000-000000000302"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_HS_NOREAD", new TestPrincipal("historyNoRead", Guid.Parse("0192f000-0000-7000-8000-000000000303"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_HS_NONAMES", new TestPrincipal("historyNoNames", Guid.Parse("0192f000-0000-7000-8000-000000000304"), ConformanceFixture.TenantA, ConformanceFixture.UserA.Subject)),
+        ("EOLENT_TOKEN_HS_NOREFERENCE", new TestPrincipal("historyNoReference", Guid.Parse("0192f000-0000-7000-8000-000000000305"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_HS_OWNER", new TestPrincipal("historyOwner", Guid.Parse("0192f000-0000-7000-8000-000000000306"), ConformanceFixture.TenantA)),
+        ("EOLENT_TOKEN_HS_OTHER", new TestPrincipal("historyOther", Guid.Parse("0192f000-0000-7000-8000-000000000307"), ConformanceFixture.TenantA)),
+    ];
+
     private static TestPrincipal RecordAccessPrincipal(string name, string suffix) => new(name, Guid.Parse("0192f000-0000-7000-8000-0000000000" + suffix), ConformanceFixture.TenantA);
 
     /// <summary>
@@ -139,7 +150,7 @@ internal static class Development
         string[] notesOrdinary = ["Notes.Notes", "Notes.Notes.Read", "Notes.Notes.Create", "Notes.Notes.Update", "Notes.Notes.Delete"];
         string[] contracts = ["Contracts.Contracts", "Contracts.Contracts.Read", "Contracts.Contracts.Create", "Contracts.Contracts.Import", "Contracts.Partners", "Contracts.Partners.Create"];
         // The lines category: tenants A and B hold everything of sales (ReadAll and WriteAll of visits included).
-        string[] salesEverything = ["Sales.Orders.Read", "Sales.Orders.Create", "Sales.Orders.Update", "Sales.Orders.Delete", "Sales.Orders.Restore", "Sales.Orders.Purge", "Sales.Quotes.Read", "Sales.Quotes.Create", "Sales.Quotes.Update", "Sales.Quotes.Delete", "Sales.Visits.Read", "Sales.Visits.Create", "Sales.Visits.Update", "Sales.Visits.Delete", "Sales.Visits.ReadAll", "Sales.Visits.WriteAll"];
+        string[] salesEverything = ["Sales.Orders.Read", "Sales.Orders.Create", "Sales.Orders.Update", "Sales.Orders.Delete", "Sales.Orders.Restore", "Sales.Orders.Purge", "Sales.Quotes.Read", "Sales.Quotes.Create", "Sales.Quotes.Update", "Sales.Quotes.Delete", "Sales.Visits.Read", "Sales.Visits.Create", "Sales.Visits.Update", "Sales.Visits.Delete", "Sales.Visits.ReadAll", "Sales.Visits.WriteAll", "Sales.Orders.ReadHistory", "Sales.Quotes.ReadHistory", "Sales.Visits.ReadHistory"];
         string[] visits = ["Sales.Visits.Read", "Sales.Visits.Create", "Sales.Visits.Update", "Sales.Visits.Delete"];
         string[] everything = ["Widgets.Widgets", "Widgets.Widgets.Read", "Widgets.Widgets.Create", "Widgets.Widgets.Update", "Identity.Users.Invite", "Identity.Users.Read", "Identity.Users.Update", "Identity.Users.Disable", "Identity.Users.AssignRoles", "Identity.Roles.Read", "Identity.Roles.Create", "Identity.Roles.Update", "Identity.Roles.Delete", "Identity.Roles.Grant", "Audit.AuditLogs", "Audit.AuditLogs.Read", "Jobs.Runs.Read", "Jobs.Calendars.Manage", "Jobs.Schedules.Manage", "Widgets.Jobs.Run", "Settings.Settings", "Settings.Settings.Read", "Settings.Settings.Manage", "Webhooks.Subscriptions", "Webhooks.Subscriptions.Manage", .. notesEverything, .. contracts, .. salesEverything];
         // The own records category: the administrator holds every tenant permission (departments, ReadAll and WriteAll included); the members and the outsider use registers and tickets in their own scope; the reader
@@ -165,6 +176,15 @@ internal static class Development
             (LinesPrincipals[2].Principal, "ln-owner@alpha.example", false, visits),
             (LinesPrincipals[3].Principal, "ln-other@alpha.example", false, visits),
             (LinesPrincipals[4].Principal, "ln-auditor@alpha.example", false, ["Audit.AuditLogs", "Audit.AuditLogs.Read"]),
+            // The history category: none holds a permission of the audit log; the first five differ in one thing each, the last two hold visits in their own scope. Every person holds Identity.People.Read
+            // through the Everyone role, so the one that may not see names is an agent, which holds only what it was granted.
+            (HistoryPrincipals[0].Principal, "hs-reader@alpha.example", false, ["Sales.Orders.Read", "Sales.Orders.ReadHistory", "Widgets.Widgets.Read"]),
+            (HistoryPrincipals[1].Principal, "hs-no-history@alpha.example", false, ["Sales.Orders.Read"]),
+            (HistoryPrincipals[2].Principal, "hs-no-read@alpha.example", false, ["Sales.Orders.ReadHistory"]),
+            (HistoryPrincipals[3].Principal, "hs-no-names@alpha.example", false, ["Sales.Orders.Read", "Sales.Orders.ReadHistory"]),
+            (HistoryPrincipals[4].Principal, "hs-no-reference@alpha.example", false, ["Sales.Orders.Read", "Sales.Orders.ReadHistory"]),
+            (HistoryPrincipals[5].Principal, "hs-owner@alpha.example", false, [.. visits, "Sales.Visits.ReadHistory"]),
+            (HistoryPrincipals[6].Principal, "hs-other@alpha.example", false, [.. visits, "Sales.Visits.ReadHistory"]),
             // The sign-in reset category: the administrator has the tenant administrator role (so the new-address permission comes from the role), the delegate has no role at all; the suite gives the delegate roles of its own.
             (SignInResetPrincipals[0].Principal, "sr-admin@alpha.example", true, []),
             (SignInResetPrincipals[1].Principal, "sr-delegate@alpha.example", false, []),
@@ -181,6 +201,9 @@ internal static class Development
             ["Identity:GroupRoles:TenantRoles:conformance-readers"] = "seed:hand-member@alpha.example",
             ["Identity:GroupRoles:TenantRoles:conformance-admins"] = "@administrator",
         };
+        // The history category names a person who did something: tenant A's user needs a display name (a name that holds "@" is an address and is not given).
+        var named = settings.First(static pair => pair.Key.EndsWith(":PrincipalId", StringComparison.Ordinal) && pair.Value == ConformanceFixture.UserA.Subject.ToString()).Key;
+        settings[named[..^"PrincipalId".Length] + "DisplayName"] = "Alpha User";
         // The disabled member is seeded as a disabled user (the seed has no other way to say it).
         var disabledKey = settings.First(static pair => pair.Key.EndsWith(":PrincipalId", StringComparison.Ordinal) && pair.Value == DisabledMember.Principal.Subject.ToString()).Key;
         settings[disabledKey[..^"PrincipalId".Length] + "Disabled"] = "true";
@@ -212,6 +235,7 @@ internal static class Development
             .Concat(RecordAccessPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(SoftDeletePrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(LinesPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
+            .Concat(HistoryPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(ImportPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Concat(SignInResetPrincipals.Select(p => $"{p.Variable}={issuer.Issue(p.Principal)}"))
             .Append($"{DisabledMember.Variable}={issuer.Issue(DisabledMember.Principal)}")

@@ -40,6 +40,9 @@ internal static class WebDefinition
     /// <summary>Whether the definition file at <paramref name="path"/> says that the entity has an import.</summary>
     public static bool HasImport(string path) => Has(path, "import");
 
+    /// <summary>Whether the definition file at <paramref name="path"/> says that the entity has a history.</summary>
+    public static bool HasHistory(string path) => Has(path, "history");
+
     private static bool Has(string path, string property)
     {
         if (!File.Exists(path))
@@ -65,7 +68,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool history = false)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -212,6 +215,12 @@ internal static class WebDefinition
             if (attachments && version >= 2)
             {
                 json.WriteBoolean("attachments", true);
+            }
+
+            // Version 2: the record's page gets a History part (GET .../{id}/history).
+            if (history && version >= 2)
+            {
+                json.WriteBoolean("history", true);
             }
 
             // Version 2: the list can import rows (POST .../actions/import).
