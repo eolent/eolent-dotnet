@@ -225,11 +225,12 @@ namespace Eolent.Kernel.Data.Contract
             await using var host = Host();
             var basket = await BasketAsync(host, "a");
 
-            await Assert.ThrowsAsync<InvalidOperationException>(() => InAsync(host, async db =>
+            var alone = await Assert.ThrowsAsync<InvalidOperationException>(() => InAsync(host, async db =>
             {
                 (await db.BasketLines.SingleAsync()).Text = "alone";
                 return 0;
             }));
+            Assert.Contains("Load the record first", alone.Message, StringComparison.Ordinal);
 
             // Somebody else changes a line after this request read the record.
             await Assert.ThrowsAsync<ConcurrencyConflictException>(() => InAsync(host, async db =>

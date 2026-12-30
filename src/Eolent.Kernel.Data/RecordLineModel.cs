@@ -141,7 +141,7 @@ internal static class LineRecords
             var id = RecordId(line, key);
             if (line.State == EntityState.Modified && !Equals(line.Property(key.Properties[0].Name).OriginalValue, id))
             {
-                throw new InvalidOperationException($"{line.Metadata.DisplayName()} moves to another record. A line belongs to the record it was added to.");
+                throw new InvalidOperationException($"{line.Metadata.DisplayName()} moves to another record. A line belongs to the record it was added to: remove it there and add a new line to the other record.");
             }
 
             if (!records.TryGetValue(key.PrincipalEntityType, out var tracked))
@@ -153,7 +153,9 @@ internal static class LineRecords
 
             if (!tracked.TryGetValue(id, out var record))
             {
-                throw new InvalidOperationException($"{line.Metadata.DisplayName()} is saved without its record. A line is written only through its record: load the record in the same context.");
+                throw new InvalidOperationException(
+                    $"{line.Metadata.DisplayName()} is saved, but its record {key.PrincipalEntityType.DisplayName()} is not tracked by this context. Load the record first, with a tracking query of the same context " +
+                    $"(not AsNoTracking), and then add, change or remove its lines and save them together: every change of a line is a change of its record, which gets a new version.");
             }
 
             if (record.State == EntityState.Unchanged)
