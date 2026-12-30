@@ -58,7 +58,7 @@ public sealed partial class CliApp
             public sealed record {{action.Record}}(int Processed);
 
             /// <summary>
-            /// The action {{action.Route}} on the whole collection of {{action.Plural}} (<c>POST /api/v1/{{action.Plural.ToLowerInvariant()}}/actions/{{action.Route}}</c>, permission <c>{{action.Permission}}</c>). Write what it does in
+            /// The action {{action.Route}} on the whole collection of {{action.Plural}} (<c>POST /api/v1/{{action.Api.Segment}}/actions/{{action.Route}}</c>, permission <c>{{action.Permission}}</c>). Write what it does in
             /// <see cref="RunAsync"/>: go through the {{action.Plural}} (and call another module or an outside service through its interface), change them, then commit once through the unit of work, so validation, events and the
             /// audit apply. A refusal is an <c>EolentException</c> with a code of the module's manifest (<c>errors</c>). The generator writes a synchronous action that answers <c>200</c>.
             /// </summary>
@@ -89,7 +89,7 @@ public sealed partial class CliApp
     private static string CollectionActionEndpointsCode(ActionRequest action)
     {
         var hasRequest = action.Request.Count > 0;
-        var path = $"/api/v1/{action.Plural.ToLowerInvariant()}/actions/{action.Route}";
+        var path = $"/api/v1/{action.Api.Segment}/actions/{action.Route}";
         var operationId = action.Module.ToLowerInvariant() + action.Plural + action.Verb;
         var read = hasRequest
             ? $"\n        // An empty body, null or a body that is not JSON is a Malformed validation error (JsonBody); one that is JSON but not valid is the validator's.\n        var request = await context.Request.ReadJsonBodyAsync<{action.RequestName}>(context.RequestAborted).ConfigureAwait(false);\n"
@@ -139,7 +139,7 @@ public sealed partial class CliApp
         var body = hasRequest
             ? $"{host}.Json(new Dictionary<string, object?> {{ {string.Join(", ", action.Request.Select(static f => $"[\"{f.Wire}\"] = {f.Sample}"))} }})"
             : $"{host}.Json(new Dictionary<string, object?>())";
-        var path = $"\"/api/v1/{action.Plural.ToLowerInvariant()}/actions/{action.Route}\"";
+        var path = $"\"/api/v1/{action.Api.Segment}/actions/{action.Route}\"";
         return $$"""
             using System;
             using System.Collections.Generic;
