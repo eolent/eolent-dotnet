@@ -77,9 +77,9 @@ public sealed partial class CliApp
                     return "--request " + fieldProblem;
                 }
 
-                if (field.IsSecret || field.Reference is not null || field.Values is not null || field.Server)
+                if (field.IsSecret || field.Reference is not null || field.Values is not null || field.Server || field.Group is not null)
                 {
-                    return $"--request: the field {field.Name} of the request takes required, a length or precision=P,S only (no secret, ref=, values= or server)";
+                    return $"--request: the field {field.Name} of the request takes required, a length or precision=P,S only (no secret, ref=, values=, group= or server)";
                 }
 
                 if (request.Any(f => string.Equals(f.Name, field.Name, StringComparison.OrdinalIgnoreCase)))
@@ -148,7 +148,7 @@ public sealed partial class CliApp
             return null;
         }
 
-        var action = new ActionRequest(prefix, module, entity, plural, verb, route, request, response == "entity" ? null : response, collection);
+        var action = new ActionRequest(prefix, module, entity, plural, ApiRoute.Read(endpointsText, entity, plural), verb, route, request, response == "entity" ? null : response, collection);
         var existing = Path.Combine(application, action.ClassName + ".cs");
         if (File.Exists(existing))
         {
@@ -212,8 +212,8 @@ public sealed partial class CliApp
                 ? $"write what the action does in {files[0].Path} ({action.ClassName}.RunAsync): go through the {plural} (call another service or an outside service through its interface), change them, commit once, and answer {response} with what it did; a refusal is an EolentException with a code of the manifest's errors"
                 : $"write what the action does in {files[0].Path} ({action.ClassName}.RunAsync): change the {entity}, call another service through its interface, commit once; a refusal is an EolentException with a code of the manifest's errors");
             session.Next.Add(collection
-                ? $"grant {action.Permission} to the roles that may {route} the {plural} (POST /api/v1/{plural.ToLowerInvariant()}/actions/{route})"
-                : $"grant {action.Permission} to the roles that may {route} a {entity} (POST /api/v1/{plural.ToLowerInvariant()}/{{{entity.ToLowerInvariant()}Id}}/actions/{route})");
+                ? $"grant {action.Permission} to the roles that may {route} the {plural} (POST /api/v1/{action.Api.Segment}/actions/{route})"
+                : $"grant {action.Permission} to the roles that may {route} a {entity} (POST /api/v1/{action.Api.Segment}/{{{action.Api.IdParam}}}/actions/{route})");
         }
 
         return null;
@@ -258,7 +258,7 @@ public sealed partial class CliApp
             : $"{entity} has no screens in the web project ({page}): write them first with eolent entity add {entity} --ui (or leave out --ui here)";
     }
 
-    private sealed record ActionRequest(string Prefix, string Module, string Entity, string Plural, string Verb, string Route, IReadOnlyList<EntityField> Request, string? Record, bool Collection = false)
+    private sealed record ActionRequest(string Prefix, string Module, string Entity, string Plural, ApiRoute Api, string Verb, string Route, IReadOnlyList<EntityField> Request, string? Record, bool Collection = false)
     {
         public string Ns => Prefix + "." + Module;
 
@@ -349,7 +349,7 @@ public sealed partial class CliApp
             namespace {{action.Ns}}.Application;
             {{requestTypes}}{{record}}
             /// <summary>
-            /// The action {{action.Route}} of a {{action.Entity}} (<c>POST /api/v1/{{action.Plural.ToLowerInvariant()}}/{id}/actions/{{action.Route}}</c>, permission <c>{{action.Permission}}</c>). Write what it does in
+            /// The action {{action.Route}} of a {{action.Entity}} (<c>POST /api/v1/{{action.Api.Segment}}/{id}/actions/{{action.Route}}</c>, permission <c>{{action.Permission}}</c>). Write what it does in
             /// <see cref="RunAsync"/>: change the {{action.Entity}} (and call another module or an outside service through its interface), then commit once through the unit of work, so validation, events and the
             /// audit apply. A refusal is an <c>EolentException</c> with a code of the module's manifest (<c>errors</c>).
             /// </summary>
@@ -386,8 +386,7 @@ public sealed partial class CliApp
         }
 
         var hasRequest = action.Request.Count > 0;
-        var entityKey = action.Entity.ToLowerInvariant();
-        var path = $"/api/v1/{action.Plural.ToLowerInvariant()}/{{{entityKey}Id}}/actions/{action.Route}";
+        var path = $"/api/v1/{action.Api.Segment}/{{{action.Api.IdParam}}}/actions/{action.Route}";
         var operationId = action.Module.ToLowerInvariant() + action.Plural + action.Verb;
         var produces = action.Record is null ? $"{action.Entity}Response" : action.Record;
         var read = hasRequest
@@ -428,9 +427,9 @@ public sealed partial class CliApp
                     return endpoints;
                 }
 
-                private static async Task<IResult> RunAsync(string {{entityKey}}Id, HttpContext context, {{action.Entity}}Service service, {{action.ClassName}} action)
+                private static async Task<IResult> RunAsync(string {{action.Api.IdParam}}, HttpContext context, {{action.Entity}}Service service, {{action.ClassName}} action)
                 {
-                    var entity = await service.GetRequiredAsync(ParseId({{entityKey}}Id), context.RequestAborted).ConfigureAwait(false);
+                    var entity = await service.GetRequiredAsync(ParseId({{action.Api.IdParam}}), context.RequestAborted).ConfigureAwait(false);
             {{read}}{{run}}{{answer}}
                 }
 
@@ -453,7 +452,7 @@ public sealed partial class CliApp
         var body = hasRequest
             ? $"{host}.Json(new Dictionary<string, object?> {{ {string.Join(", ", action.Request.Select(static f => $"[\"{f.Wire}\"] = {f.Sample}"))} }})"
             : $"{host}.Json(new Dictionary<string, object?>())";
-        var path = $"$\"/api/v1/{action.Plural.ToLowerInvariant()}/{{id}}/actions/{action.Route}\"";
+        var path = $"$\"/api/v1/{action.Api.Segment}/{{id}}/actions/{action.Route}\"";
         var entityKey = action.Entity.ToLowerInvariant();
         return $$"""
             using System;

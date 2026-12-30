@@ -172,6 +172,8 @@ public sealed partial class CliApp
         }
 
         var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null, key, keyWithin, owned, args.Flag("delete") && !args.Flag("hard-delete"));
+        // An entity that is there keeps its path: a repeat must write the same files.
+        entity = entity with { Existing = ApiRoute.Of(api, name, plural) };
         // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
         IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
         if (fields.Any(static f => f.Reference is not null))
@@ -226,6 +228,23 @@ public sealed partial class CliApp
             return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
         }
 
+        // An older @eolent/web ignores "long" and would give the list a column of the whole text.
+        if (web is not null && fields.Any(static f => f.Group is not null) && WebTool.GroupsProblem(WebTool.ApplicationVersion(root)) is { } groupsProblem)
+        {
+            return groupsProblem;
+        }
+
+        if (web is not null && fields.FirstOrDefault(static f => f.Long) is { } longText && WebTool.LongTextProblem(longText.Name, WebTool.ApplicationVersion(root)) is { } longProblem)
+        {
+            return longProblem;
+        }
+
+        // An @eolent/web that does not know softDelete would ignore it, and its screens would say that a removed record is gone for good.
+        if (web is not null && entity.SoftDelete && WebTool.SoftDeleteProblem(WebTool.ApplicationVersion(root)) is { } softProblem)
+        {
+            return softProblem;
+        }
+
         // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
         if (web is not null && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
         {
@@ -261,7 +280,7 @@ public sealed partial class CliApp
         session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update, entity.Owned, entity.SoftDelete));
         AddSecrets(session, moduleClass, manifest, entity);
         AddMirrorNote(session, moduleFolder, entity);
-        var owner = new FilesOwner(prefix, module, name, plural, entity.Delete, entity.SoftDelete);
+        var owner = new FilesOwner(prefix, module, name, plural, entity.Route, entity.Delete, entity.SoftDelete);
         owner = owner with { RowKey = entity.KeyField is { } rowKey && !entity.Lookup ? $"{rowKey.Name} = {EntityGenerator.DistinctValue(rowKey.Type, rowKey.Length)}, " : string.Empty };
         var wiredFiles = attachments && !session.Failed && AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
@@ -318,7 +337,7 @@ public sealed partial class CliApp
 
     /// <summary>What a picker of an entity's own rows needs: none when the entity has no field that names a row.</summary>
     private static ReferenceTarget SelfTarget(EntityDefinition entity)
-        => new(entity.Name, entity.Plural, WebDefinition.ApiPath(entity.Plural), WebDefinition.IdParam(entity.Name), entity.Display?.Wire ?? entity.NameWithoutText!, entity.Lookup);
+        => new(entity.Name, entity.Plural, entity.Route.Segment, entity.Route.IdParam, entity.Display?.Wire ?? entity.NameWithoutText!, entity.Lookup);
 
     /// <summary>
     /// The operations of the manifest come from the endpoints: the module's manifest test rewrites them (and fails by design when it did), a build makes the module carry the new manifest, and the tests

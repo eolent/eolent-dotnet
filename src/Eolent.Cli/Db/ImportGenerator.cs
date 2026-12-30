@@ -440,8 +440,8 @@ internal static class ImportGenerator
     private static GenFile Endpoints(string p, GenModule module, GenEntity entity)
     {
         var name = entity.Name;
-        var path = "/api/v1/" + WebDefinition.ApiPath(entity.Plural);
-        var id = WebDefinition.IdParam(name);
+        var path = "/api/v1/" + ApiRoute.SegmentOf(entity.Plural);
+        var id = ApiRoute.IdParamOf(name);
         var operation = ManifestNamingCamel(module.Name) + entity.Plural;
         var permission = $"{module.Name}.{entity.Plural}.Read";
         var etag = entity.Versioned ? "\n            .EmitsETag()" : "";
@@ -454,7 +454,7 @@ internal static class ImportGenerator
             {
                 private const string Module = {{module.Name}}Endpoints.Module;
 
-                private const string CursorPurpose = {{Quote(module.Key + "-" + WebDefinition.ApiPath(entity.Plural))}};
+                private const string CursorPurpose = {{Quote(module.Key + "-" + ApiRoute.SegmentOf(entity.Plural))}};
 
                 private static readonly ListQuerySpec Spec = new()
                 {
@@ -598,7 +598,7 @@ internal static class ImportGenerator
             }
 
             var target = module.Entities.First(e => e.Name == reference.Entity);
-            targets[reference.Property.Name] = new ReferenceTarget(target.Name, target.Plural, WebDefinition.ApiPath(target.Plural), WebDefinition.IdParam(target.Name), target.Display?.Wire ?? "id", false);
+            targets[reference.Property.Name] = new ReferenceTarget(target.Name, target.Plural, ApiRoute.SegmentOf(target.Plural), ApiRoute.IdParamOf(target.Name), target.Display?.Wire ?? "id", false);
         }
 
         var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Create: false, Update: false);
@@ -616,7 +616,7 @@ internal static class ImportGenerator
             permissions.Add(new JsonObject { ["name"] = permission, ["displayName"] = entity.Plural });
             permissions.Add(new JsonObject { ["name"] = permission + ".Read", ["displayName"] = "Read " + entity.Plural, ["parent"] = permission });
             entities.Add(new JsonObject { ["name"] = entity.Name, ["tenancy"] = "boundTenant", ["auditing"] = true });
-            var path = "/api/v1/" + WebDefinition.ApiPath(entity.Plural);
+            var path = "/api/v1/" + ApiRoute.SegmentOf(entity.Plural);
             var operation = ManifestNamingCamel(module.Name) + entity.Plural;
             JsonObject Operation(string suffix, string url, string description) => new()
             {
@@ -629,7 +629,7 @@ internal static class ImportGenerator
                 ["entity"] = entity.Name,
             };
             operations.Add(Operation("List", path, $"The {entity.Plural}. {Notice}"));
-            operations.Add(Operation("Get", path + "/{" + WebDefinition.IdParam(entity.Name) + "}", $"One {entity.Name}. {Notice}"));
+            operations.Add(Operation("Get", path + "/{" + ApiRoute.IdParamOf(entity.Name) + "}", $"One {entity.Name}. {Notice}"));
         }
 
         var manifest = new JsonObject
