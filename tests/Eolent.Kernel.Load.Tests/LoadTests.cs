@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
@@ -177,6 +178,32 @@ public sealed class LoadTests
     }
 
     public sealed record Item(string Name, int? Count = null);
+
+    [Fact]
+    public async Task A_folder_gives_rows_with_the_same_key_one_after_another_also_when_the_key_is_in_a_joined_table()
+    {
+        var folder = System.IO.Directory.CreateTempSubdirectory("eolent-load-").FullName;
+        try
+        {
+            var none = System.Threading.CancellationToken.None;
+            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(folder, "item.json"), """[{"id":1,"code_id":10},{"id":2,"code_id":20},{"id":3,"code_id":11}]""", none);
+            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(folder, "code.json"), """[{"id":10,"text":"B"},{"id":20,"text":"A"},{"id":11,"text":"B"}]""", none);
+            await using var snapshot = await new FolderLoadSource(folder).OpenAsync(none);
+            var read = new LoadRead { From = "item", Joins = [new LoadJoin("code", "id", "code_id")], Columns = [new LoadColumn(0, "text"), new LoadColumn(null, "id")], KeyLength = 1, IsSecret = static _ => false };
+
+            var rows = new System.Collections.Generic.List<string>();
+            await foreach (var row in snapshot.ReadAsync(read, none))
+            {
+                rows.Add($"{row[0]}{row[1]}");
+            }
+
+            Assert.Equal(["A2", "B1", "B3"], rows);
+        }
+        finally
+        {
+            System.IO.Directory.Delete(folder, true);
+        }
+    }
 
     private sealed class ShopModule : IEolentModule
     {

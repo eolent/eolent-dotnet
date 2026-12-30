@@ -31,7 +31,7 @@ internal static class AdoptionMarks
     public static bool AddedVersion(DbTable table, string module) => table.Column("eolent_version") is { BaseType: "rowversion" } column && column.AddedBy == module;
 
     private static bool HasOurNames(DbKind kind, DbTable table, DbColumn column)
-        => table.Uniques.Any(u => u.Name == IndexName(kind, table.Name))
+        => table.Uniques.Any(u => u.Name == IndexName(kind, table.Name) && u.Columns is ["eolent_id"])
             || (kind == DbKind.PostgreSql ? table.Checks.Any(c => c.Name == CheckName(table.Name)) : column.DefaultName == DefaultName(table.Name));
 
     // A name that is too long for the database keeps its end and gets a hash of the whole.

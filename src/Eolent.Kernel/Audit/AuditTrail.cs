@@ -126,7 +126,7 @@ public sealed class AuditTrail : IAuditTrail
             resourceId = null;
         }
 
-        var tenantId = declared.Tenancy == Manifests.Tenancy.TenantScoped ? _tenant.RequireTenantId() : (Guid?)null;
+        var tenantId = declared.Tenancy != Manifests.Tenancy.None ? _tenant.RequireTenantId() : (Guid?)null;
         var resourceType = Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity;
         _outbox.Add(count is not { } records ? _factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action)
             : action == "load" ? _factory.CreateLoad(resourceType, tenantId, records)

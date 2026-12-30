@@ -217,6 +217,29 @@ public abstract class DbAdoptionContract(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task The_rollback_leaves_an_index_of_the_same_name_on_another_column()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(database);
+        await using var connection = await database.OpenAsync();
+        var messages = Listen(connection);
+        await RunAsync(connection, Steps(folder, database, "adopt"));
+        var index = AdoptionMarks.IndexName(Postgres(database) ? DbKind.PostgreSql : DbKind.SqlServer, "categories");
+        await database.ExecuteAsync(Postgres(database) ? $"DROP INDEX shop.\"{index}\"" : $"DROP INDEX [{index}] ON shop.categories");
+        await database.ExecuteAsync($"CREATE INDEX {index} ON shop.categories (name)");
+
+        await RunAsync(connection, Steps(folder, database, "rollback"));
+
+        Assert.Contains(await SchemaAsync(database), line => line.Contains(index, StringComparison.Ordinal));
+        Assert.DoesNotContain(await SchemaAsync(database), line => line.Contains("categories.eolent_id", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains(index, StringComparison.Ordinal) && m.Contains("left as it is", StringComparison.Ordinal));
+    }
+
+    /// <summary>What the server says to the person who runs a script.</summary>
+    private protected abstract List<string> Listen(DbConnection connection);
+
+    [Fact]
     public async Task A_rollback_script_with_steps_is_not_replaced_by_one_without()
     {
         var database = await ShopAsync();
@@ -485,8 +508,11 @@ public abstract class DbAdoptionContract(ITestOutputHelper output)
         command.CommandTimeout = 300;
         using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var fill = command.ExecuteNonQueryAsync(stop.Token);
-        var count = "SELECT COUNT(*) FROM shop.big" + (Postgres(database) ? "" : " WITH (NOLOCK)") + " WHERE eolent_id IS NOT NULL AND label <> 'new'";
-        while (!fill.IsCompleted && (await database.ColumnAsync(count))[0] == "0")
+        // The first filled row is enough: counting them all takes longer than the rest of the fill on a quick server.
+        var filled = Postgres(database)
+            ? "SELECT COUNT(*) FROM (SELECT 1 AS one FROM shop.big WHERE eolent_id IS NOT NULL AND label <> 'new' LIMIT 1) f"
+            : "SELECT COUNT(*) FROM (SELECT TOP (1) 1 AS one FROM shop.big WITH (NOLOCK) WHERE eolent_id IS NOT NULL AND label <> 'new') f";
+        while (!fill.IsCompleted && (await database.ColumnAsync(filled))[0] == "0")
         {
             await Task.Delay(10);
         }
