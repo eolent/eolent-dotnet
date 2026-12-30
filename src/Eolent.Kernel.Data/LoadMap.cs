@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -80,6 +81,32 @@ public sealed class LoadMarkRow : ITenantScoped
     public string Field { get; set; } = string.Empty;
 }
 
+/// <summary>An old record whose new record was erased: a load never writes it again (spec/load.md section 9.3).</summary>
+public sealed class LoadTombstoneRow : ITenantScoped
+{
+    /// <summary>The tenant of the record.</summary>
+    public Guid TenantId { get; set; }
+
+    /// <summary>The entity, <c>Module.Entity</c>.</summary>
+    public string Entity { get; set; } = string.Empty;
+
+    /// <summary>The SHA-256 of the legacy identifier, as in the load map. The identifier itself is not kept.</summary>
+    public string LegacyKey { get; set; } = string.Empty;
+}
+
+internal sealed class LoadErasure(EolentDbContext context) : ILoadErasure
+{
+    public async Task ForgetAsync(string entity, Guid recordId, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<LoadMapRow>().Where(r => r.Entity == entity && r.NewId == recordId).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var keys = rows.Select(static r => r.LegacyKey).ToList();
+        var known = await context.Set<LoadTombstoneRow>().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).Select(static t => t.LegacyKey).ToListAsync(cancellationToken).ConfigureAwait(false);
+        context.AddRange(keys.Except(known, StringComparer.Ordinal).Select(key => new LoadTombstoneRow { Entity = entity, LegacyKey = key }));
+        context.RemoveRange(rows);
+        context.RemoveRange(await context.Set<LoadMarkRow>().Where(m => m.Entity == entity && m.RecordId == recordId).ToListAsync(cancellationToken).ConfigureAwait(false));
+    }
+}
+
 // The marks of a record that is purged go with it (spec/load.md section 5.2).
 internal sealed class LoadMarkPurge(EolentDbContext context) : IDeletionHandler
 {
@@ -102,7 +129,7 @@ internal sealed class LoadMarkPurge(EolentDbContext context) : IDeletionHandler
     }
 }
 
-/// <summary>The tables of the load: <c>eolent_load_map</c>, <c>eolent_load_key</c> and <c>eolent_load_mark</c>.</summary>
+/// <summary>The tables of the load: <c>eolent_load_map</c>, <c>eolent_load_key</c>, <c>eolent_load_mark</c> and <c>eolent_load_tombstone</c>.</summary>
 public sealed class LoadMapModel : IModuleModel
 {
     /// <inheritdoc />
@@ -131,6 +158,13 @@ public sealed class LoadMapModel : IModuleModel
             entity.Property(static r => r.Field).HasMaxLength(100);
             entity.HasIndex(static r => new { r.TenantId, r.RecordId }).HasDatabaseName("ix_eolent_load_mark_record");
         });
+        modelBuilder.Entity<LoadTombstoneRow>(entity =>
+        {
+            entity.ToTable("eolent_load_tombstone");
+            entity.HasKey(static r => new { r.TenantId, r.Entity, r.LegacyKey });
+            entity.Property(static r => r.Entity).HasMaxLength(200);
+            entity.Property(static r => r.LegacyKey).HasMaxLength(64);
+        });
         modelBuilder.Entity<LoadKeyRow>(entity =>
         {
             entity.ToTable("eolent_load_key");
@@ -151,6 +185,7 @@ public static class LoadMapServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, LoadMapModel>());
+        services.TryAddScoped<ILoadErasure>(static provider => new LoadErasure(provider.GetRequiredService<EolentDbContext>()));
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeletionHandler, LoadMarkPurge>(static provider => new LoadMarkPurge(provider.GetRequiredService<EolentDbContext>())));
         return services;
     }

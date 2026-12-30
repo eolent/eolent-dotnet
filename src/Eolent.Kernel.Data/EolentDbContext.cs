@@ -385,8 +385,14 @@ public abstract class EolentDbContext : DbContext
             return;
         }
 
+        var audited = LoadScope.Current!.Audited;
         foreach (var entry in ChangeTracker.Entries<IOutboundRow>().Where(static e => e.State == EntityState.Added).ToList())
         {
+            if (audited && entry.Entity is OutboxRow { Type: Eolent.Kernel.Audit.AuditEntryFactory.EntryEvent })
+            {
+                continue;
+            }
+
             entry.State = EntityState.Detached;
         }
     }
@@ -426,6 +432,11 @@ public abstract class EolentDbContext : DbContext
             {
                 if (own == load.RecordId)
                 {
+                    if (entry.State == EntityState.Modified)
+                    {
+                        load.RecordBefore ??= entry.Property(nameof(Eolent.Kernel.Domain.IVersioned.Version)).OriginalValue as string;
+                    }
+
                     load.RecordVersion = versioned.Version;
                 }
                 else if (entry.State == EntityState.Modified && entry.Property(nameof(Eolent.Kernel.Domain.IVersioned.Version)).OriginalValue is string before)

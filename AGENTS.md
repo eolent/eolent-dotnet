@@ -152,7 +152,9 @@ CI generates a module in this repository from the template and builds and tests 
 - Tests: `tests/Eolent.Kernel.Load.Tests` (the hub's vectors and mapping examples, copied) and `tests/Shared/LoadContract` on PostgreSQL and SQL Server.
 - A writer that lets the load pass a business rule names it (`LoadWriter.MayMark`) and its create calls `record.Mark(code, field)` where the ordinary create refuses; any other rule rejects the row. Marks (`eolent_load_mark`) go with a purge of the record.
 - A number series of the mapping needs `AddEolentLoadSeries(entity, field, year => sequenceKey)`; a run raises each series (`ISequenceAdmin.RaiseAsync`, never lowered) and is refused before it writes when a number would exist twice. `users` needs an `ILoadUserDirectory` over the identity module and `LoadRequest.UsersFile`; nothing creates an account.
-- Not built: merges, `later`, files, history, checks, the report, the command line. A mapping that asks for `merge`, `checks`, `files`, `history` or `later` is refused.
+- A second run (spec section 9.2) updates a record only when the writer has `Update` and the entity is `IVersioned` with the version the map holds; otherwise the record is kept and listed. A run never overwrites or deletes a person's change unless `LoadRequest.Overwrite` / `DeleteGone` say so and `Confirm` accepts the numbers; only those writes have an audit entry per record. `later` needs `Update` too. A field a second run or the second pass writes goes through `Update`, so `Update` sets the whole record from the request.
+- A module that erases a loaded record calls `ILoadErasure.ForgetAsync` in the same unit of work (`eolent_load_tombstone`).
+- Not built: merges, files, history, checks, the report, the command line. A mapping that asks for `merge`, `checks`, `files` or `history` is refused.
 
 ### Data layer (D6)
 
