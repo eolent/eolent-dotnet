@@ -71,7 +71,7 @@ public sealed class LoadMapModel : IModuleModel
             entity.Property(static r => r.Hash).HasMaxLength(64);
             entity.Property(static r => r.Version).HasMaxLength(64);
             entity.Property(static r => r.State).HasMaxLength(20);
-            entity.HasIndex(static r => new { r.TenantId, r.Entity, r.NewId }).HasDatabaseName("ix_eolent_load_map_record");
+            entity.HasIndex(static r => new { r.TenantId, r.NewId }).HasDatabaseName("ix_eolent_load_map_record");
             entity.HasIndex(static r => new { r.TenantId, r.Entity, r.Counted }).HasDatabaseName("ix_eolent_load_map_counted");
         });
         modelBuilder.Entity<LoadKeyRow>(entity =>
