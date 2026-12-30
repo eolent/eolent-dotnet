@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Versioning;
 
 namespace Eolent.Kernel.Manifests;
@@ -214,6 +215,16 @@ internal static class ManifestChecks
                     // Spec/permissions.md section 2: the role Everyone is held in every tenant, and only the bound tenant may change these rows.
                     problems.Add($"operation \"{operation.OperationId}\" writes boundTenant entity \"{operation.Entity}\" but its permission \"{held}\" is held by everyone");
                 }
+            }
+        }
+
+        // A permission is checked by its name alone, and one that creates boundTenant rows passes no check outside the bound tenant. Shared with an operation of another entity, it would take that one away too.
+        foreach (var (create, permission) in BoundCreatePermissions.Creates(manifest))
+        {
+            foreach (var other in manifest.Operations.Where(o => o.Permission == permission && o.Entity is not null
+                && entities.TryGetValue(o.Entity, out var its) && its.Tenancy != Tenancy.BoundTenant))
+            {
+                problems.Add($"operation \"{other.OperationId}\" of entity \"{other.Entity}\" has the permission \"{permission}\" of \"{create.OperationId}\", which creates boundTenant rows and passes only in the bound tenant: give it a permission of its own");
             }
         }
 
