@@ -5,6 +5,8 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
+using Eolent.Kernel.Numbering;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 
 namespace Eolent.Kernel.Data.LoadContract;
@@ -83,5 +85,19 @@ public abstract partial class LoadContract
 
         Assert.Equal(0, check.Exit);
         Assert.Contains("declares no checks of its own", check.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_plan_says_that_the_store_cannot_raise_a_series_before_a_run_is_refused_for_it()
+    {
+        await using var host = await HostAsync(configure: static services => services.AddScoped<ISequenceAdmin, StoreThatCannotRaise>());
+        await File.WriteAllTextAsync(Path.Combine(_folder, "mapping.json"), WithSeries);
+        Write("clients", Clients(1));
+        Write("bills", [Bill(1, 1, "INV-7")]);
+
+        var plan = await CommandAsync(host, args: ["plan"]);
+
+        Assert.Contains("cannot raise a series", plan.Output, StringComparison.Ordinal);
+        Assert.NotEqual(0, plan.Exit);
     }
 }

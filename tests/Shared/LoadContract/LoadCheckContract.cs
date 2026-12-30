@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -223,5 +224,78 @@ public abstract partial class LoadContract
         await RunAsync(host, mapping: Checked);
 
         await Assert.ThrowsAsync<LoadRefusedException>(() => CheckAsync(host, Checked.Replace("\"columns\": [\"net\", \"tax\"]", "\"columns\": [\"password\"]", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_reference_without_a_target_is_reported_by_the_check_and_does_not_block_the_close()
+    {
+        await using var host = await HostAsync();
+        Write("clients", [Person(1), Person(3, referrer: 99)]);
+        Write("deals", []);
+        await RunAsync(host, mapping: People);
+
+        var report = await CheckAsync(host, People);
+
+        Assert.Equal("passed", report.Verdict);
+        Assert.Equal("oldshop:clients:3 referredById unresolved", Assert.Single(report.Marked.Select(static m => $"{m.LegacyId} {m.Field} {m.Code}")));
+        await CloseAsync(host, People);
+        await Assert.ThrowsAsync<LoadRefusedException>(() => RunAsync(host, mapping: People));
+    }
+
+    // A batch is written as one; when a row of it fails, it is written again row by row, and what came before the row is there once.
+    [Fact]
+    public async Task A_row_that_fails_inside_a_batch_leaves_the_rows_before_it_written_exactly_once()
+    {
+        const string Value = "Novakova-value-of-the-row";
+        using var logs = new Logs();
+        await using var host = await HostAsync(logs: logs);
+        WriteSample();
+        var calls = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        host.Switches.Before = code =>
+        {
+            calls.AddOrUpdate(code, 1, static (_, n) => n + 1);
+            return code == "INV-5" ? throw new ArgumentException($"The value '{Value}' is not allowed.", Value) : Task.CompletedTask;
+        };
+
+        var result = await RunAsync(host, batchSize: 10);
+
+        Assert.Equal(2, calls["INV-4"]);
+        var rejected = Assert.Single(result.Rejected);
+        Assert.Equal(("Sales.Invoice", "oldshop:bills:5", "Eolent.Validation.Invalid"), (rejected.Entity, rejected.LegacyId, rejected.Code));
+        Assert.DoesNotContain(Value, JsonSerializer.Serialize(result), StringComparison.Ordinal);
+        Assert.DoesNotContain(logs.Lines, static line => line.Contains(Value, StringComparison.Ordinal));
+        var (customers, invoices, mapped) = await ReadAsync(host, TenantA, async db => (
+            await db.Customers.AsNoTracking().ToListAsync(),
+            await db.Invoices.AsNoTracking().ToListAsync(),
+            await db.Set<LoadMapRow>().AsNoTracking().CountAsync()));
+        Assert.Equal((Customers, Invoices - 1, Customers + Invoices - 1), (customers.Count, invoices.Count, mapped));
+        // What each invoice adds to its customer is added once.
+        Assert.Equal(invoices.Sum(static i => i.Total), customers.Sum(static c => c.InvoiceTotal));
+        Assert.Equal((Customers, Invoices - 1), (await CountedAsync(host, "Sales.Customer"), await CountedAsync(host, "Sales.Invoice")));
+    }
+
+    // An ArgumentException of a module outside a row stops the run or the check; what it says stays where it was thrown.
+    [Fact]
+    public async Task No_text_of_an_exception_of_a_module_reaches_the_failure_of_a_run_or_a_check()
+    {
+        const string Value = "Novakova-value-of-the-row";
+        using var logs = new Logs();
+        await using var host = await HostAsync(logs: logs, configure: static services => services.AddEolentLoadCheck("Broken", static (_, _, _) => throw new ArgumentException($"The value '{Value}' is not allowed.", Value)));
+        WriteSample();
+        host.Switches.Rebuilding = static () => throw new ArgumentException($"The value '{Value}' is not allowed.", Value);
+
+        var run = await Assert.ThrowsAsync<LoadFailedException>(() => RunAsync(host));
+        host.Switches.Rebuilding = null;
+        await RunAsync(host);
+        var check = await Assert.ThrowsAsync<LoadFailedException>(() => CheckAsync(host));
+
+        foreach (var failure in new[] { run, check })
+        {
+            Assert.Contains("ArgumentException", failure.Message, StringComparison.Ordinal);
+            Assert.Null(failure.InnerException);
+            Assert.DoesNotContain(Value, failure.ToString(), StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(logs.Lines, static line => line.Contains(Value, StringComparison.Ordinal));
     }
 }

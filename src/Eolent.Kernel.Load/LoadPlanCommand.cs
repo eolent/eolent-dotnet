@@ -133,7 +133,11 @@ public static partial class LoadRunner
                 var series = new LoadRequest { Mapping = request.Mapping, Source = request.Source, TenantId = request.TenantId, Key = request.Key ?? LoadKey.FromBase64(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))) };
                 try
                 {
-                    await LoadSeriesNumbers.CheckAsync(snapshot, plan, series, services, users, into, listed, cancellationToken).ConfigureAwait(false);
+                    var highest = await LoadSeriesNumbers.CheckAsync(snapshot, plan, series, services, users, into, listed, cancellationToken).ConfigureAwait(false);
+                    if (await LoadSeriesNumbers.WhyNotRaisedAsync(services, highest).ConfigureAwait(false) is { } why)
+                    {
+                        problems.Add(why);
+                    }
                 }
                 catch (LoadRefusedException refused)
                 {
