@@ -64,7 +64,7 @@ internal static class LoadRecords
         where T : class
     {
         var key = context.Model.FindEntityType(typeof(T))!.FindPrimaryKey()!.Properties[0].Name;
-        await foreach (var row in All<T>(context).Select(e => new { Id = EF.Property<Guid>(e, key), Value = EF.Property<object>(e, property) }).AsAsyncEnumerable().ConfigureAwait(false))
+        await foreach (var row in All<T>(context).Where(e => EF.Property<object?>(e, property) != null).Select(e => new { Id = EF.Property<Guid>(e, key), Value = EF.Property<object>(e, property) }).AsAsyncEnumerable().ConfigureAwait(false))
         {
             yield return (row.Id, row.Value);
         }
