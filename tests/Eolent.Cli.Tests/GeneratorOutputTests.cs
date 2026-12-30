@@ -10,7 +10,7 @@ namespace Eolent.Cli.Tests;
 /// <summary>
 /// What the generator writes into an application of your own (hub plan client-of-an-outside-service, decisions 1, 2, 3, 6, 7 and 9): an application named Octo, a prefix that sorts after Microsoft, made of the
 /// files of the repository's templates (a <c>dotnet new eolent-module</c> is played by copying the template). Every file the commands write or edit passes <c>dotnet format whitespace --verify-no-changes</c>
-/// (which also sorts the usings), after module add, entity add, action add, attachments add, job add and client add.
+/// (which also sorts the usings), after module add, entity add, action add, attachments add, import add, job add and client add.
 /// </summary>
 public sealed class GeneratorOutputTests : IDisposable
 {
@@ -118,6 +118,11 @@ public sealed class GeneratorOutputTests : IDisposable
         Assert.Equal(0, await RunAsync("entity", "add", "Order", "--module", "Supply", "--field", "number:string:required"));
         Assert.Equal(0, await RunAsync("attachments", "add", "Supply", "Order"));
         await AssertFormattedAsync("attachments add");
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Invoice", "--module", "Supply", "--field", "number:int:required", "--field", "orderId:guid:required:ref=Order", "--field", "supplierId:guid:ref=Supplier",
+            "--field", "creditsId:guid:ref=Invoice", "--field", "accessToken:secret", "--key", "number", "--import"));
+        Assert.Equal(0, await RunAsync("import", "add", "--entity", "Order", "--module", "Supply"));
+        await AssertFormattedAsync("entity add --import and import add");
 
         Assert.Equal(0, await RunAsync("job", "add", "Supply", "Offers.Refresh", "--cron", "0 * * * *"));
         await AssertFormattedAsync("job add");

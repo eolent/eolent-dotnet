@@ -87,6 +87,13 @@ run entity add Allocation --module Supply --plural Allocations --field quantity:
 run entity add Stock --module Supply --plural Stocks --field movementId:guid:required:ref=Movement --field level:int:required --key movementId
 grep -q '"display": "number"' src/Octo.Supply/entities/Movement.json || { echo "The number key of Movement does not name its rows."; exit 1; }
 for name in Allocation Stock; do grep -q '"display": "id"' "src/Octo.Supply/entities/$name.json" || { echo "The rows of $name are not named by a short id."; exit 1; }; done
+# The import (spec/import.md), added to entities that exist and written with a new one that names its parent; its tests run on a real database.
+run import add --entity Order --module Supply
+run import add --entity Dossier --module Supply
+run entity add Shipment --module Supply --plural Shipments --field number:int:required --field orderId:guid:required:ref=Order --field parentId:guid:ref=Shipment --key number --import
+# An entity without a text field, with an import that names a linked record by its number key.
+run entity add Transfer --module Supply --plural Transfers --field quantity:int:required --field movementId:guid:required:ref=Movement --import
+test -f tests/Octo.Supply.Tests/TransferImportTests.cs || { echo "The import tests of Transfer were not written."; exit 1; }
 
 echo "3. Restore, build with warnings as errors, format, test."
 { dotnet restore Octo.slnx > "$work/restore.log" 2>&1 || { cat "$work/restore.log"; exit 1; }; }
