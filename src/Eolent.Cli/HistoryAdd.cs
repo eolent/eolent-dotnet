@@ -153,13 +153,12 @@ public sealed partial class CliApp
         }
 
         var after = HistoryEndpointsCode(owner with { Links = [.. owner.Links.Where(l => l.Entity != shape.Child), .. links] });
-        var current = File.ReadAllText(path).ReplaceLineEndings("\n");
-        if (current == after.ReplaceLineEndings("\n"))
+        if (!Session.Differs(path, after))
         {
             return;
         }
 
-        if (current != before.ReplaceLineEndings("\n"))
+        if (Session.Differs(path, before))
         {
             session.Next.Add($"the history of {shape.Parent} gives the ids of the records its lines refer to without their names: add them to References in {path} with Entity = \"{shape.Child}\"");
             return;
@@ -399,12 +398,17 @@ public sealed partial class CliApp
     internal static string AddAuditToManifestTest(string code, string module)
     {
         ArgumentNullException.ThrowIfNull(code);
-        if (code.Contains("new AuditModule(", StringComparison.Ordinal))
+        if (!code.Contains("new AuditModule(", StringComparison.Ordinal))
         {
-            return code;
+            code = InsertBefore(code, $"AddModule(new {module}Module())", "AddModule(new AuditModule()).");
         }
 
-        code = InsertBefore(code, $"AddModule(new {module}Module())", "AddModule(new AuditModule()).");
+        // The operations of a loaded module are in its manifest, so the check needs them mapped.
+        if (!code.Contains("MapEolentAudit(", StringComparison.Ordinal))
+        {
+            code = InsertAfter(code, $"app.MapEolent{module}();\n", "        app.MapEolentAudit();\n");
+        }
+
         return HostWiring.AddUsing(code, "Eolent.Audit.Api");
     }
 
@@ -546,7 +550,7 @@ public sealed partial class CliApp
                             kinds = [.. (await {{host}}.ReadAsync(response)).GetProperty("items").EnumerateArray().Select(static e => e.GetProperty("kind").GetString())];
                         }
 
-                        Assert.Equal(new[] { "restore", "delete" }, kinds);
+                        Assert.Equal("restore,delete", string.Join(',', kinds));
                     }
                 """
             : string.Empty;

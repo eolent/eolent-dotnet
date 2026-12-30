@@ -92,7 +92,8 @@ public static class RecordHistoryEndpoints
             throw new ArgumentException("The record path must have its id as a route parameter.", nameof(history));
         }
 
-        if (endpoints.ServiceProvider.GetService<IServiceProviderIsService>()?.IsService(typeof(IRecordHistoryReader)) == false)
+        // Not in an application with no module at all: the manifest test maps the endpoints in one to write the manifest from the code.
+        if (endpoints.ServiceProvider.GetService<IModuleCatalog>()?.Manifests.Count > 0 && endpoints.ServiceProvider.GetService<IServiceProviderIsService>()?.IsService(typeof(IRecordHistoryReader)) == false)
         {
             throw new InvalidOperationException($"{history.Entity} has a history, which is read from the audit log: add the audit module (modules.AddModule(new AuditModule()) and services.AddEolentAudit()).");
         }
