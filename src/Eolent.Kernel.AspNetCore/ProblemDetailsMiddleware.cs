@@ -75,7 +75,9 @@ public sealed partial class ProblemDetailsMiddleware
 
                 return ProblemSpec.From(known);
             case UniqueViolationException taken when !(taken.AcrossTenants && context.RequestServices.GetService<ITenancyMode>()?.Mode != TenancyMode.SingleTenant):
-                // A unique rule that no code of the module answered (spec/error-format.md section 4a). The log has the index; the answer never does.
+                // A unique rule that no code of the module answered (spec/error-format.md section 4a). The log has the index, and not the exception: the database's message holds the values that were sent.
+                var path = LoggedPath(context);
+                LogDuplicate(taken.ConstraintName, context.Request.Method, path);
                 return Duplicate(taken, context);
             case BadHttpRequestException bad when bad.StatusCode == StatusCodes.Status400BadRequest:
                 // A body that is not valid JSON is Malformed, and a value of it that cannot be read as its type is invalid at its own place; any other binding failure (a query
@@ -135,4 +137,7 @@ public sealed partial class ProblemDetailsMiddleware
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Unhandled failure in {Method} {Path}")]
     private partial void LogUnexpected(Exception exception, string method, string path);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The unique rule {ConstraintName} refused the save of {Method} {Path}, and no code of the module answers for it")]
+    private partial void LogDuplicate(string? constraintName, string method, string path);
 }
