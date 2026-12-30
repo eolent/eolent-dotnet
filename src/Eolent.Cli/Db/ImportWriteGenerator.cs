@@ -24,8 +24,6 @@ internal static class ImportWriteGenerator
 
         public string Name => Property.Name;
 
-        public string Pointer => "/" + Property.Wire;
-
         /// <summary>The class of the value as the request gives it: the API's type, a name where the column holds codes.</summary>
         public string Input => Column.Source.Use == "reference" ? "Guid" : Column.Source.Codes is not null ? "string" : Column.Clr == "string" ? "string" : Property.Type;
     }
@@ -302,7 +300,7 @@ internal static class ImportWriteGenerator
                 read.Add("    }");
                 read.Add("    else");
                 read.Add("    {");
-                read.Add($"        errors.Add(new ValidationItem(\"Eolent.Validation.UnknownValue\", {Quote(field.Pointer)}));");
+                read.Add($"        errors.Add(new ValidationItem(\"Eolent.Validation.UnknownValue\", \"/{field.Property.Wire}\"));");
                 read.Add("    }");
                 read.Add("}");
                 read.Add("");
@@ -337,7 +335,7 @@ internal static class ImportWriteGenerator
             else
             {
                 lines.AddRange([$"    if ({name}{field.Name}Codes.Code({value}) is {{ }} {value}Code)", "    {", $"        {member} = {Stored(field, value + "Code")};", "    }", "    else", "    {",
-                    $"        errors.Add(ValidationItem.Invalid({Quote(field.Pointer)}));", "    }"]);
+                    $"        errors.Add(ValidationItem.Invalid(\"/{field.Property.Wire}\"));", "    }"]);
             }
 
             lines.Add("}");
@@ -349,7 +347,7 @@ internal static class ImportWriteGenerator
             return lines;
         }
 
-        string Required(Field f) => $"errors.Add(ValidationItem.Required({Quote(f.Pointer)}));";
+        string Required(Field f) => $"errors.Add(ValidationItem.Required(\"/{f.Property.Wire}\"));";
 
         // The columns the module writes on its own.
         IEnumerable<string> Own(GenPart part) => part.Table.Columns.Where(static c => c.Written is not null)
@@ -408,7 +406,7 @@ internal static class ImportWriteGenerator
                 var valid = property is null || chooser.Source.Codes is null ? "" : $" && input.{property.Name}.Value is {{ }} of{variable} && {name}{property.Name}Codes.Code(of{variable}) is not null";
                 foreach (var field in own)
                 {
-                    create.AddRange([$"if ({variable} is null && input.{field.Name}.Value is not null{valid})", "{", $"    errors.Add(ValidationItem.Invalid({Quote(field.Pointer)}));", "}", ""]);
+                    create.AddRange([$"if ({variable} is null && input.{field.Name}.Value is not null{valid})", "{", $"    errors.Add(ValidationItem.Invalid(\"/{field.Property.Wire}\"));", "}", ""]);
                 }
             }
             else
@@ -493,7 +491,7 @@ internal static class ImportWriteGenerator
                 continue;
             }
 
-            update.AddRange([$"if (input.{property.Name}.Present && input.{property.Name}.Value != before.{property.Name})", "{", $"    errors.Add(ValidationItem.Invalid({Quote("/" + property.Wire)}));", "}", ""]);
+            update.AddRange([$"if (input.{property.Name}.Present && input.{property.Name}.Value != before.{property.Name})", "{", $"    errors.Add(ValidationItem.Invalid(\"/{property.Wire}\"));", "}", ""]);
         }
 
         var fixedChoosers = choosers.Values.OfType<GenProperty>().ToHashSet();
@@ -532,7 +530,7 @@ internal static class ImportWriteGenerator
             update.AddRange([$"if (!({Chosen(part)}))", "{"]);
             foreach (var field in own)
             {
-                update.AddRange([$"    if (input.{field.Name}.Value is not null)", "    {", $"        errors.Add(ValidationItem.Invalid({Quote(field.Pointer)}));", "    }"]);
+                update.AddRange([$"    if (input.{field.Name}.Value is not null)", "    {", $"        errors.Add(ValidationItem.Invalid(\"/{field.Property.Wire}\"));", "    }"]);
             }
 
             // The other application may have left the chosen part out: giving one of its properties makes the row.

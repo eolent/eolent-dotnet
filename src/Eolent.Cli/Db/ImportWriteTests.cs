@@ -140,17 +140,20 @@ internal static class ImportWriteTests
             values.Add($"[{Literal(field.Property.Wire)}] = {value},");
         }
 
+        // The database holds nothing of these references: only the application keeps a request from naming a record that is not there.
+        var unheld = fields.Exists(f => f != chooser && f.Column.Source is { Use: "reference", References.Enforced: not true });
         var changing = fields.Find(f => f != chooser && !f.Part.Optional && f.Column.Source.Use == "field" && f.Column.Source.Codes is null && f.Input is "string" or "int" or "long" or "decimal");
         var change = changing is null ? "[]" : $"new() {{ [{Literal(changing.Property.Wire)}] = {Sample(changing, 2)} }}";
         var text = new StringBuilder($$"""
 
 
-                private async Task<{{name}}> Create{{name}}Async() => await InTenantAsync(async services =>
+                private async Task<{{name}}> Create{{name}}Async({{(unheld ? "string? unknown = null" : "")}}) => await InTenantAsync(async services =>
                 {{{string.Concat(references.Select(r => "\n        " + r))}}
-                    var body = JsonSerializer.SerializeToElement(new Dictionary<string, object?>
+                    var values = new Dictionary<string, object?>
                     {
                         {{string.Join("\n            ", values)}}
-                    });
+                    };{{(unheld ? "\n        if (unknown is not null)\n        {\n            values[unknown] = Guid.Parse(\"00000000-0000-4000-9000-ffffffffffff\");\n        }\n" : "")}}
+                    var body = JsonSerializer.SerializeToElement(values);
                     return await services.GetRequiredService<I{{name}}Writer>().CreateAsync(body, CancellationToken.None);
                 });
 
@@ -264,6 +267,18 @@ internal static class ImportWriteTests
 
 
                     [Fact]
+                    public async Task {{name}}_is_not_saved_with_a_{{field.Name}}_that_names_no_record()
+                    {
+                        var before = await CountAsync({{Literal($"SELECT COUNT(*) AS {Quote("Value", sqlServer)} FROM {Table(root)}")}});
+                        await RefusedAsync(400, () => Create{{name}}Async({{Literal(field.Property.Wire)}}));
+                        Assert.Equal(before, await CountAsync({{Literal($"SELECT COUNT(*) AS {Quote("Value", sqlServer)} FROM {Table(root)}")}}));
+                        var made = await Create{{name}}Async();
+                        var body = JsonSerializer.SerializeToElement(new Dictionary<string, object?> { [{{Literal(field.Property.Wire)}}] = Guid.Parse("00000000-0000-4000-9000-ffffffffffff") });
+                        await RefusedAsync(400, () => InTenantAsync(services => services.GetRequiredService<I{{name}}Writer>().UpdateAsync(made.Id, body, static _ => { }, CancellationToken.None)));
+                        Assert.Equal(made.{{field.Name}}, (await Read{{name}}Async(made.Id))!.{{field.Name}});
+                    }
+
+                    [Fact]
                     public async Task {{name}}_is_saved_though_{{field.Name}}_names_a_record_that_is_gone()
                     {
                         var made = await Create{{name}}Async();
@@ -297,7 +312,7 @@ internal static class ImportWriteTests
                         try
                         {
                             // A constraint that the module does not know.
-                            await Assert.ThrowsAsync<DatabaseRefusedException>(Create{{name}}Async);
+                            await Assert.ThrowsAsync<DatabaseRefusedException>(() => Create{{name}}Async());
                         }
                         finally
                         {
