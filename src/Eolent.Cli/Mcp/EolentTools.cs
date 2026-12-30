@@ -60,6 +60,14 @@ public sealed class FieldInput
     [Description("The title of a section of the form and of the record page that holds the field, such as Billing address: letters, digits and single spaces, starting with a letter. Fields with the same title are one section, after the fields without one; the server does not change. Not for a server field; the --field form group=Title.")]
     public string? Group { get; init; }
 
+    /// <summary>Whether the list can be sorted by the field (<c>sortable</c>).</summary>
+    [Description("True: the list can be sorted by the field, with an index. Required fields only; not a text or a secret; the --sortable option.")]
+    public bool? Sortable { get; init; }
+
+    /// <summary>Whether the list can be filtered by the field (<c>filterable</c>).</summary>
+    [Description("True: the list can be filtered by the field, with an index. Not a text or a secret; a reference is filterable without it; the --filterable option.")]
+    public bool? Filterable { get; init; }
+
     /// <summary>The <c>--field</c> text of the command line for this field.</summary>
     internal string ToCommandLineText()
     {
@@ -97,6 +105,16 @@ public sealed class FieldInput
         if (Server == true)
         {
             text += ":server";
+        }
+
+        if (Sortable == true)
+        {
+            text += ":sortable";
+        }
+
+        if (Filterable == true)
+        {
+            text += ":filterable";
         }
 
         if (Group is { } group)
