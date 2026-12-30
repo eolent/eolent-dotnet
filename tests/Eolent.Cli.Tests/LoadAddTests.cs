@@ -96,6 +96,7 @@ public sealed class LoadAddTests : IDisposable
         Write("import/Sales.import.json", Report);
 
         Assert.Equal(0, await RunAsync("load", "add", "--source", "oldshop"));
+        Assert.Contains("Then `eolent load plan`", _output.ToString(), StringComparison.Ordinal);
 
         using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
         var entities = mapping.RootElement.GetProperty("entities").EnumerateArray().ToList();
