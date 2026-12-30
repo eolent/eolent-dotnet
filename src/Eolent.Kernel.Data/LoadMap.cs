@@ -1,4 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,7 +59,77 @@ public sealed class LoadKeyRow
     public string Fingerprint { get; set; } = string.Empty;
 }
 
-/// <summary>The tables of the load: <c>eolent_load_map</c> and <c>eolent_load_key</c>.</summary>
+/// <summary>
+/// A mark on a record (spec/load.md section 5.2): a load wrote it although it breaks a rule that the module lets a load pass, or with a value it had to put in. A load rewrites the marks of each record it writes;
+/// otherwise they only go with a purge or an erasure of the record.
+/// </summary>
+public sealed class LoadMarkRow : ITenantScoped
+{
+    /// <summary>The tenant of the record.</summary>
+    public Guid TenantId { get; set; }
+
+    /// <summary>The entity, <c>Module.Entity</c>.</summary>
+    public string Entity { get; set; } = string.Empty;
+
+    /// <summary>The record.</summary>
+    public Guid RecordId { get; set; }
+
+    /// <summary>The code of the rule, as a create would report it, or <c>defaulted</c>, <c>no-owner</c> or <c>unresolved</c>.</summary>
+    public string Code { get; set; } = string.Empty;
+
+    /// <summary>The field of the record; empty when the mark is of the whole record.</summary>
+    public string Field { get; set; } = string.Empty;
+}
+
+/// <summary>An old record whose new record was erased: a load never writes it again (spec/load.md section 9.3).</summary>
+public sealed class LoadTombstoneRow : ITenantScoped
+{
+    /// <summary>The tenant of the record.</summary>
+    public Guid TenantId { get; set; }
+
+    /// <summary>The entity, <c>Module.Entity</c>.</summary>
+    public string Entity { get; set; } = string.Empty;
+
+    /// <summary>The SHA-256 of the legacy identifier, as in the load map. The identifier itself is not kept.</summary>
+    public string LegacyKey { get; set; } = string.Empty;
+}
+
+internal sealed class LoadErasure(EolentDbContext context) : ILoadErasure
+{
+    public async Task ForgetAsync(string entity, Guid recordId, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<LoadMapRow>().Where(r => r.Entity == entity && r.NewId == recordId).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var keys = rows.Select(static r => r.LegacyKey).ToList();
+        var known = await context.Set<LoadTombstoneRow>().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).Select(static t => t.LegacyKey).ToListAsync(cancellationToken).ConfigureAwait(false);
+        context.AddRange(keys.Except(known, StringComparer.Ordinal).Select(key => new LoadTombstoneRow { Entity = entity, LegacyKey = key }));
+        context.RemoveRange(rows);
+        context.RemoveRange(await context.Set<LoadMarkRow>().Where(m => m.Entity == entity && m.RecordId == recordId).ToListAsync(cancellationToken).ConfigureAwait(false));
+    }
+}
+
+// The marks of a record that is purged go with it (spec/load.md section 5.2).
+internal sealed class LoadMarkPurge(EolentDbContext context) : IDeletionHandler
+{
+    public async Task DeletingAsync(IReadOnlyList<object> deleted, CancellationToken cancellationToken)
+    {
+        var ids = new List<Guid>();
+        foreach (var row in deleted.Where(static r => r is not (LoadMarkRow or LoadMapRow)))
+        {
+            var entry = context.Entry(row);
+            if (entry.Metadata.FindPrimaryKey() is { Properties: [var key] } && entry.Property(key.Name).CurrentValue is Guid id)
+            {
+                ids.Add(id);
+            }
+        }
+
+        if (ids.Count > 0)
+        {
+            context.RemoveRange(await context.Set<LoadMarkRow>().Where(m => ids.Contains(m.RecordId)).ToListAsync(cancellationToken).ConfigureAwait(false));
+        }
+    }
+}
+
+/// <summary>The tables of the load: <c>eolent_load_map</c>, <c>eolent_load_key</c>, <c>eolent_load_mark</c> and <c>eolent_load_tombstone</c>.</summary>
 public sealed class LoadMapModel : IModuleModel
 {
     /// <inheritdoc />
@@ -73,6 +148,22 @@ public sealed class LoadMapModel : IModuleModel
             entity.Property(static r => r.State).HasMaxLength(20);
             entity.HasIndex(static r => new { r.TenantId, r.NewId }).HasDatabaseName("ix_eolent_load_map_record");
             entity.HasIndex(static r => new { r.TenantId, r.Entity, r.Counted }).HasDatabaseName("ix_eolent_load_map_counted");
+        });
+        modelBuilder.Entity<LoadMarkRow>(entity =>
+        {
+            entity.ToTable("eolent_load_mark");
+            entity.HasKey(static r => new { r.TenantId, r.Entity, r.RecordId, r.Code, r.Field });
+            entity.Property(static r => r.Entity).HasMaxLength(200);
+            entity.Property(static r => r.Code).HasMaxLength(200);
+            entity.Property(static r => r.Field).HasMaxLength(100);
+            entity.HasIndex(static r => new { r.TenantId, r.RecordId }).HasDatabaseName("ix_eolent_load_mark_record");
+        });
+        modelBuilder.Entity<LoadTombstoneRow>(entity =>
+        {
+            entity.ToTable("eolent_load_tombstone");
+            entity.HasKey(static r => new { r.TenantId, r.Entity, r.LegacyKey });
+            entity.Property(static r => r.Entity).HasMaxLength(200);
+            entity.Property(static r => r.LegacyKey).HasMaxLength(64);
         });
         modelBuilder.Entity<LoadKeyRow>(entity =>
         {
@@ -94,6 +185,8 @@ public static class LoadMapServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, LoadMapModel>());
+        services.TryAddScoped<ILoadErasure>(static provider => new LoadErasure(provider.GetRequiredService<EolentDbContext>()));
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeletionHandler, LoadMarkPurge>(static provider => new LoadMarkPurge(provider.GetRequiredService<EolentDbContext>())));
         return services;
     }
 }

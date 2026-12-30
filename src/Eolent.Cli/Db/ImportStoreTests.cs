@@ -364,6 +364,7 @@ internal static class ImportStoreTests
                         var store = services.GetRequiredService<I{{name}}Store>();
                         var database = services.GetRequiredService<TestContext>().Database;
                         var first = (await store.ListAsync(1, null, new {{name}}Filter(), CancellationToken.None))!.Items[0];
+                        // The fixture has {{Rows}} rows in each table, so nothing has the key of a row 9.
                         await database.ExecuteSqlRawAsync({{Set(9)}});
                         try
                         {

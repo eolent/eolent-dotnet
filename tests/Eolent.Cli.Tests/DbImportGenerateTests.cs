@@ -498,6 +498,7 @@ public sealed class DbImportGenerateTests : IDisposable
     [InlineData(null, true)]
     [InlineData("""{ "Eolent": { "Tenancy": { "Mode": "Single" } } }""", false)]
     [InlineData("""{ /* set */ "Eolent": { "BoundTenants": { "shop": "aaaaaaaa-0000-4000-8000-000000000001" } } }""", false)]
+    [InlineData("""{ "eolent": { "boundTenants": { "Shop": "aaaaaaaa-0000-4000-8000-000000000001" } } }""", false)]
     public async Task A_multi_tenant_application_is_told_the_bound_tenant_setting_it_still_lacks(string? settings, bool told)
     {
         await SaveAsync(Report());
@@ -559,5 +560,28 @@ public sealed class DbImportGenerateTests : IDisposable
 
         public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)
             => RunAsync(file, arguments, workingDirectory);
+    }
+
+    [Fact]
+    public void A_reference_is_enforced_only_by_an_enforced_foreign_key_to_its_own_table()
+    {
+        var orders = new DbTable { Name = "orders" };
+        orders.ForeignKeys.Add(new DbForeignKey("fk_old", ["party_id"], "shop", "customers", ["id"]) { Enforced = false });
+        orders.ForeignKeys.Add(new DbForeignKey("fk_new", ["party_id"], "shop", "parties", ["id"]));
+        var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
+        schema.Tables.Add(orders);
+        bool? Enforced(string target)
+        {
+            var column = new ReportColumn { Column = "party_id", References = new ReportReference { Table = target } };
+            var table = new ReportTable { Table = "orders" };
+            table.Columns.Add(column);
+            var report = new ImportReport();
+            report.Tables.Add(table);
+            ReferenceEnforcement.Mark(report, schema);
+            return column.References.Enforced;
+        }
+
+        Assert.Null(Enforced("customers"));
+        Assert.True(Enforced("parties"));
     }
 }
