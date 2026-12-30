@@ -36,6 +36,8 @@ public sealed class PostgreSqlImportedTableTests(PostgreSqlFixture fixture) : Im
     [
         "CREATE FUNCTION refuse_count() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.count = 13 THEN RAISE EXCEPTION 'not 13'; END IF; RETURN NEW; END $$",
         "CREATE CONSTRAINT TRIGGER stock_later AFTER INSERT ON product_stock DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_count()",
+        "CREATE FUNCTION keep_stock() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.count = 7 THEN RAISE EXCEPTION 'kept'; END IF; RETURN NULL; END $$",
+        "CREATE CONSTRAINT TRIGGER stock_kept AFTER DELETE ON product_stock DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION keep_stock()",
     ];
 
     protected override IReadOnlyList<string> BreakIndex =>
