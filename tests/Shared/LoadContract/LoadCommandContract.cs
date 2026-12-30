@@ -100,4 +100,19 @@ public abstract partial class LoadContract
         Assert.Contains("cannot raise a series", plan.Output, StringComparison.Ordinal);
         Assert.NotEqual(0, plan.Exit);
     }
+
+    // A field of "later" that names a row further down is filled by the run, so the plan does not count it; only the row without any target stays.
+    [Fact]
+    public async Task A_plan_counts_only_the_later_references_that_no_row_fills()
+    {
+        await using var host = await HostAsync();
+        Write("clients", [Person(1, referrer: 2), Person(2, referrer: 1), Person(3, referrer: 99)]);
+        Write("deals", []);
+
+        var plan = await LoadRunner.PlanAsync(host.Services, new LoadPlanRequest { Mapping = LoadMapping.Parse(People), Source = new FolderLoadSource(_folder), TenantId = TenantA });
+        var run = await RunAsync(host, mapping: People);
+
+        Assert.Equal(("referredById", "unresolved", 1), plan.Marked.Where(static m => m.Code == "unresolved").Select(static m => (m.Field, m.Code, m.Count)).Single());
+        Assert.Single(run.Marked, static m => m.Code == "unresolved");
+    }
 }
