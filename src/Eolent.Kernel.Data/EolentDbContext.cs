@@ -6,17 +6,22 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Errors;
+using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Loading;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Numbering;
+using Eolent.Kernel.Persistence;
 using Eolent.Kernel.RecordAccess;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Data;
 
@@ -70,6 +75,25 @@ public abstract class EolentDbContext : DbContext
     public bool SeesAll(string entity) => AmbientRecordScope.Current?.SeesAll(entity) == true;
 #pragma warning restore CA1822
 
+    /// <summary>Whether the current tenant is the bound tenant of <paramref name="module"/>; with no tenant established it throws. Public because EF evaluates the filter through it.</summary>
+    public bool SeesBoundRows(string module) => CurrentTenantId == BoundTenantOf(module);
+
+    // The provider of the application, from the services the context was registered in; with none (a context made by hand) no tenant is the bound one, so nothing is shown.
+    private Guid? BoundTenantOf(string module)
+        => this.GetService<IDbContextOptions>().FindExtension<CoreOptionsExtension>()?.ApplicationServiceProvider?.GetService<IBoundTenantProvider>()?.BoundTenantOf(module);
+
+    // A row of a bound-tenant table is written only in the bound tenant (spec/tenancy.md section 4); in another one the request is refused like any it has no permission for.
+    private void EnforceBoundTenant()
+    {
+        foreach (var entry in ChangeTracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
+        {
+            if (entry.Metadata.FindAnnotation(BoundTenantModelExtensions.Module)?.Value is string module && !SeesBoundRows(module))
+            {
+                throw EolentException.Forbidden();
+            }
+        }
+    }
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -97,6 +121,7 @@ public abstract class EolentDbContext : DbContext
         configurationBuilder.Conventions.Add(_ => new RecordAccessModelConvention(this, _catalog));
         configurationBuilder.Conventions.Add(static _ => new SoftDeleteModelConvention());
         configurationBuilder.Conventions.Add(static _ => new VersionModelConvention());
+        configurationBuilder.Conventions.Add(_ => new BoundTenantModelConvention(this, _catalog));
         var sqlServer = Database.ProviderName?.Contains("SqlServer", StringComparison.Ordinal) == true;
         configurationBuilder.Conventions.Add(_ => new ExactTextMapping.Convention(sqlServer));
     }
@@ -119,6 +144,7 @@ public abstract class EolentDbContext : DbContext
         ApplySoftDeletes();
         EnforceAppendOnly();
         EnforceTenancy();
+        EnforceBoundTenant();
         RecordAccessChecks.Enforce(this, _catalog);
         EnforceMoneyScale();
         StampVersions();
@@ -140,7 +166,7 @@ public abstract class EolentDbContext : DbContext
         }
         catch (DbUpdateException exception) when (UniqueViolations.Read(exception) is { } violation)
         {
-            throw violation;
+            throw Named(violation, exception);
         }
         finally
         {
@@ -155,6 +181,7 @@ public abstract class EolentDbContext : DbContext
         ApplySoftDeletes();
         EnforceAppendOnly();
         EnforceTenancy();
+        EnforceBoundTenant();
         RecordAccessChecks.Enforce(this, _catalog);
         EnforceMoneyScale();
         StampVersions();
@@ -182,13 +209,52 @@ public abstract class EolentDbContext : DbContext
         catch (DbUpdateException exception) when (UniqueViolations.Read(exception) is { } violation)
         {
             // Another request got there first: a typed error, so the application can answer with the message of its own check.
-            throw violation;
+            throw Named(violation, exception);
         }
         finally
         {
             AfterNumbering.Clear();
         }
     }
+
+    // The properties of the index or key the database named, looked up in the model: the rows of the save first, so that a name two tables share is read from the table that was written.
+    private UniqueViolationException Named(UniqueViolationException violation, DbUpdateException exception)
+    {
+        if (violation.ConstraintName is not { } name)
+        {
+            return violation;
+        }
+
+        var rule = exception.Entries.Select(static entry => entry.Metadata).Concat(Model.GetEntityTypes())
+            .Select(type => (Type: type, Properties: type.GetIndexes().FirstOrDefault(index => index.GetDatabaseName() == name)?.Properties
+                ?? type.GetKeys().FirstOrDefault(key => key.GetName() == name)?.Properties))
+            .FirstOrDefault(static found => found.Properties is not null);
+        if (rule.Properties is null)
+        {
+            // The model does not know this rule (an index added by hand in a migration), so it is not known to leave the tenant out: a 409 that names nothing (spec/error-format.md section 4a).
+            return violation;
+        }
+
+        // The keys that tie a table an entity owns beside its own (an owned collection, the link table of a many-to-many) to the tenant-scoped row: such a table has no tenant column, and a rule of it
+        // that holds the key of an owning row is a rule of that row. Without one it is judged as a rule of the entity's own table without the tenant.
+        var owners = Owners(rule.Type).Where(static key => IsTenantData(key.PrincipalEntityType)).ToList();
+        var held = owners.Where(key => key.Properties.All(rule.Properties.Contains)).SelectMany(static key => key.Properties).ToList();
+        var tenantData = typeof(ITenantScoped).IsAssignableFrom(rule.Type.ClrType) || owners.Count > 0;
+        return new UniqueViolationException(violation.Message, violation.InnerException!)
+        {
+            ConstraintName = name,
+            Properties = [.. rule.Properties.Where(property => property.Name != nameof(ITenantScoped.TenantId) && !held.Contains(property)).Select(static property => property.Name)],
+            AcrossTenants = tenantData && held.Count == 0 && !rule.Properties.Any(static property => property.Name == nameof(ITenantScoped.TenantId)),
+        };
+    }
+
+    private static IEnumerable<IReadOnlyForeignKey> Owners(IReadOnlyEntityType type)
+        => type.FindOwnership() is { } ownership
+            ? [ownership]
+            : type.GetForeignKeys().Where(key => key.PrincipalEntityType.GetSkipNavigations().Any(navigation => navigation.JoinEntityType == type));
+
+    private static bool IsTenantData(IReadOnlyEntityType type)
+        => typeof(ITenantScoped).IsAssignableFrom(type.ClrType) || (type.FindOwnership() is { } ownership && IsTenantData(ownership.PrincipalEntityType));
 
     // What a batch of the unit of work must undo outside the database when it rolls back; null outside a batch.
     internal List<Func<Task>>? UndoOnRollback { get; set; }
@@ -583,9 +649,10 @@ internal static class ManifestTenancy
             {
                 problems.Add($"{type.FullName} is tenantScoped in the manifest of \"{manifest.Name}\" but does not implement ITenantScoped, so its rows would not be isolated by tenant");
             }
-            else if (entity.Tenancy == Tenancy.None && scoped)
+            else if (entity.Tenancy != Tenancy.TenantScoped && scoped)
             {
-                problems.Add($"{type.FullName} has tenancy none in the manifest of \"{manifest.Name}\" but implements ITenantScoped");
+                var declared = entity.Tenancy == Tenancy.None ? "none" : "boundTenant";
+                problems.Add($"{type.FullName} has tenancy {declared} in the manifest of \"{manifest.Name}\" but implements ITenantScoped");
             }
         }
 

@@ -21,6 +21,8 @@
   "Eolent.Internal.Title": "出错了",
   "Eolent.Unavailable.Title": "服务暂时不可用",
   "Eolent.ExternallyManaged.Title": "角色和授权在此应用程序之外管理",
+  "Eolent.Duplicate.Title": "该值已被使用",
+  "Eolent.Duplicate.Detail": "另一条记录的 {properties} 相同。",
   "Eolent.Validation.Required.Detail": "必须提供值。",
   "Eolent.Validation.Invalid.Detail": "该值无效。",
   "Eolent.Validation.OutOfRange.Detail": "该值超出范围。",

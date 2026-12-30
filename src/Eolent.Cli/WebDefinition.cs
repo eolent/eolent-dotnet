@@ -61,12 +61,6 @@ internal static class WebDefinition
     /// <summary>The definition's file of an entity in a module's folder (<c>src/Acme.Tracker</c>).</summary>
     public static string PathOf(string moduleFolder, string entity) => Path.Combine(moduleFolder, "entities", entity + ".json");
 
-    /// <summary>The API path of an entity's list under <c>/api/v1</c> (<c>workitems</c>).</summary>
-    public static string ApiPath(string plural) => plural.ToLowerInvariant();
-
-    /// <summary>The id parameter of an entity's record path (<c>workitemId</c>).</summary>
-    public static string IdParam(string entity) => entity.ToLowerInvariant() + "Id";
-
     /// <summary>
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
@@ -83,8 +77,8 @@ internal static class WebDefinition
             json.WriteString("module", module);
             json.WriteString("entity", entity.Name);
             json.WriteString("plural", entity.Plural);
-            json.WriteString("apiPath", ApiPath(entity.Plural));
-            json.WriteString("idParam", IdParam(entity.Name));
+            json.WriteString("apiPath", entity.Route.Segment);
+            json.WriteString("idParam", entity.Route.IdParam);
             json.WriteString("operationPrefix", char.ToLowerInvariant(module[0]) + module[1..] + entity.Plural);
             // Only an entity without a text field says what names its rows (its key, or id for a short id); with one, the screens choose it from the fields as before.
             if (entity.NameWithoutText is { } named)
@@ -105,6 +99,11 @@ internal static class WebDefinition
                 if (field.Type == FieldType.String)
                 {
                     json.WriteNumber("length", field.Length);
+                }
+
+                if (field.Long)
+                {
+                    json.WriteBoolean("long", true);
                 }
 
                 if (field.Reference is not null)
@@ -132,6 +131,33 @@ internal static class WebDefinition
             }
 
             json.WriteEndArray();
+
+            // The groups of the screens, in the order their first fields come in; titles that differ only in case are one group. A version 1 reader knows none.
+            var groups = entity.ClientFields.Where(f => f.Group is not null && f.Name != ownerName && version >= 2)
+                .GroupBy(static f => EntityDefinition.GroupName(f.Group!), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (groups.Count > 0)
+            {
+                json.WriteStartArray("groups");
+                foreach (var group in groups)
+                {
+                    json.WriteStartObject();
+                    json.WriteString("name", group.Key);
+                    json.WriteStartObject("title");
+                    json.WriteString("en", group.First().Group);
+                    json.WriteEndObject();
+                    json.WriteStartArray("fields");
+                    foreach (var member in group)
+                    {
+                        json.WriteStringValue(member.Wire);
+                    }
+
+                    json.WriteEndArray();
+                    json.WriteEndObject();
+                }
+
+                json.WriteEndArray();
+            }
             json.WriteBoolean("create", entity.Create);
             json.WriteBoolean("update", entity.Update);
             json.WriteBoolean("delete", entity.Delete);
@@ -224,7 +250,7 @@ internal static class WebDefinition
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             var root = document.RootElement;
             var strings = root.GetProperty("fields").EnumerateArray()
-                .Where(static f => f.GetProperty("type").GetString() == "string")
+                .Where(static f => f.GetProperty("type").GetString() == "string" && !(f.TryGetProperty("long", out var isLong) && isLong.ValueKind == JsonValueKind.True))
                 .Select(static f => (Name: f.GetProperty("name").GetString()!, Required: f.GetProperty("required").GetBoolean(), Free: !f.TryGetProperty("values", out _)))
                 .ToList();
             var texts = strings.Any(static f => f.Free) ? [.. strings.Where(static f => f.Free)] : strings;

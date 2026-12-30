@@ -107,7 +107,8 @@ public static partial class ProblemResponder
         var arguments = problem.Arguments ?? new Dictionary<string, object?>();
 
         var title = localizer.LocalizeOrKey(problem.Code + ".Title", localization);
-        var detail = localizer.Localize(problem.Code + ".Detail", localization, arguments);
+        // A list of names is an array in the body and one text in a message.
+        var detail = localizer.Localize(problem.Code + ".Detail", localization, arguments.ToDictionary(static a => a.Key, static a => a.Value is string[] names ? string.Join(", ", names) : a.Value, StringComparer.Ordinal));
 
         // Headers that earlier middleware set for the whole response (CORS, security, rate limits) and the ones that belong to the status (Allow, Retry-After)
         // stay; the headers that describe the failed body are dropped.

@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 namespace Eolent.Cli.Db;
 
 /// <summary>Reads a PostgreSQL schema from the system catalogue, in one read-only transaction.</summary>
-internal sealed class PostgreSqlSchemaReader(DbConnection connection, string schema) : SchemaReader(connection, schema)
+internal sealed class PostgreSqlSchemaReader(DbConnection connection, string schema, long exactCountBelow) : SchemaReader(connection, schema, exactCountBelow)
 {
     private const string InSchema = "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = @schema";
 
@@ -35,13 +35,25 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
         }
     }
 
-    public override async Task<DbSchema> ReadAsync(CancellationToken cancellationToken)
+    private async Task<DbTransaction> BeginReadingAsync(CancellationToken cancellationToken)
     {
-        await using var transaction = await Connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
+        var transaction = await Connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
         Transaction = transaction;
         await ExecuteAsync("SET TRANSACTION READ ONLY", cancellationToken).ConfigureAwait(false);
         await ExecuteAsync("SET LOCAL statement_timeout = '30s'", cancellationToken).ConfigureAwait(false);
         await ExecuteAsync("SET LOCAL lock_timeout = '2s'", cancellationToken).ConfigureAwait(false);
+        return transaction;
+    }
+
+    protected override async Task ReadOnlyAsync(Func<Task> work, CancellationToken cancellationToken)
+    {
+        await using var transaction = await BeginReadingAsync(cancellationToken).ConfigureAwait(false);
+        await work().ConfigureAwait(false);
+    }
+
+    public override async Task<DbSchema> ReadAsync(CancellationToken cancellationToken)
+    {
+        await using var transaction = await BeginReadingAsync(cancellationToken).ConfigureAwait(false);
 
         var version = (await QueryAsync("SELECT current_setting('server_version_num')::int, current_setting('server_version')", r => (r.GetInt32(0), r.GetString(1)), cancellationToken).ConfigureAwait(false))[0];
         var result = new DbSchema { Kind = DbKind.PostgreSql, MajorVersion = version.Item1 / 10000, ServerVersion = version.Item2.Split(' ')[0], Schema = Schema };
@@ -51,9 +63,9 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
         }
 
         var tables = new Dictionary<string, DbTable>(StringComparer.Ordinal);
-        foreach (var (name, kind, estimate, comment, partition) in await QueryAsync(
-            "SELECT c.relname, c.relkind::text, c.reltuples::float8, pg_catalog.obj_description(c.oid, 'pg_class'), c.relispartition FROM pg_catalog.pg_class c " + InSchema + " AND c.relkind IN ('r', 'v', 'm', 'p', 'f') ORDER BY c.relname",
-            r => (r.GetString(0), r.GetString(1), r.GetDouble(2), Text(r, 3), r.GetBoolean(4)),
+        foreach (var (name, kind, estimate, comment, partition, rowSecurity) in await QueryAsync(
+            "SELECT c.relname, c.relkind::text, c.reltuples::float8, pg_catalog.obj_description(c.oid, 'pg_class'), c.relispartition, pg_catalog.row_security_active(c.oid) FROM pg_catalog.pg_class c " + InSchema + " AND c.relkind IN ('r', 'v', 'm', 'p', 'f') ORDER BY c.relname",
+            r => (r.GetString(0), r.GetString(1), r.GetDouble(2), Text(r, 3), r.GetBoolean(4), r.GetBoolean(5)),
             cancellationToken).ConfigureAwait(false))
         {
             if (partition)
@@ -67,7 +79,7 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
                 continue;
             }
 
-            var table = new DbTable { Name = name, Rows = (long)Math.Max(estimate, -1), Comment = comment, Unsupported = kind == "p" ? "a partitioned table" : kind == "f" ? "a foreign table" : null };
+            var table = new DbTable { Name = name, Rows = (long)Math.Max(estimate, -1), Comment = comment, RowSecurity = rowSecurity, Unsupported = kind == "p" ? "a partitioned table" : kind == "f" ? "a foreign table" : null };
             tables.Add(name, table);
             result.Tables.Add(table);
         }
@@ -78,7 +90,7 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
                 async () => table.Bytes = (await QueryAsync($"SELECT pg_catalog.pg_total_relation_size(c.oid) FROM pg_catalog.pg_class c {InSchema} AND c.relname = '{table.Name.Replace("'", "''", StringComparison.Ordinal)}'", r => r.GetInt64(0), cancellationToken).ConfigureAwait(false))[0],
                 cancellationToken).ConfigureAwait(false))
             {
-                result.Notes.Add($"{table.Name}: its size could not be read");
+                result.Notes.Add(new DbNote(table.Name, $"{table.Name}: its size could not be read"));
             }
         }
 

@@ -5,7 +5,10 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Errors;
+using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
+using Eolent.Kernel.Tenants;
 
 namespace Eolent.Kernel.Authorization;
 
@@ -91,9 +94,12 @@ internal sealed class PermissionChecker : IPermissionChecker
     private readonly AuthorizationOptions _options;
     private readonly TimeProvider _time;
     private readonly IEveryoneMembership? _everyone;
+    private readonly BoundCreatePermissions? _bound;
 
-    public PermissionChecker(IPermissionCatalog catalog, IGrantStore grants, EffectivePermissionCache cache, AuthorizationOptions options, TimeProvider time, IEveryoneMembership? everyone = null)
+    public PermissionChecker(IPermissionCatalog catalog, IGrantStore grants, EffectivePermissionCache cache, AuthorizationOptions options, TimeProvider time, IEveryoneMembership? everyone = null,
+        IModuleCatalog? modules = null, IBoundTenantProvider? boundTenants = null, ITenantContext? tenant = null)
     {
+        _bound = modules is null ? null : BoundCreatePermissions.Of(modules, boundTenants, tenant);
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(grants);
         ArgumentNullException.ThrowIfNull(cache);
@@ -160,6 +166,11 @@ internal sealed class PermissionChecker : IPermissionChecker
         if (_catalog.FindPermission(permission) is null)
         {
             throw new InvalidOperationException($"The permission \"{permission}\" is not declared by any installed module, so it does not exist and cannot be checked.");
+        }
+
+        if (_bound?.Refuses(caller, permission) == true)
+        {
+            return false;
         }
 
         // An Everyone permission is answered here, without the grant store: a deployment whose grants come from an external source then passes it with that source down (spec/permissions.md section 2).
