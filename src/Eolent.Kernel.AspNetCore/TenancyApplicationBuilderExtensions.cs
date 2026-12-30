@@ -1,6 +1,8 @@
 using System;
+using Eolent.Kernel.Loading;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.AspNetCore;
 
@@ -16,6 +18,7 @@ public static class TenancyApplicationBuilderExtensions
     public static IApplicationBuilder UseEolentTenancy(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        RefuseLoadProgram(app);
 
         // UseRouting stores its route builder under RoutingMarker, an ASP.NET Core detail (a renamed key makes this check reject a correct
         // pipeline: fail safe). Before routing has run no endpoint is selected, so resolution would be skipped; refuse that order.
@@ -70,5 +73,14 @@ public static class TenancyApplicationBuilderExtensions
         }
 
         return app.UseMiddleware<ProblemDetailsMiddleware>();
+    }
+
+    // A load writes records under relaxed rules, so no HTTP route may reach it (spec/load.md section 2).
+    internal static void RefuseLoadProgram(IApplicationBuilder app)
+    {
+        if (app.ApplicationServices.GetService<LoadProgramMarker>() is not null)
+        {
+            throw new InvalidOperationException("This application is a load program (AddEolentLoad): it must not serve HTTP requests. Remove AddEolentLoad from the web host.");
+        }
     }
 }

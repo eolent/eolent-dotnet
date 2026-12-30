@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using Eolent.Kernel.Authorization;
 
@@ -30,6 +31,11 @@ public sealed class LoadScope
     // The version the record had after the last save that wrote it, for the load map.
     internal string? RecordVersion { get; set; }
 
+    // The records that existed already and that this item changed, such as one a handler keeps right: the version before and after. The load map follows these writes (spec/load.md section 9.1).
+    internal Dictionary<Guid, (string From, string To)> Changed { get; } = [];
+
+    internal void Change(Guid id, string from, string to) => Changed[id] = (Changed.TryGetValue(id, out var earlier) ? earlier.From : from, to);
+
     internal static IDisposable Enter()
     {
         if (Value.Value is not null)
@@ -51,6 +57,7 @@ public sealed class LoadScope
     {
         RecordId = recordId;
         RecordVersion = null;
+        Changed.Clear();
         _further = further;
         _used = 0;
         return new EndOfItem(this);
@@ -75,5 +82,10 @@ public sealed class LoadScope
 
 /// <summary>A row that sends something or runs something later, such as an outbox message, a queued e-mail or a job run. The data layer does not save one that is added inside a <see cref="LoadScope"/>.</summary>
 public interface IOutboundRow
+{
+}
+
+/// <summary>Marks an application as a load program. A web host that finds it does not start: no HTTP route may reach a load (spec/load.md section 2).</summary>
+public sealed class LoadProgramMarker
 {
 }

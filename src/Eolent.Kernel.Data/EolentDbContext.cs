@@ -416,10 +416,16 @@ public abstract class EolentDbContext : DbContext
                 }
             }
 
-            if (entry.Entity is Eolent.Kernel.Domain.IVersioned versioned && load.RecordId is { } id
-                && entry.Metadata.FindPrimaryKey() is { Properties: [var key] } && entry.Property(key.Name).CurrentValue is Guid own && own == id)
+            if (entry.Entity is Eolent.Kernel.Domain.IVersioned versioned && entry.Metadata.FindPrimaryKey() is { Properties: [var key] } && entry.Property(key.Name).CurrentValue is Guid own)
             {
-                load.RecordVersion = versioned.Version;
+                if (own == load.RecordId)
+                {
+                    load.RecordVersion = versioned.Version;
+                }
+                else if (entry.State == EntityState.Modified && entry.Property(nameof(Eolent.Kernel.Domain.IVersioned.Version)).OriginalValue is string before)
+                {
+                    load.Change(own, before, versioned.Version);
+                }
             }
         }
     }

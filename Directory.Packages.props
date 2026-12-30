@@ -13,6 +13,8 @@
     <PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
     <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <!-- The driver that Eolent.Kernel.Load reads an old PostgreSQL database with, directly (PostgreSQL licence); the same version as the EF provider brings. -->
+    <PackageVersion Include="Npgsql" Version="10.0.4" />
     <PackageVersion Include="AWSSDK.S3" Version="4.1.100" />
     <PackageVersion Include="Testcontainers" Version="4.17.0" />
     <PackageVersion Include="Testcontainers.MsSql" Version="4.17.0" />
