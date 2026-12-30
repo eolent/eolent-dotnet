@@ -1,0 +1,87 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Eolent.Kernel.Load;
+using Microsoft.EntityFrameworkCore;
+
+namespace Eolent.Kernel.Data.LoadContract;
+
+// The commands of a load program.
+public abstract partial class LoadContract
+{
+    private async Task<(int Exit, string Output)> CommandAsync(Host host, Dictionary<string, string>? variables = null, string? typed = null, params string[] args)
+    {
+        var output = new StringWriter();
+        variables ??= [];
+        variables.TryAdd("EOLENT_LOAD_KEY", Convert.ToBase64String(new byte[32]));
+        var terminal = new LoadTerminal { Output = output, Input = new StringReader(typed ?? string.Empty), Interactive = typed is not null, Variable = variables.GetValueOrDefault };
+        string[] all = [.. args, "--mapping", Path.Combine(_folder, "mapping.json"), "--folder", _folder, "--tenant", TenantA.ToString()];
+        var exit = await LoadCommandLine.RunAsync(host.Services, all, terminal);
+        return (exit, output.ToString());
+    }
+
+    [Fact]
+    public async Task The_commands_take_a_load_from_a_plan_to_a_close()
+    {
+        await using var host = await HostAsync();
+        await File.WriteAllTextAsync(Path.Combine(_folder, "mapping.json"), Checked);
+        Write("clients", Clients(2));
+        var bad = Bill(3, 30);
+        bad["client_id"] = 9;
+        var bill = OneBill();
+        Write("bills", [bill, bad]);
+
+        var plan = await CommandAsync(host, args: ["plan"]);
+
+        Assert.Equal(0, plan.Exit);
+        Assert.Contains("Sales.Invoice from bills: 2 rows, 1 would be rejected", plan.Output, StringComparison.Ordinal);
+        Assert.Contains("Sales.Invoice customerId Eolent.Validation.UnknownValue: 1 (oldshop:bills:3)", plan.Output, StringComparison.Ordinal);
+        Assert.Empty(await ReadAsync(host, TenantA, static db => db.Set<LoadMapRow>().ToListAsync()));
+        Assert.False(File.Exists(Path.Combine(_folder, "users.csv")));
+        var dry = await CommandAsync(host, args: ["run", "--dry-run", "--json"]);
+        using (var json = JsonDocument.Parse(dry.Output))
+        {
+            Assert.True(json.RootElement.GetProperty("dryRun").GetBoolean());
+            Assert.Equal(1, json.RootElement.GetProperty("result").GetProperty("rejected").GetArrayLength());
+        }
+
+        Assert.Empty(await ReadAsync(host, TenantA, static db => db.Set<LoadMapRow>().ToListAsync()));
+        Assert.Equal(0, (await CommandAsync(host, args: ["run"])).Exit);
+        var check = await CommandAsync(host, args: ["check"]);
+        Assert.Equal(1, check.Exit);
+        Assert.Contains("NOT PASSED", check.Output, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(_folder, "report", "report.html")));
+        Assert.Contains("did not pass", (await CommandAsync(host, args: ["close", "--confirm"])).Output, StringComparison.Ordinal);
+
+        Write("bills", [bill]);
+        await CommandAsync(host, args: ["run"]);
+        Assert.Equal(0, (await CommandAsync(host, args: ["check", "--dry-run"])).Exit);
+        // A dry check counts for nothing.
+        Assert.Contains("no check", (await CommandAsync(host, args: ["close", "--confirm"])).Output, StringComparison.Ordinal);
+        Assert.Equal(0, (await CommandAsync(host, args: ["check"])).Exit);
+        Assert.Equal(0, (await CommandAsync(host, args: ["close", "--dry-run"])).Exit);
+        Assert.Contains("no terminal", (await CommandAsync(host, args: ["close"])).Output, StringComparison.Ordinal);
+        Assert.Equal(1, (await CommandAsync(host, typed: "no", args: ["close"])).Exit);
+        Assert.Equal(0, (await CommandAsync(host, typed: "yes", args: ["close"])).Exit);
+        Assert.Equal(1, (await CommandAsync(host, args: ["run"])).Exit);
+        Assert.Equal(0, (await CommandAsync(host, args: ["run", "--reopen"])).Exit);
+        Assert.Equal(2, (await CommandAsync(host, args: ["check", "--confirm"])).Exit);
+    }
+
+    [Fact]
+    public async Task A_check_of_a_mapping_without_checks_says_so()
+    {
+        await using var host = await HostAsync();
+        await File.WriteAllTextAsync(Path.Combine(_folder, "mapping.json"), Projects);
+        Write("projects", [Old(1, "one")]);
+        await CommandAsync(host, args: ["run"]);
+
+        var check = await CommandAsync(host, args: ["check"]);
+
+        Assert.Equal(0, check.Exit);
+        Assert.Contains("declares no checks of its own", check.Output, StringComparison.Ordinal);
+    }
+}
