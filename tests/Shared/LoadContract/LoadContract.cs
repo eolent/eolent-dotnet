@@ -23,7 +23,7 @@ using Microsoft.Extensions.Logging;
 namespace Eolent.Kernel.Data.LoadContract;
 
 /// <summary>The load of old data (spec/load.md) on a real database: what is written, what is refused, going on after a stop, and the silence.</summary>
-public abstract class LoadContract : IDisposable
+public abstract partial class LoadContract : IDisposable
 {
     protected static readonly Guid TenantA = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
     private static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
@@ -78,7 +78,7 @@ public abstract class LoadContract : IDisposable
         public ValueTask DisposeAsync() => Services.DisposeAsync();
     }
 
-    protected async Task<Host> HostAsync(string? connectionString = null, Logs? logs = null)
+    protected async Task<Host> HostAsync(string? connectionString = null, Logs? logs = null, bool updates = true, Action<IServiceCollection>? configure = null)
     {
         var connection = connectionString ?? NewDatabase();
         var services = new ServiceCollection();
@@ -104,8 +104,9 @@ public abstract class LoadContract : IDisposable
         services.AddEolentAudit();
         services.AddEolentOutbox();
         services.AddEolentLoad();
-        services.AddSalesWriters();
+        services.AddSalesWriters(updates);
         services.AddSingleton<Switches>();
+        configure?.Invoke(services);
         var host = new Host(services.BuildServiceProvider(validateScopes: true), connection);
         if (connectionString is null)
         {
@@ -145,8 +146,9 @@ public abstract class LoadContract : IDisposable
         Write("bills", Bills());
     }
 
-    protected Task<LoadResult> RunAsync(Host host, Guid? tenant = null, LoadKey? key = null, string mapping = Mapping, int batchSize = 10, ILoadSource? source = null, CancellationToken cancellationToken = default)
-        => LoadRunner.RunAsync(host.Services, new LoadRequest { Mapping = LoadMapping.Parse(mapping), Source = source ?? new FolderLoadSource(_folder), TenantId = tenant ?? TenantA, Key = key ?? Key, BatchSize = batchSize }, cancellationToken);
+    protected Task<LoadResult> RunAsync(Host host, Guid? tenant = null, LoadKey? key = null, string mapping = Mapping, int batchSize = 10, ILoadSource? source = null, string? usersFile = null,
+        string[]? overwrite = null, bool deleteGone = false, Func<LoadConfirmation, CancellationToken, Task<bool>>? confirm = null, CancellationToken cancellationToken = default)
+        => LoadRunner.RunAsync(host.Services, new LoadRequest { Mapping = LoadMapping.Parse(mapping), Source = source ?? new FolderLoadSource(_folder), TenantId = tenant ?? TenantA, Key = key ?? Key, BatchSize = batchSize, UsersFile = usersFile, Overwrite = overwrite ?? [], DeleteGone = deleteGone, Confirm = confirm }, cancellationToken);
 
     protected static async Task<T> ReadAsync<T>(Host host, Guid tenantId, Func<LoadContext, Task<T>> read)
     {
@@ -310,7 +312,7 @@ public abstract class LoadContract : IDisposable
     [Fact]
     public async Task A_second_run_writes_nothing_and_lists_a_changed_row()
     {
-        await using var host = await HostAsync();
+        await using var host = await HostAsync(updates: false);
         WriteSample();
         await RunAsync(host);
         var first = await StateAsync(host);
@@ -318,7 +320,7 @@ public abstract class LoadContract : IDisposable
 
         var again = await RunAsync(host);
         Assert.Equal((0, Customers), (again.Entries[0].Created, again.Entries[0].Unchanged));
-        Assert.Empty(again.NotUpdatable);
+        Assert.DoesNotContain(again.Listed, static l => l.Code == "not-updatable");
 
         var clients = Clients();
         clients[3]["last"] = "Changed";
@@ -326,7 +328,7 @@ public abstract class LoadContract : IDisposable
         Write("clients", clients);
         var changed = await RunAsync(host);
 
-        Assert.Equal("oldshop:clients:4", Assert.Single(changed.NotUpdatable).LegacyId);
+        Assert.Equal("oldshop:clients:4", Assert.Single(changed.Listed, static l => l.Code == "not-updatable").LegacyId);
         Assert.Equal((1, 1, Customers - 1), (changed.Entries[0].Created, changed.Entries[0].Kept, changed.Entries[0].Unchanged));
         Assert.Equal(first.Count + 2, (await StateAsync(host)).Count);
         Assert.DoesNotContain(await StateAsync(host), static l => l.Contains("Changed", StringComparison.Ordinal));

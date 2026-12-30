@@ -34,6 +34,16 @@ public sealed class RepositoryTests
     }
 
     [Fact]
+    public void No_package_references_the_load_library_so_no_web_host_gets_it()
+    {
+        // Hub spec/load.md section 2: no HTTP route of an application may reach a load. Only a load program references Eolent.Kernel.Load, and no source project is one.
+        var offenders = Graph.Sources.Where(static p => p.Name != "Eolent.Kernel.Load" && p.ProjectReferences.Contains("Eolent.Kernel.Load")).Select(static p => p.Name).ToList();
+
+        Assert.Contains(Graph.Sources, static p => p.Name == "Eolent.Kernel.Load");
+        Assert.True(offenders.Count == 0, "These projects reference the load library: " + string.Join(", ", offenders));
+    }
+
+    [Fact]
     public void Only_the_data_layer_lifts_a_query_filter()
     {
         // Hub ADR 0039 rule R1: a deleted row is hidden by one filter, and the code that must see deleted rows (restore, the deleted list, purge, the retention job) goes through

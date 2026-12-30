@@ -232,6 +232,14 @@ public abstract class UnitOfWorkBase : IUnitOfWork
 
                 deferred = [.. _outbox.Deferred];
             }
+            else if (LoadScope.Current!.Audited)
+            {
+                // A change a load makes over a person's record has its audit entry, and nothing else.
+                foreach (var envelope in ChangeEvents())
+                {
+                    messages.Add(OutboxMessage.For(envelope, Now));
+                }
+            }
 
             await SaveAsync(messages, deferred, cancellationToken).ConfigureAwait(false);
             _outbox.Clear();
