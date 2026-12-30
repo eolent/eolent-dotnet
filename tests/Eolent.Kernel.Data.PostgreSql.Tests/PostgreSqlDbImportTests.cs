@@ -46,6 +46,7 @@ public sealed class PostgreSqlDbImportTests(PostgreSqlFixture fixture) : DbImpor
         var report = folder.Report();
         var problem = Assert.Single(report.Problems, p => p.Contains("row-level security", StringComparison.Ordinal));
         Assert.StartsWith("categories:", problem, StringComparison.Ordinal);
+        Assert.Contains(report.Risks, r => r.StartsWith("Row-level security on categories limits the application's own database user", StringComparison.Ordinal));
         Assert.False(report.Table("categories")!.RowsExact);
         Assert.True(report.Table("products")!.RowsExact);
 
@@ -57,6 +58,33 @@ public sealed class PostgreSqlDbImportTests(PostgreSqlFixture fixture) : DbImpor
         folder.Forget();
         await folder.ImportAsync(database);
         Assert.DoesNotContain(folder.Report().Problems, p => p.Contains("row-level security", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task What_could_not_be_read_of_a_table_that_is_left_out_does_not_block()
+    {
+        var database = await ShopAsync();
+        var reader = "reader_" + Guid.NewGuid().ToString("N");
+        foreach (var sql in new[]
+        {
+            $"CREATE ROLE {reader} LOGIN PASSWORD 'reader'",
+            $"GRANT USAGE ON SCHEMA shop TO {reader}",
+            $"GRANT SELECT ON ALL TABLES IN SCHEMA shop TO {reader}",
+            $"REVOKE SELECT ON shop.products FROM {reader}",
+        })
+        {
+            await database.ExecuteAsync(sql);
+        }
+
+        var limited = database with { ConnectionString = new NpgsqlConnectionStringBuilder(database.ConnectionString) { Username = reader, Password = "reader" }.ConnectionString };
+        using var folder = new ImportFolder();
+        await folder.ImportAsync(limited);
+        Assert.Contains(folder.Report().Problems, p => p.StartsWith("products", StringComparison.Ordinal));
+
+        folder.Change(r => r.Table("products")!.Decision = "skip");
+        await folder.ImportAsync(limited);
+
+        Assert.DoesNotContain(folder.Report().Problems, p => p.StartsWith("products", StringComparison.Ordinal));
     }
 
     [Fact]
