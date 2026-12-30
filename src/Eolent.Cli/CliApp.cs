@@ -462,7 +462,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return "give a module name and --entity, both starting with a capital letter (letters and digits only)";
         }
 
-        var plural = args.Get("plural") ?? entity + "s";
+        var plural = args.Get("plural") ?? Db.Naming.Plural(entity);
         if (!PascalName().IsMatch(plural))
         {
             return "--plural starts with a capital letter (letters and digits only)";
