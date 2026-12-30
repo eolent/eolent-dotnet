@@ -244,23 +244,24 @@ public abstract class DbImportContract
     }
 
     [Fact]
-    public async Task A_table_that_is_left_out_takes_its_entities_out_until_it_is_back()
+    public async Task A_table_that_is_left_out_takes_its_entities_out_of_the_scripts_until_it_is_back()
     {
         var database = await ShopAsync();
         using var folder = new ImportFolder();
         await folder.ImportAsync(database);
-        var first = folder.Read("Shop.import.json");
+        var first = folder.Read($"Shop.adopt.{database.Provider}.sql");
 
         folder.Change(report => report.Table("products")!.Decision = "skip");
         await folder.ImportAsync(database);
         var without = folder.Read("Shop.import.json");
+        Assert.DoesNotContain("products", folder.Read($"Shop.adopt.{database.Provider}.sql"), StringComparison.Ordinal);
         Assert.Contains(folder.Report().Problems, p => p.StartsWith("the entity Product is left out", StringComparison.Ordinal));
         await folder.ImportAsync(database);
         Assert.Equal(without, folder.Read("Shop.import.json"));
 
         folder.Change(report => report.Table("products")!.Decision = "import");
         await folder.ImportAsync(database);
-        Assert.Equal(first, folder.Read("Shop.import.json"));
+        Assert.Equal(first, folder.Read($"Shop.adopt.{database.Provider}.sql"));
     }
 
     [Fact]

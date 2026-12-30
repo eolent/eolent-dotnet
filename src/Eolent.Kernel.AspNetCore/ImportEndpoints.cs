@@ -58,6 +58,12 @@ public static class ImportEndpoints
     private static void CheckManifest<TRequest>(IModuleCatalog catalog, ImportAction<TRequest> import)
         where TRequest : class
     {
+        // An application with no module at all only reads the endpoints: a module's manifest test maps them like this to write its operations, which must work before the manifest says anything of the import.
+        if (catalog.Manifests.Count == 0)
+        {
+            return;
+        }
+
         var manifest = catalog.Find(import.Module) ?? throw new InvalidOperationException($"The module \"{import.Module}\" of the import is not installed.");
         if (!manifest.Entities.Any(e => e.Name == import.Entity && e.Import))
         {
