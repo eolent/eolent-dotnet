@@ -6,7 +6,7 @@ using System.Linq;
 namespace Eolent.Cli.Db;
 
 /// <summary>A table that an earlier import of another module holds, from that module's report.</summary>
-internal sealed record EarlierTable(string Module, string? Entity, bool Held = true);
+internal sealed record EarlierTable(string Module, string? Entity, string? Key, bool Held = true);
 
 internal sealed record PlanInput(
     string Module,
@@ -436,21 +436,22 @@ internal static class ImportPlanner
     {
         var target = link.Schema == input.Schema.Schema ? report.Table(link.Table) : null;
         input.Earlier.TryGetValue(link.Schema == input.Schema.Schema ? link.Table : link.Schema + "." + link.Table, out var earlier);
-        var onKey = link.Columns.Count == 1 && target?.Key?.Column == link.ReferencedColumns[0];
+        // A reference is resolved by the primary key: a foreign key to another unique column holds a value of that column.
+        var onKey = link.Columns.Count == 1 && (target?.Key?.Column ?? earlier?.Key) == link.ReferencedColumns[0];
         // A table without an entity gives nothing to refer to.
         var usable = target is { Decision: "import" } && !rootless.Contains(link.Table);
-        if (link.Columns.Count == 1 && usable && onKey)
+        if (usable && onKey)
         {
             (entry.Use, entry.References) = ("reference", new ReportReference { Table = link.Table });
         }
-        else if (link.Columns.Count == 1 && earlier is { Entity: not null })
+        else if (onKey && earlier is { Entity: not null })
         {
             (entry.Use, entry.References) = ("reference", new ReportReference { Table = link.Table, Module = earlier.Module, Entity = earlier.Entity });
         }
         else
         {
             var why = link.Columns.Count > 1 ? "a foreign key over several columns"
-                : usable ? "it refers to a column that is not the primary key"
+                : usable || earlier is { Entity: not null } ? "it refers to a column that is not the primary key"
                 : earlier is not null ? $"the module {earlier.Module} has no entity over every row of that table"
                 : target is { Decision: "import" } ? "no entity is proposed for that table"
                 : "it refers to a table that is not imported (import that table too to get a reference)";

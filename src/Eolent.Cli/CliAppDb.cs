@@ -243,7 +243,7 @@ public sealed partial class CliApp
                 var entity = entities.Find(e => e.RequiredParts.Count > 0 && e.RequiredParts[^1] == table.Table)
                     ?? entities.Find(e => e.Root == table.Table && e.RootOnly)
                     ?? entities.Find(e => e.Root == table.Table && e.RequiredParts.Count == 0);
-                tables.TryAdd(report.Schema == schema.Schema ? table.Table : report.Schema + "." + table.Table, new EarlierTable(report.Module, entity?.Name, entities.Exists(e => e.AllTables().Contains(table.Table))));
+                tables.TryAdd(report.Schema == schema.Schema ? table.Table : report.Schema + "." + table.Table, new EarlierTable(report.Module, entity?.Name, table.Key?.Column, entities.Exists(e => e.AllTables().Contains(table.Table))));
             }
         }
 
