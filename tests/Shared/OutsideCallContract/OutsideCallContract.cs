@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -23,6 +24,7 @@ using Eolent.Shared.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Bookings.DataContract;
 
@@ -161,14 +163,118 @@ public abstract class OutsideCallContract
 
         world.Clock.Advance(SettleBookingsJob.ReportAfter);
         await Assert.ThrowsAsync<EolentUnavailableException>(world.SettleAsync);
+        world.Clock.Advance(TimeSpan.FromMinutes(5));
         await Assert.ThrowsAsync<EolentUnavailableException>(world.SettleAsync);
 
         Assert.Equal(BookingState.InFlight, (await world.FindAsync(id)).State);
         Assert.Single(await world.OutboxAsync(), "bookings.booking.unsettled");
 
         world.Supplier.Down = false;
+        world.Clock.Advance(TimeSpan.FromMinutes(5));
         await world.SettleAsync();
         Assert.Equal(BookingState.Confirmed, (await world.FindAsync(id)).State);
+    }
+
+    [Fact]
+    public async Task More_bookings_left_unanswered_than_a_page_do_not_keep_a_later_one_from_being_settled()
+    {
+        await using var world = World.Open(this);
+        var stuck = await world.AddSentAsync(105);
+        world.Supplier.Lookup = reference => stuck.Contains(reference) ? new HttpResponseMessage(HttpStatusCode.Forbidden) : null;
+        world.Clock.Advance(TimeSpan.FromSeconds(1));
+        var later = await world.AddAsync();
+        world.Supplier.Mode = Behaviour.LoseTheAnswer;
+        await world.ConfirmAsync(later);
+
+        world.Clock.Advance(SettleBookingsJob.SettleAfter + TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<EolentUnavailableException>(world.SettleAsync);
+
+        Assert.Equal(BookingState.Confirmed, (await world.FindAsync(later)).State);
+        Assert.Equal(106, world.Supplier.Asked.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task The_next_run_asks_first_about_the_booking_that_was_not_asked_about_for_the_longest()
+    {
+        await using var world = World.Open(this);
+        world.Supplier.Mode = Behaviour.LoseTheAnswer;
+        world.Supplier.Lookup = static _ => new HttpResponseMessage(HttpStatusCode.Forbidden);
+        var first = await world.AddAsync();
+        await world.ConfirmAsync(first);
+        world.Clock.Advance(SettleBookingsJob.SettleAfter);
+        var second = await world.AddAsync();
+        await world.ConfirmAsync(second);
+
+        // The second is too young for this run, which asks about the first only.
+        world.Clock.Advance(TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<EolentUnavailableException>(world.SettleAsync);
+        var before = await world.FindAsync(first);
+        world.Clock.Advance(SettleBookingsJob.SettleAfter);
+        await Assert.ThrowsAsync<EolentUnavailableException>(world.SettleAsync);
+
+        string Of(Guid id) => "BK-" + id.ToString("N");
+        Assert.Equal([Of(first), Of(second), Of(first)], world.Supplier.Asked);
+
+        // Asking is not a change of the booking: no new version and no audit entry.
+        Assert.Equal(before.Version, (await world.FindAsync(first)).Version);
+        Assert.Equal(4, (await world.OutboxAsync()).Count);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<html>Not Found</html>")]
+    [InlineData("""{"code":"route_not_found"}""")]
+    [InlineData("""{"code":"booking_not_found","reference":"BK-another"}""")]
+    public async Task A_404_that_does_not_say_that_the_booking_is_missing_leaves_it_in_flight_and_is_reported(string body)
+    {
+        await using var world = World.Open(this);
+        var id = await world.AddAsync();
+        world.Supplier.Mode = Behaviour.LoseTheAnswer;
+        await world.ConfirmAsync(id);
+        world.Supplier.Lookup = _ => new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent(body) };
+
+        world.Clock.Advance(SettleBookingsJob.ReportAfter + TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<EolentUnavailableException>(world.SettleAsync);
+
+        Assert.Equal(BookingState.InFlight, (await world.FindAsync(id)).State);
+        Assert.Single(await world.OutboxAsync(), "bookings.booking.unsettled");
+        Assert.Contains(world.Log.Lines, line => line.Contains(id.ToString(), StringComparison.Ordinal) && line.Contains("404", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("text/html", "<html>private words</html>")]
+    [InlineData("application/json", """{"number":"private words""")]
+    [InlineData("application/json", """{"name":"private words"}""")]
+    [InlineData("application/json", "null")]
+    [InlineData("application/json; charset=private-words", """{"number":"S-9"}""")]
+    public async Task An_answer_that_cannot_be_read_leaves_that_booking_in_flight_and_the_others_are_settled(string type, string body)
+    {
+        await using var world = World.Open(this);
+        world.Supplier.Mode = Behaviour.LoseTheAnswer;
+        var broken = await world.AddAsync();
+        await world.ConfirmAsync(broken);
+        world.Clock.Advance(TimeSpan.FromSeconds(1));
+        var fine = await world.AddAsync();
+        await world.ConfirmAsync(fine);
+        world.Supplier.Lookup = reference =>
+        {
+            if (reference != "BK-" + broken.ToString("N"))
+            {
+                return null;
+            }
+
+            var content = new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes(body));
+            content.Headers.TryAddWithoutValidation("Content-Type", type);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        };
+
+        world.Clock.Advance(SettleBookingsJob.SettleAfter + TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<EolentUnavailableException>(world.SettleAsync);
+
+        Assert.Equal(BookingState.InFlight, (await world.FindAsync(broken)).State);
+        Assert.Equal(BookingState.Confirmed, (await world.FindAsync(fine)).State);
+        Assert.Contains(world.Log.Lines, line => line.Contains(broken.ToString(), StringComparison.Ordinal));
+        Assert.DoesNotContain(world.Log.Lines, static line => line.Contains("private", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -268,6 +374,12 @@ public abstract class OutsideCallContract
 
         public Func<Task>? OnBooked { get; set; }
 
+        /// <summary>Answers a question about a reference instead of the supplier, when it returns something.</summary>
+        public Func<string, HttpResponseMessage?>? Lookup { get; set; }
+
+        /// <summary>The references asked about, in order.</summary>
+        public List<string> Asked { get; } = [];
+
         public int Posts => _posts;
 
         public int Gets => _gets;
@@ -286,7 +398,15 @@ public abstract class OutsideCallContract
 
                 _gets++;
                 var asked = Uri.UnescapeDataString(request.RequestUri!.Segments[^1]);
-                return _bookings.TryGetValue(asked, out var found) ? Answer(HttpStatusCode.OK, found) : new HttpResponseMessage(HttpStatusCode.NotFound);
+                Asked.Add(asked);
+                if (Lookup?.Invoke(asked) is { } scripted)
+                {
+                    return scripted;
+                }
+
+                return _bookings.TryGetValue(asked, out var found)
+                    ? Answer(HttpStatusCode.OK, found)
+                    : new HttpResponseMessage(HttpStatusCode.NotFound) { Content = JsonContent.Create(new { code = "booking_not_found", reference = asked }) };
             }
 
             Interlocked.Increment(ref _posts);
@@ -370,6 +490,26 @@ public abstract class OutsideCallContract
         }
     }
 
+    // Every log line of the host, the exception's text included.
+    private sealed class CapturedLog : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Lines.Enqueue(formatter(state, exception) + exception);
+
+        public void Dispose()
+        {
+        }
+    }
+
     // A host with the module, one tenant and one person; the job runs as the scheduler runs it, in the tenant and as the system.
     private sealed class World : IAsyncDisposable
     {
@@ -386,12 +526,15 @@ public abstract class OutsideCallContract
 
         public RaceBeforeSave Race { get; }
 
+        public CapturedLog Log { get; private init; } = null!;
+
         public static World Open(OutsideCallContract contract)
         {
             var (supplier, clock, stop, race) = (new ScriptedSupplier(), new ManualClock(Start), new StopBeforeSave(), new RaceBeforeSave());
             var connectionString = contract.EmptyDatabase();
             var services = new ServiceCollection();
-            services.AddLogging();
+            var log = new CapturedLog();
+            services.AddLogging(b => b.AddProvider(log));
             services.AddSingleton<ICallerAccessor, AmbientCaller>();
             services.AddEolent(b => b.AddModule(new AuditModule()).AddModule(new BookingsModule()));
             services.AddEolentTenancy();
@@ -409,7 +552,7 @@ public abstract class OutsideCallContract
             using var scope = provider.CreateScope();
             using var tenant = AmbientTenantContext.Use(TenantA);
             scope.ServiceProvider.GetRequiredService<BookingsContext>().Database.EnsureCreated();
-            return new World(provider, supplier, clock, stop, race);
+            return new World(provider, supplier, clock, stop, race) { Log = log };
         }
 
         public ValueTask DisposeAsync() => _services.DisposeAsync();
@@ -420,6 +563,20 @@ public abstract class OutsideCallContract
             services.GetRequiredService<BookingsContext>().Add(booking);
             await services.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
             return booking.Id;
+        });
+
+        // Bookings sent now and left in flight, without a call; their references.
+        public Task<HashSet<string>> AddSentAsync(int count) => AsPersonAsync(async services =>
+        {
+            var bookings = Enumerable.Range(0, count).Select(static _ => new Booking { Id = Guid.CreateVersion7(), Item = "a room" }).ToList();
+            foreach (var booking in bookings)
+            {
+                booking.Send(Clock.GetUtcNow());
+                services.GetRequiredService<BookingsContext>().Add(booking);
+            }
+
+            await services.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+            return bookings.Select(static b => b.Reference!).ToHashSet(StringComparer.Ordinal);
         });
 
         public Task<Booking> ConfirmAsync(Guid id) => AsPersonAsync(s => s.GetRequiredService<ConfirmBooking>().RunAsync(id, CancellationToken.None));

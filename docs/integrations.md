@@ -86,6 +86,7 @@ public void Send(DateTimeOffset now)
     State = BookingState.InFlight;
     Reference ??= "BK-" + Id.ToString("N");
     SentAt = now;
+    AskedAt = now;
     Sending++;
     ReportedAt = null;
 }
@@ -218,46 +219,106 @@ public async Task<string> BookAsync(string reference, string item, CancellationT
 {
     using var response = await http.PostAsJsonAsync("bookings", new { reference, item }, cancellationToken).ConfigureAwait(false);
     await response.EnsureSuccessOrThrowAsync(cancellationToken).ConfigureAwait(false);
-    return (await response.Content.ReadFromJsonAsync<Booked>(cancellationToken).ConfigureAwait(false))!.Number;
+    return await NumberAsync(response, cancellationToken).ConfigureAwait(false);
 }
 
 public async Task<string?> FindAsync(string reference, CancellationToken cancellationToken)
 {
     using var response = await http.GetAsync(new Uri("bookings/" + Uri.EscapeDataString(reference), UriKind.Relative), cancellationToken).ConfigureAwait(false);
-    if (response.StatusCode == HttpStatusCode.NotFound)
+    try
+    {
+        await response.EnsureSuccessOrThrowAsync(cancellationToken).ConfigureAwait(false);
+    }
+    catch (OutgoingCallException failure) when (failure.StatusCode == HttpStatusCode.NotFound && SaysNoBooking(failure.ResponseBody, reference))
     {
         return null;
     }
 
-    await response.EnsureSuccessOrThrowAsync(cancellationToken).ConfigureAwait(false);
-    return (await response.Content.ReadFromJsonAsync<Booked>(cancellationToken).ConfigureAwait(false))!.Number;
+    return await NumberAsync(response, cancellationToken).ConfigureAwait(false);
+}
+
+// The supplier's own "no such booking". Any other 404 (a wrong address, a proxy) says nothing about the booking.
+private static bool SaysNoBooking(string? body, string reference)
+{
+    try
+    {
+        return JsonSerializer.Deserialize<Missing>(body ?? "null", JsonSerializerOptions.Web) is { Code: "booking_not_found" } missing
+            && missing.Reference == reference;
+    }
+    catch (JsonException)
+    {
+        return false;
+    }
+}
+
+private static async Task<string> NumberAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+{
+    try
+    {
+        var booked = await response.Content.ReadFromJsonAsync<Booked>(cancellationToken).ConfigureAwait(false);
+        return booked?.Number is { Length: > 0 } number ? number : throw new UnreadableAnswerException();
+    }
+    catch (Exception unreadable) when (unreadable is JsonException or NotSupportedException or InvalidOperationException)
+    {
+        throw new UnreadableAnswerException();
+    }
 }
 ```
 
-A success answer that cannot be read (a body that is not what is expected) throws like any bug: the booking stays in flight and the job settles it.
+Two answers need care. **A `404` does not by itself say that there is no booking:** a wrong base address, a proxy or a gateway without the route answers `404` to every question, and a job that believed it would open every booking in flight. So the client takes only the supplier's own answer, a `404` whose body names the missing booking (here `{"code":"booking_not_found","reference":"BK-…"}`); any other `404` stays a failed call. **A success answer that cannot be read** says nothing either: the client throws `UnreadableAnswerException`, without the body. In the use case it ends the request like any failure and the booking stays in flight.
 
 #### What is left in flight: a job
 
 A booking stays `InFlight` when no answer came, and when the process stopped between the call and the second commit: nothing claims success, and a second request does not call again. A job asks the supplier with the reference and settles what it learns. It leaves alone a booking sent less than five minutes ago, which may still be on its way.
 
+**Every booking gets its turn.** The job reads pages of 100 and goes through them until none is left, at most 1,000 bookings in one run. It takes them by the time of the last question (at first the time sent) and the id, and notes that time before each question. So bookings that the supplier never answers for do not hide the later ones, within a run or between runs. Noting the question sets one column: it is not a change of the booking, so it makes no new version and no audit entry.
+
+<!-- excerpt: tests/Shared/OutsideCallContract/Infrastructure.cs paging -->
+```csharp
+public async Task<IReadOnlyList<Booking>> InFlightAsync(DateTimeOffset sentBefore, DateTimeOffset askedBefore, Booking? after, int limit, CancellationToken cancellationToken)
+{
+    var due = context.Set<Booking>().AsNoTracking()
+        .Where(b => b.State == BookingState.InFlight && b.SentAt < sentBefore && b.AskedAt < askedBefore);
+    if (after is not null)
+    {
+        due = due.Where(b => b.AskedAt > after.AskedAt || (b.AskedAt == after.AskedAt && b.Id.CompareTo(after.Id) > 0));
+    }
+
+    return await due.OrderBy(b => b.AskedAt).ThenBy(b => b.Id).Take(limit).ToListAsync(cancellationToken).ConfigureAwait(false);
+}
+
+// One column, set in the database: no new version, so nobody's edit is refused for it, and no audit entry every five minutes.
+public Task MarkAskedAsync(Guid id, DateTimeOffset at, CancellationToken cancellationToken)
+    => context.Set<Booking>().Where(b => b.Id == id).ExecuteUpdateAsync(s => s.SetProperty(b => b.AskedAt, at), cancellationToken);
+```
+
+The job itself:
+
 <!-- excerpt: tests/Shared/OutsideCallContract/SettleBookingsJob.cs job -->
 ```csharp
+private const int PageSize = 100;
+
+/// <summary>One run asks about this many at most; the next run goes on with those not asked for the longest.</summary>
+public const int MostPerRun = 1000;
+
 public async Task RunAsync(JobContext context, CancellationToken cancellationToken)
 {
     var unanswered = 0;
-    foreach (var booking in await store.InFlightSinceAsync(time.GetUtcNow() - SettleAfter, 100, cancellationToken).ConfigureAwait(false))
+    await foreach (var booking in ToAskAsync(time.GetUtcNow(), cancellationToken).ConfigureAwait(false))
     {
         string? number;
         try
         {
             number = await supplier.FindAsync(booking.Reference!, cancellationToken).ConfigureAwait(false);
         }
-        catch (OutgoingCallException failure)
+        catch (Exception failure) when (failure is OutgoingCallException or UnreadableAnswerException)
         {
-            // The supplier cannot be asked: nothing is known, so nothing changes.
+            // Nothing is known about this booking, so nothing changes. The others are still asked about.
             unanswered++;
+            var call = failure as OutgoingCallException;
+            LogUnanswered(logger, booking.Id, call?.Kind.ToString() ?? "unreadable answer", (int?)call?.StatusCode);
             await ReportAsync(booking, cancellationToken).ConfigureAwait(false);
-            if (failure.Kind is OutgoingCallFailureKind.NotConfigured or OutgoingCallFailureKind.CircuitOpen)
+            if (call?.Kind is OutgoingCallFailureKind.NotConfigured or OutgoingCallFailureKind.CircuitOpen)
             {
                 break; // the next call would fare no better
             }
@@ -278,10 +339,32 @@ public async Task RunAsync(JobContext context, CancellationToken cancellationTok
         throw new EolentUnavailableException("The supplier could not be asked about every booking in flight.");
     }
 }
+
+// Page after page, the longest unasked first. Each is marked before its question, so whatever comes of it, another is first next time.
+private async IAsyncEnumerable<Booking> ToAskAsync(DateTimeOffset started, [EnumeratorCancellation] CancellationToken cancellationToken)
+{
+    Booking? last = null;
+    for (var asked = 0; asked < MostPerRun; asked += PageSize)
+    {
+        var page = await store.InFlightAsync(started - SettleAfter, started, last, PageSize, cancellationToken).ConfigureAwait(false);
+        foreach (var booking in page)
+        {
+            await store.MarkAskedAsync(booking.Id, started, cancellationToken).ConfigureAwait(false);
+            yield return booking;
+        }
+
+        if (page.Count < PageSize)
+        {
+            yield break;
+        }
+
+        last = page[^1];
+    }
+}
 ```
 
 - **"No booking with this reference" opens the booking again.** This is safe only because the supplier books one reference once: should the first call still arrive, or a person send the booking again, there is one booking. With a supplier that does not promise that, do not reopen it: leave it in flight and give a person an action that settles it.
-- **When the supplier cannot be asked,** nothing changes. The run fails, so the scheduler retries it and it shows among the failed runs; after a day the booking publishes `bookings.booking.unsettled`, once, for a person to look at. With a supplier that offers no way to ask, there is no job to write: publish that event when the answer is missing and let a person settle it.
+- **When a question settles nothing** (no answer, a refusal that is not "no such booking", an unreadable body), that booking stays as it is, the job logs its id with the kind of failure, never the body, and goes on with the others. Only a client that is not configured or has an open circuit stops the run. The run fails, so the scheduler retries it and it shows among the failed runs; a day after it was sent the booking publishes `bookings.booking.unsettled`, once, for a person to look at. With a supplier that offers no way to ask, there is no job to write: publish that event when the answer is missing and let a person settle it.
 
 The module declares the events and the job, and registers it with `services.AddEolentJob<SettleBookingsJob>("Bookings.Jobs.Settle")`:
 

@@ -42,6 +42,9 @@ public sealed class Booking : ITenantScoped, IVersioned
 
     public DateTimeOffset? SentAt { get; set; }
 
+    /// <summary>When the settle job last asked about it; until then, when it was sent. The job takes the longest unasked first.</summary>
+    public DateTimeOffset? AskedAt { get; set; }
+
     /// <summary>Which sending this is, from 1: an answer counts only for the sending it was asked about.</summary>
     public int Sending { get; set; }
 
@@ -54,6 +57,7 @@ public sealed class Booking : ITenantScoped, IVersioned
         State = BookingState.InFlight;
         Reference ??= "BK-" + Id.ToString("N");
         SentAt = now;
+        AskedAt = now;
         Sending++;
         ReportedAt = null;
     }

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Bookings.Domain;
@@ -8,6 +10,7 @@ using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Outgoing;
 using Eolent.Kernel.Persistence;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Bookings.Application;
 
@@ -15,7 +18,7 @@ namespace Eolent.Bookings.Application;
 /// Settles the bookings left in flight (no answer, or the process stopped) by asking the supplier with our reference. It runs per tenant and
 /// is safe to run again.
 /// </summary>
-public sealed class SettleBookingsJob(IBookingStore store, ISupplier supplier, IConflictRetry retry, TimeProvider time) : IJob
+public sealed partial class SettleBookingsJob(IBookingStore store, ISupplier supplier, IConflictRetry retry, TimeProvider time, ILogger<SettleBookingsJob> logger) : IJob
 {
     /// <summary>Longer than the whole call of a request can take, so a booking that is still on its way is not judged.</summary>
     public static readonly TimeSpan SettleAfter = TimeSpan.FromMinutes(5);
@@ -24,22 +27,29 @@ public sealed class SettleBookingsJob(IBookingStore store, ISupplier supplier, I
     public static readonly TimeSpan ReportAfter = TimeSpan.FromDays(1);
 
     // docs: begin job
+    private const int PageSize = 100;
+
+    /// <summary>One run asks about this many at most; the next run goes on with those not asked for the longest.</summary>
+    public const int MostPerRun = 1000;
+
     public async Task RunAsync(JobContext context, CancellationToken cancellationToken)
     {
         var unanswered = 0;
-        foreach (var booking in await store.InFlightSinceAsync(time.GetUtcNow() - SettleAfter, 100, cancellationToken).ConfigureAwait(false))
+        await foreach (var booking in ToAskAsync(time.GetUtcNow(), cancellationToken).ConfigureAwait(false))
         {
             string? number;
             try
             {
                 number = await supplier.FindAsync(booking.Reference!, cancellationToken).ConfigureAwait(false);
             }
-            catch (OutgoingCallException failure)
+            catch (Exception failure) when (failure is OutgoingCallException or UnreadableAnswerException)
             {
-                // The supplier cannot be asked: nothing is known, so nothing changes.
+                // Nothing is known about this booking, so nothing changes. The others are still asked about.
                 unanswered++;
+                var call = failure as OutgoingCallException;
+                LogUnanswered(logger, booking.Id, call?.Kind.ToString() ?? "unreadable answer", (int?)call?.StatusCode);
                 await ReportAsync(booking, cancellationToken).ConfigureAwait(false);
-                if (failure.Kind is OutgoingCallFailureKind.NotConfigured or OutgoingCallFailureKind.CircuitOpen)
+                if (call?.Kind is OutgoingCallFailureKind.NotConfigured or OutgoingCallFailureKind.CircuitOpen)
                 {
                     break; // the next call would fare no better
                 }
@@ -61,6 +71,28 @@ public sealed class SettleBookingsJob(IBookingStore store, ISupplier supplier, I
         }
     }
 
+    // Page after page, the longest unasked first. Each is marked before its question, so whatever comes of it, another is first next time.
+    private async IAsyncEnumerable<Booking> ToAskAsync(DateTimeOffset started, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        Booking? last = null;
+        for (var asked = 0; asked < MostPerRun; asked += PageSize)
+        {
+            var page = await store.InFlightAsync(started - SettleAfter, started, last, PageSize, cancellationToken).ConfigureAwait(false);
+            foreach (var booking in page)
+            {
+                await store.MarkAskedAsync(booking.Id, started, cancellationToken).ConfigureAwait(false);
+                yield return booking;
+            }
+
+            if (page.Count < PageSize)
+            {
+                yield break;
+            }
+
+            last = page[^1];
+        }
+    }
+
     // docs: end job
     private Task ReportAsync(Booking seen, CancellationToken cancellationToken)
         => seen.ReportedAt is not null || seen.SentAt > time.GetUtcNow() - ReportAfter
@@ -77,4 +109,8 @@ public sealed class SettleBookingsJob(IBookingStore store, ISupplier supplier, I
                     }
                 },
                 cancellationToken);
+
+    // Never the answer's body or the exception's text: they may hold personal data.
+    [LoggerMessage(LogLevel.Warning, "Booking {BookingId} is still in flight, the supplier's answer did not settle it: {Reason}, status {Status}")]
+    private static partial void LogUnanswered(ILogger logger, Guid bookingId, string reason, int? status);
 }
