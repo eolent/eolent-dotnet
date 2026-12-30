@@ -99,13 +99,15 @@ internal static partial class LoadAdd
         var csproj = Path.Combine(project, app + ".Load.csproj");
         var created = !File.Exists(csproj);
         Keep(session, csproj, ProjectFile(app));
-        Keep(session, Path.Combine(project, "Program.cs"), ProgramFile(app, File.ReadAllText(host is var path ? Path.Combine(Path.GetDirectoryName(path)!, "Program.cs") : path), draft.Writers));
+        Keep(session, Path.Combine(project, "Program.cs"), ProgramFile(app, File.ReadAllText(Path.Combine(Path.GetDirectoryName(host)!, "Program.cs")), draft.Writers));
         Keep(session, Path.Combine(root, "load", "mapping.json"), draft.Mapping);
         Keep(session, Path.Combine(root, "load", "gaps.md"), "# What `eolent load add` could not fill in\n\n" + (draft.Gaps.Count == 0 ? "Nothing.\n" : string.Concat(draft.Gaps.Select(static g => "- " + g + "\n"))));
 
         session.Edit(host, "lets the load project use the host's database context", text => text.Contains($"InternalsVisibleTo Include=\"{app}.Load\"", StringComparison.Ordinal)
             ? text
             : text.Replace("</Project>", $"  <ItemGroup>\n    <InternalsVisibleTo Include=\"{app}.Load\" />\n  </ItemGroup>\n\n</Project>", StringComparison.Ordinal));
+        // The application owns the migrations, so it has the tables of the load too.
+        session.Edit(Path.Combine(Path.GetDirectoryName(host)!, "Program.cs"), "the load map in the application's model", AddLoadMap);
         var packages = Path.Combine(root, "Directory.Packages.props");
         if (File.Exists(packages))
         {
@@ -132,6 +134,7 @@ internal static partial class LoadAdd
 
         session.Gaps.AddRange(draft.Gaps);
         session.Hint($"Read load/gaps.md ({draft.Gaps.Count}) and finish load/mapping.json and its checks");
+        session.Hint("`eolent migrations add AddLoadMap`, then apply it to the database of the application");
         session.Hint("Set the variables: APP_CONNECTION (the application's database), EOLENT_LOAD_SOURCE (the old one, a user that only reads), and for a run `set -a; . load/load-key.env; set +a` (keep a copy of the key outside the repository)");
         session.Hint("Then `eolent load plan`");
         return null;
@@ -141,6 +144,24 @@ internal static partial class LoadAdd
 
     [GeneratedRegex("^[a-z][a-z0-9-]{0,30}$")]
     private static partial Regex SourceName();
+
+    private static string AddLoadMap(string program)
+    {
+        if (program.Contains("AddEolentLoadMap()", StringComparison.Ordinal))
+        {
+            return program;
+        }
+
+        var lines = program.ReplaceLineEndings("\n").Split('\n').ToList();
+        var at = lines.FindIndex(static l => l.StartsWith("builder.Services.AddEolentData<", StringComparison.Ordinal));
+        if (at < 0)
+        {
+            throw new InvalidOperationException("no line builder.Services.AddEolentData<...>: add builder.Services.AddEolentLoadMap(); where the host registers its services.");
+        }
+
+        lines.Insert(at + 1, "// The tables of a load from an old system (spec/load.md): in this application's migrations.\nbuilder.Services.AddEolentLoadMap();");
+        return string.Join('\n', lines);
+    }
 
     // A file the person has not got yet; one that exists is theirs.
     private static void Keep(Session session, string path, string text)
