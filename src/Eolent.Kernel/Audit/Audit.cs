@@ -221,9 +221,10 @@ public sealed class AuditEntryFactory
     private readonly IIdGenerator _ids;
     private readonly TimeProvider _time;
     private readonly AuditOptions _options;
+    private readonly Errors.Warnings? _warnings;
 
     /// <summary>Creates the factory.</summary>
-    public AuditEntryFactory(EventEnvelopeFactory events, IEventContextAccessor context, IIdGenerator ids, TimeProvider time, AuditOptions options, ICallerAccessor? caller = null)
+    public AuditEntryFactory(EventEnvelopeFactory events, IEventContextAccessor context, IIdGenerator ids, TimeProvider time, AuditOptions options, ICallerAccessor? caller = null, Errors.Warnings? warnings = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(context);
@@ -236,6 +237,7 @@ public sealed class AuditEntryFactory
         _time = time;
         _options = options;
         _caller = caller;
+        _warnings = warnings;
     }
 
     /// <summary>
@@ -311,6 +313,12 @@ public sealed class AuditEntryFactory
         if (context.ActorType == ActorType.Agent)
         {
             entry["onBehalfOf"] = new JsonObject { ["type"] = "user", ["id"] = context.OnBehalfOf };
+        }
+
+        // The warnings that the change of this record passed (spec/warnings.md section 4).
+        if (resourceId is not null && _warnings?.Take(resourceId) is { Count: > 0 } passed)
+        {
+            entry["confirmed"] = new JsonArray([.. passed.Select(static c => (JsonNode)new JsonObject { ["code"] = c })]);
         }
 
         if (changes.Count > 0)

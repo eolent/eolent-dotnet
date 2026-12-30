@@ -308,6 +308,12 @@ public sealed record ManifestError
     public string? Description { get; init; }
 
     public IReadOnlyList<string> Arguments { get; init; } = [];
+
+    /// <summary>A refusal that a person may confirm (spec/warnings.md).</summary>
+    public bool Warning { get; init; }
+
+    /// <summary>Who may confirm the warning: a tenant permission of the module; null means whoever may run the operation.</summary>
+    public string? Permission { get; init; }
 }
 
 public sealed record ManifestUi

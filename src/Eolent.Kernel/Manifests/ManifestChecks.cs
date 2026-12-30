@@ -53,6 +53,27 @@ internal static class ManifestChecks
             {
                 problems.Add($"error code \"{error.Code}\" must start with \"{prefix}\"");
             }
+
+            if (error.Warning && error.Status != 400)
+            {
+                problems.Add($"error code \"{error.Code}\" is a warning, so its status is 400");
+            }
+
+            if (error.Permission is { } confirm)
+            {
+                if (!error.Warning)
+                {
+                    problems.Add($"error code \"{error.Code}\" has a permission but is not a warning");
+                }
+                else if (!permissions.TryGetValue(confirm, out var declared))
+                {
+                    problems.Add($"error code \"{error.Code}\" names undeclared permission \"{confirm}\"");
+                }
+                else if (declared.Scope != PermissionScope.Tenant)
+                {
+                    problems.Add($"error code \"{error.Code}\" names permission \"{confirm}\", which is not of scope tenant");
+                }
+            }
         }
 
         foreach (var entity in manifest.Entities.Where(static e => e.RecordAccess is not null))

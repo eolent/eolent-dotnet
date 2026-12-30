@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Eolent.Kernel.Errors;
 
@@ -160,6 +161,9 @@ public sealed class ConcurrencyConflictException : EolentException
 /// <param name="Arguments">The named arguments of the item's message.</param>
 public sealed record ValidationItem(string Code, string? BodyPath = null, string? Parameter = null, IReadOnlyDictionary<string, object?>? Arguments = null)
 {
+    /// <summary>The key of a warning that the caller may confirm (spec/warnings.md), sent as <c>confirm</c>; null for an error.</summary>
+    public string? Confirm { get; init; }
+
     /// <summary>The value is missing.</summary>
     public static ValidationItem Required(string bodyPath) => new("Eolent.Validation.Required", bodyPath);
 
@@ -182,7 +186,8 @@ public sealed class EolentValidationException : EolentException
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentOutOfRangeException.ThrowIfZero(items.Count);
-        Items = items;
+        // Where the list is cut, the errors stay (spec/warnings.md section 2).
+        Items = items.Any(static i => i.Confirm is not null) ? [.. items.OrderBy(static i => i.Confirm is null ? 0 : 1)] : items;
     }
 
     /// <summary>Creates the error with a message for the log.</summary>

@@ -32,6 +32,9 @@ public interface IUnitOfWork
         return work(cancellationToken);
     }
 
+    /// <summary>Whether this unit of work is running a batch (<see cref="ExecuteBatchAsync{T}"/>).</summary>
+    bool InBatch => false;
+
     /// <summary>
     /// Runs many items of work, each of them an ordinary use case with its own <see cref="CommitAsync"/>, in one outer unit of work that keeps all of them or none (spec/import.md). Inside it a commit saves but
     /// commits nothing, and the outbox is not woken. When <paramref name="keep"/> answers <c>true</c> for what <paramref name="work"/> returned, everything is committed; otherwise everything is rolled back: no record,
@@ -171,6 +174,9 @@ public abstract class UnitOfWorkBase : IUnitOfWork
         _failed = false;
         _outbox.Clear();
     }
+
+    /// <inheritdoc />
+    public virtual bool InBatch => false;
 
     /// <inheritdoc />
     public virtual Task<T> ExecuteSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)

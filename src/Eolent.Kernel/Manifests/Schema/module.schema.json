@@ -334,6 +334,16 @@
           "type": "array",
           "items": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" },
           "uniqueItems": true
+        },
+        "warning": {
+          "description": "A refusal that a person may confirm (spec/warnings.md); status 400.",
+          "type": "boolean",
+          "default": false
+        },
+        "permission": {
+          "description": "With warning: the tenant permission of the module needed to confirm.",
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)+$"
         }
       }
     },
