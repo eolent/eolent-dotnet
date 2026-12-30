@@ -33,11 +33,25 @@ public sealed class ApiRouteTests : IDisposable
     [InlineData("Customer", "Customers", "customers", "customerId")]
     [InlineData("WorkItem", "WorkItems", "work-items", "workItemId")]
     [InlineData("VATRate", "VATRates", "vat-rates", "vatRateId")]
+    [InlineData("API", "APIs", "apis", "apiId")]
+    [InlineData("URLsList", "URLsLists", "urls-lists", "urlsListId")]
+    [InlineData("ITIssue", "ITIssues", "it-issues", "itIssueId")]
     [InlineData("Sha256Hash", "Sha256Hashes", "sha256-hashes", "sha256HashId")]
     public void A_path_is_the_words_of_the_plural_and_the_id_is_in_camel_case(string entity, string plural, string segment, string id)
     {
         Assert.Equal(segment, ApiRoute.SegmentOf(plural));
         Assert.Equal(id, ApiRoute.IdParamOf(entity));
+    }
+
+    // An entity that has a list and no call for one record: the id is written as the release that wrote the path would have.
+    [Theory]
+    [InlineData("party-customers", "partyCustomerId")]
+    [InlineData("partycustomers", "partycustomerId")]
+    public void An_entity_without_a_call_for_one_record_gets_the_id_of_its_own_path(string segment, string id)
+    {
+        var route = ApiRoute.Read($"endpoints.MapGet(\"/api/v1/{segment}\", ListAsync);", "PartyCustomer", "PartyCustomers");
+
+        Assert.Equal((segment, id), (route.Segment, route.IdParam));
     }
 
     private const string Api = "src/Octo.Supply/Octo.Supply.Api/";
