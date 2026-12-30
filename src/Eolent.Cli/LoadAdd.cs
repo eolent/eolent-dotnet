@@ -582,7 +582,7 @@ internal static partial class LoadAdd
         return $$"""
             // The load program of this application (spec/load.md), written by `eolent load add`. It registers what the host registers: keep the two alike.
             #pragma warning disable IDE0005
-            {{string.Join('\n', usings)}}
+            {{CSharpUsings.Sort(string.Join('\n', usings))}}
 
             namespace {{app}}.Load;
 
