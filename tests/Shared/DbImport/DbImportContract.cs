@@ -287,6 +287,27 @@ public abstract class DbImportContract
         Assert.Equal("imported by the module Catalog", report.Table("party_persons")!.Reason);
     }
 
+    [Fact]
+    public async Task A_table_that_an_earlier_module_holds_in_no_entity_is_not_said_to_be_imported()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        Assert.Equal(0, await folder.RunAsync(database, "--module", "Catalog", "--tables", "parties,party_companies,party_customers,party_persons,party_suppliers"));
+        folder.Change(report => report.Entities.RemoveAll(e => e.RequiredParts is ["party_persons"]), "Catalog");
+
+        await folder.ImportAsync(database);
+
+        var reason = folder.Report().Table("party_persons")!.Reason!;
+        Assert.DoesNotContain("imported by", reason, StringComparison.Ordinal);
+        Assert.Contains("the module Catalog, which holds it in no entity", reason, StringComparison.Ordinal);
+        Assert.Equal("imported by the module Catalog", folder.Report().Table("parties")!.Reason);
+
+        // What the reason tells the owner to do works.
+        folder.Change(report => report.Table("party_persons")!.Decision = "skip", "Catalog");
+        await folder.ImportAsync(database);
+        Assert.Equal("import", folder.Report().Table("party_persons")!.Decision);
+    }
+
     [Theory]
     [InlineData("party_persons")]
     [InlineData("party_companies,party_persons")]
