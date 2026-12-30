@@ -39,6 +39,11 @@ public sealed class PluralTests : IDisposable
         Assert.Equal(written, Snapshot());
         var plurals = Entities.Select(PluralOf);
         Assert.Equal("Categories VATClasses Days Quizzes Boxs", string.Join(' ', plurals));
+
+        // A plain `s` is recognised in the manifest too, where the definition is gone.
+        File.Delete(Path.Combine(_root, "src", "Octo.Tracker", "entities", "Box.json"));
+        await RunAsync("entity", "add", "Box", "--module", "Tracker");
+        Assert.Equal(written, Snapshot());
     }
 
     private void Application()

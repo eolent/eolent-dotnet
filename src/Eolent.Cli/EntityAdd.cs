@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 namespace Eolent.Cli;
@@ -161,7 +162,7 @@ public sealed partial class CliApp
         }
 
         // The default is for a new entity: one that is there keeps the plural it was written with.
-        if (args.Get("plural") is null && RecordedPlural(moduleFolder, name) is { } recorded)
+        if (args.Get("plural") is null && RecordedPlural(moduleFolder, module, Path.Combine(moduleFolder, $"{prefix}.{module}.Api", "module.json"), name) is { } recorded)
         {
             plural = recorded;
         }
@@ -496,23 +497,28 @@ public sealed partial class CliApp
         return problem is null ? folder : null;
     }
 
-    /// <summary>
-    /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
-    /// definition now exists) replaces it; the entity's own files are what is checked for another definition.
-    /// </summary>
-    // The plural of the entity's definition, where the entity has one.
-    private static string? RecordedPlural(string moduleFolder, string entity)
+    // The plural an entity that is there was written with: from its definition, or, where that file is gone, the plain `s` of earlier versions if the manifest has its permissions.
+    private static string? RecordedPlural(string moduleFolder, string module, string manifest, string entity)
     {
-        var path = WebDefinition.PathOf(moduleFolder, entity);
-        if (!PascalName().IsMatch(entity) || !File.Exists(path))
+        if (!PascalName().IsMatch(entity))
         {
             return null;
         }
 
         try
         {
-            using var definition = JsonDocument.Parse(File.ReadAllText(path));
-            return definition.RootElement.TryGetProperty("plural", out var plural) && plural.GetString() is { } said && PascalName().IsMatch(said) ? said : null;
+            var path = WebDefinition.PathOf(moduleFolder, entity);
+            if (File.Exists(path))
+            {
+                using var definition = JsonDocument.Parse(File.ReadAllText(path));
+                return definition.RootElement.TryGetProperty("plural", out var plural) && plural.GetString() is { } said && PascalName().IsMatch(said) ? said : null;
+            }
+
+            return File.Exists(manifest)
+                && (JsonNode.Parse(File.ReadAllText(manifest)) as JsonObject)?["permissions"] is JsonArray permissions
+                && permissions.OfType<JsonObject>().Any(p => p["name"] is JsonValue name && name.TryGetValue<string>(out var said) && said == $"{module}.{entity}s")
+                ? entity + "s"
+                : null;
         }
         catch (JsonException)
         {
@@ -520,6 +526,10 @@ public sealed partial class CliApp
         }
     }
 
+    /// <summary>
+    /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
+    /// definition now exists) replaces it; the entity's own files are what is checked for another definition.
+    /// </summary>
     internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false)
     {
         var path = WebDefinition.PathOf(moduleFolder, entity.Name);
