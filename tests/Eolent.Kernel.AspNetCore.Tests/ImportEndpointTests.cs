@@ -322,4 +322,31 @@ public sealed class ImportEndpointTests
                 })).StartAsync();
         });
     }
+
+    [Fact]
+    public async Task An_application_with_no_module_maps_an_import_to_read_its_endpoints()
+    {
+        using var host = await new HostBuilder().ConfigureWebHost(web => web
+            .UseTestServer()
+            .ConfigureServices(services =>
+            {
+                services.AddRouting();
+                services.AddEolent(static _ => { });
+            })
+            .Configure(app =>
+            {
+                app.UseRouting();
+                app.UseEndpoints(endpoints => endpoints.MapImport(new ImportAction<OrderBody>
+                {
+                    Module = "shop",
+                    Entity = "Order",
+                    CollectionPath = "/api/v1/orders",
+                    OperationPrefix = "shopOrders",
+                    ImportPermission = "Shop.Orders.Import",
+                    CreatePermission = "Shop.Orders.Create",
+                    Validate = static _ => { },
+                    Create = static (_, _, _) => Task.FromResult<object>(1),
+                }));
+            })).StartAsync();
+    }
 }

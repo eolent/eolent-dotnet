@@ -21,7 +21,7 @@ eolent entity add Comment --module Tracker --ui \
 
 `ref=Ticket` says that `ticketId` holds the id of a `Ticket` of this module. The backend keeps a plain `Guid`; the comment's screen gets a picker of tickets (a box that searches the ticket list as you type) instead of a text box that wants a pasted id. The target must exist, have its screens, and have a list that searches, which every entity `eolent module add` and `eolent entity add` writes does.
 
-Each entity got its model class, its validation, its store, its service (the use cases), its lookup contract for other modules, its endpoints, its tests, and four permissions (the group, Read, Create, Update) in the module's manifest, `module.json`. Nothing was copied by hand and nothing needs editing to work. Look at the permissions:
+Each entity got its model class, its validation, its store, its service (the use cases), its lookup contract for other modules, its endpoints, its tests, and five permissions (the group, Read, Create, Update, Import) in the module's manifest, `module.json`. Nothing was copied by hand and nothing needs editing to work. Look at the permissions:
 
 ```bash run
 jq -r '.permissions[].name' src/Tickets.Tracker/Tickets.Tracker.Api/module.json
@@ -32,13 +32,15 @@ Tracker.Tickets
 Tracker.Tickets.Read
 Tracker.Tickets.Create
 Tracker.Tickets.Update
+Tracker.Tickets.Import
 Tracker.Comments
 Tracker.Comments.Read
 Tracker.Comments.Create
 Tracker.Comments.Update
+Tracker.Comments.Import
 ```
 
-The group (`Tracker.Tickets`) holds the three below it; a role that holds a group holds them all. A `Comment` belongs to a ticket through `ticketId`; the generated code does not check that the ticket exists, because that is a rule of *your* module. The way to ask is the ticket's lookup contract (`ITicketLookup` in `Tickets.Tracker.Contracts`), which is also what another module would use, since a module never reaches into another's tables.
+The group (`Tracker.Tickets`) holds the four below it; a role that holds a group holds them all. The two `Import` permissions let a person create many records at once from rows (`POST /api/v1/tickets/actions/import`, or the import screen), which also needs the matching `Create`. A `Comment` belongs to a ticket through `ticketId`; the generated code does not check that the ticket exists, because that is a rule of *your* module. The way to ask is the ticket's lookup contract (`ITicketLookup` in `Tickets.Tracker.Contracts`), which is also what another module would use, since a module never reaches into another's tables.
 
 Two more things the generator did not do, on purpose: it did not create a migration (a migration names a change to *your* database, so you make it), and it did not start anything. Make the migration and restart the host (stop it with Ctrl-C in its terminal first; in Development it applies the migration at start):
 
