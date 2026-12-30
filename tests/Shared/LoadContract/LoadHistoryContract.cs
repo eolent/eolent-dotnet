@@ -99,6 +99,24 @@ public abstract partial class LoadContract
     private static string Changes(JsonElement entry) => entry.TryGetProperty("changes", out var changes) ? changes.GetRawText().Replace(" ", string.Empty, StringComparison.Ordinal) : string.Empty;
 
     [Fact]
+    public async Task A_batch_of_history_whose_commit_arrived_before_the_connection_was_lost_is_not_written_again()
+    {
+        var lose = new LoseTheAnswerOfACommit { AtSaveOf = "history:" };
+        await using var host = await HostAsync(configure: services => services.ConfigureDbContext<LoadContext>(options => options.AddInterceptors(lose)));
+        WriteHistory();
+
+        var failure = await Assert.ThrowsAsync<LoadFailedException>(() => RunAsync(host, mapping: HistoryMapping));
+
+        Assert.Equal(1, lose.Lost);
+        // The batch was not run again: that would end in a duplicate key of its own rows.
+        Assert.StartsWith("The run stopped: CommitUnknownException", failure.Message, StringComparison.Ordinal);
+        var again = await RunAsync(host, mapping: HistoryMapping);
+        Assert.Equal((0, 5), (again.History[0].Written, again.History[0].Unchanged));
+        Assert.Equal((2, 0), (again.History[1].Written, again.History[1].Unchanged));
+        Assert.Equal(7, CarriedEntries(await LogAsync(host)).Count);
+    }
+
+    [Fact]
     public async Task Old_changes_become_entries_of_the_record_with_the_old_time_and_without_names()
     {
         await using var host = await HostAsync();

@@ -58,6 +58,24 @@ public abstract partial class LoadContract
     private static Task<List<StoredFile>> StoredAsync(Host host) => ReadAsync(host, TenantA, static db => db.Set<StoredFile>().AsNoTracking().OrderBy(static f => f.Size).ToListAsync());
 
     [Fact]
+    public async Task A_file_whose_commit_arrived_before_the_connection_was_lost_is_not_added_again_or_called_refused()
+    {
+        var lose = new LoseTheAnswerOfACommit { AtSaveOf = "file:" };
+        await using var host = await HostAsync(files: true, configure: services => services.ConfigureDbContext<LoadContext>(options => options.AddInterceptors(lose)));
+        WriteFiles();
+
+        var failure = await Assert.ThrowsAsync<LoadFailedException>(() => RunFilesAsync(host));
+
+        Assert.Equal(1, lose.Lost);
+        // The batch was not run again: that would end in a duplicate key of its own rows.
+        Assert.StartsWith("The run stopped: CommitUnknownException", failure.Message, StringComparison.Ordinal);
+        var again = await RunFilesAsync(host);
+        Assert.Equal((1, 1, 4), (again.Files[0].Added, again.Files[0].Unchanged, again.Files[0].Refused));
+        Assert.Equal(["Contract 1.pdf", "a.pdf"], (await StoredAsync(host)).Select(static f => f.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(2, await CountedAsync(host, "Files.StoredFile"));
+    }
+
+    [Fact]
     public async Task Old_files_are_added_with_the_checks_of_the_files_module_and_a_refused_one_does_not_stop_the_run()
     {
         await using var host = await HostAsync(files: true);

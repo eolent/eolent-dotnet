@@ -134,6 +134,7 @@ public static partial class LoadRunner
             var prepared = prepare();
             await CheckTenantAsync(services, tenantId, cancellationToken).ConfigureAwait(false);
             using var tenant = AmbientTenantContext.Use(tenantId);
+            using var once = CommitOnce.Enter();
             using var records = AmbientRecordScope.UseSystem();
             using var actor = AmbientEventContext.Use(new EventContext(tenantId, ActorType.System, null)
             {

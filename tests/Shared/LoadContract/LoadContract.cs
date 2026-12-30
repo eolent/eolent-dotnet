@@ -301,9 +301,22 @@ public abstract partial class LoadContract : IDisposable
     }
 
     // The database took the commit and only its answer was lost: a batch that is written again would be refused for keys that are its own.
-    private sealed class LoseTheAnswerOfACommit : DbTransactionInterceptor
+    private sealed class LoseTheAnswerOfACommit : DbTransactionInterceptor, ISaveChangesInterceptor
     {
         public bool Armed { get; set; }
+
+        // When set, the loss is armed by the save of a map row of this kind: "history:" or "file:".
+        public string? AtSaveOf { get; init; }
+
+        public ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (AtSaveOf is { } kind && Lost == 0 && eventData.Context!.ChangeTracker.Entries<LoadMapRow>().Any(e => e.State == EntityState.Added && e.Entity.Entity.StartsWith(kind, StringComparison.Ordinal)))
+            {
+                Armed = true;
+            }
+
+            return ValueTask.FromResult(result);
+        }
 
         public int Lost { get; private set; }
 
