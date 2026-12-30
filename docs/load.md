@@ -100,14 +100,21 @@ The load program needs the files module, its settings and `AddRecordFiles<T>` fo
 
 ## Large databases
 
-Measured on PostgreSQL with 1,000,000 records (`build/measure-load.sh`, a laptop, process memory including the runtime):
+Measured on PostgreSQL with `build/measure-load.sh`: a test application with customers and ten times as many invoices, four fifths of them with a paid date. The machine was a laptop with 10 processor cores, busy with other work, and PostgreSQL in a container with 8 GB. Memory is the peak of the whole process, the runtime included.
 
-| Command | Time | Memory |
+| Command | 11,000 rows: time, memory | 220,000 rows: time, memory |
 |---|---|---|
-| `check` | about 35 s | about 250 MB, whatever the size |
-| `duplicates` | about 4 s | about 620 MB at its peak; it grows by about 400 MB per million old rows |
-| `plan` | not measured | not measured; it keeps the identifiers of the rows in memory, so it grows with them |
-| `run` | not measured | not measured |
+| `plan` | 0.9 s, 197 MB | 4.5 s, 226 MB |
+| `run`, the first | 58 s, 252 MB | 8 min 40 s, 275 MB |
+| `run` again, nothing changed | 0.4 s, 249 MB | 12 s, 295 MB |
+| `check` | 0.4 s, 250 MB | 4.8 s, 259 MB |
+| `duplicates` | under 0.1 s, 233 MB | 0.2 s, 239 MB |
+| the counting pass of `run` with overwrite | 0.2 s, 249 MB | 3.6 s, 271 MB |
+
+- The first run takes its time in the database, not in the tool: every record is created by the application's own create, one row at a time. It loaded about 400 rows a second here, so a million rows would take about 40 minutes (not measured).
+- A run reads a table of the old database up to three times (for the number series, for what a confirmation asks about, and to load), and asks once for each user and each series. None of this showed in the times above.
+- Memory grows little with the rows: the tool keeps a short key of each row, not the row and not the load map.
+- What does grow: `duplicates` keeps the rows of the entities that have a merge rule, about 400 MB for a million of them, and the report and `check` keep the rows that were marked or rejected.
 
 ## Nobody writes during a check
 
