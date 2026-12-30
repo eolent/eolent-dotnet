@@ -19,6 +19,8 @@ public sealed record LoadRecord(Guid Id, string LegacyId)
 
     internal IReadOnlySet<string> MayMark { get; init; } = new HashSet<string>();
 
+    internal IReadOnlySet<string> Entities { get; init; } = new HashSet<string>();
+
     internal IReadOnlyList<(string Rule, string Field)> Marks => _marks;
 
     /// <summary>
@@ -37,6 +39,13 @@ public sealed record LoadRecord(Guid Id, string LegacyId)
 
         _marks.Add((rule, field ?? string.Empty));
     }
+
+    /// <summary>
+    /// Whether the mapping of this load fills <paramref name="entity"/>. A writer asks it where what is true of its record depends on what else the old system gives: an invoice of a source without payments is not known to be
+    /// unpaid.
+    /// </summary>
+    /// <param name="entity">The entity as a mapping names it, <c>Module.Entity</c>.</param>
+    public bool Loads(string entity) => Entities.Contains(entity);
 
     /// <summary>Names the record by its new id only: the legacy identifier can hold personal data.</summary>
     public override string ToString() => Id.ToString();
