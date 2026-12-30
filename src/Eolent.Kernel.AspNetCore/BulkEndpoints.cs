@@ -152,9 +152,25 @@ public static class BulkEndpoints
         var services = http.RequestServices;
         var json = services.GetService<IOptions<HttpJsonOptions>>()?.Value.SerializerOptions ?? JsonSerializerOptions.Web;
         var (items, set) = Read(await http.Request.ReadJsonBodyAsync<JsonElement>(http.RequestAborted).ConfigureAwait(false), limit, change, json);
-        var fields = change is null ? [] : set.EnumerateObject().Select(static p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var response = await RunBatchAsync(bulk, action, items, set, (item, provider, token) => one(bulk, provider, item, set, token), services, http.RequestAborted).ConfigureAwait(false);
         var unit = services.GetRequiredService<IUnitOfWork>();
-        var response = await unit.ExecuteBatchAsync(
+
+        // Nothing was kept, but the claim of an Idempotency-Key still has to be saved so that this answer can be stored.
+        if (response.Errors.Count > 0)
+        {
+            await unit.CommitAsync(http.RequestAborted).ConfigureAwait(false);
+            response = response with { Errors = await LocalizeAsync(http, response.Errors).ConfigureAwait(false) };
+        }
+
+        return Results.Ok(response);
+    }
+
+    // All records or none, in one transaction, with what each wrong one is; the answer's errors have no detail yet.
+    internal static async Task<BulkResponse> RunBatchAsync(BulkActions bulk, string action, IReadOnlyList<BulkItem> items, JsonElement set, Func<BulkItem, IServiceProvider, CancellationToken, Task<string?>> one, IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var fields = set.ValueKind != JsonValueKind.Object ? [] : set.EnumerateObject().Select(static p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var unit = services.GetRequiredService<IUnitOfWork>();
+        return await unit.ExecuteBatchAsync(
             async (batch, token) =>
             {
                 var done = new List<BulkItem>(items.Count);
@@ -164,7 +180,7 @@ public static class BulkEndpoints
                     var (row, item) = (i + 1, items[i]);
                     try
                     {
-                        await batch.RunAsync(async t => done.Add(new BulkItem(item.Id, await one(bulk, services, item, set, t).ConfigureAwait(false))), token).ConfigureAwait(false);
+                        await batch.RunAsync(async t => done.Add(new BulkItem(item.Id, await one(item, services, t).ConfigureAwait(false))), token).ConfigureAwait(false);
                     }
                     catch (EolentValidationException exception)
                     {
@@ -196,16 +212,7 @@ public static class BulkEndpoints
                 return new BulkResponse(done.Count, done, []);
             },
             static answer => answer.Errors.Count == 0,
-            http.RequestAborted).ConfigureAwait(false);
-
-        // Nothing was kept, but the claim of an Idempotency-Key still has to be saved so that this answer can be stored.
-        if (response.Errors.Count > 0)
-        {
-            await unit.CommitAsync(http.RequestAborted).ConfigureAwait(false);
-            response = response with { Errors = await LocalizeAsync(http, response.Errors).ConfigureAwait(false) };
-        }
-
-        return Results.Ok(response);
+            cancellationToken).ConfigureAwait(false);
     }
 
     // The property of set that a JSON Pointer of the update is about, when set carries it.
