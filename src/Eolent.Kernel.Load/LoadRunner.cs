@@ -68,6 +68,9 @@ public sealed class LoadRequest
     /// How long the audit log of the deployment keeps entries: an older change of the history is not written, and is listed (spec/load.md section 7.2). Null when entries are not removed.
     /// </summary>
     public TimeSpan? HistoryRetention { get; init; }
+
+    /// <summary>The folder of the mapping file, which the folders of "files" are relative to; the current directory when null.</summary>
+    public string? MappingFolder { get; init; }
 }
 
 /// <summary>What <c>--overwrite</c> and <c>--delete-gone</c> would do (spec/load.md section 9.2).</summary>
@@ -307,8 +310,13 @@ public static partial class LoadRunner
             var snapshot = await request.Source.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using (snapshot.ConfigureAwait(false))
             {
-                var canWrite = await snapshot.CanWriteAsync([.. plan.Entries.SelectMany(static e => e.Mapping.Join.Select(static j => j.Table).Prepend(e.Mapping.From)).Concat(plan.History.Select(static h => h.Mapping.From)).Distinct(StringComparer.Ordinal)], cancellationToken).ConfigureAwait(false);
+                var canWrite = await snapshot.CanWriteAsync([.. plan.Entries.SelectMany(static e => e.Mapping.Join.Select(static j => j.Table).Prepend(e.Mapping.From)).Concat(plan.History.Select(static h => h.Mapping.From)).Concat(plan.Files.Select(static f => f.Mapping.From)).Distinct(StringComparer.Ordinal)], cancellationToken).ConfigureAwait(false);
                 var results = new List<LoadEntryResult>();
+                if (PlanFiles.Missing(services, plan.Files, request.MappingFolder).ToList() is { Count: > 0 } missing)
+                {
+                    throw new LoadRefusedException(missing);
+                }
+
                 if (request.Mapping.Users is { } users)
                 {
                     _users = await LoadUsers.ResolveAsync(snapshot, users, request.Mapping.SecretColumns, request.UsersFile!, services, cancellationToken).ConfigureAwait(false);
@@ -350,6 +358,7 @@ public static partial class LoadRunner
                 await GoneAsync(cancellationToken).ConfigureAwait(false);
                 // After the records, the merges and what is gone: the history of a row is of the record that holds it now.
                 await CarryHistoryAsync(snapshot, cancellationToken).ConfigureAwait(false);
+                await AddFilesAsync(snapshot, cancellationToken).ConfigureAwait(false);
 
                 // What the last passes wrote is in the read models too.
                 foreach (var module in plan.Entries.Where(e => e.Mapping.Later.Count > 0 || _deletedGone > 0).Select(static e => e.Writer.Module).Distinct(StringComparer.Ordinal))
@@ -364,6 +373,7 @@ public static partial class LoadRunner
                     SourceUserCanWrite = canWrite,
                     Entries = results,
                     History = _history,
+                    Files = _files,
                     Rejected = _rejected,
                     Listed = _listed,
                     UnconfirmedGroups = _unfinished,

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
@@ -34,6 +35,9 @@ public sealed class LoadPlanRequest
 
     /// <summary>As <see cref="LoadRequest.HistoryRetention"/>.</summary>
     public TimeSpan? HistoryRetention { get; init; }
+
+    /// <summary>As <see cref="LoadRequest.MappingFolder"/>.</summary>
+    public string? MappingFolder { get; init; }
 }
 
 /// <summary>What one entry would read.</summary>
@@ -41,6 +45,14 @@ public sealed record LoadPlanEntry(string Entity, string Table, int Read, int Le
 
 /// <summary>Records that would be loaded with a mark that the values alone give. Marks of a module's rules appear in a run.</summary>
 public sealed record LoadPlanMark(string Entity, string Field, string Code, int Count);
+
+/// <summary>What a run would find of one part of "files". The type, size and content of a file are checked by the run.</summary>
+/// <param name="Entity">The entity.</param>
+/// <param name="From">The table of the files.</param>
+/// <param name="Read">The rows with a path.</param>
+/// <param name="Missing">The files that are not there.</param>
+/// <param name="Outside">The paths that leave the folder.</param>
+public sealed record LoadPlanFiles(string Entity, string From, int Read, int Missing, int Outside);
 
 /// <summary>What a run would carry of one part of "history".</summary>
 /// <param name="Entity">The entity.</param>
@@ -66,6 +78,9 @@ public sealed class LoadPlanReport
 
     /// <summary>Other things to look at.</summary>
     public required IReadOnlyList<LoadListed> Listed { get; init; }
+
+    /// <summary>What would be found of the old files.</summary>
+    public IReadOnlyList<LoadPlanFiles> Files { get; init; } = [];
 
     /// <summary>What would be carried of the old change history.</summary>
     public IReadOnlyList<LoadPlanHistory> History { get; init; } = [];
@@ -252,6 +267,33 @@ public static partial class LoadRunner
                         [.. history.Changes.Where(static c => c.Field is null).Select(static c => c.Mapping.Field).Distinct(StringComparer.Ordinal)]));
                 }
 
+                var files = new List<LoadPlanFiles>();
+                problems.AddRange(PlanFiles.Missing(services, plan.Files, request.MappingFolder));
+                foreach (var part in plan.Files)
+                {
+                    var root = LoadFolder.Root(request.MappingFolder, part.Mapping.Folder);
+                    var (read, missing, outside) = (0, 0, 0);
+                    await foreach (var values in snapshot.ReadAsync(part.Read, cancellationToken).ConfigureAwait(false))
+                    {
+                        if (values[part.Columns[part.Mapping.Path]] is not string { Length: > 0 } old)
+                        {
+                            continue;
+                        }
+
+                        read++;
+                        if (LoadFolder.Resolve(root, old) is not { } found)
+                        {
+                            outside++;
+                        }
+                        else if (!File.Exists(found))
+                        {
+                            missing++;
+                        }
+                    }
+
+                    files.Add(new LoadPlanFiles(part.Entity, part.Mapping.From, read, missing, outside));
+                }
+
                 var catalog = services.GetRequiredService<IModuleCatalog>();
                 return new LoadPlanReport
                 {
@@ -259,6 +301,7 @@ public static partial class LoadRunner
                     Rejected = rejected,
                     Listed = listed,
                     History = carried,
+                    Files = files,
                     Marked = [.. marks.Select(static m => new LoadPlanMark(m.Key.Entity, m.Key.Field, m.Key.Code, m.Value))],
                     NoImport = [.. plan.Entries.Where(e => catalog.Find(e.Writer.Module)!.Entities.Single(x => x.Name == e.Writer.Entity).Import is false).Select(static e => e.Entity).Distinct(StringComparer.Ordinal)],
                     UnconfirmedGroups = LoadMergeFile.Unfinished(lines),

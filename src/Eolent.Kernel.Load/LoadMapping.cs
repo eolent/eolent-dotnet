@@ -32,9 +32,7 @@ public sealed class LoadMapping
 
     internal IReadOnlyList<MappingSeries> Series { get; init; } = [];
 
-    // Parts that a run would have to act on and this version does not.
-
-    internal JsonElement? Files { get; init; }
+    internal IReadOnlyList<MappingFiles> Files { get; init; } = [];
 
     internal IReadOnlyList<MappingHistory> History { get; init; } = [];
 
@@ -68,7 +66,6 @@ public sealed class LoadMapping
         }
 
         T Read<T>(string name, T otherwise) => root.TryGetProperty(name, out var value) ? value.Deserialize<T>(JsonSerializerOptions.Web)! : otherwise;
-        JsonElement? Part(string name) => root.TryGetProperty(name, out var value) ? value : null;
         return new LoadMapping
         {
             Source = root.GetProperty("source").GetString()!,
@@ -76,7 +73,7 @@ public sealed class LoadMapping
             SecretColumns = Read<List<string>>("secretColumns", []),
             Entities = Read<List<MappingEntry>>("entities", []),
             Users = Read<MappingUsers?>("users", null),
-            Files = Part("files"),
+            Files = Read<List<MappingFiles>>("files", []),
             History = Read<List<MappingHistory>>("history", []),
             Series = Read<List<MappingSeries>>("series", []),
             Merge = Read<List<MappingMerge>>("merge", []),

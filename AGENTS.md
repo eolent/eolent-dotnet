@@ -158,7 +158,7 @@ CI generates a module in this repository from the template and builds and tests 
 - A module that erases a loaded record calls `ILoadErasure.ForgetAsync` in the same unit of work (`eolent_load_tombstone`).
 - `LoadRunner.CheckAsync` (spec section 12) compares: the old side of a check by its own query of the table, never from mapped rows; the new side from the records the map holds. What no mapping can say is a check in code (`AddEolentLoadCheck`). It writes `report.html` and `report.json`, which hold personal data (owner-only files; never log their content). A run leaves what the check needs in `eolent_load_state` and `eolent_load_line`. `CloseAsync` needs a passed check of the last run with the same mapping and a confirmation; a run on a closed load needs `LoadRequest.Reopen`.
 - Merges (spec section 10): `DuplicatesAsync` writes `merge.csv` (owner-only, never changes a line that is there) and nothing else; `LoadRequest.MergeFile` merges the confirmed groups. A merged row has a map row in state `merged` with the survivor's record, so any query of the map by record id must expect several rows. Rows loaded apart are never merged; a record that rows were merged into is never deleted as gone.
-- Not built: merges, files, history, checks, the report, the command line. A mapping that asks for `merge`, `checks`, `files` or `history` is refused.
+- History (spec section 7.2) is carried with `IAuditTrail.RecordCarried`: the actor is the system with `x-component` `load`, and an entry that was written is never taken back. Files (spec section 11.2) go through `IRecordFiles`, one commit a file, and are remembered in the load map (state `file`); the load program registers the files module and `AddRecordFiles` like the host.
 
 ### Data layer (D6)
 

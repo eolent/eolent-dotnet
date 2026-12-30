@@ -7,17 +7,22 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Audit.Api;
 using Eolent.Audit.Infrastructure;
+using Eolent.Files.Api;
+using Eolent.Files.Application;
 using Eolent.Jobs.Infrastructure;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Load;
 using Eolent.Kernel.Loading;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
 using Eolent.Mail.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.Data.LoadContract;
@@ -67,6 +72,22 @@ public abstract partial class LoadContract : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    private sealed class WithFilesModelKey : IModelCacheKeyFactory
+    {
+        public object Create(DbContext context, bool designTime) => (context.GetType(), "files", designTime);
+    }
+
+    private sealed class LoadHostEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = "Testing";
+
+        public string ApplicationName { get; set; } = "load-contract";
+
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
     protected sealed class Host(ServiceProvider services, string connectionString) : IAsyncDisposable
     {
         public ServiceProvider Services { get; } = services;
@@ -78,7 +99,7 @@ public abstract partial class LoadContract : IDisposable
         public ValueTask DisposeAsync() => Services.DisposeAsync();
     }
 
-    protected async Task<Host> HostAsync(string? connectionString = null, Logs? logs = null, bool updates = true, Action<IServiceCollection>? more = null)
+    protected async Task<Host> HostAsync(string? connectionString = null, Logs? logs = null, bool updates = true, Action<IServiceCollection>? more = null, bool files = false)
     {
         var connection = connectionString ?? NewDatabase();
         var services = new ServiceCollection();
@@ -95,12 +116,32 @@ public abstract partial class LoadContract : IDisposable
         {
             b.AddModule(new AuditModule());
             b.AddModule(new SalesModule());
+            if (files)
+            {
+                b.AddModule(new FilesModule(new FilesOptions { Folder = Path.Combine(_folder, "store") }));
+            }
         });
+        if (files)
+        {
+            services.AddRecordFiles<Invoice>("sales", static i => i.Id);
+            services.AddSingleton<IHostEnvironment>(new LoadHostEnvironment());
+            services.AddSingleton<ISettingStore, InMemorySettingStore>();
+            services.AddEolentSettings();
+        }
+
         services.AddSingleton<IModuleModel, AuditModel>();
         services.AddSingleton<IModuleModel, JobsModel>();
         services.AddSingleton<IModuleModel, MailModel>();
         services.AddEolentTenancy();
-        services.AddEolentData<LoadContext>((_, options) => UseProvider(options, connection));
+        services.AddEolentData<LoadContext>((_, options) =>
+        {
+            UseProvider(options, connection);
+            if (files)
+            {
+                // EF keeps one model for a context type: the one with the files tables is another.
+                options.ReplaceService<IModelCacheKeyFactory, WithFilesModelKey>();
+            }
+        });
         services.AddEolentAudit();
         services.AddEolentOutbox();
         services.AddEolentLoad();
@@ -188,7 +229,7 @@ public abstract partial class LoadContract : IDisposable
 
     // The number of records that the load entries of an entity counted.
     private static async Task<int> CountedAsync(Host host, string entity)
-        => (await EventsAsync(host)).Select(static e => e.GetProperty("data")).Where(d => d.GetProperty("action").GetString() == "load" && d.GetProperty("resource").GetProperty("type").GetString() == entity)
+        => (await EventsAsync(host)).Select(static e => e.GetProperty("data")).Where(d => d.TryGetProperty("action", out var action) && action.GetString() == "load" && d.GetProperty("resource").GetProperty("type").GetString() == entity)
             .Sum(static d => d.GetProperty("count").GetInt32());
 
     [Fact]

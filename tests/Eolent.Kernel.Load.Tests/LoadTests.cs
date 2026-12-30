@@ -110,12 +110,6 @@ public sealed class LoadTests
         Assert.Contains(problem, refused.Message, StringComparison.Ordinal);
     }
 
-    // What a mapping asks for is done or refused, never left out without a word.
-    [Theory]
-    [InlineData("files", "[]")]
-    public void A_part_that_is_not_built_yet_is_refused(string part, string value)
-        => Assert.Contains($"\"{part}\" is not built", Assert.Throws<LoadRefusedException>(() => Plan(Name, rest: $", \"{part}\": {value}")).Message, StringComparison.Ordinal);
-
     [Theory]
     [InlineData("\"name\": { \"column\": \"a\", \"round\": true }", "\"round\" is for a decimal field")]
     [InlineData("\"name\": { \"user\": \"a\" }", "needs the \"users\" part")]

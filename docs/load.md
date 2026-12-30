@@ -77,6 +77,23 @@ An agent passes `--confirm` or `--confirm-changes` only with the consent of the 
 
 If the deployment removes audit entries after some time, say so with `--history-retention-days <n>`: older changes are not written, and the report lists them. History of an erased or deleted record is not carried.
 
+## Old files
+
+`files` in the mapping names a table of old files, one file in a row, and the folder that holds them. Each is added to the loaded record through the files module, with its rules for names, types, sizes and scanning.
+
+```json
+"files": [
+  { "entity": "Sales.Invoice", "table": "invoices", "from": "invoice_scans", "record": ["invoice_id"],
+    "path": "file_path", "name": "title", "folder": "old-files" }
+]
+```
+
+The load program needs the files module, its settings and `AddRecordFiles<T>` for the entity, as the host has them. A `folder` that is not absolute starts at the folder of the mapping file. A path cannot leave the folder, also not through a link.
+
+- A missing or refused file is listed (`missing-file`, `refused-file`) with the old key of its record, and the run goes on. `eolent load plan` counts the missing ones and the ones outside the folder; it does not check type, size or scan.
+- A repeat adds nothing twice: the same path with the same content on the same record is remembered, also after a person removed the file. A changed file is added as a further file.
+- A file goes when its record goes: with a delete (`--delete-gone` too) or an erasure by the module. An old row that is gone leaves the file.
+
 ## Personal data
 
 `load/users.csv`, `load/merge.csv` and `load/report/` hold personal data: they are readable by their owner only and `load add` puts them in `.gitignore`. The load writes no value of an old record to a log.
