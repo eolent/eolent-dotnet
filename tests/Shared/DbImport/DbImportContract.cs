@@ -86,14 +86,26 @@ internal sealed class ImportFolder : IDisposable
         File.WriteAllText(PathOf(module + ".import.json"), report.ToJson());
     }
 
-    public async Task<int> RunAsync(ImportDatabase database, params string[] arguments)
+    /// <summary>What a person at a terminal types when asked; null, as where there is no terminal.</summary>
+    public string? Typed { get; set; }
+
+    /// <summary>What the command showed a person: the questions and, of <c>db adopt</c>, the statements.</summary>
+    public string Shown { get; private set; } = "";
+
+    public Task<int> RunAsync(ImportDatabase database, params string[] arguments)
+        => CommandAsync(database, ["db", "import", "--connection", "SHOP_DB", "--provider", database.Provider, "--schema", database.Schema, .. database.ExtraArguments, .. arguments]);
+
+    public Task<int> AdoptAsync(ImportDatabase database, params string[] arguments)
+        => CommandAsync(database, ["db", "adopt", "--module", "Shop", "--connection", "SHOP_DB", .. database.ExtraArguments, .. arguments]);
+
+    private async Task<int> CommandAsync(ImportDatabase database, string[] line)
     {
         var writer = new StringWriter();
-        var hosting = new HostingEnvironment { Variable = name => name == "SHOP_DB" ? database.ConnectionString : null, ReadSecret = static _ => null, Prompt = TextWriter.Null };
+        var shown = new StringWriter();
+        var hosting = new HostingEnvironment { Variable = name => name == "SHOP_DB" ? database.ConnectionString : null, ReadSecret = static _ => null, Prompt = shown, Ask = _ => Typed };
         var app = new CliApp(new ProcessRunner(), writer, hosting);
-        string[] line = ["db", "import", "--connection", "SHOP_DB", "--provider", database.Provider, "--schema", database.Schema, .. database.ExtraArguments, .. arguments];
         var exit = await app.RunAsync(line, _root);
-        Output = writer.ToString();
+        (Output, Shown) = (writer.ToString(), shown.ToString());
         return exit;
     }
 

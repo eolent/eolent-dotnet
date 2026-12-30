@@ -197,3 +197,11 @@ public sealed class PostgreSqlDbAdoptionTests(PostgreSqlFixture fixture, ITestOu
         Assert.Equal(["true"], await database.ColumnAsync(Valid));
     }
 }
+
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlDbImportAgainTests(PostgreSqlFixture fixture) : DbImportAgainContract
+{
+    internal override Task<ImportDatabase> EmptyDatabaseAsync()
+        => Task.FromResult(new ImportDatabase("postgresql", fixture.EmptyConnectionString(Guid.NewGuid().ToString("N")), "shop", () => new NpgsqlConnection(), []));
+}

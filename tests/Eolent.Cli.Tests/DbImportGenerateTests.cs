@@ -73,6 +73,139 @@ public sealed class DbImportGenerateTests : IDisposable
 
     private Task SaveAsync(ImportReport report) => File.WriteAllTextAsync(Path.Combine(_root, "import", "Shop.import.json"), report.ToJson());
 
+    private string InShop(params string[] parts) => Path.Combine([_root, "src", "Acme.Shop", .. parts]);
+
+    private Task<int> GenerateAsync()
+    {
+        _output.GetStringBuilder().Clear();
+        _runner.Commands.Clear();
+        return RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme");
+    }
+
+    private static Dictionary<string, string> Texts(string folder)
+        => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText, StringComparer.Ordinal);
+
+    private static ImportReport WithNote()
+    {
+        var report = Report();
+        report.Tables[1].Columns.Add(Column("note", "field", "note", "string", "text", nullable: true));
+        return report;
+    }
+
+    [Fact]
+    public async Task A_second_run_of_the_same_report_changes_no_file()
+    {
+        await SaveAsync(Report());
+        Assert.Equal(0, await GenerateAsync());
+        var record = GeneratedRecord.Parse(await File.ReadAllTextAsync(Path.Combine(_root, "import", "Shop.generated.json")), "record");
+        Assert.All(record.Files.Values, f => Assert.Equal(f.Generated, f.Written));
+        Assert.Contains("src/Acme.Shop/Acme.Shop.Application/Product.cs", record.Files.Keys);
+        var before = Texts(_root);
+
+        Assert.Equal(0, await GenerateAsync());
+
+        Assert.Equal(before, Texts(_root));
+        Assert.Empty(_runner.Commands);
+        Assert.Contains("nothing that is generated changed", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_second_run_writes_what_changed_and_leaves_a_file_that_a_person_changed()
+    {
+        await SaveAsync(Report());
+        Assert.Equal(0, await GenerateAsync());
+        var mine = InShop("Acme.Shop.Application", "Product.cs");
+        var changed = "// kept by hand\n" + await File.ReadAllTextAsync(mine);
+        await File.WriteAllTextAsync(mine, changed);
+        var definition = InShop("entities", "Product.json");
+        var earlier = await File.ReadAllTextAsync(definition);
+        await SaveAsync(WithNote());
+
+        Assert.Equal(0, await GenerateAsync());
+
+        Assert.Equal(changed, await File.ReadAllTextAsync(mine));
+        Assert.NotEqual(earlier, await File.ReadAllTextAsync(definition));
+        Assert.Contains("[by hand] keep: " + mine, _output.ToString(), StringComparison.Ordinal);
+        var patch = await File.ReadAllTextAsync(Path.Combine(_root, "import", "Shop.patch"));
+        Assert.StartsWith("--- a/src/Acme.Shop/Acme.Shop.Application/Product.cs\n+++ b/src/Acme.Shop/Acme.Shop.Application/Product.cs\n@@ ", patch, StringComparison.Ordinal);
+        Assert.Contains("\n+", patch, StringComparison.Ordinal);
+        Assert.Contains("Note", patch, StringComparison.Ordinal);
+        Assert.DoesNotContain("kept by hand", patch, StringComparison.Ordinal);
+
+        // The same report again: the difference was said, and is not said again nor written over.
+        Assert.Equal(0, await GenerateAsync());
+        Assert.Equal(changed, await File.ReadAllTextAsync(mine));
+        Assert.False(File.Exists(Path.Combine(_root, "import", "Shop.2.patch")));
+        Assert.Equal(patch, await File.ReadAllTextAsync(Path.Combine(_root, "import", "Shop.patch")));
+
+        // And it stays the person's: a later change is named too, and goes to a patch of its own.
+        var later = WithNote();
+        later.Tables[1].Columns.Add(Column("remark", "field", "remark", "string", "text", nullable: true));
+        await SaveAsync(later);
+        Assert.Equal(0, await GenerateAsync());
+        Assert.Equal(changed, await File.ReadAllTextAsync(mine));
+        Assert.Contains("Remark", await File.ReadAllTextAsync(Path.Combine(_root, "import", "Shop.2.patch")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_column_that_is_gone_is_named_as_a_stop_and_taken_out_of_the_untouched_files()
+    {
+        await SaveAsync(WithNote());
+        Assert.Equal(0, await GenerateAsync());
+        await SaveAsync(Report());
+
+        Assert.Equal(0, await GenerateAsync());
+
+        Assert.Contains("[stop] change: column products.note removed", _output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Note", await File.ReadAllTextAsync(InShop("Acme.Shop.Application", "Product.cs")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_module_without_a_record_of_what_was_generated_is_not_touched()
+    {
+        await SaveAsync(Report());
+        Assert.Equal(0, await GenerateAsync());
+        File.Delete(Path.Combine(_root, "import", "Shop.generated.json"));
+        var before = Texts(_root);
+
+        Assert.NotEqual(0, await GenerateAsync());
+
+        Assert.Equal(before, Texts(_root));
+        Assert.Contains("nothing of it is changed", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Changes_under_generated_code_are_stops_and_the_others_are_information()
+    {
+        var before = Report();
+        var after = Report();
+        after.Tables[1].Columns.RemoveAll(c => c.Column == "name");
+        after.Tables[1].Columns.Add(Column("note", "field", "note", "string", "text", nullable: true));
+        after.Tables[0].Columns[1].Nullable = true;
+
+        var changes = SchemaChanges.Compare(before, after, generated: true);
+
+        Assert.True(Assert.Single(changes, c => c.What == "column products.name removed").Stop);
+        Assert.True(Assert.Single(changes, c => c.What == "column categories.name became nullable").Stop);
+        Assert.False(Assert.Single(changes, c => c.What.StartsWith("column products.note new", StringComparison.Ordinal)).Stop);
+        Assert.All(SchemaChanges.Compare(before, after, generated: false), c => Assert.False(c.Stop));
+        Assert.Empty(SchemaChanges.Compare(before, Report(), generated: true));
+
+        SwitchOn(after.Entities[1]);
+        SwitchOn(before.Entities[1]);
+        after.Tables[1].Columns.Add(Column("code", "field", "code", "string", "text"));
+        Assert.True(Assert.Single(SchemaChanges.Compare(before, after, generated: true), c => c.What.StartsWith("column products.code new", StringComparison.Ordinal)).Stop);
+    }
+
+    [Fact]
+    public void A_difference_is_written_with_its_lines_of_context()
+    {
+        Assert.Equal("", UnifiedDiff.Of("a.txt", "a\nb\n", "a\r\nb\r\n"));
+        Assert.Equal(
+            "--- a/a.txt\n+++ b/a.txt\n@@ -2,7 +2,7 @@\n 2\n 3\n 4\n-5\n+five\n 6\n 7\n 8\n@@ -10,3 +10,4 @@\n 10\n 11\n 12\n+13\n",
+            UnifiedDiff.Of("a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n", "1\n2\n3\n4\nfive\n6\n7\n8\n9\n10\n11\n12\n13\n"));
+    }
+
     [Fact]
     public async Task Open_questions_are_named_and_nothing_is_generated()
     {

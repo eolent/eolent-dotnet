@@ -13,7 +13,7 @@ using Npgsql;
 
 namespace Eolent.Cli;
 
-/// <summary><c>eolent db import</c>: reads an existing database and writes the report and the scripts. It never changes the database.</summary>
+/// <summary><c>eolent db import</c>: reads an existing database, writes the report and the scripts and says what changed since the last time. It never changes the database.</summary>
 public sealed partial class CliApp
 {
     private const string DefaultConnectionVariable = "EOLENT_DB_CONNECTION";
@@ -103,6 +103,7 @@ public sealed partial class CliApp
             WriteOutput(session, file, report.ToJson());
             WriteOutput(session, Path.Combine(folder, module + ".import.md"), ImportMarkdown.Render(report));
             NameUnreachable(session, report);
+            var stops = await NameChangesAsync(session, folder, module, earlierReport, report).ConfigureAwait(false);
             var scripts = AdoptionScripts.Generate(report, schema);
             string Script(string kindOfScript) => Path.Combine(folder, $"{module}.{kindOfScript}.{provider}.sql");
             WriteOutput(session, Script("adopt"), scripts.Adopt);
@@ -128,6 +129,10 @@ public sealed partial class CliApp
                 : ImportModel.Open(report).Count > 0
                     ? $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again"
                     : $"`eolent db import --module {module} --generate` writes the module; what is left to answer in import/{module}.import.md is needed only to switch writing on, to name codes or to show a key as a number");
+            if (stops > 0)
+            {
+                session.Fail($"{stops} change(s) of the database stop the generated code (import/{module}.changes.md); the report and the scripts are written. `eolent db import --module {module} --generate` changes the files that nobody changed");
+            }
         }
         catch (ImportException exception)
         {
@@ -142,6 +147,32 @@ public sealed partial class CliApp
         }
 
         return null;
+    }
+
+    // What changed: against the report the code was generated from when there is one, so that a stop is not forgotten by the next import; else against the earlier report. The number of stops.
+    private static async Task<int> NameChangesAsync(Session session, string folder, string module, ImportReport? earlier, ImportReport report)
+    {
+        var recordFile = GeneratedRecord.PathOf(folder, module);
+        var record = File.Exists(recordFile) ? GeneratedRecord.Parse(await File.ReadAllTextAsync(recordFile).ConfigureAwait(false), recordFile) : null;
+        if ((record?.Report ?? earlier) is not { } baseline)
+        {
+            return 0;
+        }
+
+        var changes = SchemaChanges.Compare(baseline, report, record is not null);
+        foreach (var change in changes.OrderByDescending(static c => c.Stop))
+        {
+            session.Record(new ReportStep("change", change.What, change.Stop ? "stop" : "information", change.Means));
+        }
+
+        var file = Path.Combine(folder, module + ".changes.md");
+        if (changes.Count > 0 || File.Exists(file))
+        {
+            var since = record is null ? "the import before" : "the import that the module was generated from";
+            WriteOutput(session, file, $"# What changed in the database of the module {module}\n\nSince {since}.\n\n" + (changes.Count == 0 ? "Nothing.\n" : SchemaChanges.Lines(changes)));
+        }
+
+        return changes.Count(static c => c.Stop);
     }
 
     private static async Task<(DbSchema Schema, ImportReport Report)> ReadAndPlanAsync(DbKind kind, DbProviderFactory? driver, string connectionString, string schema, Func<DbSchema, PlanInput> input)

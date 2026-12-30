@@ -615,6 +615,35 @@ internal static class ImportPlanner
         }
     }
 
+    // The lists of an entity name properties: one whose column the database no longer has is taken out of them, or the report could not be generated from.
+    private static void Forget(ImportReport previous, ImportReport now, ReportEntity entity, string? display)
+    {
+        static HashSet<string> Properties(ImportReport report, ReportEntity of)
+            => of.AllTables().SelectMany(t => report.Table(t)?.Columns ?? []).Select(static c => c.Property).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
+        // A table that is gone takes its entity out as a whole; its lists stay for when it is back.
+        if (entity.AllTables().Any(t => now.Table(t) is null))
+        {
+            return;
+        }
+
+        var gone = Properties(previous, entity);
+        gone.ExceptWith(Properties(now, entity));
+        if (gone.Count == 0)
+        {
+            return;
+        }
+
+        entity.SortBy?.RemoveAll(gone.Contains);
+        entity.FilterBy?.RemoveAll(gone.Contains);
+        entity.SearchBy?.RemoveAll(gone.Contains);
+        entity.Columns?.RemoveAll(gone.Contains);
+        if (entity.DisplayField is { } shown && gone.Contains(shown))
+        {
+            entity.DisplayField = display;
+        }
+    }
+
     /// <summary>The owner's value when they changed it (it differs from what Eolent proposed), else the value of now.</summary>
     private static T Pick<T>(T previous, T auto, T now) => EqualityComparer<T>.Default.Equals(previous, auto) ? now : previous;
 
@@ -865,12 +894,19 @@ internal static class ImportPlanner
                     continue;
                 }
 
-                Refuse(table.Table, before, suggested, was.Key);
+                // A column that the database has in another form now: an answer about the old one is not forced on it, and does not stop the import.
+                var another = before.DatabaseType != column.DatabaseType || before.Nullable != column.Nullable || before.Default != column.Default;
+                if (!another)
+                {
+                    Refuse(table.Table, before, suggested, was.Key);
+                }
+
                 column.DeclaredReference = before.DeclaredReference;
+                var retyped = before.Type != suggested.Type;
 
                 // What the owner may change: leaving a column out, and making a field read-only or writable.
                 var leftOut = before.Use == "skip" && suggested.Use != "skip" && !Automatic(before.Reason);
-                if (leftOut || (before.Use != suggested.Use && before.Use is "field" or "readOnly" && suggested.Use is "field" or "readOnly"))
+                if (leftOut || (before.Use != suggested.Use && before.Use is "field" or "readOnly" && suggested.Use is "field" or "readOnly" && !(another && suggested.Use == "readOnly")))
                 {
                     (column.Use, column.Reason) = (before.Use, before.Reason);
                     column.Property = before.Property ?? column.Property;
@@ -883,7 +919,7 @@ internal static class ImportPlanner
                     column.Property = column.Property is null || renew ? column.Property : Pick(before.Property, suggested.Property, column.Property);
                 }
 
-                if (column.Codes is not null || before.Codes is not null)
+                if ((column.Codes is not null || before.Codes is not null) && !retyped)
                 {
                     foreach (var code in before.Codes?.Where(c => c.Name is not null) ?? [])
                     {
@@ -903,7 +939,7 @@ internal static class ImportPlanner
                     column.Timestamp.As = before.Timestamp.As;
                     column.Timestamp.Confirmed = before.Timestamp.Confirmed;
                 }
-                else if (before.Timestamp is { Confirmed: true })
+                else if (before.Timestamp is { Confirmed: true } && !retyped)
                 {
                     column.Timestamp = before.Timestamp;
                 }
@@ -950,6 +986,11 @@ internal static class ImportPlanner
                     (part.ChosenBy, part.Value) = (part.ChosenBy ?? before?.ChosenBy, part.Value ?? before?.Value);
                 }
             }
+        }
+
+        foreach (var entity in entities)
+        {
+            Forget(previous, now, entity, auto.Entities.Find(e => Same(e, entity))?.DisplayField);
         }
 
         var added = now.Entities.Where(e => e.AllTables().Any(t => !known.Contains(t)) && !entities.Any(x => Same(x, e))).ToList();
