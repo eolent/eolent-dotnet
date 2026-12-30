@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace Eolent.Cli;
@@ -17,7 +19,7 @@ public sealed partial class CliApp
         }
 
         var name = args.Positional[2];
-        var plural = args.Get("plural") ?? name + "s";
+        var plural = args.Get("plural") ?? Db.Naming.Plural(name);
         if (!PascalName().IsMatch(name) || !PascalName().IsMatch(plural))
         {
             return "give the entity name and --plural as one word starting with a capital letter (letters and digits only)";
@@ -159,6 +161,12 @@ public sealed partial class CliApp
             return unbuildable;
         }
 
+        // The default is for a new entity: one that is there keeps the plural it was written with.
+        if (args.Get("plural") is null && RecordedPlural(moduleFolder, prefix, module, name) is { } recorded)
+        {
+            plural = recorded;
+        }
+
         var ns = prefix + "." + module;
         var api = Path.Combine(moduleFolder, ns + ".Api");
         var moduleClass = Path.Combine(api, module + "Module.cs");
@@ -172,6 +180,8 @@ public sealed partial class CliApp
         }
 
         var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null, key, keyWithin, owned, args.Flag("delete") && !args.Flag("hard-delete"));
+        // An entity that is there keeps its path: a repeat must write the same files.
+        entity = entity with { Existing = ApiRoute.Of(api, name, plural) };
         // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
         IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
         if (fields.Any(static f => f.Reference is not null))
@@ -226,6 +236,23 @@ public sealed partial class CliApp
             return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
         }
 
+        // An older @eolent/web ignores "long" and would give the list a column of the whole text.
+        if (web is not null && fields.Any(static f => f.Group is not null) && WebTool.GroupsProblem(WebTool.ApplicationVersion(root)) is { } groupsProblem)
+        {
+            return groupsProblem;
+        }
+
+        if (web is not null && fields.FirstOrDefault(static f => f.Long) is { } longText && WebTool.LongTextProblem(longText.Name, WebTool.ApplicationVersion(root)) is { } longProblem)
+        {
+            return longProblem;
+        }
+
+        // An @eolent/web that does not know softDelete would ignore it, and its screens would say that a removed record is gone for good.
+        if (web is not null && entity.SoftDelete && WebTool.SoftDeleteProblem(WebTool.ApplicationVersion(root)) is { } softProblem)
+        {
+            return softProblem;
+        }
+
         // --ui runs @eolent/web through npx: an old or missing Node stops the command before anything is written.
         if (web is not null && !session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
         {
@@ -261,7 +288,7 @@ public sealed partial class CliApp
         session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update, entity.Owned, entity.SoftDelete));
         AddSecrets(session, moduleClass, manifest, entity);
         AddMirrorNote(session, moduleFolder, entity);
-        var owner = new FilesOwner(prefix, module, name, plural, entity.Delete, entity.SoftDelete);
+        var owner = new FilesOwner(prefix, module, name, plural, entity.Route, entity.Delete, entity.SoftDelete);
         owner = owner with { RowKey = entity.KeyField is { } rowKey && !entity.Lookup ? $"{rowKey.Name} = {EntityGenerator.DistinctValue(rowKey.Type, rowKey.Length)}, " : string.Empty };
         var wiredFiles = attachments && !session.Failed && AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
@@ -310,7 +337,7 @@ public sealed partial class CliApp
 
         if (web is not null && !session.Failed)
         {
-            await AddWebScreensAsync(session, root, web, moduleFolder, entity).ConfigureAwait(false);
+            await AddWebScreensAsync(session, root, web, moduleFolder, entity.Name).ConfigureAwait(false);
         }
 
         return null;
@@ -318,7 +345,7 @@ public sealed partial class CliApp
 
     /// <summary>What a picker of an entity's own rows needs: none when the entity has no field that names a row.</summary>
     private static ReferenceTarget SelfTarget(EntityDefinition entity)
-        => new(entity.Name, entity.Plural, WebDefinition.ApiPath(entity.Plural), WebDefinition.IdParam(entity.Name), entity.Display?.Wire ?? entity.NameWithoutText!, entity.Lookup);
+        => new(entity.Name, entity.Plural, entity.Route.Segment, entity.Route.IdParam, entity.Display?.Wire ?? entity.NameWithoutText!, entity.Lookup);
 
     /// <summary>
     /// The operations of the manifest come from the endpoints: the module's manifest test rewrites them (and fails by design when it did), a build makes the module carry the new manifest, and the tests
@@ -470,6 +497,41 @@ public sealed partial class CliApp
         return problem is null ? folder : null;
     }
 
+    // The plural an entity that is there was written with: from its definition, or, where that has none, from the read permission in its endpoints.
+    private static string? RecordedPlural(string moduleFolder, string prefix, string module, string entity)
+    {
+        if (!PascalName().IsMatch(entity))
+        {
+            return null;
+        }
+
+        var path = WebDefinition.PathOf(moduleFolder, entity);
+        var endpoints = Path.Combine(moduleFolder, $"{prefix}.{module}.Api", entity + "Endpoints.cs");
+        return (File.Exists(path) ? DefinedPlural(File.ReadAllText(path)) : null)
+            ?? (File.Exists(endpoints) && ReadPermission(module, File.ReadAllText(endpoints)) is { Success: true } said ? said.Groups["plural"].Value : null);
+    }
+
+    private static string? DefinedPlural(string json)
+    {
+        try
+        {
+            using var definition = JsonDocument.Parse(json);
+            return definition.RootElement.ValueKind == JsonValueKind.Object
+                && definition.RootElement.TryGetProperty("plural", out var plural)
+                && plural.ValueKind == JsonValueKind.String
+                && plural.GetString() is { } said
+                && PascalName().IsMatch(said) ? said : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // `RequirePermission("Module.Plural.Read")` in the endpoints of an entity.
+    internal static Match ReadPermission(string module, string endpoints)
+        => Regex.Match(endpoints, "RequirePermission\\(\"" + Regex.Escape(module) + "\\.(?<plural>[A-Z][A-Za-z0-9]*)\\.Read\"\\)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
     /// <summary>
     /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
     /// definition now exists) replaces it; the entity's own files are what is checked for another definition.
@@ -492,15 +554,18 @@ public sealed partial class CliApp
     }
 
     /// <summary>Writes the screens of an entity into the web project from its definition, with <c>@eolent/web screens</c> (which registers them and never overwrites a file that differs).</summary>
-    internal static async Task AddWebScreensAsync(Session session, string root, string web, string moduleFolder, EntityDefinition entity)
+    internal static async Task AddWebScreensAsync(Session session, string root, string web, string moduleFolder, string entity)
     {
         ArgumentNullException.ThrowIfNull(session);
-        ArgumentNullException.ThrowIfNull(entity);
-        var definition = WebDefinition.PathOf(moduleFolder, entity.Name);
+        var definition = WebDefinition.PathOf(moduleFolder, entity);
         if (await WebTool.RunAsync(session, root, WebTool.ApplicationVersion(root), "screens", "--definition", definition, "--web", web).ConfigureAwait(false))
         {
-            session.Next.Add("eolent web sync   (the screens are typed against the host's API description)");
-            session.Next.Add("cd web && npm run typecheck && npm test");
+            const string sync = "eolent web sync   (the screens are typed against the host's API description)";
+            if (!session.Next.Contains(sync))
+            {
+                session.Next.Add(sync);
+                session.Next.Add("cd web && npm run typecheck && npm test");
+            }
         }
     }
 

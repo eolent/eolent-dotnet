@@ -47,7 +47,10 @@ internal sealed class LoadLock : IAsyncDisposable
         {
             // The connection is gone, and the lock with it.
         }
-
-        await _context.Database.CloseConnectionAsync().ConfigureAwait(false);
+        finally
+        {
+            // Whatever the release met: an open connection would keep the lock, and refuse the next run on this tenant.
+            await _context.Database.CloseConnectionAsync().ConfigureAwait(false);
+        }
     }
 }

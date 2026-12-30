@@ -227,12 +227,12 @@ public static partial class LoadRunner
             ? name
             : string.Join(' ', rule.By.Select(by => row.Values[by.Field]?.ToString() ?? row.References.Where(r => r.Field.Name == by.Field).Select(static r => r.LegacyId).FirstOrDefault()));
 
-    // Puts the groups found into the file. What a person says in a line is never changed; a row that joins it is not confirmed.
+    // Puts the groups found into the file. What a line says is never changed, only an empty name is filled in; a row that joins it is not confirmed.
     private static void Join(List<LoadMergeFile.Line> lines, string entity, IEnumerable<List<string>> found, Dictionary<string, string> names)
     {
         for (var i = 0; i < lines.Count; i++)
         {
-            if (lines[i].Entity == entity && names.TryGetValue(lines[i].LegacyId, out var now))
+            if (lines[i].Entity == entity && lines[i].Name.Length == 0 && names.TryGetValue(lines[i].LegacyId, out var now))
             {
                 lines[i] = lines[i] with { Name = now };
             }

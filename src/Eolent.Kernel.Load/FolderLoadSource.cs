@@ -50,9 +50,8 @@ public sealed class FolderLoadSource : ILoadSource
                     .Select(r => (Key: Text(r, join.Column), Row: r)).Where(static r => r.Key is not null).ToLookup(static r => r.Key!, static r => r.Row, StringComparer.Ordinal));
             }
 
-            var ordered = rows.OrderBy(r => r, Comparer<Dictionary<string, object?>>.Create((a, b) => read.Columns.Take(read.KeyLength)
-                .Select(c => Compare(a.GetValueOrDefault(c.Name), b.GetValueOrDefault(c.Name))).FirstOrDefault(static x => x != 0)));
-            foreach (var row in ordered)
+            var output = new List<object?[]>();
+            foreach (var row in rows)
             {
                 IEnumerable<Dictionary<string, object?>?[]> combined = [new Dictionary<string, object?>?[read.Joins.Count]];
                 for (var i = 0; i < read.Joins.Count; i++)
@@ -69,8 +68,14 @@ public sealed class FolderLoadSource : ILoadSource
 
                 foreach (var joined in combined)
                 {
-                    yield return [.. read.Columns.Select(c => c.Join is { } j ? joined[j]?.GetValueOrDefault(c.Name) : row.GetValueOrDefault(c.Name))];
+                    output.Add([.. read.Columns.Select(c => c.Join is { } j ? joined[j]?.GetValueOrDefault(c.Name) : row.GetValueOrDefault(c.Name))]);
                 }
+            }
+
+            // By the values of the key as they are read, since a column of the key may come from a joined table: rows with the same key follow one another, as from a database.
+            foreach (var row in output.Order(Comparer<object?[]>.Create((a, b) => Enumerable.Range(0, read.KeyLength).Select(i => Compare(a[i], b[i])).FirstOrDefault(static x => x != 0))))
+            {
+                yield return row;
             }
         }
 

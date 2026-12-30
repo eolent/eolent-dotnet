@@ -133,6 +133,7 @@ public sealed class LoadAddTests : IDisposable
         Write("import/Sales.import.json", Report);
 
         Assert.Equal(0, await RunAsync("load", "add", "--source", "oldshop"));
+        Assert.Contains("Then `eolent load plan`", _output.ToString(), StringComparison.Ordinal);
 
         using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
         var entities = mapping.RootElement.GetProperty("entities").EnumerateArray().ToList();
@@ -296,5 +297,12 @@ public sealed class LoadAddTests : IDisposable
 
         public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)
             => RunAsync(file, arguments, workingDirectory);
+    }
+
+    [Fact]
+    public void The_map_is_added_after_a_registration_over_several_lines()
+    {
+        var program = "builder.Services.AddEolentData<AppDbContext>(\n    options => options\n        .UseNpgsql(connection));\nvar app = builder.Build();\n";
+        Assert.Contains(".UseNpgsql(connection));\n// The tables", LoadAdd.AddLoadMap(program), StringComparison.Ordinal);
     }
 }
