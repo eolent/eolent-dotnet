@@ -92,6 +92,9 @@ public sealed class LoadTombstoneRow : ITenantScoped
 
     /// <summary>The SHA-256 of the legacy identifier, as in the load map. The identifier itself is not kept.</summary>
     public string LegacyKey { get; set; } = string.Empty;
+
+    /// <summary>The record the erasure left behind, so that an issued document of an erased party can still be loaded (spec/load.md section 9.3).</summary>
+    public Guid? RecordId { get; set; }
 }
 
 internal sealed class LoadErasure(EolentDbContext context) : ILoadErasure
@@ -101,7 +104,7 @@ internal sealed class LoadErasure(EolentDbContext context) : ILoadErasure
         var rows = await context.Set<LoadMapRow>().Where(r => r.Entity == entity && r.NewId == recordId).ToListAsync(cancellationToken).ConfigureAwait(false);
         var keys = rows.Select(static r => r.LegacyKey).ToList();
         var known = await context.Set<LoadTombstoneRow>().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).Select(static t => t.LegacyKey).ToListAsync(cancellationToken).ConfigureAwait(false);
-        context.AddRange(keys.Except(known, StringComparer.Ordinal).Select(key => new LoadTombstoneRow { Entity = entity, LegacyKey = key }));
+        context.AddRange(keys.Except(known, StringComparer.Ordinal).Select(key => new LoadTombstoneRow { Entity = entity, LegacyKey = key, RecordId = recordId }));
         context.RemoveRange(rows);
         context.RemoveRange(await context.Set<LoadLineRow>().Where(l => l.Entity == entity && keys.Contains(l.LegacyKey)).ToListAsync(cancellationToken).ConfigureAwait(false));
         context.RemoveRange(await context.Set<LoadMarkRow>().Where(m => m.Entity == entity && m.RecordId == recordId).ToListAsync(cancellationToken).ConfigureAwait(false));

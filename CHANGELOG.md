@@ -4,6 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **An issued document of an erased party can be loaded** (spec/load.md section 9.3): a writer names such reference fields in `LoadWriter.ResolvesErased`, and `LoadRecord.RefersToErased(field)` says that one was. The tombstone of a load now keeps the record the erasure left (`eolent_load_tombstone.RecordId`): an application adds a migration.
 - **A load writer may leave a row out** (spec/load.md section 5.4): `LoadRecord.LeaveOut(code)`, with a code that the writer names in `LoadWriter.MayLeaveOut`. Nothing is written for the row, it is counted as left out and listed with the code, and a later run asks again.
 - **`eolent load add` no longer stops at table names that are no entity's** (a database in another language): it writes a proposal `load/names.json` with `"?"` where a person decides, and reads it back with `--describe`, also over a report of `db import`. **`eolent db import --for-load`** asks only what a load needs and writes no adoption script.
 - **`eolent load add` knows the add-ons** that have writers for a load (Parties, Invoicing, Payments) and registers them, and names what the host must set before their load can run. **A repeat** now adds what the application got since (modules, host registrations, add-ons, writers of new entities) to the load project, keeps what a person wrote, and tells what it cannot place; earlier it kept the files and added nothing.

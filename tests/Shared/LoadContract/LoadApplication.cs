@@ -275,7 +275,7 @@ internal sealed class SalesModule : IEolentModule
 
 internal static class SalesWriters
 {
-    public static void AddSalesWriters(this IServiceCollection services, bool updates = true)
+    public static void AddSalesWriters(this IServiceCollection services, bool updates = true, bool resolvesErased = false)
     {
         services.AddEolentLoadWriter(new LoadWriter<CreateCustomer>
         {
@@ -292,7 +292,7 @@ internal static class SalesWriters
                 return Task.CompletedTask;
             },
         });
-        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal"], MayLeaveOut = ["Sales.Invoices.NothingToBill"], Create = CreateInvoiceAsync });
+        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal", "Sales.Invoices.CustomerErased"], ResolvesErased = resolvesErased ? ["customerId"] : [], MayLeaveOut = ["Sales.Invoices.NothingToBill"], Create = CreateInvoiceAsync });
         services.AddEolentLoadWriter(new LoadWriter<CreateDeal> { Module = "sales", Entity = "Deal", RecordType = typeof(Deal), Create = CreateDealAsync, Delete = DeleteDealAsync });
         services.AddEolentLoadWriter(new LoadWriter<CreateProject>
         {
@@ -456,6 +456,11 @@ internal static class SalesWriters
         if (request.Total > 1_000_000)
         {
             record.Mark("Sales.Invoices.TooLarge", "total");
+        }
+
+        if (record.RefersToErased("customerId"))
+        {
+            record.Mark("Sales.Invoices.CustomerErased", "customerId");
         }
 
         // Nothing to write; and a code that the writer does not name.

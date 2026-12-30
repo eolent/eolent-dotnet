@@ -26,6 +26,14 @@ public sealed record LoadRecord(Guid Id, string LegacyId)
 
     internal IReadOnlyList<(string Rule, string Field)> Marks => _marks;
 
+    internal IReadOnlySet<string> Erased { get; init; } = new HashSet<string>();
+
+    /// <summary>
+    /// Whether the reference of <paramref name="field"/> names a record that was erased here, and was resolved to what the erasure left behind (<see cref="LoadWriter.ResolvesErased"/>, spec/load.md section 9.3).
+    /// </summary>
+    /// <param name="field">The field of the request.</param>
+    public bool RefersToErased(string field) => Erased.Contains(field);
+
     /// <summary>
     /// Says that the record breaks <paramref name="rule"/> and is written all the same (spec/load.md section 5.2). Only a rule that the writer names in <see cref="LoadWriter.MayMark"/> can be passed: for any other
     /// one the row is rejected with that code.
@@ -90,6 +98,11 @@ public abstract class LoadWriter
 
     /// <summary>The codes of its module by which this writer's create may leave a row out (<see cref="LoadRecord.LeaveOut"/>).</summary>
     public IReadOnlyList<string> MayLeaveOut { get; init; } = [];
+
+    /// <summary>
+    /// The reference fields of an issued document that resolve to what an erasure left of the record they name (spec/load.md section 9.3): the document exists as one issued before the erasure does. Any other reference to an erased record rejects the row.
+    /// </summary>
+    public IReadOnlyList<string> ResolvesErased { get; init; } = [];
 
     /// <summary>Unique values that the module checks in its code and the application's model does not say. The unique indexes of the model need no rule here.</summary>
     public IReadOnlyList<LoadUniqueRule> Unique { get; init; } = [];
