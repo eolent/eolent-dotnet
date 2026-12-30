@@ -6,7 +6,7 @@ using System.Linq;
 namespace Eolent.Cli.Db;
 
 /// <summary>A table that an earlier import of another module holds, from that module's report.</summary>
-internal sealed record EarlierTable(string Module, string? Entity);
+internal sealed record EarlierTable(string Module, string? Entity, bool Held = true);
 
 internal sealed record PlanInput(
     string Module,
@@ -46,7 +46,7 @@ internal static class ImportPlanner
     };
 
     // The reasons the reader itself gives for leaving a table or column out: they go when they no longer hold.
-    private static readonly string[] AutomaticReasons = ["no primary key", "a composite primary key", "its primary key", "imported by the module", "the type ", "foreign key to ", "the reference to ", "a partitioned table", "a foreign table", "a temporal table", "a memory-optimized table", "an external table"];
+    private static readonly string[] AutomaticReasons = ["no primary key", "a composite primary key", "its primary key", "imported by the module", "listed by the module", "the type ", "foreign key to ", "the reference to ", "a partitioned table", "a foreign table", "a temporal table", "a memory-optimized table", "an external table"];
 
     public static ImportReport Plan(PlanInput input)
     {
@@ -106,7 +106,10 @@ internal static class ImportPlanner
 
             if (reason is null && input.Earlier.TryGetValue(table.Name, out var earlier))
             {
-                reason = $"imported by the module {earlier.Module}";
+                // A report can list a table that none of its entities holds: then no module shows its rows, and saying it is imported would hide that.
+                reason = earlier.Held
+                    ? $"imported by the module {earlier.Module}"
+                    : $"listed by the module {earlier.Module}, which holds it in no entity, so nothing shows its rows: give it an entity in the report of {earlier.Module}, or set its decision to skip there and import it in this module";
             }
 
             if (reason is not null)
