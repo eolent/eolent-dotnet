@@ -863,10 +863,10 @@ internal static class ImportPlanner
     private static IEnumerable<string> About(ImportReport report, List<DbNote> notes)
         => notes.Where(n => report.Table(n.Table)?.Decision != "skip").Select(n => n.Text);
 
-    /// <summary>The columns of a plan whose rows without a target are worth counting: asked about or declared.</summary>
+    /// <summary>The columns of a plan whose rows without a target are worth counting: asked about or declared. A column that is left out has none: its target may have no key to compare with.</summary>
     public static List<(string Table, string Column, string Target)> ReferencesToCount(ImportReport report)
         => [.. report.Tables.Where(t => t.Decision == "import")
-            .SelectMany(t => t.Columns.Where(c => c.DeclaredReference is { Answer: not "no" }).Select(c => (t.Table, c.Column, c.DeclaredReference!.Table)))];
+            .SelectMany(t => t.Columns.Where(c => c.Use != "skip" && c.DeclaredReference is { Answer: not "no" }).Select(c => (t.Table, c.Column, c.DeclaredReference!.Table)))];
 
     // Declared references and their questions, then every reference to a table that no entity covers is taken back.
     private static void SettleReferences(ImportReport report, PlanInput input)
