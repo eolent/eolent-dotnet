@@ -101,6 +101,8 @@ public sealed class LoadTests
     [InlineData("\"name\": { \"column\": \"other.title\" }", null, "", "does not read")]
     [InlineData("\"name\": { \"column\": \"title\" }, \"colour\": { \"column\": \"c\" }", null, "", "not a field")]
     [InlineData("\"count\": { \"column\": \"n\" }", null, "", "name")]
+    [InlineData(Name, null, ", \"history\": [ { \"entity\": \"Shop.Item\", \"table\": \"items\", \"from\": \"log\", \"key\": [\"id\"], \"record\": [\"item\"], \"at\": \"at\", \"user\": \"api_key\", \"kind\": { \"column\": \"k\", \"map\": { \"U\": \"update\" } }, \"changes\": [ { \"field\": \"name\", \"new\": \"v\", \"confirmed\": true } ] } ]", "secret")]
+    [InlineData(Name, null, ", \"history\": [ { \"entity\": \"Shop.Item\", \"table\": \"items\", \"from\": \"log\", \"key\": [\"id\"], \"record\": [\"item\"], \"at\": \"at\", \"kind\": { \"column\": \"k\", \"map\": { \"U\": \"update\" } }, \"changes\": [ { \"field\": \"colour\", \"new\": \"v\", \"confirmed\": true } ] } ]", "not a field")]
     public void A_mapping_that_does_not_fit_the_application_is_refused_before_anything_is_read(string fields, string? entry, string rest, string problem)
     {
         var refused = Assert.Throws<LoadRefusedException>(() => entry is null ? Plan(fields, rest: rest) : Plan(fields, entry, rest));
@@ -111,7 +113,6 @@ public sealed class LoadTests
     // What a mapping asks for is done or refused, never left out without a word.
     [Theory]
     [InlineData("files", "[]")]
-    [InlineData("history", "[]")]
     public void A_part_that_is_not_built_yet_is_refused(string part, string value)
         => Assert.Contains($"\"{part}\" is not built", Assert.Throws<LoadRefusedException>(() => Plan(Name, rest: $", \"{part}\": {value}")).Message, StringComparison.Ordinal);
 
