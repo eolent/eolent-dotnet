@@ -11,6 +11,7 @@ using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.Data.Contract;
 
@@ -39,14 +40,46 @@ public abstract class TransactionContractBase
     }
 
     /// <summary>Builds the services of an application over the database.</summary>
-    protected ServiceProvider Host(string database)
+    protected ServiceProvider Host(string database, CapturedLog? log = null)
     {
         var services = new ServiceCollection();
-        services.AddLogging();
+        services.AddLogging(logging =>
+        {
+            if (log is not null)
+            {
+                logging.AddProvider(log);
+            }
+        });
         services.AddEolent(b => b.AddModule(new Module()));
         services.AddEolentTenancy();
         services.AddEolentData<BillingContext>((_, options) => UseProvider(options, database));
         return services.BuildServiceProvider(validateScopes: true);
+    }
+
+    /// <summary>Every entry that is logged, as a console logger writes it: the message and the text of the exception.</summary>
+    protected sealed class CapturedLog : ILoggerProvider, ILogger
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            ArgumentNullException.ThrowIfNull(formatter);
+            if (IsEnabled(logLevel))
+            {
+                Entries.Enqueue($"{formatter(state, exception)} {exception}");
+            }
+        }
+
+        public void Dispose()
+        {
+        }
     }
 
     /// <summary>The rows of the outbox table.</summary>
@@ -131,6 +164,29 @@ public abstract class UniqueViolationContract : TransactionContractBase
         Assert.Equal(["Code"], error.Properties);
         Assert.False(error.AcrossTenants);
         Assert.IsAssignableFrom<DbUpdateException>(error.InnerException);
+    }
+
+    // SQL Server's message holds the value that is taken: neither a log entry of EF Core nor the text of the typed error has it (PostgreSQL leaves it out unless the connection asks for error detail).
+    [Fact]
+    public async Task No_log_entry_at_the_default_level_and_no_text_of_the_error_holds_the_value()
+    {
+        const string value = "kept-to-itself";
+        var log = new CapturedLog();
+        using var host = Host(Guid.NewGuid().ToString(), log);
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        await using (var scope = host.CreateAsyncScope())
+        {
+            scope.ServiceProvider.GetRequiredService<BillingContext>().Accounts.Add(new Account { Code = value });
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+        }
+
+        await using var second = host.CreateAsyncScope();
+        second.ServiceProvider.GetRequiredService<BillingContext>().Accounts.Add(new Account { Code = value });
+        var error = await Assert.ThrowsAsync<UniqueViolationException>(() => second.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
+
+        Assert.DoesNotContain(value, error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(log.Entries, entry => entry.Contains(value, StringComparison.Ordinal));
+        Assert.NotEmpty(log.Entries);
     }
 }
 

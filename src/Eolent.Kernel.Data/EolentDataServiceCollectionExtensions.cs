@@ -5,10 +5,12 @@ using Eolent.Kernel.Audit;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.Data;
 
@@ -25,7 +27,13 @@ public static class EolentDataServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
-        services.AddDbContext<TContext>(configure);
+        services.AddDbContext<TContext>((provider, options) =>
+        {
+            // EF Core logs a failed save at Error with the database's exception, and SQL Server's message of a taken unique value holds that value. The failure still reaches the caller as an exception, and
+            // whoever does not handle it logs it. An application that wants EF's own entry sets the level of Microsoft.EntityFrameworkCore.Update to Debug.
+            options.ConfigureWarnings(static warnings => warnings.Log((CoreEventId.SaveChangesFailed, LogLevel.Debug)));
+            configure(provider, options);
+        });
         services.TryAddScoped<EolentDbContext>(static sp => sp.GetRequiredService<TContext>());
         services.TryAddScoped<IUnitOfWork, EfUnitOfWork<TContext>>();
         services.TryAddScoped<IOutboxStore, EfOutboxStore<TContext>>();
