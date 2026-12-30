@@ -103,6 +103,7 @@ internal sealed class LoadErasure(EolentDbContext context) : ILoadErasure
         var known = await context.Set<LoadTombstoneRow>().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).Select(static t => t.LegacyKey).ToListAsync(cancellationToken).ConfigureAwait(false);
         context.AddRange(keys.Except(known, StringComparer.Ordinal).Select(key => new LoadTombstoneRow { Entity = entity, LegacyKey = key }));
         context.RemoveRange(rows);
+        context.RemoveRange(await context.Set<LoadLineRow>().Where(l => l.Entity == entity && keys.Contains(l.LegacyKey)).ToListAsync(cancellationToken).ConfigureAwait(false));
         context.RemoveRange(await context.Set<LoadMarkRow>().Where(m => m.Entity == entity && m.RecordId == recordId).ToListAsync(cancellationToken).ConfigureAwait(false));
     }
 }
@@ -129,7 +130,7 @@ internal sealed class LoadMarkPurge(EolentDbContext context) : IDeletionHandler
     }
 }
 
-/// <summary>The tables of the load: <c>eolent_load_map</c>, <c>eolent_load_key</c>, <c>eolent_load_mark</c> and <c>eolent_load_tombstone</c>.</summary>
+/// <summary>The tables of the load: <c>eolent_load_map</c>, <c>eolent_load_key</c>, <c>eolent_load_mark</c>, <c>eolent_load_tombstone</c>, <c>eolent_load_state</c> and <c>eolent_load_line</c>.</summary>
 public sealed class LoadMapModel : IModuleModel
 {
     /// <inheritdoc />
@@ -165,6 +166,7 @@ public sealed class LoadMapModel : IModuleModel
             entity.Property(static r => r.Entity).HasMaxLength(200);
             entity.Property(static r => r.LegacyKey).HasMaxLength(64);
         });
+        LoadStateModel.Configure(modelBuilder);
         modelBuilder.Entity<LoadKeyRow>(entity =>
         {
             entity.ToTable("eolent_load_key");
