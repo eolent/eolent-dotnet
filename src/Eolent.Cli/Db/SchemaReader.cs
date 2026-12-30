@@ -88,6 +88,7 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
                 continue;
             }
 
+            var estimate = table.Rows;
             if (!await TryAsync(async () => table.Rows = (await QueryAsync("SELECT COUNT(*) FROM " + Table(table.Name), r => Convert.ToInt64(r.GetValue(0), CultureInfo.InvariantCulture), cancellationToken).ConfigureAwait(false))[0], cancellationToken).ConfigureAwait(false))
             {
                 result.Notes.Add($"{table.Name}: the rows could not be counted");
@@ -95,7 +96,9 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
                 continue;
             }
 
-            table.RowsExact = true;
+            // A count under row-level security is of the visible rows only; the estimate is of all of them.
+            table.RowsExact = !table.RowSecurity;
+            table.Rows = table.RowSecurity ? Math.Max(estimate, table.Rows) : table.Rows;
         }
 
         foreach (var table in result.Tables.Where(t => t.Unsupported is null))

@@ -195,12 +195,13 @@ public sealed partial class CliApp
 
             foreach (var table in report.Tables.Where(t => t.Decision == "import"))
             {
-                var entity = report.Entities.Find(e => !e.RootOnly && (e.RequiredParts.Count == 0 ? e.Root : e.RequiredParts[^1]) == table.Table)
-                    ?? report.Entities.Find(e => e.Root == table.Table);
-                if (entity is not null)
-                {
-                    tables.TryAdd(report.Schema == schema.Schema ? table.Table : report.Schema + "." + table.Table, new EarlierTable(report.Module, entity.Name));
-                }
+                // The entity whose rows are exactly this table's: the one that ends there, or, for a root, the one over it
+                // alone or without a required part. A table without one is imported all the same, and cannot be referred to.
+                var entities = report.Usable().ToList();
+                var entity = entities.Find(e => e.RequiredParts.Count > 0 && e.RequiredParts[^1] == table.Table)
+                    ?? entities.Find(e => e.Root == table.Table && e.RootOnly)
+                    ?? entities.Find(e => e.Root == table.Table && e.RequiredParts.Count == 0);
+                tables.TryAdd(report.Schema == schema.Schema ? table.Table : report.Schema + "." + table.Table, new EarlierTable(report.Module, entity?.Name));
             }
         }
 

@@ -50,6 +50,9 @@ internal sealed class DbTable
 
     public string? Comment { get; set; }
 
+    /// <summary>PostgreSQL only: row-level security applies to the user that reads, so it may see only some of the rows.</summary>
+    public bool RowSecurity { get; set; }
+
     /// <summary>Why the reader cannot import such a table at all (partitioned, temporal, foreign); null when it can.</summary>
     public string? Unsupported { get; set; }
 
