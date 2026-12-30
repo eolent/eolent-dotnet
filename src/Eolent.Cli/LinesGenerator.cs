@@ -198,14 +198,16 @@ internal static class LinesGenerator
         var constructor = $"    /// <summary>Creates the validator.</summary>\n    public Create{s.Child}Validator()\n    {{\n";
         var start = rules.IndexOf(head, StringComparison.Ordinal) + head.Length;
         var middle = rules.IndexOf(constructor, start, StringComparison.Ordinal);
-        var end = rules.IndexOf("\n    }\n}", middle, StringComparison.Ordinal);
+        // From the line break that ends the constructor's head, so that a constructor with no rule (a line of references only) is found too.
+        var bodyStart = middle + constructor.Length;
+        var end = middle < 0 ? -1 : rules.IndexOf("\n    }\n}", bodyStart - 1, StringComparison.Ordinal);
         if (start < head.Length || middle < 0 || end < 0)
         {
             throw new InvalidOperationException("the rules of the lines could not be read from the generator's own output");
         }
 
         var consts = rules[start..middle].TrimEnd('\n');
-        var body = rules[(middle + constructor.Length)..end];
+        var body = end < bodyStart ? string.Empty : rules[bodyStart..end];
         // A column keeps only its scale: more decimals would be rounded on the way in, and the amounts would not be those of the stored values.
         var scales = Join(s.Client.Where(static f => f.Type == FieldType.Decimal).Select(static f => $"        RuleFor(static e => e.{f.Name}).Must(static v => v is null || decimal.Round(v.Value, {f.Scale.ToString(CultureInfo.InvariantCulture)}) == v.Value);"));
         var parameters = Join(s.Client.Select(f => $"{Optional(f)} {f.Name}").Prepend("string? Id"), ", ");

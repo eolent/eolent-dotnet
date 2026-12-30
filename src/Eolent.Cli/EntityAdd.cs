@@ -339,7 +339,7 @@ public sealed partial class CliApp
 
         if (web is not null && !session.Failed)
         {
-            await AddWebScreensAsync(session, root, web, moduleFolder, entity).ConfigureAwait(false);
+            await AddWebScreensAsync(session, root, web, moduleFolder, entity.Name).ConfigureAwait(false);
         }
 
         return null;
@@ -521,11 +521,11 @@ public sealed partial class CliApp
     }
 
     /// <summary>Writes the screens of an entity into the web project from its definition, with <c>@eolent/web screens</c> (which registers them and never overwrites a file that differs).</summary>
-    internal static async Task AddWebScreensAsync(Session session, string root, string web, string moduleFolder, EntityDefinition entity)
+    internal static async Task AddWebScreensAsync(Session session, string root, string web, string moduleFolder, string entity)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(entity);
-        var definition = WebDefinition.PathOf(moduleFolder, entity.Name);
+        var definition = WebDefinition.PathOf(moduleFolder, entity);
         if (await WebTool.RunAsync(session, root, WebTool.ApplicationVersion(root), "screens", "--definition", definition, "--web", web).ConfigureAwait(false))
         {
             session.Next.Add("eolent web sync   (the screens are typed against the host's API description)");

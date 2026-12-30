@@ -8,14 +8,17 @@ using System.Threading.Tasks;
 namespace Eolent.Cli.Tests;
 
 /// <summary><c>eolent entity add --lines-of</c>: what it writes beside the record, what it refuses, and that a repeat changes nothing.</summary>
+[Collection(WebToolTests.Name)]
 public sealed class LinesAddTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-lines-" + Guid.NewGuid().ToString("N"));
     private readonly Recorder _runner = new();
     private readonly StringWriter _output = new();
+    private string? _webPackage = "web.tgz";
 
     public LinesAddTests()
     {
+        WebTool.Environment = name => name == "EOLENT_WEB_PACKAGE" ? _webPackage : null;
         Directory.CreateDirectory(_root);
         File.WriteAllText(Path.Combine(_root, "Acme.slnx"), "<Solution />");
         var module = Path.Combine(_root, "src", "Acme.Billing");
@@ -28,7 +31,11 @@ public sealed class LinesAddTests : IDisposable
         }
     }
 
-    public void Dispose() => Directory.Delete(_root, true);
+    public void Dispose()
+    {
+        WebTool.Environment = Environment.GetEnvironmentVariable;
+        Directory.Delete(_root, true);
+    }
 
     private static string Template(string file)
     {
@@ -91,7 +98,6 @@ public sealed class LinesAddTests : IDisposable
 
     [Theory]
     [InlineData("--delete")]
-    [InlineData("--ui")]
     [InlineData("--attachments")]
     [InlineData("--no-create")]
     public async Task Lines_take_no_option_that_is_the_records(string option)
@@ -99,6 +105,75 @@ public sealed class LinesAddTests : IDisposable
         Assert.Equal(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing"));
         var before = Snapshot();
         Assert.NotEqual(0, await RunAsync("entity", "add", "InvoiceLine", "--module", "Billing", "--lines-of", "Invoice", "--field", "description:string:required", option));
+        Assert.Equal(before, Snapshot());
+    }
+
+    [Fact]
+    public async Task Lines_of_one_reference_have_no_rule_and_are_written()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Partner", "--module", "Billing"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing"));
+        Assert.Equal(0, await RunAsync("entity", "add", "InvoicePartner", "--module", "Billing", "--lines-of", "Invoice", "--field", "partnerId:guid:ref=Partner"));
+        Assert.Contains("public InvoicePartnerValidator()", Read("Acme.Billing.Application/InvoicePartnerRules.cs"), StringComparison.Ordinal);
+    }
+
+    private void WebProject()
+    {
+        var modules = Path.Combine(_root, "web", "src", "modules");
+        Directory.CreateDirectory(modules);
+        File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
+        File.WriteAllText(Path.Combine(modules, "index.ts"), string.Empty);
+    }
+
+    private Task<int> RunLinesWithScreensAsync()
+    {
+        _runner.Commands.Clear();
+        return RunAsync([.. Lines, "--ui"]);
+    }
+
+    [Fact]
+    public async Task With_ui_the_screens_of_a_record_without_a_page_are_written_with_its_lines()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing", "--field", "title:string:required"));
+        WebProject();
+        Assert.Equal(0, await RunLinesWithScreensAsync());
+        Assert.Contains(_runner.Commands, static c => c.Contains("screens --definition", StringComparison.Ordinal) && c.Contains("Invoice.json", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task With_ui_a_page_that_exists_is_kept_and_the_report_says_what_to_delete()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing", "--field", "title:string:required"));
+        WebProject();
+        var pages = Path.Combine(_root, "web", "src", "modules", "billing");
+        Directory.CreateDirectory(pages);
+        File.WriteAllText(Path.Combine(pages, "invoice.tsx"), "export function InvoicePage() {}");
+        Assert.Equal(0, await RunLinesWithScreensAsync());
+        Assert.DoesNotContain(_runner.Commands, static c => c.Contains("screens --definition", StringComparison.Ordinal));
+        Assert.Contains("delete web/src/modules/billing/invoice.tsx, web/src/modules/billing/invoice.messages.ts, web/src/modules/billing/invoice.test.tsx", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal("export function InvoicePage() {}", File.ReadAllText(Path.Combine(pages, "invoice.tsx")));
+
+        // What the message asks for: the files are gone and the same command writes them.
+        File.Delete(Path.Combine(pages, "invoice.tsx"));
+        Assert.Equal(0, await RunLinesWithScreensAsync());
+        Assert.Contains(_runner.Commands, static c => c.Contains("screens --definition", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task With_ui_an_older_web_kit_and_a_missing_web_project_stop_before_anything_is_written()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing"));
+        var before = Snapshot();
+        Assert.NotEqual(0, await RunAsync([.. Lines, "--ui"]));
+        Assert.Contains("web project", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(before, Snapshot());
+
+        WebProject();
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>0.2.0-alpha.20</EolentVersion></PropertyGroup></Project>");
+        _webPackage = null;
+        before = Snapshot();
+        Assert.NotEqual(0, await RunAsync([.. Lines, "--ui"]));
+        Assert.Contains(WebTool.FirstLinesWebVersion, _output.ToString(), StringComparison.Ordinal);
         Assert.Equal(before, Snapshot());
     }
 
@@ -124,10 +199,15 @@ public sealed class LinesAddTests : IDisposable
 
         private (int, string) Next() => Results.Count > 0 ? Results.Dequeue() : (0, string.Empty);
 
+        // Node and @eolent/web answer the commands of --ui.
+        private static (int, string)? Web(string file)
+            => file.StartsWith("node", StringComparison.Ordinal) ? (0, "v22.18.0")
+                : file.StartsWith("npx", StringComparison.Ordinal) ? (0, "{ \"ok\": true, \"steps\": [] }") : null;
+
         public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory)
         {
             Commands.Add(file + " " + string.Join(' ', arguments));
-            return Task.FromResult(Next());
+            return Task.FromResult(Web(file) ?? Next());
         }
 
         public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)
