@@ -207,6 +207,10 @@ internal sealed class ReportKey
     public string DatabaseType { get; set; } = "";
 
     public bool Generated { get; set; }
+
+    /// <summary>The database gives the key by a default (a sequence, a function), not as an identity column.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FromDefault { get; set; }
 }
 
 internal sealed class ReportAdoption
@@ -285,6 +289,10 @@ internal sealed class ReportReference
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Entity { get; set; }
+
+    /// <summary>True when a foreign key that the database enforces holds it; without that the generated property is optional.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Enforced { get; set; }
 }
 
 internal sealed class ReportDeclaredReference

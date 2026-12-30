@@ -1,0 +1,571 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Eolent.Cli.Db;
+
+namespace Eolent.Cli.Tests;
+
+/// <summary><c>eolent db import --generate</c>: what an answered report becomes. The generated code is compiled against a real database by the repository's check of the sample shop.</summary>
+public sealed class DbImportGenerateTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("eolent-db-generate-").FullName;
+    private readonly StringWriter _output = new();
+    private readonly Runner _runner = new();
+
+    public DbImportGenerateTests()
+    {
+        File.WriteAllText(Path.Combine(_root, "Shop.sln"), "");
+        Directory.CreateDirectory(Path.Combine(_root, "import"));
+    }
+
+    public void Dispose()
+    {
+        _output.Dispose();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    private static ReportColumn Column(string column, string use, string? property = null, string? type = null, string databaseType = "integer", bool nullable = false)
+        => new() { Column = column, Use = use, Property = property, Type = type, DatabaseType = databaseType, Nullable = nullable };
+
+    private static ReportTable Table(string name, string identifier, params ReportColumn[] columns) => new()
+    {
+        Table = name,
+        Key = new ReportKey { Column = columns[0].Column, Type = "int", DatabaseType = "integer", Generated = identifier != "none" },
+        Adoption = new ReportAdoption { Identifier = identifier, Version = "xmin" },
+        Columns = [.. columns],
+    };
+
+    private static ImportReport Report()
+    {
+        var kind = Column("kind", "field", "kind", "string", "character varying(1)");
+        kind.Length = 1;
+        kind.Codes = [new ReportCode { Value = "P", Name = "Person" }, new ReportCode { Value = "C" }];
+        var added = Column("added_on", "field", "addedOn", "datetime", "timestamp without time zone");
+        added.Zone = "configured (UTC by default)";
+        added.Timestamp = new ReportTimestamp { As = "createdAt", Confirmed = true };
+        var category = Column("category_id", "reference", "categoryId", "guid", nullable: true);
+        category.References = new ReportReference { Table = "categories" };
+        return new ImportReport
+        {
+            Module = "Shop",
+            Database = "postgresql",
+            Schema = "shop",
+            Compatibility = [new ReportQuestion { Id = "extraColumns", Question = "Does it mind extra columns?", Answer = "safe" }],
+            Entities =
+            [
+                new ReportEntity { Name = "Category", Plural = "Categories", Root = "categories", DisplayField = "name" },
+                new ReportEntity { Name = "Product", Plural = "Products", Root = "products", DisplayField = "name", RequiredParts = [], OptionalParts = [new ReportPart { Table = "product_persons", ChosenBy = "kind", Value = "P" }] },
+            ],
+            Tables =
+            [
+                Table("categories", "add", Column("category_id", "key"), Column("name", "field", "name", "string", "text")),
+                Table("products", "add", Column("product_id", "key"), Column("name", "field", "name", "string", "text"), kind, added, category,
+                    Column("api_token", "secret", databaseType: "text")),
+                Table("product_persons", "none", Column("product_id", "key"), Column("birth_date", "field", "birthDate", "date", "date")),
+            ],
+        };
+    }
+
+    private Task<int> RunAsync(params string[] words) => new CliApp(_runner, _output).RunAsync(words, _root);
+
+    private Task SaveAsync(ImportReport report) => File.WriteAllTextAsync(Path.Combine(_root, "import", "Shop.import.json"), report.ToJson());
+
+    [Fact]
+    public async Task Open_questions_are_named_and_nothing_is_generated()
+    {
+        var report = Report();
+        report.Compatibility[0].Answer = null;
+        report.Tables[1].Columns[3].Timestamp!.Confirmed = null;
+        await SaveAsync(report);
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains("compatibility.extraColumns", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("products.added_on", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+        Assert.False(Directory.Exists(Path.Combine(_root, "src")));
+    }
+
+    [Fact]
+    public async Task An_answered_report_becomes_a_read_only_module_over_the_tables()
+    {
+        await SaveAsync(Report());
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains(_runner.Commands, c => c.Contains("eolent-module", StringComparison.Ordinal));
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        string Read(string file) => File.ReadAllText(Path.Combine(folder, file));
+        using var manifest = JsonDocument.Parse(Read("Acme.Shop.Api/module.json"));
+        Assert.All(manifest.RootElement.GetProperty("entities").EnumerateArray(), e => Assert.Equal("boundTenant", e.GetProperty("tenancy").GetString()));
+        Assert.All(manifest.RootElement.GetProperty("operations").EnumerateArray(), o => Assert.Equal("GET", o.GetProperty("method").GetString()));
+        var model = Read("Acme.Shop.Infrastructure/ShopModel.cs");
+        Assert.Contains("ExcludeFromMigrations", model, StringComparison.Ordinal);
+        Assert.Contains("HasBoundTenant(\"shop\")", model, StringComparison.Ordinal);
+        Assert.Contains("IsImportedIdentifier()", model, StringComparison.Ordinal);
+        Assert.DoesNotContain("api_token", model, StringComparison.Ordinal);
+        var product = Read("Acme.Shop.Application/Product.cs");
+        Assert.Contains("\"P\" => \"Person\"", product, StringComparison.Ordinal);
+        Assert.Contains("BirthDate", product, StringComparison.Ordinal);
+        Assert.Contains("Guid? CategoryId", product, StringComparison.Ordinal);
+        Assert.DoesNotContain("Key", product, StringComparison.Ordinal);
+        Assert.Contains("EolentImported()", Read("Acme.Shop.Api/ProductEndpoints.cs"), StringComparison.Ordinal);
+        Assert.Contains("\"create\": false", Read("entities/Product.json"), StringComparison.Ordinal);
+        var stores = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Shop.Tests", "StoreTests.cs"));
+        Assert.Contains("Product_list_pages_by_a_cursor", stores, StringComparison.Ordinal);
+        Assert.Contains("Product_version_changes", stores, StringComparison.Ordinal);
+        Assert.Contains("Product_is_not_seen_in_another_tenant", stores, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    public async Task A_reference_that_no_foreign_key_enforces_is_optional_everywhere(bool? enforced)
+    {
+        var report = Report();
+        var category = report.Tables[1].Columns[4];
+        category.Nullable = false;
+        category.References!.Enforced = enforced;
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        var record = await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Application", "Product.cs"));
+        Assert.Contains(enforced is true ? "required Guid CategoryId" : "Guid? CategoryId", record, StringComparison.Ordinal);
+        using var definition = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "entities", "Product.json")));
+        Assert.Equal(enforced is true, definition.RootElement.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "categoryId").GetProperty("required").GetBoolean());
+        var tests = await File.ReadAllTextAsync(Path.Combine(_root, "tests", "Acme.Shop.Tests", "StoreTests.cs"));
+        Assert.Equal(enforced is null, tests.Contains("Product_is_shown_when_CategoryId_names_a_record_that_is_gone", StringComparison.Ordinal));
+        Assert.Equal(enforced is null, ImportMarkdown.Render(report).Contains("no enforced foreign key", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task The_form_of_a_create_requires_an_unenforced_reference_where_the_column_must_hold_a_value(bool nullable, bool required)
+    {
+        var report = Report();
+        var category = report.Tables[1].Columns[4];
+        category.Nullable = nullable;
+        category.References!.Enforced = null;
+        SwitchOn(report.Entities[1]);
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        using var definition = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "entities", "Product.json")));
+        Assert.Equal(required, definition.RootElement.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "categoryId").GetProperty("required").GetBoolean());
+        // What is read may still be missing.
+        Assert.Contains("Guid? CategoryId", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Application", "Product.cs")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_column_named_id_that_is_not_the_key_does_not_make_a_second_Id()
+    {
+        var report = Report();
+        report.Tables[1].Columns[1].Property = "id";
+        report.Entities[1].DisplayField = "id";
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var record = await File.ReadAllTextAsync(Path.Combine(_root, "src", "Acme.Shop", "Acme.Shop.Application", "Product.cs"));
+        Assert.Contains("string IdValue", record, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("open")]
+    [InlineData("damaged")]
+    [InlineData("not json")]
+    public async Task Another_report_that_cannot_be_used_is_named_and_nothing_is_written(string how)
+    {
+        var report = Report();
+        report.Entities.RemoveAt(0);
+        report.Tables.RemoveAt(0);
+        report.Tables[0].Columns[4].References = new ReportReference { Table = "categories", Module = "Catalog", Entity = "Category", Enforced = true };
+        await SaveAsync(report);
+        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Catalog"));
+        var other = Report();
+        other.Module = "Catalog";
+        if (how == "open")
+        {
+            other.Compatibility[0].Answer = null;
+        }
+        else
+        {
+            other.Tables[0].Adoption = null;
+        }
+
+        var file = Path.Combine(_root, "import", "Catalog.import.json");
+        await File.WriteAllTextAsync(file, how == "not json" ? "{ half" : other.ToJson());
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains("Catalog.import.json", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+        Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Shop")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_file_that_was_there_before_is_never_removed(bool dryRun)
+    {
+        await SaveAsync(Report());
+        var tests = Path.Combine(_root, "tests", "Acme.Shop.Tests");
+        Directory.CreateDirectory(tests);
+        var mine = Path.Combine(tests, "StoreTests.cs");
+        var placeholder = Path.Combine(tests, "CategoryServiceTests.cs");
+        await File.WriteAllTextAsync(mine, "// by hand");
+        await File.WriteAllTextAsync(placeholder, "// by hand too");
+
+        Assert.NotEqual(0, await RunAsync(["db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", .. dryRun ? ["--dry-run"] : Array.Empty<string>()]));
+        Assert.Empty(_runner.Commands);
+        Assert.Equal("// by hand", await File.ReadAllTextAsync(mine));
+
+        File.Delete(mine);
+        Assert.Equal(0, await RunAsync(["db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", .. dryRun ? ["--dry-run"] : Array.Empty<string>()]));
+        Assert.Equal("// by hand too", await File.ReadAllTextAsync(placeholder));
+    }
+
+    private static void SwitchOn(ReportEntity entity)
+        => entity.Writing = new ReportWriting { Enabled = true, OtherApplicationKeepsOtherDataUpToDate = "no", OtherApplicationStoppedWriting = "yes" };
+
+    [Fact]
+    public async Task An_entity_with_writing_switched_on_is_created_and_changed_and_the_others_stay_read_only()
+    {
+        var report = Report();
+        SwitchOn(report.Entities[1]);
+        // The module writes this one itself, so no request gives it.
+        var changed = Column("changed_on", "field", "changedOn", "datetime", "timestamp without time zone");
+        changed.Zone = "configured (UTC by default)";
+        changed.Required = new ReportRequired { Answer = "timeOfChange" };
+        report.Tables[1].Columns.Add(changed);
+        // A part with more than one property, each with its own check of the value that chooses it.
+        report.Tables[2].Columns.Add(Column("nickname", "field", "nickname", "string", "text", nullable: true));
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        string Read(string file) => File.ReadAllText(Path.Combine(folder, file));
+        using var manifest = JsonDocument.Parse(Read("Acme.Shop.Api/module.json"));
+        var operations = manifest.RootElement.GetProperty("operations").EnumerateArray().Select(o => o.GetProperty("method").GetString() + " " + o.GetProperty("path").GetString() + " " + o.GetProperty("permission").GetString()).ToList();
+        Assert.Contains("POST /api/v1/products Shop.Products.Create", operations);
+        Assert.Contains("PATCH /api/v1/products/{productId} Shop.Products.Update", operations);
+        Assert.DoesNotContain(operations, static o => o.StartsWith("DELETE", StringComparison.Ordinal) || o.Contains("/categories", StringComparison.Ordinal) && !o.StartsWith("GET", StringComparison.Ordinal));
+        var writer = Read("Acme.Shop.Infrastructure/ProductWriter.cs");
+        var names = System.Text.RegularExpressions.Regex.Matches(writer, @"is \{ \} (of\w+)").Select(static m => m.Groups[1].Value).ToList();
+        Assert.Equal(names.Distinct(), names);
+        // The rows are locked, the root first, before the record is read and compared.
+        Assert.Contains("LockAsync([new ImportedRow(typeof(ProductsRow), key), new ImportedRow(typeof(ProductPersonsRow), key)]", writer, StringComparison.Ordinal);
+        Assert.Contains("precondition(before);", writer, StringComparison.Ordinal);
+        Assert.Contains("audit.RecordCreate(\"shop\", \"Product\"", writer, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(folder, "Acme.Shop.Infrastructure", "CategoryWriter.cs")));
+        // The refusal of a unique index has a text, or a person reads its key.
+        Assert.Equal("Shop.Product.Duplicate", manifest.RootElement.GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Contains("\"Shop.Product.Duplicate.Title\"", Read("Acme.Shop.Api/i18n/en.json"), StringComparison.Ordinal);
+        Assert.Contains("\"create\": true", Read("entities/Product.json"), StringComparison.Ordinal);
+        // Another application writes the tables too, and the answers have no createdAt of their own; a column a request cannot give is read-only for the screens.
+        using var definition = JsonDocument.Parse(Read("entities/Product.json"));
+        Assert.True(definition.RootElement.GetProperty("externalChanges").GetBoolean());
+        Assert.False(definition.RootElement.GetProperty("listFilters").GetBoolean());
+        // The other application's table says when a row was created only where a column was confirmed to be that.
+        Assert.False(definition.RootElement.TryGetProperty("createdAt", out _));
+        var readOnly = definition.RootElement.GetProperty("fields").EnumerateArray().Where(static f => f.TryGetProperty("readOnly", out _)).Select(static f => f.GetProperty("name").GetString()).ToList();
+        Assert.Equal(["changedOn"], readOnly);
+        Assert.Contains("Product_refuses_a_version", File.ReadAllText(Path.Combine(_root, "tests", "Acme.Shop.Tests", "WriteTests.cs")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ui_writes_the_screens_of_every_entity_into_the_web_project()
+    {
+        await SaveAsync(Report());
+        var web = Path.Combine(_root, "web");
+        Directory.CreateDirectory(Path.Combine(web, "src", "modules"));
+        await File.WriteAllTextAsync(Path.Combine(web, "package.json"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(web, "src", "modules", "index.ts"), "// the web project's module registry\n");
+        await File.WriteAllTextAsync(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>9.9.9-alpha.1</EolentVersion></PropertyGroup></Project>");
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", "--ui"));
+
+        // The column of a code is one letter long; the value the API shows is its name.
+        using var definition = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(_root, "src", "Acme.Shop", "entities", "Product.json")));
+        var kind = definition.RootElement.GetProperty("fields").EnumerateArray().Single(static f => f.GetProperty("name").GetString() == "kind");
+        Assert.Equal("Person".Length, kind.GetProperty("length").GetInt32());
+        var screens = _runner.Commands.Where(static c => c.Contains("eolent-web screens", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, screens.Count);
+        Assert.Contains(screens, static c => c.Contains("Product.json", StringComparison.Ordinal));
+        Assert.Contains("npm run typecheck", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Screens_are_asked_of_generate_only()
+    {
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--ui"));
+        Assert.Contains("--generate", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ui_without_a_web_project_writes_nothing()
+    {
+        await SaveAsync(Report());
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", "--ui"));
+
+        Assert.Contains("eolent web add", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Shop")));
+    }
+
+    [Fact]
+    public async Task Writing_that_cannot_be_done_is_refused_and_named()
+    {
+        var report = Report();
+        SwitchOn(report.Entities[1]);
+        report.Entities[1].Writing.OtherApplicationKeepsOtherDataUpToDate = "unknown";
+        report.Entities[1].Delete = true;
+        report.Tables[1].Key!.Generated = false;
+        await SaveAsync(report);
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var output = _output.ToString();
+        Assert.Contains("otherApplicationKeepsOtherDataUpToDate", output, StringComparison.Ordinal);
+        Assert.Contains("delete is not generated yet", output, StringComparison.Ordinal);
+        Assert.Contains("the database does not give the key products.product_id", output, StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Theory]
+    [InlineData("sqlserver", true, true)]
+    [InlineData("sqlserver", false, false)]
+    [InlineData("postgresql", true, false)]
+    public async Task A_table_with_triggers_whose_key_comes_from_a_default_is_not_written_on_SQL_Server(string database, bool fromDefault, bool refused)
+    {
+        var report = Report();
+        report.Database = database;
+        report.Tables[1].Triggers = ["products_audit"];
+        report.Tables[1].Key!.FromDefault = fromDefault;
+        SwitchOn(report.Entities[1]);
+        await SaveAsync(report);
+
+        Assert.Equal(refused, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme") != 0);
+
+        Assert.Equal(refused, _output.ToString().Contains("products has triggers and its key comes from a default", StringComparison.Ordinal));
+        Assert.Equal(!refused, Directory.Exists(Path.Combine(_root, "src", "Acme.Shop")));
+    }
+
+    [Fact]
+    public async Task A_reference_to_a_table_that_is_left_out_is_refused_before_anything_is_written()
+    {
+        var report = Report();
+        report.Entities.RemoveAt(0);
+        report.Tables[0].Decision = "skip";
+        await SaveAsync(report);
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        Assert.Contains("products.category_id refers to the table categories, which is not imported", _output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_runner.Commands);
+    }
+
+    [Fact]
+    public async Task An_update_asks_only_about_a_reference_that_it_changes_and_checks_that_its_key_fits()
+    {
+        var report = Report();
+        SwitchOn(report.Entities[1]);
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var writer = await File.ReadAllTextAsync(Path.Combine(_root, "src", "Acme.Shop", "Acme.Shop.Infrastructure", "ProductWriter.cs"));
+        Assert.Contains("!= before.CategoryId", writer, StringComparison.Ordinal);
+        Assert.Contains("int.CreateSaturating(", writer, StringComparison.Ordinal);
+        var tests = await File.ReadAllTextAsync(Path.Combine(_root, "tests", "Acme.Shop.Tests", "WriteTests.cs"));
+        Assert.Contains("Product_is_saved_though_CategoryId_names_a_record_that_is_gone", tests, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_existing_module_is_never_rewritten_and_the_database_options_are_refused()
+    {
+        await SaveAsync(Report());
+        Directory.CreateDirectory(Path.Combine(_root, "src", "Acme.Shop"));
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+        Assert.Contains("never rewritten", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(2, await RunAsync("db", "import", "--module", "Shop", "--generate", "--connection", "X"));
+    }
+
+    [Fact]
+    public async Task A_reference_into_another_module_needs_that_module_and_is_a_dependency_of_this_one()
+    {
+        var report = Report();
+        report.Entities.RemoveAt(0);
+        report.Tables.RemoveAt(0);
+        report.Tables[0].Columns[4].References = new ReportReference { Table = "categories", Module = "Catalog", Entity = "Category", Enforced = true };
+        await SaveAsync(report);
+
+        Assert.NotEqual(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+        Assert.Contains("generate it first", _output.ToString(), StringComparison.Ordinal);
+
+        var categories = Path.Combine(_root, "src", "Acme.Catalog", "entities");
+        Directory.CreateDirectory(categories);
+        await File.WriteAllTextAsync(Path.Combine(categories, "Category.json"), """{ "plural": "Categories", "apiPath": "categories", "idParam": "categoryId", "fields": [{ "name": "name", "type": "string", "required": true }] }""");
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme", "--dry-run"));
+        Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Shop")));
+
+        // The template would have written the test project.
+        var tests = Path.Combine(_root, "tests", "Acme.Shop.Tests");
+        Directory.CreateDirectory(tests);
+        await File.WriteAllTextAsync(Path.Combine(tests, "Acme.Shop.Tests.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Eolent.Kernel.Testing\" />\n  </ItemGroup>\n</Project>\n");
+        var infrastructure = Path.Combine(_root, "src", "Acme.Shop", "Acme.Shop.Infrastructure");
+        _runner.OnRun = () =>
+        {
+            Directory.CreateDirectory(infrastructure);
+            File.WriteAllText(Path.Combine(infrastructure, "Acme.Shop.Infrastructure.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n");
+        };
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        Assert.Contains("\"name\": \"catalog\"", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Api", "module.json")), StringComparison.Ordinal);
+        // The screens ask for the Read permission of the module that has the referred entity.
+        using (var definition = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "entities", "Product.json"))))
+        {
+            var referred = definition.RootElement.GetProperty("references").EnumerateObject().Single(static r => r.Value.GetProperty("entity").GetString() == "Category");
+            Assert.Equal("Catalog", referred.Value.GetProperty("module").GetString());
+        }
+
+        var store = await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Infrastructure", "ProductStore.cs"));
+        Assert.Contains("ICategoryLookup", store, StringComparison.Ordinal);
+        // The other module may not answer a record, although the database holds the key.
+        Assert.Contains("r1.TryGetValue(kr1, out var ir1)", store, StringComparison.Ordinal);
+        Assert.DoesNotContain("r1[", store, StringComparison.Ordinal);
+        Assert.Contains("Acme.Catalog.Contracts.csproj", await File.ReadAllTextAsync(Path.Combine(infrastructure, "Acme.Shop.Infrastructure.csproj")), StringComparison.Ordinal);
+        Assert.Contains("Eolent.Kernel.Testing.Data.PostgreSql", await File.ReadAllTextAsync(Path.Combine(tests, "Acme.Shop.Tests.csproj")), StringComparison.Ordinal);
+        // The other module has no report here, so its tables are not known and there are no store tests.
+        Assert.False(File.Exists(Path.Combine(tests, "StoreTests.cs")));
+        Assert.Contains("new CatalogModule()", await File.ReadAllTextAsync(Path.Combine(tests, "ManifestOperationsTests.cs")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_create_requires_a_reference_into_another_module_where_the_column_must_hold_a_value(bool nullable)
+    {
+        var report = Report();
+        report.Entities.RemoveAt(0);
+        report.Tables.RemoveAt(0);
+        report.Tables[0].Columns[4].References = new ReportReference { Table = "categories", Module = "Catalog", Entity = "Category", Enforced = true };
+        report.Tables[0].Columns[4].Nullable = nullable;
+        SwitchOn(report.Entities[0]);
+        await SaveAsync(report);
+        var categories = Path.Combine(_root, "src", "Acme.Catalog", "entities");
+        Directory.CreateDirectory(categories);
+        await File.WriteAllTextAsync(Path.Combine(categories, "Category.json"), """{ "plural": "Categories", "apiPath": "categories", "idParam": "categoryId", "fields": [{ "name": "name", "type": "string", "required": true }] }""");
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        Assert.Contains("Guid? CategoryId", await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Application", "Product.cs")), StringComparison.Ordinal);
+        using var definition = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "entities", "Product.json")));
+        Assert.Equal(!nullable, definition.RootElement.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "categoryId").GetProperty("required").GetBoolean());
+        var requests = await File.ReadAllTextAsync(Path.Combine(folder, "Acme.Shop.Application", "ProductInput.cs"));
+        Assert.Equal(!nullable, requests.Contains("public required Guid CategoryId", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_reference_to_a_table_without_an_entity_is_named_by_the_report_and_by_the_command()
+    {
+        var report = Report();
+        report.Entities.RemoveAt(0);
+        await SaveAsync(report);
+
+        Assert.Contains("products.category_id refers to the table categories, which has no entity", ImportMarkdown.Render(report), StringComparison.Ordinal);
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+        Assert.Contains("products.category_id", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("has no entity", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("""{ "Eolent": { "Tenancy": { "Mode": "Single" } } }""", false)]
+    [InlineData("""{ /* set */ "Eolent": { "BoundTenants": { "shop": "aaaaaaaa-0000-4000-8000-000000000001" } } }""", false)]
+    [InlineData("""{ "eolent": { "boundTenants": { "Shop": "aaaaaaaa-0000-4000-8000-000000000001" } } }""", false)]
+    public async Task A_multi_tenant_application_is_told_the_bound_tenant_setting_it_still_lacks(string? settings, bool told)
+    {
+        await SaveAsync(Report());
+        var host = Path.Combine(_root, "src", "Acme.Host");
+        Directory.CreateDirectory(host);
+        await File.WriteAllTextAsync(Path.Combine(host, "Acme.Host.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk.Web\">\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n");
+        await File.WriteAllTextAsync(Path.Combine(host, "Program.cs"), "using System;\n\n// Your modules go here\n// Your modules' operations go here\n");
+        if (settings is not null)
+        {
+            await File.WriteAllTextAsync(Path.Combine(host, "appsettings.json"), settings);
+        }
+
+        await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme");
+
+        Assert.Equal(told, _output.ToString().Contains("Eolent__BoundTenants__shop", StringComparison.Ordinal));
+    }
+
+    private sealed class Runner : IProcessRunner
+    {
+        public List<string> Commands { get; } = [];
+
+        public Action? OnRun { get; set; }
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory)
+        {
+            Commands.Add(file + " " + string.Join(' ', arguments));
+            OnRun?.Invoke();
+            // Node answers its version and @eolent/web its report, for --ui.
+            var answer = file.StartsWith("node", StringComparison.Ordinal) ? "v22.18.0\n" : file.StartsWith("npx", StringComparison.Ordinal) ? "{ \"ok\": true, \"steps\": [] }" : "";
+            return Task.FromResult((0, answer));
+        }
+
+        public Task<(int ExitCode, string Output)> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment)
+            => RunAsync(file, arguments, workingDirectory);
+    }
+
+    [Fact]
+    public async Task Without_a_host_the_command_does_not_claim_that_the_application_has_several_tenants()
+    {
+        await SaveAsync(Report());
+
+        await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme");
+
+        var output = _output.ToString();
+        Assert.Contains("Eolent__BoundTenants__shop", output, StringComparison.Ordinal);
+        Assert.Contains("one with a single tenant needs nothing", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("is not set, and a multi-tenant application", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_reference_is_enforced_only_by_an_enforced_foreign_key_to_its_own_table()
+    {
+        var orders = new DbTable { Name = "orders" };
+        orders.ForeignKeys.Add(new DbForeignKey("fk_old", ["party_id"], "shop", "customers", ["id"]) { Enforced = false });
+        orders.ForeignKeys.Add(new DbForeignKey("fk_new", ["party_id"], "shop", "parties", ["id"]));
+        var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
+        schema.Tables.Add(orders);
+        bool? Enforced(string target)
+        {
+            var column = new ReportColumn { Column = "party_id", References = new ReportReference { Table = target } };
+            var table = new ReportTable { Table = "orders" };
+            table.Columns.Add(column);
+            var report = new ImportReport();
+            report.Tables.Add(table);
+            ReferenceEnforcement.Mark(report, schema);
+            return column.References.Enforced;
+        }
+
+        Assert.Null(Enforced("customers"));
+        Assert.True(Enforced("parties"));
+    }
+}

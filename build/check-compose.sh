@@ -14,6 +14,8 @@ tarballs=""
 auth="${CHECK_AUTH:-oidc}"
 [[ "$auth" == oidc || "$auth" == own ]] || { echo "CHECK_AUTH is oidc or own." >&2; exit 2; }
 work="$(mktemp -d)"
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 project="eolent-k3-$$"
 . "$root/build/retry.sh"
 # pull_app_images: the base images of the application's Dockerfiles and the images of its services that are not built,
@@ -32,12 +34,10 @@ cleanup() {
   if [ "$status" != 0 ] && [ -d "$work/Tickets/deploy" ]; then { echo "--- compose ps"; compose ps -a; echo "--- logs"; compose logs --tail 25; } >&2 || true; fi
   [ ! -d "$work/Tickets/deploy" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
   docker image rm -f "tickets-host:$project" "tickets-web:$project" >/dev/null 2>&1 || true
-  dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
   # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
 }
 trap cleanup EXIT
-dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
 export NUGET_PACKAGES="$work/packages"
 # With the kit, --web runs @eolent/web (docs/plans/web-delegation.md): the one packed with the kit, unless the caller names another.
 if [ -n "${tarballs:-}" ]; then

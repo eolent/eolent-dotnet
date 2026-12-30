@@ -25,7 +25,7 @@ public sealed partial class CliApp
 
     private async Task<string?> DbImportAsync(Session session, Args args)
     {
-        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver"], 2);
+        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver", "generate", "prefix", "external", "host", "ui", "web"], 2);
         if (problem is not null)
         {
             return problem;
@@ -35,6 +35,21 @@ public sealed partial class CliApp
         if (module is null || !PascalName().IsMatch(module))
         {
             return "give --module, starting with a capital letter (letters and digits only)";
+        }
+
+        if (!args.Flag("generate") && (args.Get("ui") ?? args.Get("web")) is not null)
+        {
+            return "--ui and --web write the screens of a generated module: use them with --generate";
+        }
+
+        if (args.Flag("generate"))
+        {
+            return await DbGenerateAsync(session, args, module).ConfigureAwait(false);
+        }
+
+        if (args.Get("prefix") is not null || args.Get("external") is not null || args.Get("host") is not null)
+        {
+            return "--prefix, --external and --host are of --generate";
         }
 
         var provider = args.Get("provider") ?? "postgresql";
@@ -84,8 +99,10 @@ public sealed partial class CliApp
             // The merge changes the earlier report it is given, so each plan reads it anew.
             PlanInput Input(DbSchema read) => new(module, read, chosen, previous is null ? null : ImportReport.Parse(previous, file), description, Earlier(folder, module, read));
             var (schema, report) = await ReadAndPlanAsync(kind, driver, connectionString, schemaName, Input).ConfigureAwait(false);
+            ReferenceEnforcement.Mark(report, schema);
             WriteOutput(session, file, report.ToJson());
             WriteOutput(session, Path.Combine(folder, module + ".import.md"), ImportMarkdown.Render(report));
+            NameUnreachable(session, report);
             var scripts = AdoptionScripts.Generate(report, schema);
             string Script(string kindOfScript) => Path.Combine(folder, $"{module}.{kindOfScript}.{provider}.sql");
             WriteOutput(session, Script("adopt"), scripts.Adopt);
@@ -108,7 +125,9 @@ public sealed partial class CliApp
 
             session.Next.Add(session.DryRun
                 ? "run the command without --dry-run to write these files"
-                : $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again");
+                : ImportModel.Open(report).Count > 0
+                    ? $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again"
+                    : $"`eolent db import --module {module} --generate` writes the module; what is left to answer in import/{module}.import.md is needed only to switch writing on or to name codes");
         }
         catch (ImportException exception)
         {
