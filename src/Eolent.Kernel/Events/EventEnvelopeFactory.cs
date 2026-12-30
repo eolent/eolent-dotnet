@@ -98,7 +98,7 @@ public sealed class EventEnvelopeFactory
         }
 
         // An entity the manifest does not declare is treated as tenant-scoped, so a mistake never drops tenantid from tenant data.
-        var tenantScoped = entity is null || entity.Tenancy == Tenancy.TenantScoped;
+        var tenantScoped = entity is null || entity.Tenancy != Tenancy.None;
         if (tenantScoped && context.TenantId is null)
         {
             throw new InvalidOperationException($"Event \"{type}\" is about tenant-scoped data but no tenant is established; events never guess a tenant.");

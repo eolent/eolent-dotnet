@@ -297,21 +297,44 @@ public sealed class ManifestLoaderTests
         Assert.False(property.GetMethod!.IsPublic);
     }
 
+    private static string WithBoundUser(string method, bool heldByEveryone)
+        => Samples.Changed("identity", m =>
+        {
+            m["entities"]!.AsArray()[0]!.AsObject()["tenancy"] = "boundTenant";
+            m["permissions"]!.AsArray().Add(new JsonObject { ["name"] = "Identity.People.Read", ["heldByEveryone"] = heldByEveryone });
+            m["operations"]!.AsArray().Add(new JsonObject { ["operationId"] = "identityPeopleDo", ["method"] = method, ["path"] = "/api/v1/people", ["permission"] = "Identity.People.Read", ["entity"] = "User" });
+        });
+
     [Fact]
-    public void A_boundTenant_entity_cannot_be_declared_here_at_all_so_no_permission_held_by_everyone_can_change_one()
+    public void A_boundTenant_entity_is_declared_with_tenantScoped_operations()
     {
-        // The kernel has no boundTenant entities, so the rule that a permission held by everyone cannot be used by an operation that changes one is met by the refusal of the entity itself.
-        var listed = new JsonObject { ["name"] = "Identity.People.Read", ["heldByEveryone"] = true };
+        var manifest = ManifestLoader.Load(WithBoundUser("GET", heldByEveryone: true), "x");
+
+        Assert.Equal(Tenancy.BoundTenant, manifest.Entities[0].Tenancy);
+        Assert.All(manifest.Operations.Where(o => o.Entity == "User"), o => Assert.Equal(Tenancy.TenantScoped, o.Tenancy));
+    }
+
+    [Fact]
+    public void A_permission_held_by_everyone_cannot_change_a_boundTenant_entity()
+    {
+        var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(WithBoundUser("POST", heldByEveryone: true), "x"));
+
+        Assert.Contains("held by everyone", Assert.Single(exception.Problems), System.StringComparison.Ordinal);
+        Assert.NotNull(ManifestLoader.Load(WithBoundUser("POST", heldByEveryone: false), "x"));
+    }
+
+    [Fact]
+    public void An_operation_of_a_boundTenant_entity_is_not_of_no_tenant()
+    {
         var json = Samples.Changed("identity", m =>
         {
-            m["permissions"]!.AsArray().Add(listed.DeepClone());
             m["entities"]!.AsArray()[0]!.AsObject()["tenancy"] = "boundTenant";
+            m["operations"]!.AsArray()[0]!.AsObject()["tenancy"] = "none";
         });
 
         var exception = Assert.Throws<ManifestException>(() => ManifestLoader.Load(json, "x"));
 
-        Assert.Contains(exception.Problems, p => p.Contains("tenancy", System.StringComparison.Ordinal) && p.Contains("boundTenant", System.StringComparison.Ordinal));
-        Assert.Contains("Identity.People.Read", ManifestLoader.Load(WithPermission("Identity.People.Read", host: false), "x").Permissions.Select(static p => p.Name));
+        Assert.Contains(exception.Problems, p => p.Contains("\"boundTenant\"", System.StringComparison.Ordinal));
     }
 
     [Fact]

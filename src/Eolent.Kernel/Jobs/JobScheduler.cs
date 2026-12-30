@@ -102,7 +102,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
         {
             if (bound?.BoundTenantOf(module) is null)
             {
-                problems.Add($"module \"{module}\" has boundTenant jobs but no bound tenant: run a single deployment (its built-in tenant is the bound tenant) or register an IBoundTenantProvider");
+                problems.Add($"module \"{module}\" has boundTenant jobs but no bound tenant: set Eolent:BoundTenants:<module> to the tenant's id, run a single deployment (its built-in tenant is the bound tenant) or register an IBoundTenantProvider");
             }
         }
 
