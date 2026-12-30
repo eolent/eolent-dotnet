@@ -131,10 +131,13 @@ public abstract class DbImportAgainContract
         exit = await folder.AdoptAsync(database, "--apply");
         Assert.True(exit == 0, folder.Output);
 
+        // A table that the module does not import is none of the script's business, the rollback's least of all.
+        await database.ExecuteAsync("CREATE TABLE shop.brands (brand_id integer NOT NULL PRIMARY KEY, name varchar(50) NOT NULL)");
         folder.Typed = null;
         exit = await folder.AdoptAsync(database, "--rollback", "--apply", "--database", name);
         Assert.True(exit == 0, folder.Output);
         Assert.Contains("In one transaction", folder.Shown, StringComparison.Ordinal);
+        await database.ExecuteAsync("DROP TABLE shop.brands");
         Assert.Equal(before, await SchemaAsync(database));
     }
 

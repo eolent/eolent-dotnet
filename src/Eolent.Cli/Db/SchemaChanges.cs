@@ -16,15 +16,18 @@ internal static class SchemaChanges
 {
     private const string Unused = "nothing that is generated uses it";
 
-    public static List<SchemaChange> Compare(ImportReport before, ImportReport after, bool generated)
+    public static List<SchemaChange> Compare(ImportReport before, ImportReport after, bool generated, bool importedOnly = false)
     {
+        // What a script of the module changes: only the tables it imports, not the others of the same database.
+        bool Looked(ReportTable table) => !importedOnly || before.Table(table.Table)?.Decision == "import" || after.Table(table.Table)?.Decision == "import";
+
         var changes = new List<SchemaChange>();
         var entities = generated ? before.Usable().ToList() : [];
         string Used(string table) => string.Join(", ", entities.Where(e => e.AllTables().Contains(table)).Select(static e => e.Name));
         string Writing(string table) => string.Join(", ", entities.Where(e => e.Writing.Enabled && e.AllTables().Contains(table)).Select(static e => e.Name));
         var nothing = generated ? Unused : "nothing is generated yet";
 
-        foreach (var old in before.Tables.Where(t => after.Table(t.Table) is null))
+        foreach (var old in before.Tables.Where(t => after.Table(t.Table) is null && Looked(t)))
         {
             var used = Used(old.Table);
             changes.Add(used.Length > 0
@@ -32,7 +35,7 @@ internal static class SchemaChanges
                 : new(false, $"table {old.Table} removed", nothing));
         }
 
-        foreach (var table in after.Tables)
+        foreach (var table in after.Tables.Where(Looked))
         {
             if (before.Table(table.Table) is not { } old)
             {

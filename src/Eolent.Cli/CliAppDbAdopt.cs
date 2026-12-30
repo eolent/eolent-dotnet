@@ -116,9 +116,11 @@ public sealed partial class CliApp
             // What the script is made of now, from the database and the report: the file has to say the same.
             async Task<AdoptionTarget?> MatchAsync()
             {
-                PlanInput Input(DbSchema read) => new(module, read, null, ImportReport.Parse(reportText, reportFile), null, Earlier(folder, module, read));
+                // Only the tables that the module imports: another table that the schema got since is not a reason to refuse, and least of all the rollback.
+                var taken = report.Tables.Where(static t => t.Decision == "import").Select(static t => t.Table).ToList();
+                PlanInput Input(DbSchema read) => new(module, read, [.. taken.Where(name => read.Tables.Exists(t => t.Name == name))], ImportReport.Parse(reportText, reportFile), null, Earlier(folder, module, read));
                 var (schema, now) = await ReadAndPlanAsync(kind, driver, connectionString, report.Schema, Input).ConfigureAwait(false);
-                var changes = SchemaChanges.Compare(report, now, generated: false);
+                var changes = SchemaChanges.Compare(report, now, generated: false, importedOnly: true);
                 if (changes.Count > 0)
                 {
                     session.Fail($"the database changed since the import, so nothing is run; run eolent db import --module {module} again:\n" + SchemaChanges.Lines(changes).TrimEnd());
