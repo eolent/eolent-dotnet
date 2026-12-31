@@ -271,7 +271,7 @@ public static partial class LoadRunner
                     else
                     {
                         // Counted apart, so that it is seen and judged.
-                        old["(unreadable values)"] = old.GetValueOrDefault("(unreadable values)") + 1;
+                        old[Unreadable] = old.GetValueOrDefault(Unreadable) + 1;
                     }
                 }
             }
@@ -297,7 +297,14 @@ public static partial class LoadRunner
 
             var value = property?.GetValue(record);
             var group = property is null ? string.Empty : month ? Month(plan.TimeZone, value) : GroupText(value);
-            now[group] = now.GetValueOrDefault(group) + (check.Kind == "sum" ? Amount(field!.GetValue(record)) ?? 0 : stands.Rows);
+            var added = check.Kind == "sum" ? Amount(field!.GetValue(record)) : stands.Rows;
+            if (added is null)
+            {
+                // Counted apart, as on the old side.
+                now[Unreadable] = now.GetValueOrDefault(Unreadable) + 1;
+            }
+
+            now[group] = now.GetValueOrDefault(group) + (added ?? 0);
         }
 
         var groups = old.Keys.Union(now.Keys, comparer).Order(StringComparer.Ordinal).ToList();
@@ -308,6 +315,8 @@ public static partial class LoadRunner
 
         return ([.. groups.Select(g => (g, old.GetValueOrDefault(g), now.GetValueOrDefault(g), merged.GetValueOrDefault(g)))], others);
     }
+
+    private const string Unreadable = "(unreadable values)";
 
     private static decimal? Amount(object? value) => value switch
     {
