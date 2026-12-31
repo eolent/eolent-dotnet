@@ -228,7 +228,8 @@ public static partial class LoadRunner
                         }
 
                         var later = new List<(string Field, string Entity, UInt128 Row)>();
-                        var onlyBehind = false;
+                        // Behind: a reference to a row that is refused. Other: a cause that the row has by itself.
+                        var (behindRow, otherCause) = (false, row.Rejection is not null);
                         var values = unique.Values(row, (field, target) =>
                         {
                             var entity = field.Target!.Entity;
@@ -248,12 +249,16 @@ public static partial class LoadRunner
                                 }
                                 else
                                 {
-                                    onlyBehind |= row.Rejection is null && refusedRows[entity].Contains(wanted);
+                                    var refusedOne = refusedRows[entity].Contains(wanted);
+                                    behindRow |= refusedOne;
+                                    otherCause |= !refusedOne;
                                     row.Rejection ??= new LoadRowException(LoadRowException.UnknownValue, field.Name);
                                 }
                             }
                         }
 
+                        // Only because of that row: nothing else would refuse this one.
+                        var onlyBehind = behindRow && !otherCause && Try(entry, row) is null && !unique.Taken(values, row.LegacyId!);
                         row.Rejection ??= Try(entry, row);
                         if (row.Rejection is null && row.LegacyId is { } claiming && unique.Claim(values, claiming) is { } taken)
                         {

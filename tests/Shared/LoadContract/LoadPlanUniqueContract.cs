@@ -21,7 +21,10 @@ public abstract partial class LoadContract
         var clients = Clients(5);
         clients[1]["code"] = " C001 ";
         Write("clients", clients);
-        Write("bills", Bills(6));
+        var bills = Bills(6);
+        // This one refers to a refused row and lacks a number too: it is not rejected only because of that row.
+        bills[5]["no"] = null;
+        Write("bills", bills);
 
         var plan = await PlanUniqueAsync(host);
 
@@ -29,7 +32,7 @@ public abstract partial class LoadContract
         Assert.Equal(
             ["oldshop:bills:1 customerId Eolent.Validation.UnknownValue", "oldshop:bills:6 customerId Eolent.Validation.UnknownValue", "oldshop:clients:2 code Eolent.Validation.Duplicate"],
             plan.Rejected.Select(static r => $"{r.LegacyId} {r.Field} {r.Code}").Order(StringComparer.Ordinal));
-        Assert.Equal([(1, 0), (2, 2)], plan.Entries.Select(static e => (e.Rejected, e.ForReferred)));
+        Assert.Equal([(1, 0), (2, 1)], plan.Entries.Select(static e => (e.Rejected, e.ForReferred)));
         Assert.DoesNotContain("C001", string.Join(';', plan.Repeated.Select(Told)) + string.Join(';', plan.Rejected), StringComparison.Ordinal);
 
         // What the plan said is what the run does.

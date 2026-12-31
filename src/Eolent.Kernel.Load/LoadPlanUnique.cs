@@ -67,8 +67,7 @@ internal sealed class PlanUnique
         var fields = entry.Fields.ToDictionary(static f => f.Name, StringComparer.OrdinalIgnoreCase);
 
         var declared = new List<LoadUniqueRule>(entry.Writer.Unique);
-        // The rules of indexes that leave deleted records out: a deleted record does not hold their values.
-        var liveOnly = new HashSet<LoadUniqueRule>(ReferenceEqualityComparer.Instance);
+        var indexes = new List<(IReadOnlyList<string> Fields, bool DeletedLeftOut)>();
         foreach (var index in type?.GetIndexes().Where(static i => i.IsUnique) ?? [])
         {
             // A filtered index holds for some of the rows only; which, is read here only for "is not null" and "is not deleted".
@@ -79,22 +78,10 @@ internal sealed class PlanUnique
                 continue;
             }
 
-            var named = names.Select(n => fields[n].Name).ToList();
-            var same = declared.Find(d => d.Fields.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(named.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase));
-            if (same is null)
-            {
-                declared.Add(same = new LoadUniqueRule(named, LoadRowException.Duplicate));
-                if (deletedLeftOut)
-                {
-                    liveOnly.Add(same);
-                }
-            }
-            else if (!deletedLeftOut)
-            {
-                liveOnly.Remove(same);
-            }
+            indexes.Add((names.Select(n => fields[n].Name).ToList(), deletedLeftOut));
         }
 
+        var liveOnly = Add(declared, indexes);
         foreach (var rule in declared)
         {
             if (rule.Fields.Count == 0 || !rule.Fields.All(fields.ContainsKey))
@@ -118,6 +105,26 @@ internal sealed class PlanUnique
         }
 
         return unique;
+    }
+
+    // Adds the rules of the indexes to those of the writer, and says which rules leave deleted records out: a deleted record does not hold their values. An index that counts deleted records decides over one that leaves them out.
+    internal static HashSet<LoadUniqueRule> Add(List<LoadUniqueRule> rules, IEnumerable<(IReadOnlyList<string> Fields, bool DeletedLeftOut)> indexes)
+    {
+        var liveOnly = new HashSet<LoadUniqueRule>(ReferenceEqualityComparer.Instance);
+        var withDeleted = new HashSet<LoadUniqueRule>(ReferenceEqualityComparer.Instance);
+        foreach (var (named, deletedLeftOut) in indexes)
+        {
+            var same = rules.Find(d => d.Fields.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(named.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase));
+            if (same is null)
+            {
+                rules.Add(same = new LoadUniqueRule(named, LoadRowException.Duplicate));
+            }
+
+            (deletedLeftOut ? liveOnly : withDeleted).Add(same);
+        }
+
+        liveOnly.ExceptWith(withDeleted);
+        return liveOnly;
     }
 
     // Whether a filter of an index leaves deleted records out; null when it has a condition that is not understood, so the index is not read.
@@ -175,10 +182,19 @@ internal sealed class PlanUnique
         return values;
     }
 
+    // Whether another holds one of the values of the row: what Claim would refuse, without taking anything.
+    public bool Taken(IReadOnlyList<string?> values, string legacyId)
+    {
+        var mine = Mine(legacyId);
+        return Enumerable.Range(0, _rules.Count).Any(i => values[i] is { } value && _rules[i].Claimed.TryGetValue(value, out var holders) && holders.Any(h => h.Record is null || h.Record != mine));
+    }
+
+    private Guid? Mine(string legacyId) => _mine.TryGetValue(LegacyIds.Short(legacyId), out var record) ? record : null;
+
     // Takes the values of the row for it, or says which rule has given one of them away. A refused row is noted under every rule that has given its value away, and takes no other value.
     public (string Code, string Field)? Claim(IReadOnlyList<string?> values, string legacyId)
     {
-        var mine = _mine.TryGetValue(LegacyIds.Short(legacyId), out var record) ? record : (Guid?)null;
+        var mine = Mine(legacyId);
         (string Code, string Field)? refused = null;
         for (var i = 0; i < _rules.Count; i++)
         {
