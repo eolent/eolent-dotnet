@@ -37,6 +37,8 @@ public sealed record LoadPlanRepeat(string Entity, string Code, IReadOnlyList<st
 // The unique values of one entry: of the application's unique indexes and of the writer's rules.
 internal sealed class PlanUnique
 {
+    private const int Page = 10_000;
+
     private sealed record Rule(LoadUniqueRule Declared, IReadOnlyList<PlanField> Fields, IReadOnlyList<IProperty?> Properties, bool IgnoreCase)
     {
         // The value, and the record that holds it: one that is there already (its id), or an old row of this plan.
@@ -255,26 +257,46 @@ internal sealed class PlanUnique
         // One column at a time would lose which values go together, so whole records are read, without tracking them.
         var id = type.FindPrimaryKey()!.Properties[0].PropertyInfo!;
         var properties = rule.Properties.Select(static p => p!.PropertyInfo!).ToArray();
-        await foreach (var record in rows.AsAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
+        // Page by page: a context that retries holds a whole answer in memory.
+        var key = id.Name;
+        var after = Guid.Empty;
+        while (true)
         {
-            var parts = properties.Select(p => p.GetValue(record) switch
+            var from = after;
+            var page = await rows.Where(e => EF.Property<Guid>(e, key).CompareTo(from) > 0).OrderBy(e => EF.Property<Guid>(e, key)).Take(Page).ToListAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var record in page)
             {
-                DateOnly day => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                DateTimeOffset moment => moment.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-                { } value => Canonical(Convert.ToString(value, CultureInfo.InvariantCulture)!, value.GetType()),
-                null => string.Empty,
-            }).ToList();
-            if (Key(rule, parts) is not { } key)
-            {
-                continue;
+                Hold(rule, (Guid)id.GetValue(record)!, properties.Select(p => p.GetValue(record)));
             }
 
-            if (!rule.Claimed.TryGetValue(key, out var holders))
+            if (page.Count < Page)
             {
-                rule.Claimed[key] = holders = [];
+                return;
             }
 
-            holders.Add(((Guid)id.GetValue(record)!, null));
+            after = (Guid)id.GetValue(page[^1])!;
         }
+    }
+
+    private static void Hold(Rule rule, Guid record, IEnumerable<object?> values)
+    {
+        var parts = values.Select(static value => value switch
+        {
+            DateOnly day => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            DateTimeOffset moment => moment.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            { } other => Canonical(Convert.ToString(other, CultureInfo.InvariantCulture)!, other.GetType()),
+            null => string.Empty,
+        }).ToList();
+        if (Key(rule, parts) is not { } key)
+        {
+            return;
+        }
+
+        if (!rule.Claimed.TryGetValue(key, out var holders))
+        {
+            rule.Claimed[key] = holders = [];
+        }
+
+        holders.Add((record, null));
     }
 }

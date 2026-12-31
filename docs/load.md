@@ -121,7 +121,7 @@ Measured on PostgreSQL with `build/measure-load.sh`: a test application with cus
 - A run reads a table of the old database up to three times (for the number series, for what a confirmation asks about, and to load), and asks once for each user and each series. None of this showed in the times above.
 - Memory grows little with the rows: the tool keeps a short key of each row, not the row and not the load map.
 - Old files are not part of these figures: the test application has none.
-- What does grow: `duplicates` keeps the rows of the entities that have a merge rule, about 400 MB for a million of them, and the report and `check` keep the rows that were marked or rejected.
+- What does grow: `duplicates` keeps the rows of the entities that have a merge rule, about 400 MB for a million of them, `plan` keeps, for each unique rule, the values with the rows that hold them, and the report and `check` keep the rows that were marked or rejected.
 
 ## Nobody writes during a check
 
