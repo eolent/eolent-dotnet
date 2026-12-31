@@ -107,6 +107,10 @@ public abstract partial class LoadContract
         Assert.Equal((Second, First), Assert.Single(report.Merged.Select(static m => (m.LegacyId, m.Into))));
         Assert.Equal(1, report.Counts[0].Merged);
 
+        // A record that several old rows stand for does not stop a plan of the unique values.
+        var plan = await LoadRunner.PlanAsync(host.Services, new LoadPlanRequest { Mapping = LoadMapping.Parse(Merging), Source = new FolderLoadSource(_folder), TenantId = TenantA, MergeFile = MergeFile });
+        Assert.Empty(plan.Repeated);
+
         // Again, and with the file gone: what is merged stays merged and writes nothing.
         File.Delete(MergeFile);
         // One row a page: the merged rows of earlier runs are read page by page.
