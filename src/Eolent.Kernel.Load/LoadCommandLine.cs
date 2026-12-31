@@ -168,7 +168,7 @@ public static class LoadCommandLine
             case "run" when command.DryRun:
             {
                 var key = terminal.Variable(LoadKey.EnvironmentVariable) is { Length: > 0 } text ? LoadKey.FromBase64(text) : null;
-                var plan = await LoadRunner.PlanAsync(services, new LoadPlanRequest { Mapping = mapping, Source = Source(), TenantId = tenant, UsersFile = users, MergeFile = merge, Key = key, HistoryRetention = command.HistoryRetention }, cancellationToken).ConfigureAwait(false);
+                var plan = await LoadRunner.PlanAsync(services, new LoadPlanRequest { Mapping = mapping, Source = Source(), TenantId = tenant, UsersFile = users, MergeFile = merge, Key = key, HistoryRetention = command.HistoryRetention, MappingFolder = folder }, cancellationToken).ConfigureAwait(false);
                 return (plan.Problems.Count == 0, plan, Say(plan));
             }
 
@@ -194,6 +194,7 @@ public static class LoadCommandLine
                         DeleteGone = command.Flags.Contains("delete-gone"),
                         Reopen = command.Flags.Contains("reopen"),
                         HistoryRetention = command.HistoryRetention,
+                        MappingFolder = folder,
                         Confirm = (counts, token) => ConfirmAsync(
                             terminal, command.Flags.Contains("confirm-changes"), $"The run would overwrite {counts.Overwritten} records that were changed in the application and delete {counts.Deleted}{counts.Cases()}.", token),
                     },
@@ -292,6 +293,7 @@ public static class LoadCommandLine
     {
         var lines = new List<string> { "Read, nothing written:" };
         lines.AddRange(plan.Entries.Select(static e => $"  {e.Entity} from {e.Table}: {e.Read} rows, {e.Rejected} would be rejected, {e.Merged} merged, {e.LeftOut} left out"));
+        Section("Files", plan.Files.Select(static f => $"  {f.Entity} from {f.From}: {f.Read} files, {f.Missing} missing, {f.Outside} outside the folder"));
         Section("History that would be carried", plan.History.Select(static h =>
             $"  {h.Entity} from {h.From}: {h.Read} rows, {h.Rejected} would be rejected, {h.Expired} too old; with values: {(h.Values.Count == 0 ? "none" : string.Join(", ", h.Values))}; only that they changed: {(h.Redacted.Count == 0 ? "none" : string.Join(", ", h.Redacted))}"));
         Section("Would be rejected", Grouped(plan.Rejected.Select(static r => ($"{r.Entity} {r.Field} {r.Code}", r.LegacyId ?? "a row without a key"))));
@@ -330,6 +332,8 @@ public static class LoadCommandLine
             $"{e.Entity} from {e.Table}: {e.Read} read, {e.Created} created, {e.Updated} updated, {e.Unchanged} unchanged, {e.Kept} kept, {e.Merged} merged, {e.Rejected} rejected, {e.LeftOut} left out, {e.Deleted} deleted here, {e.Erased} erased").ToList();
         lines.AddRange(result.History.Select(static h =>
             $"History of {h.Entity} from {h.From}: {h.Read} read, {h.Written} written, {h.Unchanged} unchanged, {h.NotLoaded} of rows not loaded, {h.Deleted} deleted here, {h.Erased} erased, {h.Expired} expired, {h.Rejected} rejected"));
+        lines.AddRange(result.Files.Select(static f =>
+            $"Files of {f.Entity} from {f.From}: {f.Read} read, {f.Added} added, {f.Unchanged} unchanged, {f.NoFile} without a path, {f.NotLoaded} of rows not loaded, {f.Deleted} deleted here, {f.Erased} erased, {f.Missing} missing, {f.Refused} refused, {f.Rejected} rejected"));
         lines.AddRange(result.Entries.Where(static e => e.GoneAbsent + e.GoneLeftOut > 0).Select(static e =>
             $"{e.Entity} from {e.Table}, old records gone: {e.GoneAbsent} whose old row is no longer there, {e.GoneLeftOut} whose old row is left out"));
         lines.AddRange(result.UnconfirmedGroups.Select(static g => $"Not merged, not every row is confirmed: {g.Entity} {g.Group} ({g.Unconfirmed} of {g.Confirmed + g.Unconfirmed})"));

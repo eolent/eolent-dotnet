@@ -1,77 +1,102 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Data.LoadContract;
 
-// Time and memory of check and duplicates over a large load (build/measure-load.sh). The records and the map are written by SQL, not by a run.
+// Time and memory of the commands over a large old database, each run for real (build/measure-load.sh). A tenth as many customers as invoices, fifty users, a series for the invoice numbers, four invoices in five paid.
 public abstract partial class LoadContract
 {
-    private const string MeasureDuplicates = """
+    private const string Measured = """
         { "mappingVersion": "1", "source": "oldshop", "timeZone": "America/Sao_Paulo",
-          "entities": [ { "target": "Sales.Customer", "from": "clients", "key": ["id"], "fields": { "code": { "column": "code" }, "name": { "join": ["first", "last"] } } } ],
-          "merge": [{ "entity": "Sales.Customer", "by": [{ "field": "name", "compare": "lettersAndDigits" }] }] }
+          "users": { "from": "staff", "key": "id", "email": "email" },
+          "series": [{ "shape": "INV-{n}", "fields": [{ "entity": "Sales.Invoice", "field": "number" }] }],
+          "merge": [{ "entity": "Sales.Customer", "by": [{ "field": "name", "compare": "lettersAndDigits" }] }],
+          "entities": [
+            { "target": "Sales.Customer", "from": "clients", "key": ["id"], "fields": { "code": { "column": "code" }, "name": { "join": ["first", "last"] }, "sellerId": { "user": "seller" } } },
+            { "target": "Sales.Invoice", "from": "bills", "key": ["id"],
+              "fields": { "customerId": { "ref": "Sales.Customer", "column": "client_id" }, "number": { "column": "no" }, "total": { "column": "total" }, "issuedOn": { "column": "issued" }, "paidAt": { "column": "paid" }, "sellerId": { "user": "seller" } } }
+          ],
+          "checks": [
+            { "id": "Customers", "kind": "count", "table": "clients", "target": { "entity": "Sales.Customer" } },
+            { "id": "Invoices", "kind": "count", "table": "bills", "target": { "entity": "Sales.Invoice" } },
+            { "id": "Billed per month", "kind": "sum", "table": "bills", "columns": ["total"], "by": "month(issued)", "target": { "entity": "Sales.Invoice", "field": "total", "by": "issuedOn" } }
+          ] }
         """;
 
-    // PostgreSQL only: the SQL below is its own.
-    protected async Task MeasureAsync(int rows, Action<string> say)
+    protected const int MeasuredUsers = 50;
+
+    // The tables clients, bills and staff are in the source: customers rows of clients, ten times as many of bills.
+    protected async Task MeasureAsync(ILoadSource source, Action<string> say)
     {
         await using var host = await HostAsync();
-        Write("clients", Clients(5));
-        Write("bills", [OneBill()]);
-        await RunAsync(host, mapping: Checked, batchSize: 100);
-
-        var clock = Stopwatch.StartNew();
-        await ReadAsync(host, TenantA, async db =>
+        var users = host.Services.GetRequiredService<Users>();
+        for (var i = 1; i <= MeasuredUsers; i++)
         {
-            var table = db.Model.FindEntityType(typeof(Invoice))!.GetTableName();
-            var columns = await db.Database.SqlQuery<string>($"SELECT column_name AS \"Value\" FROM information_schema.columns WHERE table_name = {table} ORDER BY ordinal_position").ToListAsync();
-            var records = string.Join(", ", columns.Select(static c => c switch { "Id" => "many.id", "Number" => "'INV-' || many.i", _ => $"one.\"{c}\"" }));
-            db.Database.SetCommandTimeout(300);
-            // Copies of the one loaded invoice, and their rows of the map.
-#pragma warning disable EF1002 // Numbers and the model's own table name.
-            await db.Database.ExecuteSqlRawAsync($"""
-                CREATE TEMP TABLE one AS SELECT * FROM "{table}" LIMIT 1;
-                CREATE TEMP TABLE onemap AS SELECT * FROM eolent_load_map WHERE "Entity" = 'Sales.Invoice' LIMIT 1;
-                CREATE TEMP TABLE many AS SELECT i, md5('bill' || i)::uuid AS id FROM generate_series(2, {rows}) i;
-                INSERT INTO "{table}" ({string.Join(", ", columns.Select(static c => $"\"{c}\""))}) SELECT {records} FROM one, many;
-                INSERT INTO eolent_load_map ("TenantId", "Entity", "LegacyKey", "LegacyId", "FullKey", "NewId", "Hash", "Version", "State", "Counted")
-                    SELECT "TenantId", "Entity", md5('oldshop:bills:' || many.i), 'oldshop:bills:' || many.i, "FullKey", many.id, "Hash", "Version", "State", "Counted" FROM onemap, many;
-                ANALYZE;
-                """);
-#pragma warning restore EF1002
-            return 0;
-        });
-        say(string.Create(CultureInfo.InvariantCulture, $"{rows} records and map rows written in {clock.Elapsed.TotalSeconds:0.0} s"));
+            users.All.Add((TenantA, Guid.CreateVersion7(), FormattableString.Invariant($"user{i}@example.com")));
+        }
 
+        var mapping = LoadMapping.Parse(Measured);
+        var usersFile = Path.Combine(_folder, "users.csv");
+        var mergeFile = Path.Combine(_folder, "merge.csv");
+        LoadRequest Request(string[]? overwrite = null) => new() { Mapping = mapping, Source = source, TenantId = TenantA, Key = Key, UsersFile = usersFile, MergeFile = mergeFile, Overwrite = overwrite ?? [], Confirm = static (_, _) => Task.FromResult(false) };
+
+        async Task<string> Run(string[]? overwrite = null)
+        {
+            var result = await LoadRunner.RunAsync(host.Services, Request(overwrite));
+            return string.Join(", ", result.Entries.Select(static e => FormattableString.Invariant($"{e.Entity} {e.Read} read {e.Created} created {e.Unchanged} unchanged {e.Rejected} rejected")));
+        }
+
+        await MeasuredAsync(say, "plan", async () =>
+        {
+            var plan = await LoadRunner.PlanAsync(host.Services, new LoadPlanRequest { Mapping = mapping, Source = source, TenantId = TenantA, UsersFile = usersFile, MergeFile = mergeFile });
+            return FormattableString.Invariant($"{plan.Entries.Sum(static e => e.Read)} read, {plan.Rejected.Count} rejected, {plan.Problems.Count} problems");
+        });
+        await MeasuredAsync(say, "first run", () => Run());
+        await MeasuredAsync(say, "second run", () => Run());
         await MeasuredAsync(say, "check", async () =>
         {
-            var report = await LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = LoadMapping.Parse(Checked), Source = new Generated(rows), TenantId = TenantA, ReportFolder = Path.Combine(_folder, "report") });
-            return report.Verdict + ", " + string.Join(", ", report.Sums.Select(static s => $"{s.Check} {s.Difference}").Take(4));
+            var report = await LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = mapping, Source = source, TenantId = TenantA, ReportFolder = Path.Combine(_folder, "report") });
+            return report.Verdict;
         });
         await MeasuredAsync(say, "duplicates", async () =>
         {
-            var found = await LoadRunner.DuplicatesAsync(host.Services, new LoadDuplicatesRequest { Mapping = LoadMapping.Parse(MeasureDuplicates), Source = new Generated(rows), TenantId = TenantA, MergeFile = Path.Combine(_folder, "merge.csv") });
-            return found.Groups + " groups";
+            var found = await LoadRunner.DuplicatesAsync(host.Services, new LoadDuplicatesRequest { Mapping = mapping, Source = source, TenantId = TenantA, MergeFile = mergeFile });
+            return FormattableString.Invariant($"{found.Groups} groups");
+        });
+
+        // A person changes one customer in a hundred; the run counts them, asks, and here is told no.
+        await ReadAsync(host, TenantA, static db => db.Database.ExecuteSqlRawAsync("""UPDATE "Customers" SET "Version" = 'by-a-person' WHERE right("Code", 2) = '00'"""));
+        await MeasuredAsync(say, "counting pass of a run with overwrite", async () =>
+        {
+            try
+            {
+                await Run(["Sales.Customer"]);
+                return "nothing to confirm";
+            }
+            catch (LoadRefusedException refused)
+            {
+                return refused.Message;
+            }
         });
     }
 
+    // Peaks are of the whole process, the runtime and the test host with it; the heap is what .NET holds, garbage not yet collected with it.
     private static async Task MeasuredAsync(Action<string> say, string what, Func<Task<string>> work)
     {
-        GC.Collect();
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         GC.WaitForPendingFinalizers();
-        GC.Collect();
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         using var process = Process.GetCurrentProcess();
         var before = process.WorkingSet64;
-        var peak = before;
+        var (peak, heap) = (before, GC.GetTotalMemory(false));
         using var stop = new CancellationTokenSource();
         var watch = new Thread(() =>
         {
@@ -80,51 +105,19 @@ public abstract partial class LoadContract
             {
                 own.Refresh();
                 peak = Math.Max(peak, own.WorkingSet64);
-                Thread.Sleep(50);
+                heap = Math.Max(heap, GC.GetTotalMemory(false));
+                Thread.Sleep(100);
             }
         });
         watch.Start();
+        var cpu = process.TotalProcessorTime;
         var clock = Stopwatch.StartNew();
         var outcome = await work();
         clock.Stop();
         await stop.CancelAsync();
         watch.Join();
-        say(string.Create(CultureInfo.InvariantCulture, $"{what}: {clock.Elapsed.TotalSeconds:0.0} s, process memory {before >> 20} MB before, {peak >> 20} MB at its peak ({outcome})"));
-    }
-
-    // The old system of the measurement, made row by row, so that it takes no memory of its own. Every thousandth client has the name of the one before.
-    private sealed class Generated(int rows) : ILoadSource, ILoadSnapshot
-    {
-        public DateTimeOffset ReadAt { get; } = DateTimeOffset.UtcNow;
-
-        public Task<ILoadSnapshot> OpenAsync(CancellationToken cancellationToken) => Task.FromResult<ILoadSnapshot>(this);
-
-        public Task<bool> CanWriteAsync(IReadOnlyList<string> tables, CancellationToken cancellationToken) => Task.FromResult(false);
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
-        public async IAsyncEnumerable<object?[]> ReadAsync(LoadRead read, [EnumeratorCancellation] CancellationToken cancellationToken)
-        {
-            await Task.Yield();
-            var count = read.From == "bills" || read.Columns.Any(static c => c.Name == "first") && rows > 5 ? rows : 5;
-            var names = read.Columns.Select(static c => c.Name).ToArray();
-            for (var i = 1; i <= count; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return [.. names.Select(name => (object?)(name switch
-                {
-                    "id" => i,
-                    "client_id" => 1,
-                    "no" => "INV-" + i.ToString(CultureInfo.InvariantCulture),
-                    "net" => 101.50m,
-                    "tax" => 0.25m,
-                    "issued" => new DateOnly(2024, 3, 5),
-                    "code" => "C" + i.ToString(CultureInfo.InvariantCulture),
-                    "first" => "Jana",
-                    "last" => "Novakova-" + (i % 1000 == 0 ? i - 1 : i).ToString(CultureInfo.InvariantCulture),
-                    _ => null,
-                }))];
-            }
-        }
+        process.Refresh();
+        var spent = (process.TotalProcessorTime - cpu).TotalSeconds;
+        say(string.Create(CultureInfo.InvariantCulture, $"{what}: {clock.Elapsed.TotalSeconds:0.0} s ({spent:0.0} s of processor), process {before >> 20} MB before, {peak >> 20} MB at its peak, heap {heap >> 20} MB at its peak ({outcome})"));
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
@@ -72,15 +73,29 @@ public sealed class PostgreSqlLoadTests(PostgreSqlFixture fixture) : LoadContrac
         Assert.Equal((5, 5), (rows["Customers"], rows["eolent_load_map"]));
     }
 
-    // Nothing unless build/measure-load.sh asks: time and memory of check and duplicates over a large load.
+    // Nothing unless build/measure-load.sh asks: time and memory of the commands over a large old database.
     [Fact]
     public async Task A_large_load_is_measured_when_asked_for()
     {
-        if (int.TryParse(Environment.GetEnvironmentVariable("EOLENT_MEASURE_ROWS"), out var rows))
+        if (!int.TryParse(Environment.GetEnvironmentVariable("EOLENT_MEASURE_ROWS"), out var invoices))
         {
-            var output = Environment.GetEnvironmentVariable("EOLENT_MEASURE_OUTPUT")!;
-            await MeasureAsync(rows, line => System.IO.File.AppendAllText(output, line + "\n"));
+            return;
         }
+
+        var output = Environment.GetEnvironmentVariable("EOLENT_MEASURE_OUTPUT")!;
+        var customers = Math.Max(1, invoices / 10);
+        var old = NewDatabase();
+        await ExecuteAsync(old, string.Create(CultureInfo.InvariantCulture, $"""
+            CREATE TABLE staff (id int PRIMARY KEY, email text);
+            CREATE TABLE clients (id int PRIMARY KEY, code text, first text, last text, seller int);
+            CREATE TABLE bills (id int PRIMARY KEY, client_id int, no text, total numeric(12,2), issued date, paid timestamp, seller int);
+            INSERT INTO staff SELECT i, 'user' || i || '@example.com' FROM generate_series(1, {MeasuredUsers}) i;
+            INSERT INTO clients SELECT i, 'C' || lpad(i::text, 8, '0'), 'Jana', 'Novakova-' || CASE WHEN i % 1000 = 0 THEN i - 1 ELSE i END, 1 + i % {MeasuredUsers} FROM generate_series(1, {customers}) i;
+            INSERT INTO bills SELECT i, 1 + i % {customers}, 'INV-' || i, (i % 9000) + 0.50, DATE '2020-01-01' + i % 1800, CASE WHEN i % 5 <> 0 THEN DATE '2020-01-15' + i % 1800 + TIME '10:00' END, 1 + i % {MeasuredUsers} FROM generate_series(1, {invoices}) i;
+            ANALYZE;
+            """));
+        System.IO.File.AppendAllText(output, string.Create(CultureInfo.InvariantCulture, $"{customers} customers, {invoices} invoices\n"));
+        await MeasureAsync(new PostgreSqlLoadSource(old), line => System.IO.File.AppendAllText(output, line + "\n"));
     }
 
     private async Task<string> OldDatabaseAsync()
