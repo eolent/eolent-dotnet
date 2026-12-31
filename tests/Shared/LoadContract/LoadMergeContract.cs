@@ -43,8 +43,8 @@ public abstract partial class LoadContract
     private Task<LoadDuplicatesResult> DuplicatesAsync(Host host)
         => LoadRunner.DuplicatesAsync(host.Services, new LoadDuplicatesRequest { Mapping = LoadMapping.Parse(Merging), Source = new FolderLoadSource(_folder), TenantId = TenantA, MergeFile = MergeFile });
 
-    private Task<LoadResult> MergingRunAsync(Host host, string mapping = Merging, bool deleteGone = false)
-        => LoadRunner.RunAsync(host.Services, new LoadRequest { Mapping = LoadMapping.Parse(mapping), Source = new FolderLoadSource(_folder), TenantId = TenantA, Key = Key, MergeFile = MergeFile, DeleteGone = deleteGone, Confirm = static (_, _) => Task.FromResult(true) });
+    private Task<LoadResult> MergingRunAsync(Host host, string mapping = Merging, bool deleteGone = false, int batchSize = 10)
+        => LoadRunner.RunAsync(host.Services, new LoadRequest { Mapping = LoadMapping.Parse(mapping), Source = new FolderLoadSource(_folder), TenantId = TenantA, Key = Key, MergeFile = MergeFile, BatchSize = batchSize, DeleteGone = deleteGone, Confirm = static (_, _) => Task.FromResult(true) });
 
     private async Task ConfirmAllAsync()
     {
@@ -109,7 +109,8 @@ public abstract partial class LoadContract
 
         // Again, and with the file gone: what is merged stays merged and writes nothing.
         File.Delete(MergeFile);
-        var again = await MergingRunAsync(host);
+        // One row a page: the merged rows of earlier runs are read page by page.
+        var again = await MergingRunAsync(host, batchSize: 1);
         Assert.Equal((2, 0, 1), (again.Entries[0].Unchanged, again.Entries[0].Updated, again.Entries[0].Merged));
         Assert.Equal(["C1 INV-1+INV-2", "C3"], await CompaniesAsync(host));
 
