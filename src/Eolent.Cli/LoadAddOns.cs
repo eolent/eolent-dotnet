@@ -85,7 +85,7 @@ internal static partial class LoadAddOns
         }
 
         // The modules of the host, which are lines inside AddEolent.
-        foreach (var line in host.Where(static l => l.Contains("AddModule(new ", StringComparison.Ordinal)))
+        foreach (var line in host.Where(static l => l.Contains("AddModule(new ", StringComparison.Ordinal) && !l.TrimStart().StartsWith("//", StringComparison.Ordinal)))
         {
             var module = Module().Match(line).Groups[1].Value;
             if (module.Length == 0 || Regex.IsMatch(Text(), $@"\bnew\s+(?:[\w.]+\.)?{module}\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))

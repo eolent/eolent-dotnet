@@ -358,6 +358,28 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_repeat_tells_once_what_it_cannot_place_and_adds_no_module_that_the_host_has_only_in_a_comment()
+    {
+        Write("import/Sales.import.json", Report);
+        Assert.Equal(0, await RunAsync("load", "add"));
+        var path = "src/Acme.Load/Program.cs";
+        // Without this line nothing says where a writer goes.
+        Write(path, Read(path).Replace("await using var app = builder.Build();", "var app = builder.Build();", StringComparison.Ordinal));
+        Entity("AuditNote", "string Text");
+        Write("import/Sales.import.json", Report.Replace("{ \"table\": \"audit_note\", \"key\": { \"column\": \"id\" }, \"columns\": [] }", "{ \"table\": \"audit_note\", \"key\": { \"column\": \"id\" }, \"columns\": [ { \"column\": \"text\", \"property\": \"Text\" } ] }", StringComparison.Ordinal));
+        Write("src/Acme.Host/Program.cs", Read("src/Acme.Host/Program.cs")
+            .Replace("modules.AddModule(new SalesModule());", "modules.AddModule(new SalesModule());\n    // modules.AddModule(new PartiesModule());", StringComparison.Ordinal));
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+        var gaps = Read("load/gaps.md");
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        Assert.Contains("the writer of Sales.AuditNote", gaps, StringComparison.Ordinal);
+        Assert.Equal(gaps, Read("load/gaps.md"));
+        Assert.DoesNotContain("PartiesModule", Read(path), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Without_a_description_it_says_how_to_make_one()
     {
         Assert.Equal(1, await RunAsync("load", "add"));

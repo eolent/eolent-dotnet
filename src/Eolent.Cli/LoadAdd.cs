@@ -250,8 +250,8 @@ internal static partial class LoadAdd
         return string.Join('\n', lines);
     }
 
-    // The entities a mapping names, or none when it cannot be read: the load says why.
-    private static HashSet<string> Targets(string mapping)
+    // The entities a mapping names, or null when it cannot be read: the load says why.
+    private static HashSet<string>? Targets(string mapping)
     {
         try
         {
@@ -262,7 +262,7 @@ internal static partial class LoadAdd
         }
         catch (JsonException)
         {
-            return [];
+            return null;
         }
     }
 
@@ -278,8 +278,9 @@ internal static partial class LoadAdd
 
         session.Edit(path, "what is new since it was written", text =>
         {
-            var known = text.ReplaceLineEndings("\n").Split('\n').ToHashSet(StringComparer.Ordinal);
-            var added = gaps.Where(g => !known.Contains("- " + g)).ToList();
+            // A gap can go over several lines, such as one with the writer to add by hand: it is looked for as a whole.
+            var known = "\n" + text.ReplaceLineEndings("\n").TrimEnd('\n') + "\n";
+            var added = gaps.Where(g => !known.Contains("\n- " + g.ReplaceLineEndings("\n") + "\n", StringComparison.Ordinal)).ToList();
             return added.Count == 0 ? text : text.TrimEnd('\r', '\n') + "\n" + string.Concat(added.Select(static g => "- " + g + "\n"));
         });
     }
