@@ -46,7 +46,9 @@ internal sealed class PlanUnique
     private static readonly Regex NotNull = new(@"^\s*" + Column + @"\s+IS\s+NOT\s+NULL\s*$", RegexOptions.IgnoreCase, FilterTimeout);
     private static readonly Regex NotDeleted = new(@"^\s*(NOT\s+" + Deleted + "|" + Deleted + @"\s*(=|\bIS\b)\s*(FALSE|0))\s*$", RegexOptions.IgnoreCase, FilterTimeout);
 
-    private sealed record Rule(LoadUniqueRule Declared, IReadOnlyList<PlanField> Fields, IReadOnlyList<IProperty?> Properties, IReadOnlyList<bool> IgnoreCase)
+    private static readonly Regex FixedWidth = new(@"^\s*(n?char|character|bpchar)\b(?!\s+varying)", RegexOptions.IgnoreCase, FilterTimeout);
+
+    private sealed record Rule(LoadUniqueRule Declared, IReadOnlyList<PlanField> Fields, IReadOnlyList<IProperty?> Properties, IReadOnlyList<bool> IgnoreCase, IReadOnlyList<bool> IgnoreTrailing)
     {
         // The value, and the record that holds it: one that is there already (its id), or an old row of this plan.
         public Dictionary<string, List<(Guid? Record, string? LegacyId)>> Claimed { get; } = new(StringComparer.Ordinal);
@@ -92,7 +94,8 @@ internal sealed class PlanUnique
             var mapped = rule.Fields.Select(n => fields[n]).ToList();
             var properties = mapped.Select(f => type?.GetProperties().FirstOrDefault(p => string.Equals(p.Name, f.Name, StringComparison.OrdinalIgnoreCase))).ToList();
             var ignoreCase = properties.Select(p => sqlServer && p is { } text && text.ClrType == typeof(string) && IgnoresCase(text.GetCollation())).ToList();
-            var read = new Rule(rule, mapped, properties, ignoreCase);
+            var ignoreTrailing = properties.Select(p => p is { ClrType: var clr } && clr == typeof(string) && IgnoresTrailing(sqlServer, p.IsFixedLength(), p.GetColumnType() ?? string.Empty)).ToList();
+            var read = new Rule(rule, mapped, properties, ignoreCase, ignoreTrailing);
             if (type is not null && properties.All(static p => p is not null))
             {
                 var there = typeof(ISoftDeletable).IsAssignableFrom(type.ClrType) && !liveOnly.Contains(rule) ? nameof(ThereWithDeletedAsync) : nameof(ThereAsync);
@@ -176,7 +179,7 @@ internal sealed class PlanUnique
                 parts.Add(part);
             }
 
-            values[i] = parts.Count == rule.Fields.Count ? Key(parts, rule.Declared.Compare, rule.IgnoreCase) : null;
+            values[i] = parts.Count == rule.Fields.Count ? Key(parts, rule.Declared.Compare, rule.IgnoreCase, rule.IgnoreTrailing) : null;
         }
 
         return values;
@@ -246,24 +249,34 @@ internal sealed class PlanUnique
         }
     }
 
-    // Null when the form in which the module compares leaves nothing of a part: the field is empty then. A part of a column that compares without case is written in one case.
-    internal static string? Key(IEnumerable<string> parts, Func<string, string>? compare, IReadOnlyList<bool> ignoreCase)
+    // Null when the form in which the module compares leaves nothing of a part: the field is empty then. A part of a column that compares without case is written in one case, and one of a column that ignores spaces at the end is written without them.
+    internal static string? Key(IEnumerable<string> parts, Func<string, string>? compare, IReadOnlyList<bool> ignoreCase, IReadOnlyList<bool> ignoreTrailing)
     {
-        var compared = parts.Select((part, i) => (Form: compare is null ? part : compare(part), Ignore: ignoreCase[i])).ToList();
+        var compared = parts.Select((part, i) =>
+        {
+            var form = compare is null ? part : compare(part);
+            return (Form: ignoreTrailing[i] ? form.TrimEnd(' ') : form, Ignore: ignoreCase[i]);
+        }).ToList();
         return compared.Exists(static p => string.IsNullOrEmpty(p.Form)) ? null : string.Join('\u001f', compared.Select(static p => p.Ignore ? p.Form.ToUpperInvariant() : p.Form));
     }
 
     // SQL Server compares texts without case, unless the column says that it compares them exactly.
     internal static bool IgnoresCase(string? collation) => collation is null || collation.Contains("_CI", StringComparison.OrdinalIgnoreCase);
 
+    // SQL Server ignores spaces at the end of a text in every comparison; a column of a fixed width pads its values with them.
+    internal static bool IgnoresTrailing(bool sqlServer, bool? fixedLength, string columnType)
+        => sqlServer || fixedLength == true || FixedWidth.IsMatch(columnType);
+
     // The one form of a value of a column, for a value of the old data as it is bound and for one of a record.
+    // A text is not trimmed: what a run writes is trimmed already, and to an index " x" and "x" are two values.
     internal static string Canonical(string text, Type type)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
         var invariant = CultureInfo.InvariantCulture;
         if (type.IsEnum)
         {
-            return Enum.TryParse(type, text.Trim(), ignoreCase: true, out var named) ? named.ToString()! : text.Trim();
+            // An enum is compared by its name. Spaces cannot keep two apart here: a record holds the enum itself, and a run trims an old value before it reads it.
+            return Enum.TryParse(type, text, ignoreCase: true, out var named) ? named.ToString()! : text;
         }
 
         if (type == typeof(bool) && bool.TryParse(text, out var flag))
@@ -291,7 +304,7 @@ internal sealed class PlanUnique
             return moment.UtcDateTime.ToString("O", invariant);
         }
 
-        return text.Trim();
+        return text;
     }
 
     internal static string Canonical(object? value)
@@ -357,7 +370,7 @@ internal sealed class PlanUnique
     private static void Hold(Rule rule, Guid record, IEnumerable<object?> values)
     {
         var parts = values.Select(Canonical).ToList();
-        if (Key(parts, rule.Declared.Compare, rule.IgnoreCase) is not { } key)
+        if (Key(parts, rule.Declared.Compare, rule.IgnoreCase, rule.IgnoreTrailing) is not { } key)
         {
             return;
         }

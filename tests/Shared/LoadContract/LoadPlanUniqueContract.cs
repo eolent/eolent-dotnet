@@ -86,6 +86,32 @@ public abstract partial class LoadContract
         Assert.Equal(["Sales.Customer code Eolent.Validation.Duplicate oldshop:clients:3 there"], gone.Repeated.Select(Told));
     }
 
+    [Theory]
+    [InlineData(" C001")]
+    [InlineData("C001 ")]
+    public async Task A_plan_counts_the_spaces_of_a_value_as_the_index_does(string held)
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients(1));
+        Write("bills", []);
+        await RunAsync(host);
+        await ReadAsync(host, TenantA, db => db.Customers.ExecuteUpdateAsync(s => s.SetProperty(c => c.Code, held)));
+
+        var clients = Clients(2);
+        clients[1]["code"] = "C001";
+        Write("clients", clients.Skip(1).ToList());
+        var plan = await PlanUniqueAsync(host);
+        var result = await RunAsync(host);
+
+        // Which of the two the database counts as C001 differs; what the plan said is what the run does.
+        Assert.Equal(result.Rejected.Select(static r => r.LegacyId), plan.Rejected.Select(static r => r.LegacyId));
+        Assert.Equal(plan.Rejected.Count, plan.Repeated.Count);
+        if (held.StartsWith(' '))
+        {
+            Assert.Empty(plan.Repeated);
+        }
+    }
+
     [Fact]
     public async Task A_plan_says_which_old_rows_a_run_refuses()
     {
