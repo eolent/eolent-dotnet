@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
@@ -34,6 +35,9 @@ public sealed class LoadPlanRequest
 
     /// <summary>As <see cref="LoadRequest.HistoryRetention"/>.</summary>
     public TimeSpan? HistoryRetention { get; init; }
+
+    /// <summary>As <see cref="LoadRequest.MappingFolder"/>.</summary>
+    public string? MappingFolder { get; init; }
 }
 
 /// <summary>What one entry would read.</summary>
@@ -41,6 +45,14 @@ public sealed record LoadPlanEntry(string Entity, string Table, int Read, int Le
 
 /// <summary>Records that would be loaded with a mark that the values alone give. Marks of a module's rules appear in a run.</summary>
 public sealed record LoadPlanMark(string Entity, string Field, string Code, int Count);
+
+/// <summary>What a run would find of one part of "files". The type, size and content of a file are checked by the run.</summary>
+/// <param name="Entity">The entity.</param>
+/// <param name="From">The table of the files.</param>
+/// <param name="Read">The rows with a path.</param>
+/// <param name="Missing">The files that are not there.</param>
+/// <param name="Outside">The paths that leave the folder.</param>
+public sealed record LoadPlanFiles(string Entity, string From, int Read, int Missing, int Outside);
 
 /// <summary>What a run would carry of one part of "history".</summary>
 /// <param name="Entity">The entity.</param>
@@ -66,6 +78,9 @@ public sealed class LoadPlanReport
 
     /// <summary>Other things to look at.</summary>
     public required IReadOnlyList<LoadListed> Listed { get; init; }
+
+    /// <summary>What would be found of the old files.</summary>
+    public IReadOnlyList<LoadPlanFiles> Files { get; init; } = [];
 
     /// <summary>What would be carried of the old change history.</summary>
     public IReadOnlyList<LoadPlanHistory> History { get; init; } = [];
@@ -123,8 +138,8 @@ public static partial class LoadRunner
         var entries = new List<LoadPlanEntry>();
         var problems = new List<string>();
         // The rows that would have a record, per entity: those of this plan and those the database has.
-        var waiting = new List<(string Entity, string Field, string Target, string LegacyId)>();
-        var there = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var waiting = new List<(string Entity, string Field, string Target, UInt128 Row)>();
+        var there = new Dictionary<string, HashSet<UInt128>>(StringComparer.Ordinal);
         var unmatched = new HashSet<string>(StringComparer.Ordinal);
 
         var scope = services.CreateAsyncScope();
@@ -133,8 +148,21 @@ public static partial class LoadRunner
             var db = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
             foreach (var entity in plan.Entries.Select(static e => e.Entity).Distinct(StringComparer.Ordinal))
             {
-                there[entity] = (await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).Select(static r => r.LegacyId).ToListAsync(cancellationToken).ConfigureAwait(false))
-                    .ToHashSet(StringComparer.Ordinal);
+                var here = there[entity] = [];
+                // Page by page: a context that retries holds a whole answer in memory.
+                var after = string.Empty;
+                while (true)
+                {
+                    var page = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.LegacyKey.CompareTo(after) > 0)
+                        .OrderBy(static r => r.LegacyKey).Take(Page).Select(static r => new { r.LegacyKey, r.LegacyId }).ToListAsync(cancellationToken).ConfigureAwait(false);
+                    here.UnionWith(page.Select(static r => LegacyIds.Short(r.LegacyId)));
+                    if (page.Count < Page)
+                    {
+                        break;
+                    }
+
+                    after = page[^1].LegacyKey;
+                }
             }
 
             var snapshot = await request.Source.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -166,7 +194,7 @@ public static partial class LoadRunner
                     var counts = new LoadEntryResult { Entity = entry.Entity, Table = entry.Mapping.Name };
                     var (merged, refused) = (0, 0);
                     // A row is there for the entries after its own; a reference to a row of the same entry needs "later".
-                    var added = new List<string>();
+                    var added = new List<UInt128>();
                     await foreach (var (row, rows) in RowsOfAsync(snapshot, plan, source, entry, users, counts, cancellationToken).ConfigureAwait(false))
                     {
                         if (row.LegacyId is { } legacyId && rows == 1 && into.ContainsKey((entry.Entity, legacyId)))
@@ -180,16 +208,17 @@ public static partial class LoadRunner
                             row.Rejection = new LoadRowException(LoadRowException.Duplicate);
                         }
 
-                        var later = new List<(string Field, string Entity, string LegacyId)>();
+                        var later = new List<(string Field, string Entity, UInt128 Row)>();
                         foreach (var (field, target) in row.References)
                         {
                             var entity = field.Target!.Entity;
-                            if (!there[entity].Contains(into.GetValueOrDefault((entity, target), target)))
+                            var wanted = LegacyIds.Short(into.GetValueOrDefault((entity, target), target));
+                            if (!there[entity].Contains(wanted))
                             {
                                 if (entry.Mapping.Later.Contains(field.Name, StringComparer.Ordinal))
                                 {
                                     // The run fills it after every record is written, so a row further down is found too: it is counted when all rows are read.
-                                    later.Add((field.Name, entity, into.GetValueOrDefault((entity, target), target)));
+                                    later.Add((field.Name, entity, wanted));
                                 }
                                 else
                                 {
@@ -206,8 +235,8 @@ public static partial class LoadRunner
                             continue;
                         }
 
-                        added.Add(row.LegacyId!);
-                        waiting.AddRange(later.Select(l => (entry.Entity, l.Field, l.Entity, l.LegacyId)));
+                        added.Add(LegacyIds.Short(row.LegacyId!));
+                        waiting.AddRange(later.Select(l => (entry.Entity, l.Field, l.Entity, l.Row)));
                         foreach (var (code, field) in row.Marks)
                         {
                             marks[(entry.Entity, field, code)] = marks.GetValueOrDefault((entry.Entity, field, code)) + 1;
@@ -259,9 +288,36 @@ public static partial class LoadRunner
                         [.. history.Changes.Where(static c => c.Field is null).Select(static c => c.Mapping.Field).Distinct(StringComparer.Ordinal)]));
                 }
 
-                foreach (var (entity, field, target, legacyId) in waiting)
+                var files = new List<LoadPlanFiles>();
+                problems.AddRange(PlanFiles.Missing(services, plan.Files, request.MappingFolder));
+                foreach (var part in plan.Files)
                 {
-                    if (!there[target].Contains(legacyId))
+                    var root = LoadFolder.Root(request.MappingFolder, part.Mapping.Folder);
+                    var (read, missing, outside) = (0, 0, 0);
+                    await foreach (var values in snapshot.ReadAsync(part.Read, cancellationToken).ConfigureAwait(false))
+                    {
+                        if (values[part.Columns[part.Mapping.Path]] is not string { Length: > 0 } old)
+                        {
+                            continue;
+                        }
+
+                        read++;
+                        if (LoadFolder.Resolve(root, old) is not { } found)
+                        {
+                            outside++;
+                        }
+                        else if (!File.Exists(found))
+                        {
+                            missing++;
+                        }
+                    }
+
+                    files.Add(new LoadPlanFiles(part.Entity, part.Mapping.From, read, missing, outside));
+                }
+
+                foreach (var (entity, field, target, wanted) in waiting)
+                {
+                    if (!there[target].Contains(wanted))
                     {
                         marks[(entity, field, "unresolved")] = marks.GetValueOrDefault((entity, field, "unresolved")) + 1;
                     }
@@ -274,6 +330,7 @@ public static partial class LoadRunner
                     Rejected = rejected,
                     Listed = listed,
                     History = carried,
+                    Files = files,
                     Marked = [.. marks.Select(static m => new LoadPlanMark(m.Key.Entity, m.Key.Field, m.Key.Code, m.Value))],
                     NoImport = [.. plan.Entries.Where(e => catalog.Find(e.Writer.Module)!.Entities.Single(x => x.Name == e.Writer.Entity).Import is false).Select(static e => e.Entity).Distinct(StringComparer.Ordinal)],
                     UnconfirmedGroups = LoadMergeFile.Unfinished(lines),

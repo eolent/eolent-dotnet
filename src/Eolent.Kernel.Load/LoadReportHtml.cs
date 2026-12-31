@@ -33,6 +33,8 @@ internal static class LoadReportHtml
         ["inexact-time"] = "a time did not exist or existed twice in the time zone",
         ["outside-series"] = "a number does not have the shape of its series",
         ["expired-history"] = "an old change is older than the audit log keeps entries, and was not carried",
+        ["missing-file"] = "an old file is not in the folder",
+        ["refused-file"] = "an old file was not taken: its type, size, name, content or path",
         ["unused-acceptance"] = "an accepted difference that no longer matches anything",
         ["trimmed"] = "spaces at the ends removed",
         ["blank"] = "a text of spaces became empty",
