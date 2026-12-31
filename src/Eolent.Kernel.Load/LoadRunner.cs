@@ -161,8 +161,8 @@ public static partial class LoadRunner
         }
         catch (Exception exception) when (exception is not (LoadRefusedException or LoadFailedException or OperationCanceledException))
         {
-            // Neither the message nor the exception goes on: either can repeat a value. Its type and where it was thrown say what happened.
-            throw new LoadFailedException($"The run stopped: {exception.GetType().Name}{((exception.InnerException ?? exception) is DbException { SqlState: { } state } ? " " + state : string.Empty)}.\n{exception.StackTrace}");
+            // Neither the message nor the exception goes on: either can repeat a value. Its type, and where it was thrown, say what happened.
+            throw new LoadFailedException("The run stopped: " + LoadStopped.Describe(exception)) { Trace = LoadStopped.Trace(exception) };
         }
     }
 

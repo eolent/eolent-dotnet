@@ -64,9 +64,9 @@ public sealed class PostgreSqlLoadSource : ILoadSource
         }
     }
 
-    // No inner exception: its message can hold the server, the user or a value.
+    // No inner exception: its message can hold the server, the user or a value. Where it was thrown goes on without it.
     private static LoadFailedException Failed(Exception exception)
-        => new("The old database could not be read (" + ((exception as DbException)?.SqlState ?? exception.GetType().Name) + ").");
+        => new("The old database could not be read (" + ((exception as DbException)?.SqlState ?? exception.GetType().Name) + ").") { Trace = LoadStopped.Trace(exception) };
 
     private sealed class Snapshot(NpgsqlConnection connection, NpgsqlTransaction transaction, DateTimeOffset readAt) : ILoadSnapshot
     {

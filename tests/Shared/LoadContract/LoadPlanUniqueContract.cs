@@ -3,12 +3,32 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Kernel.Data.LoadContract;
 
 public abstract partial class LoadContract
 {
+    [Fact]
+    public async Task An_error_that_stops_a_command_says_what_to_do_and_where_only_when_asked()
+    {
+        await using var host = await HostAsync();
+        WriteSample();
+        await File.WriteAllTextAsync(Path.Combine(_folder, "mapping.json"), Mapping);
+        await ReadAsync(host, TenantA, static db => db.Database.ExecuteSqlRawAsync("DROP TABLE eolent_load_map"));
+
+        var plain = await CommandAsync(host, args: ["run"]);
+        var verbose = await CommandAsync(host, args: ["run", "--verbose"]);
+
+        Assert.Equal((1, 1), (plain.Exit, verbose.Exit));
+        Assert.StartsWith("Error: The run stopped: ", plain.Output, StringComparison.Ordinal);
+        Assert.Contains("apply the application's migrations", plain.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("   at ", plain.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Novakova", verbose.Output, StringComparison.Ordinal);
+        Assert.Contains("   at ", verbose.Output, StringComparison.Ordinal);
+    }
+
     private Task<LoadPlanReport> PlanUniqueAsync(Host host)
         => LoadRunner.PlanAsync(host.Services, new LoadPlanRequest { Mapping = LoadMapping.Parse(Mapping), Source = new FolderLoadSource(_folder), TenantId = TenantA });
 

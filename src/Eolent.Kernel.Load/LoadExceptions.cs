@@ -34,8 +34,8 @@ public sealed class LoadRefusedException : Exception
 }
 
 /// <summary>
-/// A run stopped. What the batches before committed stays, and the same command goes on. The message names what failed by its type or the database's code only: an error of a database can repeat values, so
-/// neither its message nor the exception itself is kept (spec/load.md section 13).
+/// A run stopped. What the batches before committed stays, and the same command goes on. The message names what failed by its type or the database's code only, and says what to do: an error of a database can
+/// repeat values, so neither its message nor the exception itself is kept (spec/load.md section 13).
 /// </summary>
 public sealed class LoadFailedException : Exception
 {
@@ -55,6 +55,9 @@ public sealed class LoadFailedException : Exception
         : base(message, innerException)
     {
     }
+
+    /// <summary>Where the error was thrown, without its message; the commands print it with <c>--verbose</c>.</summary>
+    public string? Trace { get; init; }
 }
 
 // One row cannot be stored: it is rejected and the run goes on.

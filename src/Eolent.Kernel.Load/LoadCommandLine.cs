@@ -41,7 +41,7 @@ public static class LoadCommandLine
 
     private const string Usage = """
         plan | duplicates | run | check | close
-          [--mapping load/mapping.json] [--tenant <id>] [--folder <folder with table.json files>] [--json] [--dry-run]
+          [--mapping load/mapping.json] [--tenant <id>] [--folder <folder with table.json files>] [--json] [--dry-run] [--verbose]
           run:   [--overwrite <Module.Entity>]... [--delete-gone] [--confirm-changes] [--reopen] [--history-retention-days <n>]
           plan:  [--history-retention-days <n>]
           close: [--confirm]
@@ -84,13 +84,35 @@ public static class LoadCommandLine
                     : "\nDry run: nothing was changed.")).ConfigureAwait(false);
             return ok ? 0 : 1;
         }
-        catch (Exception exception) when (exception is LoadRefusedException or LoadFailedException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            // The messages of these are written by the tool or name a file; any other can repeat a value.
+            var error = exception is LoadRefusedException or LoadFailedException or IOException or UnauthorizedAccessException
+                ? exception.Message
+                : "The command stopped: " + LoadStopped.Describe(exception);
+            var trace = !command.Flags.Contains("verbose") ? null : exception is LoadFailedException failed ? failed.Trace ?? LoadStopped.Trace(failed.InnerException ?? failed) : LoadStopped.Trace(exception);
             await terminal.Output.WriteLineAsync(command.AsJson
-                ? JsonSerializer.Serialize(new { command = command.Name, ok = false, dryRun = command.DryRun, error = exception.Message }, Json)
-                : "Error: " + exception.Message).ConfigureAwait(false);
+                ? JsonSerializer.Serialize(new { command = command.Name, ok = false, dryRun = command.DryRun, error, trace }, Json)
+                : "Error: " + error + (trace is null ? string.Empty : "\n" + trace)).ConfigureAwait(false);
             return 1;
         }
+    }
+
+    /// <summary>
+    /// What a load program says when it cannot start, before any command runs: the message of an error about the program's settings and registrations; of any other, such as one of the database, only its type, the
+    /// database's code and what to do. Where it was thrown only with <c>--verbose</c>, without any message.
+    /// </summary>
+    public static async Task<int> CouldNotStartAsync(Exception exception, IReadOnlyList<string> args, LoadTerminal? terminal = null)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        ArgumentNullException.ThrowIfNull(args);
+        terminal ??= new LoadTerminal();
+        var error = "The load program could not start: " + (LoadStopped.IsOfSetup(exception) ? exception.Message : LoadStopped.Describe(exception));
+        var trace = args.Contains("--verbose") ? LoadStopped.Trace(exception) : null;
+        await terminal.Output.WriteLineAsync(args.Contains("--json")
+            ? JsonSerializer.Serialize(new { ok = false, error, trace }, Json)
+            : "Error: " + error + (trace is null ? "\nWith --verbose the command also says where it happened." : "\n" + trace)).ConfigureAwait(false);
+        return 1;
     }
 
     private static Command? Parse(IReadOnlyList<string> args, out string problem)
@@ -124,7 +146,7 @@ public static class LoadCommandLine
                     values[name] = args[i];
                 }
             }
-            else if (name is "json" or "dry-run" || (name is not null && own.Contains(name)))
+            else if (name is "json" or "dry-run" or "verbose" || (name is not null && own.Contains(name)))
             {
                 flags.Add(name);
             }
