@@ -42,6 +42,11 @@ internal static class ServedPaths
         {
             manifests.AddRange(FromHost(host, own));
         }
+        catch (InvalidDataException e)
+        {
+            return $"an installed package cannot be read ({e.Message}), so it is not known whether /api/v1/{segment} is free: remove the package's folder from the packages folder, delete the folder obj "
+                + $"of the host {Path.GetFileName(host)} and run the command again; nothing was written";
+        }
         catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
         {
             return $"what the restore of the host wrote cannot be read ({e.Message}), so it is not known whether /api/v1/{segment} is free: delete the folder obj of the host {Path.GetFileName(host)} "
@@ -69,7 +74,17 @@ internal static class ServedPaths
 
         foreach (var (text, source) in manifests)
         {
-            var (module, paths) = Read(text);
+            string module;
+            List<string> paths;
+            try
+            {
+                (module, paths) = Read(text);
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
+            {
+                return $"the manifest ({source}) cannot be read ({e.Message}), so it is not known whether /api/v1/{segment} is free; nothing was written";
+            }
+
             if (paths.FirstOrDefault(p => IsOf(p, segment)) is { } taken)
             {
                 return $"{taken} is already served by the module {module} ({source}), and two modules cannot serve one path. Give the entity another name or plural, so that its path differs "
@@ -96,21 +111,13 @@ internal static class ServedPaths
 
     private static (string Module, List<string> Paths) Read(string text)
     {
-        try
-        {
-            using var document = JsonDocument.Parse(text);
-            var json = document.RootElement;
-            var module = json.TryGetProperty("name", out var name) ? name.GetString() ?? "?" : "?";
-            var paths = json.TryGetProperty("operations", out var operations) && operations.ValueKind == JsonValueKind.Array
-                ? operations.EnumerateArray().Select(static o => o.TryGetProperty("path", out var p) ? p.GetString() ?? string.Empty : string.Empty).ToList()
-                : [];
-            return (module, paths);
-        }
-        catch (Exception e) when (e is JsonException or InvalidOperationException)
-        {
-            // A manifest that cannot be read is found by the manifest check of the build, not here.
-            return ("?", []);
-        }
+        using var document = JsonDocument.Parse(text);
+        var json = document.RootElement;
+        var module = json.TryGetProperty("name", out var name) ? name.GetString() ?? "?" : "?";
+        var paths = json.TryGetProperty("operations", out var operations) && operations.ValueKind == JsonValueKind.Array
+            ? operations.EnumerateArray().Select(static o => o.TryGetProperty("path", out var p) ? p.GetString() ?? string.Empty : string.Empty).ToList()
+            : [];
+        return (module, paths);
     }
 
     private static IEnumerable<(string Text, string Source)> FromSources(string root, string own)
@@ -185,8 +192,10 @@ internal static class ServedPaths
 
             foreach (var assembly in runtime.EnumerateObject().Select(static a => a.Name).Where(static a => a.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)))
             {
-                var file = packages.Select(p => Path.Combine(p, path.GetString()!, assembly)).FirstOrDefault(File.Exists);
-                if (file is not null && ManifestOf(file) is { } text)
+                // A package that was restored and is not there, or cannot be read, may serve anything: it is not passed over.
+                var file = packages.Select(p => Path.Combine(p, path.GetString()!, assembly)).FirstOrDefault(File.Exists)
+                    ?? throw new InvalidDataException($"package {id}: {assembly} is in none of the packages folders");
+                if (ManifestOf(file) is { } text)
                 {
                     found.Add((text, "package " + id));
                 }
@@ -200,7 +209,8 @@ internal static class ServedPaths
         => id.StartsWith("Eolent.", StringComparison.OrdinalIgnoreCase)
             || (library.TryGetProperty("dependencies", out var dependencies) && dependencies.EnumerateObject().Any(static d => d.Name.StartsWith("Eolent.", StringComparison.OrdinalIgnoreCase)));
 
-    /// <summary>The embedded <c>module.json</c> of an assembly, read from its metadata without loading it, or null.</summary>
+    /// <summary>The embedded <c>module.json</c> of an assembly, read from its metadata without loading it, or null when it has none.</summary>
+    /// <exception cref="InvalidDataException">The assembly cannot be read.</exception>
     private static string? ManifestOf(string file)
     {
         try
@@ -231,9 +241,9 @@ internal static class ServedPaths
 
             return null;
         }
-        catch (Exception e) when (e is BadImageFormatException or IOException or ArgumentException or OverflowException)
+        catch (Exception e) when (e is BadImageFormatException or IOException or UnauthorizedAccessException or ArgumentException or OverflowException)
         {
-            return null;
+            throw new InvalidDataException($"{file}: {e.Message}", e);
         }
     }
 }
