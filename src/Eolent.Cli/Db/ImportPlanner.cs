@@ -504,8 +504,17 @@ internal static class ImportPlanner
 
     private static void Describe(ImportReport report, ImportDescription description)
     {
-        foreach (var (name, table) in description.Tables)
+        foreach (var (key, table) in description.Tables)
         {
+            // A names file of `load add` writes <Module>.<table> where two modules have a table of one name.
+            var qualified = report.Table(key) is null && key.IndexOf('.', StringComparison.Ordinal) is var dot and > 0 ? key[(dot + 1)..] : null;
+            var ofTable = qualified is not null && report.Table(qualified) is not null;
+            if (ofTable && !key.StartsWith(report.Module + ".", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var name = ofTable ? qualified! : key;
             var entry = report.Table(name) ?? throw new ImportException($"the description names the table \"{name}\", which the schema does not have");
             foreach (var (columnName, column) in table.Columns)
             {

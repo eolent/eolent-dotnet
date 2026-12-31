@@ -427,6 +427,36 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task Tables_of_one_name_in_two_modules_are_named_and_decided_apart()
+    {
+        Write("import/Sales.import.json", Foreign);
+        Write("import/Shop.import.json", Foreign.Replace("\"module\": \"Sales\"", "\"module\": \"Shop\"", StringComparison.Ordinal));
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        using (var json = JsonDocument.Parse(Read("load/names.json")))
+        {
+            var tables = json.RootElement.GetProperty("tables");
+            Assert.Equal(["Sales.bestellung", "Shop.bestellung"], tables.EnumerateObject().Select(static t => t.Name));
+        }
+
+        Write("names.json", """
+            { "tables": {
+              "Shop.bestellung": { "entity": "Order", "columns": { "nummer": { "property": "Number" }, "nope": { "property": "X" } } },
+              "Gone.bestellung": { "entity": "Order" }, "rechnung": { "entity": "Order" } } }
+            """);
+
+        Assert.Equal(0, await RunAsync("load", "add", "--describe", "names.json"));
+
+        using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
+        Assert.Equal("Sales.Order", Assert.Single(mapping.RootElement.GetProperty("entities").EnumerateArray()).GetProperty("target").GetString());
+        var said = _output.ToString();
+        Assert.Contains("no table rechnung", said, StringComparison.Ordinal);
+        Assert.Contains("no table Gone.bestellung", said, StringComparison.Ordinal);
+        Assert.Contains("Shop.bestellung has no column nope", said, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_report_for_a_load_asks_nothing_that_only_an_adoption_needs()
     {
         var report = ImportReport.Parse("""

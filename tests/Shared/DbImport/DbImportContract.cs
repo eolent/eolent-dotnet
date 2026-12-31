@@ -746,6 +746,29 @@ public abstract class DbImportContract
     }
 
     [Fact]
+    public async Task A_description_may_name_a_table_with_its_module_and_another_modules_entry_is_passed_over()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        var description = Path.Combine(Path.GetTempPath(), "eolent-describe-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllTextAsync(description, """
+            { "tables": { "Shop.parties": { "columns": { "kind": { "codes": { "P": "Person" } } } }, "Other.parties": { "columns": { "kind": { "codes": { "C": "Nothing" } } } } } }
+            """);
+        try
+        {
+            await folder.ImportAsync(database, "--tables", "parties", "--describe", description);
+
+            var codes = folder.Report().Table("parties")!.Columns.Single(static c => c.Column == "kind").Codes!;
+            Assert.Contains(codes, static c => c.Name == "Person");
+            Assert.DoesNotContain(codes, static c => c.Name == "Nothing");
+        }
+        finally
+        {
+            File.Delete(description);
+        }
+    }
+
+    [Fact]
     public async Task A_description_gives_names_codes_and_parts()
     {
         var database = await ShopAsync();

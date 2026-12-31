@@ -7,7 +7,7 @@ The load is a program of its own, `src/<App>.Load`, that registers what the host
 ## Start
 
 1. Describe the old database: `eolent db import --module <Name> --for-load [--describe names.json]` writes `import/<Name>.import.json` from a PostgreSQL or SQL Server database, read-only. Edit it where it asks. `--for-load` leaves out the adoption and rollback scripts and the questions that only an adoption of the database needs.
-2. `eolent load add [--source <name>]` makes the load project and `load/mapping.json`, and makes the load key in `load/load-key.env`. Without a report it reads `--describe <names.json>` alone, which names tables and columns and no more. With a report, a names file says which entity and field a table or column is, before what the report reads. When no table has the name of an entity of the application, `load add` writes nothing but a proposal, `load/names.json`: the names as the tool reads them and `"?"` where you decide. Fill it in and run `load add --describe load/names.json`; what stays `"?"` is not loaded.
+2. `eolent load add [--source <name>]` makes the load project and `load/mapping.json`, and makes the load key in `load/load-key.env`. Without a report it reads `--describe <names.json>` alone, which names tables and columns and no more. With a report, a names file says which entity and field a table or column is, before what the report reads. A table is named as it is, or `<Module>.<table>` where the reports of two modules have a table of one name. A name that is no table or column of the reports is listed in what `load add` answers. When no table has the name of an entity of the application, `load add` writes nothing but a proposal, `load/names.json`: the names as the tool reads them and `"?"` where you decide. Fill it in and run `load add --describe load/names.json`; what stays `"?"` is not loaded.
 3. Read `load/gaps.md`: every table, column and required field the command could not fill in. Finish the mapping by hand; add the writers that are missing to `Program.cs`.
 4. `eolent migrations add AddLoadMap` and apply it: the application owns the tables of the load.
 
@@ -99,6 +99,10 @@ The load program needs the files module, its settings and `AddRecordFiles<T>` fo
 - A missing or refused file is listed (`missing-file`, `refused-file`) with the old key of its record, and the run goes on. An error while storing a file (the file store or the database) stops the run; a second run adds what is left. `eolent load plan` counts the missing ones and the ones outside the folder; it does not check type, size or scan.
 - A repeat adds nothing twice: the same path with the same content on the same record is remembered, also after a person removed the file. A changed file is added as a further file.
 - A file goes when the row of its record is deleted: by a delete (`--delete-gone` too), or by an erasure that deletes the record. The load map's rows of its files go with them. `ILoadErasure.ForgetAsync` forgets what the load holds and removes no file: an erasure that keeps the record must remove its files itself (`IRecordFiles.RemoveAllAsync`). An old row that is gone leaves the file.
+
+## Erased records
+
+A row that refers to a record that was erased here is rejected with `Eolent.Load.ReferenceErased` and the name of the field, also when the record had been merged into the erased one. It tells an erasure apart from a reference that the mapping gets wrong (`Eolent.Validation.UnknownValue`).
 
 ## Personal data
 
