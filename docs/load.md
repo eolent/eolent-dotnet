@@ -102,6 +102,8 @@ The load program needs the files module, its settings and `AddRecordFiles<T>` fo
 
 The database also keeps legacy identifiers: in the load map, until the record is erased, and in `eolent_load_line`, with what the last run said about old rows. A rejected row has no record, so no erasure removes its line: it stays until the next run of the source, also after the load is closed, because `check` reads it.
 
+An erasure of a loaded record takes a passed check away: the check saw a record that is gone. Run `check` again before `close`; the old row is still there, so accept the difference.
+
 ## Large databases
 
 Measured on PostgreSQL with `build/measure-load.sh`: a test application with customers and ten times as many invoices, four fifths of them with a paid date. The machine was a laptop with 10 processor cores, busy with other work, and PostgreSQL in a container with 8 GB. Memory is the peak of the whole process, the runtime included.
