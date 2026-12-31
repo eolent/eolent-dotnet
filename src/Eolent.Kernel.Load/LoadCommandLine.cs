@@ -299,11 +299,28 @@ public static class LoadCommandLine
     private static string Say(LoadPlanReport plan)
     {
         var lines = new List<string> { "Read, nothing written:" };
-        lines.AddRange(plan.Entries.Select(static e => $"  {e.Entity} from {e.Table}: {e.Read} rows, {e.Rejected} would be rejected, {e.Merged} merged, {e.LeftOut} left out"));
+        lines.AddRange(plan.Entries.Select(static e => $"  {e.Entity} from {e.Table}: {e.Read} rows, {e.Rejected} would be rejected{(e.ForReferred == 0 ? string.Empty : $" ({e.ForReferred} only because a row they refer to is)")}, {e.Merged} merged, {e.LeftOut} left out"));
         Section("Files", plan.Files.Select(static f => $"  {f.Entity} from {f.From}: {f.Read} files, {f.Missing} missing, {f.Outside} outside the folder"));
         Section("History that would be carried", plan.History.Select(static h =>
             $"  {h.Entity} from {h.From}: {h.Read} rows, {h.Rejected} would be rejected, {h.Expired} too old; with values: {(h.Values.Count == 0 ? "none" : string.Join(", ", h.Values))}; only that they changed: {(h.Redacted.Count == 0 ? "none" : string.Join(", ", h.Redacted))}"));
         Section("Would be rejected", Grouped(plan.Rejected.Select(static r => ($"{r.Entity} {r.Field} {r.Code}", r.LegacyId ?? "a row without a key"))));
+        Section("Values that only one record may hold, held more than once", plan.Repeated.GroupBy(static r => $"{r.Entity} {string.Join('+', r.Fields)} {r.Code}", StringComparer.Ordinal).Select(static g =>
+            $"  {g.Key}: {g.Count()} values ({string.Join("; ", g.Take(3).Select(static r => string.Join(" = ", r.LegacyIds.Take(4)) + (r.LegacyIds.Count > 4 ? " = ..." : string.Empty) + (r.AlreadyThere ? ", held in the application already" : string.Empty)))}{(g.Count() > 3 ? "; ..." : string.Empty)})"));
+        if (plan.Repeated.Any(static r => !r.AlreadyThere))
+        {
+            lines.Add("A run loads only the first of the old rows that share a value.");
+        }
+
+        if (plan.Repeated.Any(static r => r.AlreadyThere))
+        {
+            lines.Add("Where the application holds a value already, a run refuses every old row with it.");
+        }
+
+        if (plan.Repeated.Count > 0)
+        {
+            lines.Add("Refused rows are not loaded as they are: merge old rows that are one thing (a rule in \"merge\", then `duplicates`, then confirm the groups), or map the field so that the values differ.");
+        }
+
         Section("Would be marked", plan.Marked.Select(static m => $"  {m.Entity} {m.Field} {m.Code}: {m.Count}"));
         Section("To look at", Grouped(plan.Listed.Select(static l => ($"{l.Entity} {l.Code}", l.LegacyId))));
         Section("Groups with rows that are not confirmed, which are not merged", plan.UnconfirmedGroups.Select(static g => $"  {g.Entity} {g.Group}: {g.Confirmed} confirmed, {g.Unconfirmed} not"));
@@ -319,7 +336,7 @@ public static class LoadCommandLine
             lines.Add("The mapping declares no checks of its own.");
         }
 
-        lines.Add("Unique values, references the database enforces and the rules of the modules show only in a run: rehearse into a database that is thrown away.");
+        lines.Add("The rules of the modules, references the database enforces and unique values that neither the model nor a writer declares show only in a run: rehearse into a database that is thrown away.");
         return string.Join('\n', lines);
 
         void Section(string title, IEnumerable<string> content)
