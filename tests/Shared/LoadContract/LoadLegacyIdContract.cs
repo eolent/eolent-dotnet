@@ -20,6 +20,7 @@ public abstract partial class LoadContract
         await db.Database.EnsureCreatedAsync();
 
         db.AddRange(new Loaded { Id = 1, LegacyId = "old:tag:ab" }, new Loaded { Id = 2, LegacyId = "old:tag:AB" }, new Loaded { Id = 3 }, new Loaded { Id = 4 });
+        // Two records that no load made, in one owner of the unique index, as a generated entity has it in one tenant: the database does not take their nulls for one value.
         await db.SaveChangesAsync();
 
         Assert.Equal(1, await db.Set<Loaded>().CountAsync(static r => r.LegacyId == "old:tag:ab"));
@@ -30,6 +31,8 @@ public abstract partial class LoadContract
     private sealed class Loaded
     {
         public int Id { get; set; }
+
+        public int Owner { get; set; }
 
         public string? LegacyId { get; set; }
     }
@@ -43,7 +46,7 @@ public abstract partial class LoadContract
             {
                 e.Property(r => r.Id).ValueGeneratedNever();
                 e.Property(r => r.LegacyId).HasMaxLength(100).HasExactText();
-                e.HasIndex(r => r.LegacyId).IsUnique();
+                e.HasIndex(r => new { r.Owner, r.LegacyId }).IsUnique();
             });
         }
     }
