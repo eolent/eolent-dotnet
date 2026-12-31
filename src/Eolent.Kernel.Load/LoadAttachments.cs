@@ -346,7 +346,7 @@ public static partial class LoadRunner
                                 {
                                     content.Position = 0;
                                     var added = await scope.ServiceProvider.GetRequiredService<ILoadFiles>().AddAsync(entity, map.NewId, name, content, token).ConfigureAwait(false);
-                                    db.Set<LoadMapRow>().Add(new LoadMapRow { Entity = carried, LegacyKey = known, LegacyId = request.Mapping.Source + ":" + part.Mapping.From + ":" + known, NewId = added, State = "file" });
+                                    db.Set<LoadMapRow>().Add(new LoadMapRow { Entity = carried, LegacyKey = known, LegacyId = request.Mapping.Source + ":" + part.Mapping.From + ":" + known, NewId = map.NewId, State = "file" });
                                     await unit.CommitAsync(token).ConfigureAwait(false);
                                     return true;
                                 },

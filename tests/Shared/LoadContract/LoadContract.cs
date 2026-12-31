@@ -125,6 +125,7 @@ public abstract partial class LoadContract : IDisposable
         if (files)
         {
             services.AddRecordFiles<Invoice>("sales", static i => i.Id);
+            services.AddRecordFiles<Project>("sales", static p => p.Id);
             services.AddSingleton<IHostEnvironment>(new LoadHostEnvironment());
             services.AddSingleton<ISettingStore, InMemorySettingStore>();
             services.AddEolentSettings();
@@ -146,7 +147,7 @@ public abstract partial class LoadContract : IDisposable
         services.AddEolentAudit();
         services.AddEolentOutbox();
         services.AddEolentLoad();
-        services.AddSalesWriters(updates);
+        services.AddSalesWriters(updates, deletesInvoices: files);
         services.AddSingleton<Switches>();
         configure?.Invoke(services);
         var host = new Host(services.BuildServiceProvider(validateScopes: true), connection);
