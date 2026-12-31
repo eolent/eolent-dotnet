@@ -131,6 +131,7 @@ internal sealed class MappingCheck
 
     public MappingCheckTarget Target { get; init; } = new(string.Empty, null, null);
 
+    /// <summary>A total measured earlier. It is information: the report shows it and no check judges it (spec/load.md section 12.2).</summary>
     public string? Expected { get; init; }
 }
 
