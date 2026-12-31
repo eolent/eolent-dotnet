@@ -281,6 +281,7 @@ internal static class ImportStoreTests
             var coded = filtered.Reference is null && property.Column.Source.Codes is not null;
             var asked = filtered.Reference is not null || coded || property.Type is "string" or "Guid"
                 ? "[value]"
+                : property.Column.AsText ? "new ValueFilter<long>([long.Parse(value, System.Globalization.CultureInfo.InvariantCulture)])"
                 : property.Type == "DateTimeOffset" ? "new ValueFilter<DateTimeOffset>(null, value, null, value)" : $"new ValueFilter<{property.Type}>([value])";
             tests.Append($$"""
 

@@ -646,6 +646,36 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.DoesNotContain("Number", File.ReadAllText(Path.Combine(folder, "Acme.Shop.Application", "CategoryInput.cs")), StringComparison.Ordinal);
         using var product = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "entities", "Product.json")));
         Assert.Contains("kind", product.RootElement.GetProperty("columns").EnumerateArray().Select(c => c.GetString()));
+        Assert.Contains("public required int Number { get; init; }", File.ReadAllText(Path.Combine(folder, "Acme.Shop.Application", "Category.cs")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_number_of_a_64_bit_key_is_a_string_that_the_server_compares_as_a_number()
+    {
+        var report = Report();
+        report.Entities[0].DisplayField = null;
+        report.Tables[0].Columns.RemoveAt(1);
+        report.Tables[0].Key!.Type = "long";
+        report.Tables[0].Key!.DatabaseType = "bigint";
+        report.Tables[0].Key!.Shown = new ReportShownKey { Answer = "yes" };
+        SwitchOn(report.Entities[0]);
+        await SaveAsync(report);
+
+        Assert.Equal(0, await RunAsync("db", "import", "--module", "Shop", "--generate", "--prefix", "Acme"));
+
+        var folder = Path.Combine(_root, "src", "Acme.Shop");
+        var record = File.ReadAllText(Path.Combine(folder, "Acme.Shop.Application", "Category.cs"));
+        Assert.Contains("[RegularExpression(\"^(0|-?[1-9][0-9]*)$\")]", record, StringComparison.Ordinal);
+        Assert.Contains("public required string Number { get; init; }", record, StringComparison.Ordinal);
+        Assert.Contains("ValueFilter<long>? Number = null", record, StringComparison.Ordinal);
+        var store = File.ReadAllText(Path.Combine(folder, "Acme.Shop.Infrastructure", "CategoryStore.cs"));
+        Assert.Contains("Number = x.Root.Key.ToString(System.Globalization.CultureInfo.InvariantCulture)", store, StringComparison.Ordinal);
+        Assert.Contains("ListFilterType.LargeWholeNumber", File.ReadAllText(Path.Combine(folder, "Acme.Shop.Api", "CategoryEndpoints.cs")), StringComparison.Ordinal);
+        using var definition = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "entities", "Category.json")));
+        var number = definition.RootElement.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "number");
+        // The screens show and export it as the 64-bit number it is; only the API's answer holds it as a string.
+        Assert.Equal("long", number.GetProperty("type").GetString());
+        Assert.True(number.GetProperty("readOnly").GetBoolean());
     }
 
     [Theory]

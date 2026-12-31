@@ -195,6 +195,7 @@ internal static class ImportGenerator
     {
         var members = new List<string> { "    /// <summary>The identifier.</summary>\n    public required Guid Id { get; init; }\n" };
         members.AddRange(entity.Properties.Select(x => (x.Omit && x.Nullable ? "    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]\n" : "")
+            + (x.Column.AsText ? "    [RegularExpression(\"^(0|-?[1-9][0-9]*)$\")]\n" : "")
             + $"    public {(x.Nullable ? "" : "required ")}{x.Declared} {x.Name} {{ get; init; }}\n").Select((text, i) => $"    /// <summary>The property {entity.Properties[i].Wire}.</summary>\n" + text));
         if (entity.Created is { } created)
         {
@@ -252,6 +253,11 @@ internal static class ImportGenerator
         if (entity.Versioned || entity.Properties.Any(x => x.Omit && x.Nullable))
         {
             usings.Add("System.Text.Json.Serialization");
+        }
+
+        if (entity.Number is { Column.AsText: true })
+        {
+            usings.Add("System.ComponentModel.DataAnnotations");
         }
 
         usings.AddRange(ImportListCode.RecordUsings(entity));
@@ -375,7 +381,7 @@ internal static class ImportGenerator
 
         var search = entity.Display is { Column.Number: false } display ? $"x.{(display.Part.Alias == "root" ? "Root" : ImportModel.Pascal(display.Part.Alias))}.{display.Column.Member}" : null;
         var nameOf = entity.Display is not { } shown ? "x.Id.ToString()"
-            : shown.Column.Number ? $"x.{shown.Name}.ToString(CultureInfo.InvariantCulture)"
+            : shown.Column.Number && !shown.Column.AsText ? $"x.{shown.Name}.ToString(CultureInfo.InvariantCulture)"
             : $"x.{shown.Name}" + (shown.Nullable ? " ?? string.Empty" : "");
         var keyType = root.KeyClr;
         var lists = ImportListCode.Store(entity, search);
@@ -481,6 +487,7 @@ internal static class ImportGenerator
         return column.Clr switch
         {
             "DateTime" => nullable ? $"{access} is {{ }} t{property.Name} ? time.At(t{property.Name}) : null" : $"time.At({access})",
+            _ when column.AsText => $"{access}.ToString(System.Globalization.CultureInfo.InvariantCulture)",
             _ => access,
         };
     }

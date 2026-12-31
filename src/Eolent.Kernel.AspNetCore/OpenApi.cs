@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -63,9 +64,20 @@ public static class OpenApiDocument
             }
 
             OmitOptionalFromRequired(context, schema);
+            DescribePattern(context, schema);
             return type == typeof(Eolent.Kernel.Monetary.Currency) ? new JsonObject { ["type"] = "string", ["pattern"] = "^[A-Z]{3}$", ["description"] = "An ISO 4217 currency code." } : schema;
         },
     };
+
+    // The pattern that a property of a record declares with [RegularExpression], such as the digits of a 64-bit number that is a string (spec/api-conventions.md section 4).
+    private static void DescribePattern(JsonSchemaExporterContext context, JsonNode schema)
+    {
+        if (schema is JsonObject node
+            && context.PropertyInfo?.AttributeProvider?.GetCustomAttributes(typeof(RegularExpressionAttribute), true) is [RegularExpressionAttribute declared, ..])
+        {
+            node["pattern"] = declared.Pattern;
+        }
+    }
 
     // A property that is left out of the answer when it is null (JsonIgnore WhenWritingNull or WhenWritingDefault) is not always written, so the description does not list it as required
     // (spec/api-conventions.md section 4); its type keeps null, because the same property may be written as null by another implementation.
