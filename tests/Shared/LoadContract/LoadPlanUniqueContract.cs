@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
@@ -60,6 +61,31 @@ public abstract partial class LoadContract
         Write("clients", more.Skip(2).ToList());
         var gone = await PlanUniqueAsync(host);
         Assert.Equal(["Sales.Customer code Eolent.Validation.Duplicate oldshop:clients:3 there"], gone.Repeated.Select(Told));
+    }
+
+    [Fact]
+    public async Task A_plan_says_which_old_rows_a_run_refuses()
+    {
+        const string First = "A run loads only the first of the old rows that share a value.";
+        const string Every = "Where the application holds a value already, a run refuses every old row with it.";
+        await using var host = await HostAsync();
+        await File.WriteAllTextAsync(Path.Combine(_folder, "mapping.json"), Mapping);
+        var clients = Clients(2);
+        Write("clients", clients);
+        Write("bills", []);
+        await RunAsync(host);
+
+        var more = Clients(3);
+        more[2]["code"] = "C001";
+        Write("clients", more);
+        var (_, shared) = await CommandAsync(host, args: "plan");
+        Assert.Contains(First, shared, StringComparison.Ordinal);
+        Assert.DoesNotContain(Every, shared, StringComparison.Ordinal);
+
+        Write("clients", more.Skip(2).ToList());
+        var (_, held) = await CommandAsync(host, args: "plan");
+        Assert.Contains(Every, held, StringComparison.Ordinal);
+        Assert.DoesNotContain(First, held, StringComparison.Ordinal);
     }
 
     [Fact]
