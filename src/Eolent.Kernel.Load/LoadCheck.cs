@@ -65,7 +65,7 @@ public static partial class LoadRunner
 
     /// <summary>
     /// Compares the old data with the new (spec/load.md section 12) and gives the report. There is no tolerance: the check passes only when every difference of every check, every rejected row and every conflict of the
-    /// last run is zero or has its line among the accepted ones. It writes no record.
+    /// last run is zero or has its line among the accepted ones. It writes a record of its outcome, which closing needs, only with <c>Record</c> set.
     /// </summary>
     /// <exception cref="LoadRefusedException">The mapping does not fit, no run has finished, or the accepted differences cannot be read.</exception>
     /// <exception cref="LoadFailedException">The check stopped.</exception>
