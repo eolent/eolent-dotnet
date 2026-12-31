@@ -7,6 +7,9 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
+using Eolent.Kernel.Loading;
+using Eolent.Kernel.Persistence;
+using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -126,6 +129,50 @@ public abstract partial class LoadContract
 
         Assert.Equal("passed", report.Verdict);
         Assert.Contains("no check", (await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host))).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_erasure_takes_a_passed_check_away()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Checked);
+        Assert.Equal("passed", (await CheckAsync(host)).Verdict);
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ILoadErasure>().ForgetAsync("Sales.Invoice", Key.IdOf(TenantA, "Sales.Invoice", "oldshop:bills:1"), default);
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(default);
+        }
+
+        Assert.Contains("did not pass", (await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host))).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_check_that_writes_no_report_leaves_an_earlier_pass_if_it_passes_and_takes_it_away_if_it_fails()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Checked);
+        Task<LoadReport> Unwritten(string mapping) => LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = LoadMapping.Parse(mapping), Source = new FolderLoadSource(_folder), TenantId = TenantA });
+        Assert.Equal("passed", (await CheckAsync(host)).Verdict);
+
+        // A failed one takes the pass away, although it wrote nothing.
+        var bills = Bills();
+        bills.RemoveAt(0);
+        Write("bills", bills);
+        Assert.Equal("failed", (await Unwritten(Checked)).Verdict);
+        Assert.Contains("did not pass", (await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host))).Message, StringComparison.Ordinal);
+
+        Write("bills", Bills());
+        Assert.Equal("passed", (await CheckAsync(host)).Verdict);
+        // A passed one records nothing: close still goes by the check before, and by its mapping.
+        Assert.Equal("passed", (await Unwritten(Checked + " ")).Verdict);
+        Assert.Contains("mapping", (await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host, Checked + " "))).Message, StringComparison.Ordinal);
+        await CloseAsync(host);
     }
 
     [Fact]
