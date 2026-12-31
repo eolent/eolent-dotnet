@@ -31,9 +31,10 @@ public abstract partial class LoadContract
     private string MergeFile => Path.Combine(_folder, "merge.csv");
 
     // Two entries of one company and another one; each of the two has a bill.
+    private static Dictionary<string, object?> Company(int id, string name) => new() { ["id"] = id, ["code"] = $"C{id}", ["first"] = name };
+
     private void WriteCompanies()
     {
-        static Dictionary<string, object?> Company(int id, string name) => new() { ["id"] = id, ["code"] = $"C{id}", ["first"] = name };
         Write("clients", [Company(1, "Acme s.r.o."), Company(2, "ACME, sro"), Company(3, "Beta")]);
         var bills = new[] { Bill(1, 10, "INV-1"), Bill(2, 20, "INV-2") };
         bills[1]["client_id"] = 2;
@@ -83,6 +84,22 @@ public abstract partial class LoadContract
         Assert.Equal(0, run.Entries[0].Merged);
         Assert.Equal(new LoadUnconfirmedGroup("Sales.Customer", "g1", 1, 1), Assert.Single(run.UnconfirmedGroups));
         Assert.Equal(["C1 INV-1", "C2 INV-2", "C3"], await CompaniesAsync(host));
+    }
+
+    [Fact]
+    public async Task A_merged_row_that_cannot_be_loaded_is_rejected_and_listed()
+    {
+        await using var host = await HostAsync();
+        WriteCompanies();
+        await DuplicatesAsync(host);
+        await ConfirmAllAsync();
+        Write("clients", [Company(1, "Acme s.r.o."), new() { ["id"] = 2, ["code"] = "C\u0000", ["first"] = "ACME, sro" }, Company(3, "Beta")]);
+
+        var run = await MergingRunAsync(host);
+
+        Assert.Equal((2, 0, 1), (run.Entries[0].Created, run.Entries[0].Merged, run.Entries[0].Rejected));
+        Assert.Equal([$"{Second} code"], run.Rejected.Select(static r => $"{r.LegacyId} {r.Field}"));
+        Assert.Equal([Second], (await CheckAsync(host, Merging)).Rejected.Select(static r => r.LegacyId));
     }
 
     [Fact]
