@@ -13,10 +13,29 @@ namespace Eolent.Kernel.Load;
 // What an error that stops a load may say: its type and the database's code, never its message, which can repeat a value of the old data; and what to do about it.
 internal static class LoadStopped
 {
-    // The errors that are about the program's settings and registrations: their message holds no value of a record, unless a database stands behind them.
+    // The errors that are known to be about the program's settings and registrations, whose message holds no value of a record. An error of any other kind, or with a database behind it, can repeat one: EF names the key
+    // of a tracked record in an InvalidOperationException, and a dictionary its key in an ArgumentException.
     public static bool IsOfSetup(Exception exception)
-        => exception is InvalidOperationException or ArgumentException or OptionsValidationException or AggregateException or IOException or UnauthorizedAccessException or LoadRefusedException
-            && !Causes(exception).Any(static c => c is DbException or DbUpdateException);
+        => IsKnownSetup(exception) && !Causes(exception).Any(static c => c is DbException or DbUpdateException);
+
+    private static readonly string[] SetupMessages =
+    [
+        "Set ",
+        "Unable to resolve service for type",
+        "No service for type",
+        "AddEolentLoad needs ",
+        "The services are not those of a load program",
+    ];
+
+    private static bool IsKnownSetup(Exception exception) => exception switch
+    {
+        OptionsValidationException or LoadRefusedException or IOException or UnauthorizedAccessException => true,
+        AggregateException several => several.InnerExceptions.All(IsKnownSetup),
+        InvalidOperationException one => SetupMessages.Any(start => one.Message.StartsWith(start, StringComparison.Ordinal))
+            // What the check of the registrations says of each service it cannot make.
+            || (one.Message.StartsWith("Error while validating the service descriptor", StringComparison.Ordinal) && one.InnerException is { } inner && IsKnownSetup(inner)),
+        _ => false,
+    };
 
     // Where the error and every one behind it were thrown: types and stacks, never a message.
     public static string Trace(Exception exception)

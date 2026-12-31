@@ -90,7 +90,7 @@ public static class LoadCommandLine
             var error = exception is LoadRefusedException or LoadFailedException or IOException or UnauthorizedAccessException
                 ? exception.Message
                 : "The command stopped: " + LoadStopped.Describe(exception);
-            var trace = !command.Flags.Contains("verbose") ? null : exception is LoadFailedException failed ? failed.Trace : LoadStopped.Trace(exception);
+            var trace = !command.Flags.Contains("verbose") ? null : exception is LoadFailedException failed ? failed.Trace ?? LoadStopped.Trace(failed.InnerException ?? failed) : LoadStopped.Trace(exception);
             await terminal.Output.WriteLineAsync(command.AsJson
                 ? JsonSerializer.Serialize(new { command = command.Name, ok = false, dryRun = command.DryRun, error, trace }, Json)
                 : "Error: " + error + (trace is null ? string.Empty : "\n" + trace)).ConfigureAwait(false);
