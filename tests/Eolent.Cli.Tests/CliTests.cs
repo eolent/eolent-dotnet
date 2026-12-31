@@ -299,7 +299,9 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, await RunAsync("module", "add", "Reports", "--entity", "Report", "--dry-run", "--json"));
         using var dry = JsonDocument.Parse(_output.ToString());
         // The first entity is written by the generator, which this command does not build or test: the test of the module is the first thing to run.
-        Assert.Equal(4, dry.RootElement.GetProperty("next").GetArrayLength());
+        // And that the paths of installed add-ons were not checked: the host here was never restored.
+        Assert.Contains(dry.RootElement.GetProperty("next").EnumerateArray(), static n => n.GetString()!.Contains("a dry run restores nothing", StringComparison.Ordinal));
+        Assert.Equal(5, dry.RootElement.GetProperty("next").GetArrayLength());
         _output.GetStringBuilder().Clear();
         _runner.Fail = (1, "No templates found");
         Assert.Equal(1, await RunAsync("module", "add", "Sales", "--entity", "Order", "--json"));

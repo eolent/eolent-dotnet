@@ -17,7 +17,8 @@ internal static class ServedPaths
     private const string Manifest = "module.json";
 
     /// <summary>
-    /// Why the new list and records of <paramref name="segment"/> cannot be served, or null: another module serves <c>/api/v1/{segment}</c> or <c>/api/v1/{segment}/{id}</c>.
+    /// Why the new list and records of <paramref name="segment"/> cannot be served, or null: another module serves <c>/api/v1/{segment}</c> or <c>/api/v1/{segment}/{id}</c>, or a manifest or the
+    /// restore output cannot be read, so that it is not known.
     /// </summary>
     /// <param name="root">The application's folder.</param>
     /// <param name="host">The host project, or null when there is none.</param>
@@ -26,7 +27,27 @@ internal static class ServedPaths
     public static string? Problem(string root, string? host, string ownFolder, string segment)
     {
         var own = Path.GetFullPath(ownFolder) + Path.DirectorySeparatorChar;
-        foreach (var (text, source) in FromSources(root, own).Concat(FromHost(host, own)))
+        List<(string Text, string Source)> manifests;
+        try
+        {
+            manifests = [.. FromSources(root, own)];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return $"the manifests of the modules cannot be read ({e.Message}), so it is not known whether /api/v1/{segment} is free; nothing was written";
+        }
+
+        try
+        {
+            manifests.AddRange(FromHost(host, own));
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            return $"what the restore of the host wrote cannot be read ({e.Message}), so it is not known whether /api/v1/{segment} is free: delete the folder obj of the host {Path.GetFileName(host)} "
+                + "and run the command again; nothing was written";
+        }
+
+        foreach (var (text, source) in manifests)
         {
             var (module, paths) = Read(text);
             if (paths.FirstOrDefault(p => IsOf(p, segment)) is { } taken)
