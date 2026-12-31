@@ -102,7 +102,7 @@ public sealed partial class CliApp
             }
 
             // The merge changes the earlier report it is given, so each plan reads it anew.
-            PlanInput Input(DbSchema read) => new(module, read, chosen, previous is null ? null : ImportReport.Parse(previous, file), description, Earlier(folder, module, read));
+            PlanInput Input(DbSchema read) => new(module, read, chosen, previous is null ? null : ImportReport.Parse(previous, file), description, Earlier(folder, module, read), Modules(folder));
             var (schema, report) = await ReadAndPlanAsync(kind, driver, connectionString, schemaName, Input).ConfigureAwait(false);
             ReferenceEnforcement.Mark(report, schema);
             WriteOutput(session, file, report.ToJson());
@@ -257,6 +257,12 @@ public sealed partial class CliApp
             throw new ImportException($"{path} is not a description (line {exception.LineNumber + 1})", exception);
         }
     }
+
+    // The modules that have a report, which a description may name before a table.
+    private static HashSet<string> Modules(string folder)
+        => Directory.Exists(folder)
+            ? Directory.GetFiles(folder, "*.import.json").Select(static f => Path.GetFileName(f)[..^".import.json".Length]).ToHashSet(StringComparer.Ordinal)
+            : [];
 
     /// <summary>The tables that the reports of other modules import from the same database, by their name in this schema (<c>schema.table</c> for another schema).</summary>
     private static Dictionary<string, EarlierTable> Earlier(string folder, string module, DbSchema schema)

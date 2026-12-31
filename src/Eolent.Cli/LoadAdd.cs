@@ -332,16 +332,30 @@ internal static partial class LoadAdd
         var unused = new List<string>();
         foreach (var (key, described) in names.Tables)
         {
-            var tables = reports.SelectMany(r => r.Tables.Where(t => key == t.Table || key == $"{r.Module}.{t.Table}")).ToList();
+            // The tables the key is applied to: a plain name is of each module's table of that name, unless the file names that one with its module.
+            var tables = reports.SelectMany(r => r.Tables
+                    .Where(t => key == $"{r.Module}.{t.Table}" || (key == t.Table && !names.Tables.ContainsKey($"{r.Module}.{t.Table}")))
+                    .Select(t => (r.Module, Table: t)))
+                .ToList();
             if (tables.Count == 0)
             {
-                unused.Add($"names file: the reports have no table {key}, so what it says of it is not used.");
+                if (!reports.Exists(r => r.Table(key) is not null))
+                {
+                    unused.Add($"names file: the reports have no table {key}, so what it says of it is not used.");
+                }
+
                 continue;
             }
 
-            unused.AddRange(described.Columns.Keys
-                .Where(column => !tables.Exists(t => t.Columns.Exists(c => c.Column == column)))
-                .Select(column => $"names file: the table {key} has no column {column} in the reports, so it is not used."));
+            // A table that a report skips has no columns to speak of where another report imports it.
+            var read = tables.Exists(static t => t.Table.Decision == "import") ? tables.FindAll(static t => t.Table.Decision == "import") : tables;
+            foreach (var (module, table) in read)
+            {
+                var where = read.Count > 1 ? $"the report of {module}" : "the reports";
+                unused.AddRange(described.Columns.Keys
+                    .Where(column => !table.Columns.Exists(c => c.Column == column))
+                    .Select(column => $"names file: the table {key} has no column {column} in {where}, so it is not used."));
+            }
         }
 
         return unused;

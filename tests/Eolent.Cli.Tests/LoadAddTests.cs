@@ -485,6 +485,22 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_column_that_one_modules_table_lacks_is_told_for_that_module()
+    {
+        Write("import/Sales.import.json", Foreign);
+        Write("import/Shop.import.json", """
+            { "formatVersion": 1, "module": "Shop", "schema": "shop", "entities": [],
+              "tables": [ { "table": "bestellung", "key": { "column": "id" }, "columns": [ { "column": "id", "use": "key" } ] } ] }
+            """);
+        Write("names.json", """{ "tables": { "bestellung": { "entity": "Order", "columns": { "nummer": { "property": "Number" } } } } }""");
+
+        Assert.Equal(0, await RunAsync("load", "add", "--describe", "names.json"));
+
+        Assert.Contains("bestellung has no column nummer in the report of Shop", _output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("in the report of Sales", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_report_for_a_load_asks_nothing_that_only_an_adoption_needs()
     {
         var report = ImportReport.Parse("""
