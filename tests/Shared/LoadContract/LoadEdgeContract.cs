@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
 using Eolent.Kernel.Numbering;
@@ -79,6 +81,53 @@ public abstract partial class LoadContract
         Assert.Equal(new LoadConfirmation(0, 2) { DeletedLeftOut = 1 }, asked);
         Assert.Equal((2, 1, 1), (deleted.DeletedGone, deleted.Entries[0].GoneAbsent, deleted.Entries[0].GoneLeftOut));
         Assert.Equal(["one"], await ProjectsAsync(host));
+    }
+
+    [Fact]
+    public async Task A_left_out_row_with_a_key_of_an_unsupported_type_stops_nothing()
+    {
+        await using var host = await HostAsync();
+        var open = Projects.Replace("\"key\": [\"id\"],", "\"key\": [\"id\"], \"where\": [{ \"column\": \"state\", \"equals\": \"open\" }],", StringComparison.Ordinal);
+        var rows = new[] { Old(1, "one"), Old(2, "two") };
+        rows[0]["state"] = "open";
+        rows[1]["state"] = "closed";
+        Write("projects", [.. rows]);
+        var source = new OddKeys(new FolderLoadSource(_folder));
+
+        var result = await RunAsync(host, mapping: open, source: source);
+        var again = await RunAsync(host, mapping: open, source: source, deleteGone: true, confirm: static (_, _) => Task.FromResult(true));
+
+        Assert.Equal((2, 1, 1), (result.Entries[0].Read, result.Entries[0].Created, result.Entries[0].LeftOut));
+        Assert.Equal((2, 1, 1), (again.Entries[0].Read, again.Entries[0].Unchanged, again.Entries[0].LeftOut));
+        Assert.Equal(["one"], await ProjectsAsync(host));
+    }
+
+    // Gives the rows whose state is "closed" a key of a type that cannot be one.
+    private sealed class OddKeys(ILoadSource inner) : ILoadSource
+    {
+        public async Task<ILoadSnapshot> OpenAsync(CancellationToken cancellationToken) => new Snapshot(await inner.OpenAsync(cancellationToken));
+
+        private sealed class Snapshot(ILoadSnapshot inner) : ILoadSnapshot
+        {
+            public DateTimeOffset ReadAt => inner.ReadAt;
+
+            public Task<bool> CanWriteAsync(IReadOnlyList<string> tables, CancellationToken cancellationToken) => inner.CanWriteAsync(tables, cancellationToken);
+
+            public ValueTask DisposeAsync() => inner.DisposeAsync();
+
+            public async IAsyncEnumerable<object?[]> ReadAsync(LoadRead read, [EnumeratorCancellation] CancellationToken cancellationToken)
+            {
+                await foreach (var row in inner.ReadAsync(read, cancellationToken))
+                {
+                    if (row.Contains("closed"))
+                    {
+                        row[0] = TimeSpan.FromDays(1);
+                    }
+
+                    yield return row;
+                }
+            }
+        }
     }
 
     [Fact]

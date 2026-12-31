@@ -293,7 +293,8 @@ public static partial class LoadRunner
         {
             return LoadValues.Key(row.Take(entry.Read.KeyLength)) is { } key ? LegacyIds.Sha256(LegacyIds.Of(source, entry.Mapping.Name, key).LegacyId) : null;
         }
-        catch (LoadRowException)
+        // A value the row cannot have, or of a type that cannot be a key: a row that is left out stops nothing.
+        catch (Exception failure) when (failure is LoadRowException or LoadRefusedException)
         {
             return null;
         }
