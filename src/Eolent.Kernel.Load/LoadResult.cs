@@ -86,6 +86,14 @@ public sealed class LoadEntryResult
     /// <summary>The rows that the conditions of the entry leave out.</summary>
     [JsonInclude]
     public int LeftOut { get; internal set; }
+
+    /// <summary>The records that are still here whose old row is no longer there, deleted by this run or kept. Not a part of <see cref="Read"/>.</summary>
+    [JsonInclude]
+    public int GoneAbsent { get; internal set; }
+
+    /// <summary>The records that are still here whose old row is there and that the conditions of the entry leave out, deleted by this run or kept. Not a part of <see cref="Read"/>.</summary>
+    [JsonInclude]
+    public int GoneLeftOut { get; internal set; }
 }
 
 /// <summary>The counts of the old changes of one part of "history". <see cref="Read"/> is the sum of the others.</summary>
