@@ -386,7 +386,8 @@ internal static partial class LoadAdd
                     if (read.Columns.Find(c => c.Column == column) is { } target)
                     {
                         target.Property = about.Property ?? target.Property;
-                        target.Codes = about.Codes.Count == 0 ? target.Codes : [.. about.Codes.Select(static c => new ReportCode { Value = c.Key, Name = c.Value })];
+                        // A code left as "?" keeps the name that the report has for it, and its value.
+                        target.Codes = about.Codes.Count == 0 ? target.Codes : [.. about.Codes.Select(c => new ReportCode { Value = c.Key, Name = c.Value == Unknown ? target.Codes?.Find(r => r.Value == c.Key)?.Name : c.Value })];
                     }
                 }
             }
@@ -398,10 +399,11 @@ internal static partial class LoadAdd
     {
         var tables = new JsonObject();
         var open = false;
-        // Table names are unique in a schema only: a name that two modules have is written with its module.
-        var shared = reports.SelectMany(static r => r.Entities
-                .Where(e => r.Table(e.Root) is { Decision: "import" })
-                .Select(e => (r.Module, Table: e.Root)))
+        // Table names are unique in a schema only: a name that two modules import is written with its module, also where one of the tables is
+        // not the root of an entity, since a plain name is of every table of that name.
+        var shared = reports.SelectMany(static r => r.Tables
+                .Where(static t => t.Decision == "import")
+                .Select(t => (r.Module, t.Table)))
             .Distinct()
             .GroupBy(static t => t.Table, StringComparer.Ordinal)
             .Where(static g => g.Count() > 1)
@@ -781,7 +783,7 @@ internal static partial class LoadAdd
                 {
                     Column = column,
                     Property = about.Property,
-                    Codes = about.Codes.Count == 0 ? null : [.. about.Codes.Select(static c => new ReportCode { Value = c.Key, Name = c.Value })],
+                    Codes = about.Codes.Count == 0 ? null : [.. about.Codes.Select(static c => new ReportCode { Value = c.Key, Name = c.Value == Unknown ? null : c.Value })],
                 });
             }
 

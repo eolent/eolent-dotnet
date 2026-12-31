@@ -474,6 +474,34 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_table_of_one_name_is_named_with_its_module_also_where_it_is_no_root()
+    {
+        Write("import/Sales.import.json", Foreign);
+        Write("import/Shop.import.json", """
+            { "formatVersion": 1, "module": "Shop", "schema": "shop", "entities": [],
+              "tables": [ { "table": "bestellung", "key": { "column": "id" }, "columns": [] } ] }
+            """);
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        using var json = JsonDocument.Parse(Read("load/names.json"));
+        Assert.Equal(["Sales.bestellung"], json.RootElement.GetProperty("tables").EnumerateObject().Select(static t => t.Name));
+    }
+
+    [Fact]
+    public async Task A_code_that_a_names_file_leaves_open_is_no_name()
+    {
+        Write("import/Sales.import.json", Report);
+        Write("names.json", """{ "tables": { "orders": { "columns": { "state": { "codes": { "1": "?" } } } } } }""");
+
+        Assert.Equal(0, await RunAsync("load", "add", "--describe", "names.json"));
+
+        using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
+        var order = mapping.RootElement.GetProperty("entities").EnumerateArray().Single(static e => e.GetProperty("target").GetString() == "Sales.Order");
+        Assert.Equal("Open", order.GetProperty("fields").GetProperty("state").GetProperty("map").GetProperty("1").GetString());
+    }
+
+    [Fact]
     public void A_report_for_a_load_asks_nothing_that_only_an_adoption_needs()
     {
         var report = ImportReport.Parse("""
