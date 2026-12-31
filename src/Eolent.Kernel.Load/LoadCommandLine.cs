@@ -218,7 +218,7 @@ public static class LoadCommandLine
                         HistoryRetention = command.HistoryRetention,
                         MappingFolder = folder,
                         Confirm = (counts, token) => ConfirmAsync(
-                            terminal, command.Flags.Contains("confirm-changes"), $"The run would overwrite {counts.Overwritten} records that were changed in the application and delete {counts.Deleted}.", token),
+                            terminal, command.Flags.Contains("confirm-changes"), $"The run would overwrite {counts.Overwritten} records that were changed in the application and delete {counts.Deleted}{counts.Cases()}.", token),
                     },
                     cancellationToken).ConfigureAwait(false);
                 return (true, result, Say(result));
@@ -363,6 +363,8 @@ public static class LoadCommandLine
             $"History of {h.Entity} from {h.From}: {h.Read} read, {h.Written} written, {h.Unchanged} unchanged, {h.NotLoaded} of rows not loaded, {h.Deleted} deleted here, {h.Erased} erased, {h.Expired} expired, {h.Rejected} rejected"));
         lines.AddRange(result.Files.Select(static f =>
             $"Files of {f.Entity} from {f.From}: {f.Read} read, {f.Added} added, {f.Unchanged} unchanged, {f.NoFile} without a path, {f.NotLoaded} of rows not loaded, {f.Deleted} deleted here, {f.Erased} erased, {f.Missing} missing, {f.Refused} refused, {f.Rejected} rejected"));
+        lines.AddRange(result.Entries.Where(static e => e.GoneAbsent + e.GoneLeftOut > 0).Select(static e =>
+            $"{e.Entity} from {e.Table}, old records gone: {e.GoneAbsent} whose old row is no longer there, {e.GoneLeftOut} whose old row is left out"));
         lines.AddRange(result.UnconfirmedGroups.Select(static g => $"Not merged, not every row is confirmed: {g.Entity} {g.Group} ({g.Unconfirmed} of {g.Confirmed + g.Unconfirmed})"));
         lines.Add($"Rejected rows: {result.Rejected.Count}; marked: {result.Marked.Count}; listed: {result.Listed.Count}. Run check for the report.");
         return string.Join('\n', lines);
