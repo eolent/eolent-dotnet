@@ -11,7 +11,7 @@ namespace Eolent.Cli.Db;
 
 /// <summary>
 /// The write side of an imported entity whose writing is switched on (hub ADR 0018, decisions 13 to 16): create and change, all the tables of a record in one transaction; a change locks the rows of
-/// the record, root first, and only then compares the version. Delete is not generated.
+/// the record, root first, and only then compares the version. Delete is generated only where the report switched it on: the parts first, then the root.
 /// </summary>
 internal static class ImportWriteGenerator
 {
@@ -184,7 +184,14 @@ internal static class ImportWriteGenerator
         body.Append($"/// <summary>Creates and changes the records; the infrastructure layer implements it.</summary>\npublic interface I{name}Writer\n{{\n");
         body.Append($"    /// <summary>Writes a new record into all its tables, or nothing.</summary>\n    Task<{name}> CreateAsync(JsonElement body, CancellationToken cancellationToken);\n\n");
         body.Append("    /// <summary>Changes a record. <paramref name=\"precondition\"/> sees it while its rows are locked and throws to refuse the change.</summary>\n");
-        body.Append($"    Task<{name}> UpdateAsync(Guid id, JsonElement body, Action<{name}> precondition, CancellationToken cancellationToken);\n}}\n");
+        body.Append($"    Task<{name}> UpdateAsync(Guid id, JsonElement body, Action<{name}> precondition, CancellationToken cancellationToken);\n");
+        if (entity.Deletable)
+        {
+            body.Append("\n    /// <summary>Removes a record from all its tables, or from none. <paramref name=\"precondition\"/> sees it while its rows are locked and throws to refuse.</summary>\n");
+            body.Append($"    Task DeleteAsync(Guid id, Action<{name}> precondition, CancellationToken cancellationToken);\n");
+        }
+
+        body.Append("}\n");
         return Code(p, "Application", "", name + "Input", ["System", "System.Collections.Generic", "System.Text.Json", "System.Threading", "System.Threading.Tasks", "Eolent.Kernel.Errors"], body.ToString());
     }
 
@@ -231,6 +238,17 @@ internal static class ImportWriteGenerator
         };
 
     private static string Variable(GenPart part) => part.Alias;
+
+    private const string OpenBrace = "{";
+
+    private const string CloseBrace = "}";
+
+    /// <summary>The tables that another entity of the module hangs on the same root: a row there keeps the root.</summary>
+    internal static IReadOnlyList<GenTable> Siblings(GenModule module, GenEntity entity)
+    {
+        var own = entity.Parts.Select(static x => x.Table).ToHashSet();
+        return [.. module.Entities.Where(e => e != entity && e.Root == entity.Root).SelectMany(static e => e.Parts).Select(static x => x.Table).Where(t => !own.Contains(t)).Distinct()];
+    }
 
     private static string Text(string indent, IEnumerable<string> lines) => string.Concat(lines.Select(l => l.Length == 0 ? "\n" : indent + l + "\n"));
 
@@ -576,13 +594,70 @@ internal static class ImportWriteGenerator
             "return after;",
         ]);
 
+        // Delete: the same lock and version check, then the parts from the last one up to the root.
+        var delete = new List<string>(update.Take(Array.IndexOf([.. update], "precondition(before);") + 1));
+        if (entity.Deletable)
+        {
+            delete.Add("");
+            var held = 0;
+            foreach (var table in Siblings(module, entity))
+            {
+                var found = "other" + (++held).ToString(CultureInfo.InvariantCulture);
+                delete.AddRange([$"var {found} = await context.Set<{table.Class}>().AnyAsync(r => r.Key == key, cancellationToken).ConfigureAwait(false);", $"if ({found})", "{",
+                    $"    // The record is also another entity's record: removing the root would take that one's with it.",
+                    $"    throw EolentException.Of({Quote($"{module.Name}.{name}.PartOfAnother")}, 409);", "}", ""]);
+            }
+
+            foreach (var part in entity.Parts.Reverse())
+            {
+                var variable = Variable(part);
+                var row = $"var {variable} = await context.Set<{part.Table.Class}>().{(part.Optional ? "SingleOrDefaultAsync" : "SingleAsync")}(r => r.Key == key, cancellationToken).ConfigureAwait(false);";
+                string[] remove = [$"context.Remove({variable});", "// One table at a time: each row goes before the one it hangs on.", "await unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);"];
+                delete.Add(row);
+                if (part.Optional)
+                {
+                    delete.AddRange([$"if ({variable} is not null)", "{", .. remove.Select(static l => "    " + l), "}"]);
+                }
+                else
+                {
+                    delete.AddRange(remove);
+                }
+
+                delete.Add("");
+            }
+
+            delete.AddRange([
+                "if (audit is not null)",
+                "{",
+                $"    audit.RecordDelete({Quote(module.Key)}, {Quote(name)}, before.Id.ToString());",
+                "    await unitOfWork.CommitAsync(cancellationToken).ConfigureAwait(false);",
+                "}",
+                "",
+                "return before;",
+            ]);
+        }
+
+        var deleting = entity.Deletable
+            ? $"""
+
+
+                /// <inheritdoc />
+                public Task DeleteAsync(Guid id, Action<{name}> precondition, CancellationToken cancellationToken) => WriteAsync(
+                    async cancellationToken =>
+                    {"{"}
+            {Text("            ", delete).TrimEnd('\n')}
+                    {"}"},
+                    cancellationToken);
+            """
+            : "";
+
         var notes = entity.Properties.Select(x => $"Note(changes, before is null, {Quote("/" + x.Wire)}, before?.{x.Name}, after.{x.Name});");
         var duplicate = $"{module.Name}.{name}.Duplicate";
         var body = $$"""
             /// <summary>
             /// Creates and changes the records, all the tables of one in one transaction (hub ADR 0018, decision 13). The values the application writes on its own are those the report answered for the
             /// required columns. A unique index of the database refuses with <c>409 {{duplicate}}</c>; a rule of the other application that the module does not know refuses with <c>409 Eolent.RefusedByDatabase</c>, and either way the request
-            /// writes nothing. Nothing is deleted.
+            /// writes nothing. {{(entity.Deletable ? "A delete that another table's row forbids is refused the same way." : "Nothing is deleted.")}}
             /// </summary>
             public sealed class Ef{{name}}Writer({{string.Join(", ", ctor)}}) : I{{name}}Writer
             {
@@ -602,7 +677,7 @@ internal static class ImportWriteGenerator
                     {
             {{Text("            ", update).TrimEnd('\n')}}
                     },
-                    cancellationToken);
+                    cancellationToken);{{deleting}}
 
                 private async Task<{{name}}> WriteAsync(Func<CancellationToken, Task<{{name}}>> work, CancellationToken cancellationToken)
                 {
@@ -661,7 +736,13 @@ internal static class ImportWriteGenerator
                         .RequirePermission("{{permission}}.Update")
                         .EolentOperation(Module, "{{operation}}Update", Tenancy.TenantScoped, "{{name}}", "Change a {{name}} (JSON Merge Patch).")
                         .Accepts<Update{{name}}>("application/merge-patch+json", "application/json"){{matches}}{{emits}}
-                        .Produces<{{name}}>(StatusCodes.Status200OK);
+                        .Produces<{{name}}>(StatusCodes.Status200OK);{{(entity.Deletable ? $"""
+
+            endpoints.MapDelete("{path}/{OpenBrace}{id}{CloseBrace}", (Func<string, HttpContext, I{name}Writer, Task<IResult>>)DeleteAsync)
+                .RequirePermission("{permission}.Delete")
+                .EolentOperation(Module, "{operation}Delete", Tenancy.TenantScoped, "{name}", "Delete a {name}."){(entity.Versioned ? "\n                .RequiresIfMatch()" : "")}
+                .Produces(StatusCodes.Status204NoContent);
+    """ : "")}}
             """;
     }
 
@@ -711,7 +792,19 @@ internal static class ImportWriteGenerator
                 return Results.Ok(record);
             }
 
-            private static async Task<JsonElement> ReadObjectAsync(HttpContext context)
+            {{(entity.Deletable ? $$"""
+            private static async Task<IResult> DeleteAsync(string {{id}}, HttpContext context, I{{name}}Writer writer)
+            {
+                if (!Guid.TryParse({{id}}, out var key))
+                {
+                    throw EolentException.NotFound();
+                }
+
+                await writer.DeleteAsync(key, current =>{{(entity.Versioned ? " context.Request.CheckIfMatch(current)" : " { }")}}, context.RequestAborted).ConfigureAwait(false);
+                return Results.NoContent();
+            }
+
+            """ : "")}}private static async Task<JsonElement> ReadObjectAsync(HttpContext context)
             {
                 var body = await context.Request.ReadJsonBodyAsync<JsonElement>(context.RequestAborted).ConfigureAwait(false);
                 return body.ValueKind == JsonValueKind.Object ? body : throw new EolentValidationException([new ValidationItem("Eolent.Validation.Malformed")]);

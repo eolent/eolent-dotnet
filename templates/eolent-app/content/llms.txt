@@ -14,5 +14,6 @@
 - [docs/agents/run-locally.md](docs/agents/run-locally.md): run the host locally: database, identity provider or development token, first sign-in
 - [docs/agents/load.md](docs/agents/load.md): loading the data of the application this one replaces (`eolent load`)
 - [docs/agents/packages.md](docs/agents/packages.md): lock files, packages you build yourself, the licence list
+- [Screens over an existing database](https://github.com/eolent/eolent-dotnet/blob/main/docs/database-first.md): from `eolent db import` to sign-in, and what is not safe
 - [docs/agents/module-manifest.md](docs/agents/module-manifest.md): a module's manifest: errors with their messages (a 409 with an argument), setting value types, an outside service's date-times
 - [Eolent](https://github.com/eolent/eolent): specification, architecture decisions, product requirements and data designs
