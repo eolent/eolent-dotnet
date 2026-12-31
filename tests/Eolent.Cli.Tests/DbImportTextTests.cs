@@ -86,4 +86,10 @@ public sealed class DbImportTextTests
             CliApp.Scrub("import/Shop.changes.md of shop at db.example.com with longer-secret", "Host=db.example.com;Database=shop;Username=al;Password=longer-secret", keepDatabase: true));
         Assert.Equal("refused: ***", CliApp.Scrub("refused: longer-secret", "Server=db.example.com;Initial Catalog=longer-secret;User Id=al;Password=longer-secret", keepDatabase: true));
     }
+
+    [Theory]
+    [InlineData("Host=db.example.com;Database=shop;Username=shop;Password=longer-secret")]
+    [InlineData("Server=db.example.com;Initial Catalog=shop;User Id=shop;Password=longer-secret")]
+    public void A_user_of_the_databases_name_is_taken_out_of_the_commands_own_words(string connection)
+        => Assert.Equal("refused: ***", CliApp.Scrub("refused: shop", connection, keepDatabase: true));
 }

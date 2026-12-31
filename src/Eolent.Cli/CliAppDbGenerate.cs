@@ -425,6 +425,11 @@ public sealed partial class CliApp
                 session.WriteFile(full, text);
                 kept.Written = hash;
             }
+            else if (current is null)
+            {
+                // A file that a person removed stays removed, and no patch is made against what is not there.
+                session.Record(new ReportStep("keep", full, "by hand", "it was removed after it was generated, so it is not written again"));
+            }
             else if (untouched || currentHash == hash)
             {
                 if (currentHash != hash)
@@ -438,10 +443,8 @@ public sealed partial class CliApp
             {
                 // The difference from what was generated before to what is generated now; where that text is not known, from the file as it is.
                 var exact = earlier is not null && entry is not null && GeneratedRecord.Hash(earlier) == entry.Generated;
-                patch.Append(UnifiedDiff.Of(path, exact ? earlier! : current ?? "", text));
-                session.Record(new ReportStep("keep", full, "by hand", current is null
-                    ? "it was removed after it was generated, so it is not written again"
-                    : "it was changed after it was generated: it is left as it is, make the difference of the patch by hand"));
+                patch.Append(UnifiedDiff.Of(path, exact ? earlier! : current, text));
+                session.Record(new ReportStep("keep", full, "by hand", "it was changed after it was generated: it is left as it is, make the difference of the patch by hand"));
             }
         }
 

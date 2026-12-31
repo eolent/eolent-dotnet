@@ -148,6 +148,23 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_generated_file_that_a_person_removed_stays_removed_and_gets_no_patch()
+    {
+        await SaveAsync(Report());
+        Assert.Equal(0, await GenerateAsync());
+        var mine = InShop("Acme.Shop.Application", "Product.cs");
+        File.Delete(mine);
+        await SaveAsync(WithNote());
+
+        Assert.Equal(0, await GenerateAsync());
+
+        Assert.False(File.Exists(mine));
+        Assert.Contains("[by hand] keep: " + mine, _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("it was removed after it was generated", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_root, "import", "Shop.patch")));
+    }
+
+    [Fact]
     public async Task A_column_that_is_gone_is_named_as_a_stop_and_taken_out_of_the_untouched_files()
     {
         await SaveAsync(WithNote());
