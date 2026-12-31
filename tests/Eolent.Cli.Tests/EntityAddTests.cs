@@ -927,6 +927,30 @@ public sealed class EntityAddTests : IDisposable
         Assert.Equal(0, await RunAsync("entity", "add", "Unit", "--plural", "BillingUnits", "--module", "Billing", "--field", "name:string:required"));
     }
 
+    [Fact]
+    public async Task An_entity_with_the_plural_of_another_entity_of_the_same_module_is_refused()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Unit", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Equal(2, await RunAsync("entity", "add", "Gadget", "--plural", "Units", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Contains("/api/v1/units is already served by this module (UnitEndpoints.cs)", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Api("GadgetEndpoints.cs")));
+        // The entity itself is run again as before.
+        Assert.Equal(0, await RunAsync("entity", "add", "Unit", "--module", "Billing", "--field", "name:string:required"));
+    }
+
+    [Fact]
+    public async Task A_dry_run_on_a_host_never_restored_runs_nothing_and_says_that_packages_were_not_checked()
+    {
+        var host = Path.Combine(_root, "src", "Acme.Host");
+        Directory.CreateDirectory(host);
+        File.WriteAllText(Path.Combine(host, "Acme.Host.csproj"), "<Project><ItemGroup><PackageReference Include=\"Eolent.Kernel\" /></ItemGroup></Project>");
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Unit", "--module", "Billing", "--field", "name:string:required", "--dry-run"));
+
+        Assert.Contains("a dry run restores nothing", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(host, "obj")));
+    }
+
     private sealed class Recorder : IProcessRunner
     {
         public List<string> Commands { get; } = [];
