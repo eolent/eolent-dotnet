@@ -350,7 +350,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return (rows, null);
     }
 
-    private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "Id", "TenantId", "CreatedAt", "UpdatedAt", "Version", "Cleared" };
+    private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "Id", "TenantId", "CreatedAt", "UpdatedAt", "Version", "Cleared", "LegacyId" };
 
     private static readonly string[] SecretSuffixes = ["Password", "Secret", "Token", "ApiKey", "PrivateKey"];
 

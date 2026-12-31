@@ -122,6 +122,8 @@ public abstract class EolentDbContext : DbContext
         configurationBuilder.Conventions.Add(static _ => new SoftDeleteModelConvention());
         configurationBuilder.Conventions.Add(static _ => new VersionModelConvention());
         configurationBuilder.Conventions.Add(_ => new BoundTenantModelConvention(this, _catalog));
+        var sqlServer = Database.ProviderName?.Contains("SqlServer", StringComparison.Ordinal) == true;
+        configurationBuilder.Conventions.Add(_ => new ExactTextMapping.Convention(sqlServer));
     }
 
     // Work that needs the numbers of the save (an event whose data carries a document number): run once the counters are taken and before the rows are written, in the same transaction.

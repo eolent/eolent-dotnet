@@ -267,6 +267,15 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_reload_of_a_department_entity_also_takes_the_department_away()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--owned", "department", "--field", "name:string:required"));
+
+        var service = await File.ReadAllTextAsync(Directory.GetFiles(_root, "CustomerService.cs", SearchOption.AllDirectories).Single());
+        Assert.Contains("if (request.DepartmentId != entity.DepartmentId)", service, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_required_server_field_without_a_default_is_refused_only_when_the_entity_has_the_native_create()
     {
         var (fields, _) = EntityDefinition.ParseFields(["code:string:required", "lastError:string:required:server", "status:string:required:server:values=Pending|Done:default=Pending"]);
@@ -595,7 +604,7 @@ public sealed class EntityAddTests : IDisposable
         Assert.DoesNotContain("Customers.Create", endpoints, StringComparison.Ordinal);
         Assert.Contains("MapPatch", endpoints, StringComparison.Ordinal);
         Assert.Contains("using System.Text.Json;", endpoints, StringComparison.Ordinal);
-        Assert.Contains("public async Task<Customer> CreateAsync(", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
+        Assert.Contains("public Task<Customer> CreateAsync(", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
         var manifest = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "module.json"));
         Assert.DoesNotContain("Billing.Customers.Create", manifest, StringComparison.Ordinal);
         Assert.Contains("Billing.Customers.Update", manifest, StringComparison.Ordinal);
