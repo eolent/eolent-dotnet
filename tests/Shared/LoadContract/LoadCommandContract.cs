@@ -66,6 +66,12 @@ public abstract partial class LoadContract
         Assert.Equal(0, (await CommandAsync(host, args: ["check"])).Exit);
         Assert.Equal(0, (await CommandAsync(host, args: ["close", "--dry-run"])).Exit);
         Assert.Contains("no terminal", (await CommandAsync(host, args: ["close"])).Output, StringComparison.Ordinal);
+        // With --json the output is the answer alone; the question goes elsewhere.
+        using (var refused = JsonDocument.Parse((await CommandAsync(host, args: ["close", "--json"])).Output))
+        {
+            Assert.False(refused.RootElement.GetProperty("ok").GetBoolean());
+        }
+
         Assert.Equal(1, (await CommandAsync(host, typed: "no", args: ["close"])).Exit);
         Assert.Equal(0, (await CommandAsync(host, typed: "yes", args: ["close"])).Exit);
         Assert.Equal(1, (await CommandAsync(host, args: ["run"])).Exit);

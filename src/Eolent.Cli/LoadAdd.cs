@@ -72,6 +72,13 @@ internal static partial class LoadAdd
         var description = args.Get("describe") is { } file ? Path.GetFullPath(file, session.WorkingDirectory) : null;
         var folder = Path.Combine(root, "import");
         var reports = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.import.json").Order(StringComparer.Ordinal).ToList() : [];
+        // With reports the mapping is made from them: a description given here would be dropped without a word.
+        if (description is not null && reports.Count > 0)
+        {
+            session.Fail("import/ holds the reports of `eolent db import`, which the mapping is made from: --describe is only for an application without them. Give the file to `eolent db import --describe`, or leave it out.");
+            return null;
+        }
+
         List<ImportReport> parsed;
         ImportDescription? names = null;
         try

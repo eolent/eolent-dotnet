@@ -17,6 +17,9 @@ public sealed class LoadTerminal
     /// <summary>Where the answer goes.</summary>
     public TextWriter Output { get; init; } = Console.Out;
 
+    /// <summary>Where a question goes when the answer is JSON, so that <see cref="Output"/> holds the answer only.</summary>
+    public TextWriter Questions { get; init; } = Console.Error;
+
     /// <summary>Where a confirmation is typed.</summary>
     public TextReader Input { get; init; } = Console.In;
 
@@ -221,7 +224,7 @@ public static class LoadCommandLine
                         HistoryRetention = command.HistoryRetention,
                         MappingFolder = folder,
                         Confirm = (counts, token) => ConfirmAsync(
-                            terminal, command.Flags.Contains("confirm-changes"), $"The run would overwrite {counts.Overwritten} records that were changed in the application and delete {counts.Deleted}{counts.Cases()}.", token),
+                            terminal, command.AsJson, command.Flags.Contains("confirm-changes"), $"The run would overwrite {counts.Overwritten} records that were changed in the application and delete {counts.Deleted}{counts.Cases()}.", token),
                     },
                     cancellationToken).ConfigureAwait(false);
                 return (true, result, Say(result));
@@ -271,7 +274,7 @@ public static class LoadCommandLine
                         Mapping = mapping,
                         TenantId = tenant,
                         DryRun = command.DryRun,
-                        Confirm = token => ConfirmAsync(terminal, command.Flags.Contains("confirm"), "Closing sets the number series and refuses further runs.", token),
+                        Confirm = token => ConfirmAsync(terminal, command.AsJson, command.Flags.Contains("confirm"), "Closing sets the number series and refuses further runs.", token),
                     },
                     cancellationToken).ConfigureAwait(false);
                 return (true, new { closed = !command.DryRun }, command.DryRun ? "The load can be closed." : "The load is closed.");
@@ -279,20 +282,21 @@ public static class LoadCommandLine
         }
     }
 
-    private static async Task<bool> ConfirmAsync(LoadTerminal terminal, bool given, string what, CancellationToken cancellationToken)
+    private static async Task<bool> ConfirmAsync(LoadTerminal terminal, bool asJson, bool given, string what, CancellationToken cancellationToken)
     {
         if (given)
         {
             return true;
         }
 
+        var asked = asJson ? terminal.Questions : terminal.Output;
         if (!terminal.Interactive)
         {
-            await terminal.Output.WriteLineAsync(what + " There is no terminal to ask at: pass the option that confirms it, and only with the consent of the owner of the data.").ConfigureAwait(false);
+            await asked.WriteLineAsync(what + " There is no terminal to ask at: pass the option that confirms it, and only with the consent of the owner of the data.").ConfigureAwait(false);
             return false;
         }
 
-        await terminal.Output.WriteAsync(what + " Type yes to go on: ").ConfigureAwait(false);
+        await asked.WriteAsync(what + " Type yes to go on: ").ConfigureAwait(false);
         return (await terminal.Input.ReadLineAsync(cancellationToken).ConfigureAwait(false))?.Trim() == "yes";
     }
 
