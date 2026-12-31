@@ -51,10 +51,16 @@ public sealed class ServedPathsTests : IDisposable
     }
 
     [Fact]
-    public void The_manifest_of_the_module_itself_does_not_count()
+    public void The_manifest_of_the_module_itself_does_not_count_but_its_endpoints_do()
     {
         Write("src/Acme.Billing/Acme.Billing.Api/module.json", ManifestOf("billing", "/api/v1/units"));
-        Assert.Null(ServedPaths.Problem(_root, null, Path.Combine(_root, "src", "Acme.Billing"), "units"));
+        var billing = Path.Combine(_root, "src", "Acme.Billing");
+        Assert.Null(ServedPaths.Problem(_root, null, billing, "units"));
+
+        Write("src/Acme.Billing/Acme.Billing.Api/UnitEndpoints.cs", "app.MapGet(\"/api/v1/units/{unitId}\", Get); app.MapPost(\"/api/v1/orders/{orderId}/lines\", Add);");
+        Assert.Contains("already served by this module (UnitEndpoints.cs)", ServedPaths.Problem(_root, null, billing, "units"), StringComparison.Ordinal);
+        Assert.Null(ServedPaths.Problem(_root, null, billing, "lines"));
+        Assert.Null(ServedPaths.Problem(_root, null, billing, "orders"));
     }
 
     [Fact]

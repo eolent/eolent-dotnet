@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Eolent.Cli;
 
@@ -22,7 +23,7 @@ internal static class ServedPaths
     /// </summary>
     /// <param name="root">The application's folder.</param>
     /// <param name="host">The host project, or null when there is none.</param>
-    /// <param name="ownFolder">The folder of the module that gets the entity; its own manifest does not count.</param>
+    /// <param name="ownFolder">The folder of the module that gets the entity.</param>
     /// <param name="segment">The segment of the new list.</param>
     public static string? Problem(string root, string? host, string ownFolder, string segment)
     {
@@ -47,6 +48,25 @@ internal static class ServedPaths
                 + "and run the command again; nothing was written";
         }
 
+        // Nothing else refuses a second entity of one module with the plural of the first: the manifest keeps one permission for both, and its operations are written by the build. The endpoints say it.
+        // (This is asked only for an entity whose own endpoints are not there.)
+        try
+        {
+            var endpoints = Directory.Exists(ownFolder) ? Directory.EnumerateFiles(ownFolder, "*Endpoints.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal) : Enumerable.Empty<string>();
+            foreach (var file in endpoints)
+            {
+                if (Maps(File.ReadAllText(file), segment))
+                {
+                    return $"/api/v1/{segment} is already served by this module ({Path.GetFileName(file)}), and two entities cannot serve one path. Give the entity another plural "
+                        + $"(--plural {Suggestion(segment)}); nothing was written";
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return $"the endpoints of the module cannot be read ({e.Message}), so it is not known whether /api/v1/{segment} is free; nothing was written";
+        }
+
         foreach (var (text, source) in manifests)
         {
             var (module, paths) = Read(text);
@@ -59,6 +79,10 @@ internal static class ServedPaths
 
         return null;
     }
+
+    // Whether these endpoints map the list or a record of the segment (an action below a record is not one).
+    private static bool Maps(string endpoints, string segment)
+        => Regex.IsMatch(endpoints, "Map(?:Get|Post|Patch|Put|Delete)\\(\\s*\"/api/v1/" + Regex.Escape(segment) + "(?:/\\{[^}\"/]+\\})?\"", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     // A word to start from: units -> MyUnits.
     private static string Suggestion(string segment)

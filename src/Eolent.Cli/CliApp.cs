@@ -1003,20 +1003,17 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             host = null;
         }
 
-        // Only a host that takes packages of Eolent has anything to read from a restore.
-        if (host is not null && File.ReadAllText(host).Contains("Include=\"Eolent.", StringComparison.Ordinal))
+        // The installed packages are read from what a restore wrote, whichever file of the build names them.
+        if (host is not null && !session.DryRun)
         {
-            if (!session.DryRun)
+            if (!await RestoreIfNeededAsync(session, host).ConfigureAwait(false))
             {
-                if (!await RestoreIfNeededAsync(session, host).ConfigureAwait(false))
-                {
-                    return (null, false);
-                }
+                return (null, false);
             }
-            else if (!File.Exists(Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json")))
-            {
-                session.Next.Add("the host was never restored and a dry run restores nothing, so the paths of its installed add-ons were not checked: the real run checks them");
-            }
+        }
+        else if (host is not null && !File.Exists(Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json")))
+        {
+            session.Next.Add("the host was never restored and a dry run restores nothing, so the paths of its installed add-ons were not checked: the real run checks them");
         }
 
         return (ServedPaths.Problem(root, host, moduleFolder, segment), true);
