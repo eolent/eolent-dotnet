@@ -54,6 +54,29 @@ Each takes `--json`; `--dry-run` writes nothing (`run --dry-run` is a plan; a dr
 
 An agent passes `--confirm` or `--confirm-changes` only with the consent of the person whose data it is.
 
+## Old change history
+
+`history` in the mapping names a table of old changes, one change in a row. Each becomes an entry of the audit log of the loaded record, with the time it happened and `x-component` `load`, so it cannot pass for something the application did itself. It needs the audit module, and an entity with auditing.
+
+```json
+"history": [
+  { "entity": "Sales.Invoice", "table": "invoices", "from": "invoice_changes", "key": ["id"], "record": ["invoice_id"],
+    "at": "changed_at", "user": "changed_by", "kind": { "column": "action", "map": { "I": "create", "U": "update" } },
+    "changes": [{ "field": "status", "old": "old_value", "new": "new_value", "when": [{ "column": "field_name", "equals": "state" }] }] }
+]
+```
+
+`table` is the name of the entry that loads the records. The log is read by more people than the records are, so it holds little:
+
+- A secret, a property in `sensitiveProperties`, a reference or any id is recorded as changed, without values.
+- A text has its values only when its change says `"confirmed": true`: confirm a field only when it cannot name a person.
+- A value that cannot be read as the field's type makes that change one without values: the entry records only that the field changed.
+- `user` gives `x-sourceUserId` only when the column holds a whole number or a UUID. A column of names or addresses gives none.
+
+`eolent load plan` says for each table which fields would be in the log with values. Read it before the run: **an entry cannot be taken back**, and an old row that is changed later is not carried again. So try a load on a database that you throw away.
+
+If the deployment removes audit entries after some time, say so with `--history-retention-days <n>`: older changes are not written, and the report lists them. History of an erased or deleted record is not carried.
+
 ## Personal data
 
 `load/users.csv`, `load/merge.csv` and `load/report/` hold personal data: they are readable by their owner only and `load add` puts them in `.gitignore`. The load writes no value of an old record to a log.

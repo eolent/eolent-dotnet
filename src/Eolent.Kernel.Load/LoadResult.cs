@@ -16,6 +16,9 @@ public sealed class LoadResult
     /// <summary>The counts of each entry, in the order in which they were loaded.</summary>
     public required IReadOnlyList<LoadEntryResult> Entries { get; init; }
 
+    /// <summary>The counts of each part of "history".</summary>
+    public IReadOnlyList<LoadHistoryResult> History { get; init; } = [];
+
     /// <summary>The rows that were not written.</summary>
     public required IReadOnlyList<LoadRejection> Rejected { get; init; }
 
@@ -91,6 +94,48 @@ public sealed class LoadEntryResult
     /// <summary>The records that are still here whose old row is there and that the conditions of the entry leave out, deleted by this run or kept. Not a part of <see cref="Read"/>.</summary>
     [JsonInclude]
     public int GoneLeftOut { get; internal set; }
+}
+
+/// <summary>The counts of the old changes of one part of "history". <see cref="Read"/> is the sum of the others.</summary>
+public sealed class LoadHistoryResult
+{
+    /// <summary>The entity, <c>Module.Entity</c>.</summary>
+    public required string Entity { get; init; }
+
+    /// <summary>The table of the changes.</summary>
+    public required string From { get; init; }
+
+    /// <summary>The rows read.</summary>
+    [JsonInclude]
+    public int Read { get; internal set; }
+
+    /// <summary>The audit entries published.</summary>
+    [JsonInclude]
+    public int Written { get; internal set; }
+
+    /// <summary>The changes that an earlier run carried.</summary>
+    [JsonInclude]
+    public int Unchanged { get; internal set; }
+
+    /// <summary>The changes of a row that has no record here.</summary>
+    [JsonInclude]
+    public int NotLoaded { get; internal set; }
+
+    /// <summary>The changes of a record that was deleted or purged in the application.</summary>
+    [JsonInclude]
+    public int Deleted { get; internal set; }
+
+    /// <summary>The changes of an erased record; they are never carried.</summary>
+    [JsonInclude]
+    public int Erased { get; internal set; }
+
+    /// <summary>The changes older than the retention period.</summary>
+    [JsonInclude]
+    public int Expired { get; internal set; }
+
+    /// <summary>The changes that could not be read.</summary>
+    [JsonInclude]
+    public int Rejected { get; internal set; }
 }
 
 /// <summary>One row that was not written.</summary>

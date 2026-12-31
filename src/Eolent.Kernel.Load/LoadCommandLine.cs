@@ -39,7 +39,8 @@ public static class LoadCommandLine
     private const string Usage = """
         plan | duplicates | run | check | close
           [--mapping load/mapping.json] [--tenant <id>] [--folder <folder with table.json files>] [--json] [--dry-run]
-          run:   [--overwrite <Module.Entity>]... [--delete-gone] [--confirm-changes] [--reopen]
+          run:   [--overwrite <Module.Entity>]... [--delete-gone] [--confirm-changes] [--reopen] [--history-retention-days <n>]
+          plan:  [--history-retention-days <n>]
           close: [--confirm]
         The old database is named by EOLENT_LOAD_SOURCE, the load key by EOLENT_LOAD_KEY (run), the tenant by --tenant or EOLENT_LOAD_TENANT.
         """;
@@ -48,14 +49,14 @@ public static class LoadCommandLine
 
     private static readonly Dictionary<string, string[]> Options = new(StringComparer.Ordinal)
     {
-        ["plan"] = [],
+        ["plan"] = ["history-retention-days"],
         ["duplicates"] = [],
-        ["run"] = ["overwrite", "delete-gone", "confirm-changes", "reopen"],
+        ["run"] = ["overwrite", "delete-gone", "confirm-changes", "reopen", "history-retention-days"],
         ["check"] = [],
         ["close"] = ["confirm"],
     };
 
-    private sealed record Command(string Name, string Mapping, string? Tenant, string? Folder, bool AsJson, bool DryRun, List<string> Overwrite, HashSet<string> Flags);
+    private sealed record Command(string Name, string Mapping, string? Tenant, string? Folder, bool AsJson, bool DryRun, List<string> Overwrite, HashSet<string> Flags, TimeSpan? HistoryRetention);
 
     /// <summary>Runs one command line and returns its exit code.</summary>
     public static async Task<int> RunAsync(IServiceProvider services, IReadOnlyList<string> args, LoadTerminal? terminal = null, CancellationToken cancellationToken = default)
@@ -100,7 +101,7 @@ public static class LoadCommandLine
         for (var i = 1; i < args.Count; i++)
         {
             var name = args[i].StartsWith("--", StringComparison.Ordinal) ? args[i][2..] : null;
-            if (name is "mapping" or "tenant" or "folder" || (name == "overwrite" && own.Contains(name)))
+            if (name is "mapping" or "tenant" or "folder" || (name is "overwrite" or "history-retention-days" && own.Contains(name)))
             {
                 if (++i >= args.Count)
                 {
@@ -128,9 +129,21 @@ public static class LoadCommandLine
             }
         }
 
+        TimeSpan? retention = null;
+        if (values.TryGetValue("history-retention-days", out var days))
+        {
+            if (!int.TryParse(days, NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count < 1 || count > 36_500)
+            {
+                problem = "--history-retention-days needs a number of days";
+                return null;
+            }
+
+            retention = TimeSpan.FromDays(count);
+        }
+
         return new Command(
             args[0], Path.GetFullPath(values.GetValueOrDefault("mapping", Path.Combine("load", "mapping.json"))), values.GetValueOrDefault("tenant"), values.GetValueOrDefault("folder"),
-            flags.Contains("json"), flags.Contains("dry-run"), overwrite, flags);
+            flags.Contains("json"), flags.Contains("dry-run"), overwrite, flags, retention);
     }
 
     private static async Task<(bool Ok, object Result, string Text)> ExecuteAsync(IServiceProvider services, Command command, LoadTerminal terminal, CancellationToken cancellationToken)
@@ -155,7 +168,7 @@ public static class LoadCommandLine
             case "run" when command.DryRun:
             {
                 var key = terminal.Variable(LoadKey.EnvironmentVariable) is { Length: > 0 } text ? LoadKey.FromBase64(text) : null;
-                var plan = await LoadRunner.PlanAsync(services, new LoadPlanRequest { Mapping = mapping, Source = Source(), TenantId = tenant, UsersFile = users, MergeFile = merge, Key = key }, cancellationToken).ConfigureAwait(false);
+                var plan = await LoadRunner.PlanAsync(services, new LoadPlanRequest { Mapping = mapping, Source = Source(), TenantId = tenant, UsersFile = users, MergeFile = merge, Key = key, HistoryRetention = command.HistoryRetention }, cancellationToken).ConfigureAwait(false);
                 return (plan.Problems.Count == 0, plan, Say(plan));
             }
 
@@ -180,6 +193,7 @@ public static class LoadCommandLine
                         Overwrite = command.Overwrite,
                         DeleteGone = command.Flags.Contains("delete-gone"),
                         Reopen = command.Flags.Contains("reopen"),
+                        HistoryRetention = command.HistoryRetention,
                         Confirm = (counts, token) => ConfirmAsync(
                             terminal, command.Flags.Contains("confirm-changes"), $"The run would overwrite {counts.Overwritten} records that were changed in the application and delete {counts.Deleted}{counts.Cases()}.", token),
                     },
@@ -278,6 +292,8 @@ public static class LoadCommandLine
     {
         var lines = new List<string> { "Read, nothing written:" };
         lines.AddRange(plan.Entries.Select(static e => $"  {e.Entity} from {e.Table}: {e.Read} rows, {e.Rejected} would be rejected, {e.Merged} merged, {e.LeftOut} left out"));
+        Section("History that would be carried", plan.History.Select(static h =>
+            $"  {h.Entity} from {h.From}: {h.Read} rows, {h.Rejected} would be rejected, {h.Expired} too old; with values: {(h.Values.Count == 0 ? "none" : string.Join(", ", h.Values))}; only that they changed: {(h.Redacted.Count == 0 ? "none" : string.Join(", ", h.Redacted))}"));
         Section("Would be rejected", Grouped(plan.Rejected.Select(static r => ($"{r.Entity} {r.Field} {r.Code}", r.LegacyId ?? "a row without a key"))));
         Section("Would be marked", plan.Marked.Select(static m => $"  {m.Entity} {m.Field} {m.Code}: {m.Count}"));
         Section("To look at", Grouped(plan.Listed.Select(static l => ($"{l.Entity} {l.Code}", l.LegacyId))));
@@ -312,6 +328,8 @@ public static class LoadCommandLine
     {
         var lines = result.Entries.Select(static e =>
             $"{e.Entity} from {e.Table}: {e.Read} read, {e.Created} created, {e.Updated} updated, {e.Unchanged} unchanged, {e.Kept} kept, {e.Merged} merged, {e.Rejected} rejected, {e.LeftOut} left out, {e.Deleted} deleted here, {e.Erased} erased").ToList();
+        lines.AddRange(result.History.Select(static h =>
+            $"History of {h.Entity} from {h.From}: {h.Read} read, {h.Written} written, {h.Unchanged} unchanged, {h.NotLoaded} of rows not loaded, {h.Deleted} deleted here, {h.Erased} erased, {h.Expired} expired, {h.Rejected} rejected"));
         lines.AddRange(result.Entries.Where(static e => e.GoneAbsent + e.GoneLeftOut > 0).Select(static e =>
             $"{e.Entity} from {e.Table}, old records gone: {e.GoneAbsent} whose old row is no longer there, {e.GoneLeftOut} whose old row is left out"));
         lines.AddRange(result.UnconfirmedGroups.Select(static g => $"Not merged, not every row is confirmed: {g.Entity} {g.Group} ({g.Unconfirmed} of {g.Confirmed + g.Unconfirmed})"));

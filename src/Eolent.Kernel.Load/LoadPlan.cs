@@ -20,6 +20,8 @@ internal sealed class LoadPlan
 
     public IReadOnlyList<PlanSeries> Series { get; init; } = [];
 
+    public IReadOnlyList<PlanHistory> History { get; init; } = [];
+
     public static bool IsSecretName(string name)
     {
         var plain = name.Replace("_", string.Empty, StringComparison.Ordinal).Replace("-", string.Empty, StringComparison.Ordinal);
@@ -30,12 +32,9 @@ internal sealed class LoadPlan
         LoadMapping mapping, IReadOnlyList<LoadWriter> writers, IReadOnlyList<LoadTransform> transforms, IModuleCatalog catalog, IReadOnlyModel? model = null, IReadOnlyList<LoadSeriesKey>? seriesKeys = null)
     {
         var problems = new List<string>();
-        foreach (var (part, value) in new[] { ("files", mapping.Files), ("history", mapping.History) })
+        if (mapping.Files is not null)
         {
-            if (value is not null)
-            {
-                problems.Add($"\"{part}\" is not built in this version of the load library");
-            }
+            problems.Add("\"files\" is not built in this version of the load library");
         }
 
         if (!TimeZoneInfo.TryFindSystemTimeZoneById(mapping.TimeZone, out var zone))
@@ -145,6 +144,7 @@ internal sealed class LoadPlan
         }
 
         var series = PlanSeries.Read(mapping, entries, seriesKeys ?? [], problems);
+        var history = PlanHistory.Build(mapping, mapping.History, entries, [.. entries.Select(e => catalog.Find(e.Writer.Module)).Distinct()], problems);
 
         var ordered = new List<PlanEntry>();
         if (problems.Count == 0)
@@ -165,7 +165,7 @@ internal sealed class LoadPlan
             }
         }
 
-        return problems.Count > 0 ? throw new LoadRefusedException(problems) : new LoadPlan { Entries = ordered, TimeZone = zone!, Series = series };
+        return problems.Count > 0 ? throw new LoadRefusedException(problems) : new LoadPlan { Entries = ordered, TimeZone = zone!, Series = series, History = history };
     }
 }
 
