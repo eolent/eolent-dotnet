@@ -46,6 +46,24 @@ public sealed class DbImportPlannerTests
     }
 
     [Fact]
+    public void The_time_of_a_create_is_a_column_where_there_is_no_other_date_and_the_time_of_a_change_never_is()
+    {
+        var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
+        schema.Tables.Add(Table("orders", ("id", "int4", false, null), ("name", "varchar", false, 100), ("total", "numeric", false, null), ("created_at", "timestamptz", false, null), ("updated_at", "timestamptz", false, null)));
+        var report = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, null, new Dictionary<string, EarlierTable>(StringComparer.Ordinal)));
+        var stamps = report.Table("orders")!.Columns.Where(c => c.Timestamp is not null).Select(c => c.Timestamp!).ToList();
+        Assert.Equal(["createdAt", "updatedAt"], stamps.Select(t => t.As));
+
+        // Before the owner answers, and after a yes to both.
+        foreach (var answer in new bool?[] { null, true })
+        {
+            stamps.ForEach(t => t.Confirmed = answer);
+
+            Assert.Equal(["total", "createdAt"], ImportPlanner.ListColumns(report, report.Entities.Single()));
+        }
+    }
+
+    [Fact]
     public void A_list_by_a_reference_to_a_table_without_an_entity_is_a_problem_of_the_report()
     {
         var customers = Table("customers", ("id", "int4", false, null), ("name", "varchar", false, 100));
