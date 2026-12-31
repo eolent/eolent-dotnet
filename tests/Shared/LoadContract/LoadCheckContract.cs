@@ -310,6 +310,23 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_new_value_of_a_sum_that_is_not_a_number_is_counted_apart_and_not_as_zero_alone()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients(1));
+        Write("bills", [OneBill()]);
+        await RunAsync(host, mapping: Checked);
+        var text = Checked.Replace("""
+            "columns": ["net", "tax"], "target": { "entity": "Sales.Invoice", "field": "total" }
+            """.Trim(), """
+            "columns": ["id"], "target": { "entity": "Sales.Invoice", "field": "number" }
+            """.Trim(), StringComparison.Ordinal);
+
+        // Without "by" the report names no group, so the second line is the count of the unreadable values.
+        Assert.Equal(["Amounts billed  1 0 -1 False", "Amounts billed  0 1 1 False"], Differences(await CheckAsync(host, text)).Where(static line => line.StartsWith("Amounts billed ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task A_check_that_names_a_secret_column_is_refused()
     {
         await using var host = await HostAsync();
