@@ -275,7 +275,8 @@ internal sealed class PlanUnique
         var invariant = CultureInfo.InvariantCulture;
         if (type.IsEnum)
         {
-            return Enum.TryParse(type, text.Trim(), ignoreCase: true, out var named) ? named.ToString()! : text.Trim();
+            // An enum is compared by its name. Spaces cannot keep two apart here: a record holds the enum itself, and a run trims an old value before it reads it.
+            return Enum.TryParse(type, text, ignoreCase: true, out var named) ? named.ToString()! : text;
         }
 
         if (type == typeof(bool) && bool.TryParse(text, out var flag))
