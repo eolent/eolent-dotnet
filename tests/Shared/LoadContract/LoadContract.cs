@@ -321,6 +321,21 @@ public abstract partial class LoadContract : IDisposable
 
         public int Lost { get; private set; }
 
+        // The connection is lost before the database got the commit, so nothing of the transaction stays.
+        public bool BeforeItArrives { get; init; }
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(System.Data.Common.DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (Armed && BeforeItArrives)
+            {
+                Armed = false;
+                Lost++;
+                throw new TimeoutException("the connection was lost before the commit");
+            }
+
+            return ValueTask.FromResult(result);
+        }
+
         public override Task TransactionCommittedAsync(System.Data.Common.DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
         {
             if (!Armed)
