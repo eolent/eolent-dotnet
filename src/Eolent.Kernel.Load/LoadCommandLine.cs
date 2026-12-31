@@ -87,7 +87,7 @@ public static class LoadCommandLine
             var error = exception is LoadRefusedException or LoadFailedException or IOException or UnauthorizedAccessException
                 ? exception.Message
                 : "The command stopped: " + LoadStopped.Describe(exception);
-            var trace = !command.Flags.Contains("verbose") ? null : exception is LoadFailedException failed ? failed.Trace : exception.StackTrace;
+            var trace = !command.Flags.Contains("verbose") ? null : exception is LoadFailedException failed ? failed.Trace : LoadStopped.Trace(exception);
             await terminal.Output.WriteLineAsync(command.AsJson
                 ? JsonSerializer.Serialize(new { command = command.Name, ok = false, dryRun = command.DryRun, error, trace }, Json)
                 : "Error: " + error + (trace is null ? string.Empty : "\n" + trace)).ConfigureAwait(false);
@@ -96,16 +96,16 @@ public static class LoadCommandLine
     }
 
     /// <summary>
-    /// What a load program says when it cannot start, before any command runs: the message of the error, which is about the program's settings and registrations, since no old data has been read; where it was
-    /// thrown only with <c>--verbose</c>.
+    /// What a load program says when it cannot start, before any command runs: the message of an error about the program's settings and registrations; of any other, such as one of the database, only its type, the
+    /// database's code and what to do. Where it was thrown only with <c>--verbose</c>, without any message.
     /// </summary>
     public static async Task<int> CouldNotStartAsync(Exception exception, IReadOnlyList<string> args, LoadTerminal? terminal = null)
     {
         ArgumentNullException.ThrowIfNull(exception);
         ArgumentNullException.ThrowIfNull(args);
         terminal ??= new LoadTerminal();
-        var error = "The load program could not start: " + exception.Message;
-        var trace = args.Contains("--verbose") ? exception.ToString() : null;
+        var error = "The load program could not start: " + (LoadStopped.IsOfSetup(exception) ? exception.Message : LoadStopped.Describe(exception));
+        var trace = args.Contains("--verbose") ? LoadStopped.Trace(exception) : null;
         await terminal.Output.WriteLineAsync(args.Contains("--json")
             ? JsonSerializer.Serialize(new { ok = false, error, trace }, Json)
             : "Error: " + error + (trace is null ? "\nWith --verbose the command also says where it happened." : "\n" + trace)).ConfigureAwait(false);

@@ -1,19 +1,43 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
+using System.IO;
+using System.Linq;
 using System.Net.Sockets;
 using Eolent.Kernel.Errors;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Eolent.Kernel.Load;
 
 // What an error that stops a load may say: its type and the database's code, never its message, which can repeat a value of the old data; and what to do about it.
 internal static class LoadStopped
 {
+    // The errors that are about the program's settings and registrations: their message holds no value of a record, unless a database stands behind them.
+    public static bool IsOfSetup(Exception exception)
+        => exception is InvalidOperationException or ArgumentException or OptionsValidationException or AggregateException or IOException or UnauthorizedAccessException or LoadRefusedException
+            && !Causes(exception).Any(static c => c is DbException or DbUpdateException);
+
+    // Where the error and every one behind it were thrown: types and stacks, never a message.
+    public static string Trace(Exception exception)
+        => string.Join("\n", Causes(exception).Select(static c => c.GetType().Name + (c.StackTrace is { } stack ? "\n" + stack : string.Empty)));
+
+    private static IEnumerable<Exception> Causes(Exception exception)
+    {
+        yield return exception;
+        IEnumerable<Exception> inner = exception is AggregateException several ? several.InnerExceptions : exception.InnerException is { } one ? [one] : [];
+        foreach (var cause in inner.SelectMany(Causes))
+        {
+            yield return cause;
+        }
+    }
+
     public static string Describe(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
         DbException? database = null;
         var socket = false;
-        for (var cause = exception; cause is not null; cause = cause.InnerException)
+        foreach (var cause in Causes(exception))
         {
             database ??= cause as DbException;
             socket |= cause is SocketException;
