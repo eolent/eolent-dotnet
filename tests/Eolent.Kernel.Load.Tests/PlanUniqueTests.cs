@@ -32,7 +32,7 @@ public class PlanUniqueTests
         { "0.1", 0.1f },
         { "0F8FAD5B-D9CB-469F-A165-70867728950E", new Guid("0f8fad5b-d9cb-469f-a165-70867728950e") },
         { "AQID", new byte[] { 1, 2, 3 } },
-        { " text ", "text" },
+        { "text", "text" },
     };
 
     [Theory]
@@ -80,10 +80,32 @@ public class PlanUniqueTests
     [Fact]
     public void Only_the_parts_of_a_column_that_compares_without_case_are_written_in_one_case()
     {
-        Assert.Equal(PlanUnique.Key(["AB", "Cd"], null, [true, false]), PlanUnique.Key(["ab", "Cd"], null, [true, false]));
-        Assert.NotEqual(PlanUnique.Key(["ab", "Cd"], null, [true, false]), PlanUnique.Key(["ab", "cd"], null, [true, false]));
+        bool[] spaces = [false, false];
+        Assert.Equal(PlanUnique.Key(["AB", "Cd"], null, [true, false], spaces), PlanUnique.Key(["ab", "Cd"], null, [true, false], spaces));
+        Assert.NotEqual(PlanUnique.Key(["ab", "Cd"], null, [true, false], spaces), PlanUnique.Key(["ab", "cd"], null, [true, false], spaces));
         Assert.True(PlanUnique.IgnoresCase(null));
         Assert.True(PlanUnique.IgnoresCase("Latin1_General_100_CI_AS"));
         Assert.False(PlanUnique.IgnoresCase("Latin1_General_100_BIN2"));
     }
+
+    [Fact]
+    public void Spaces_count_unless_the_column_ignores_those_at_the_end()
+    {
+        Assert.NotEqual(PlanUnique.Canonical(" text", typeof(string)), PlanUnique.Canonical("text", typeof(string)));
+        Assert.NotEqual(PlanUnique.Key(["ab "], null, [false], [false]), PlanUnique.Key(["ab"], null, [false], [false]));
+        Assert.Equal(PlanUnique.Key(["ab "], null, [false], [true]), PlanUnique.Key(["ab"], null, [false], [true]));
+        Assert.NotEqual(PlanUnique.Key([" ab"], null, [false], [true]), PlanUnique.Key(["ab"], null, [false], [true]));
+    }
+
+    [Theory]
+    [InlineData(false, null, "text", false)]
+    [InlineData(false, null, "character varying(20)", false)]
+    [InlineData(false, null, "varchar(20)", false)]
+    [InlineData(false, true, "character(20)", true)]
+    [InlineData(false, null, "character(20)", true)]
+    [InlineData(false, null, "char(20)", true)]
+    [InlineData(false, null, "bpchar", true)]
+    [InlineData(true, null, "nvarchar(20)", true)]
+    public void A_column_ignores_spaces_at_the_end_on_sql_server_or_when_its_width_is_fixed(bool sqlServer, bool? fixedLength, string columnType, bool ignores)
+        => Assert.Equal(ignores, PlanUnique.IgnoresTrailing(sqlServer, fixedLength, columnType));
 }
