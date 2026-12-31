@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -256,6 +257,54 @@ public sealed class LoadTests
         {
             System.IO.Directory.Delete(folder, true);
         }
+    }
+
+    private static PlanEntry Invoices() => new(
+        new MappingEntry { Target = "Sales.Invoice", From = "invoices" },
+        new LoadWriter<object> { Module = "sales", Entity = "Invoice", RecordType = typeof(object), Create = static (_, _, _, _) => Task.FromResult(Guid.Empty) },
+        "Sales.Invoice");
+
+    [Fact]
+    public void History_of_an_entity_in_no_manifest_is_refused()
+    {
+        var problems = new List<string>();
+        var mapping = new LoadMapping { Source = "oldshop", TimeZone = "UTC" };
+
+        var built = PlanHistory.Build(mapping, [new MappingHistory { Entity = "Sales.Invoice", Table = "invoices", From = "changes" }], [Invoices()], [], problems);
+
+        Assert.Empty(built);
+        Assert.Contains("in no manifest", Assert.Single(problems), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("missing", "Eolent.Validation.Required")]
+    [InlineData("unreadable", "Eolent.Validation.Invalid")]
+    [InlineData("other", "Eolent.Validation.UnknownValue")]
+    public void A_history_row_says_what_is_wrong_with_its_kind(string kind, string code)
+    {
+        var history = new PlanHistory
+        {
+            Mapping = new MappingHistory
+            {
+                Entity = "Sales.Invoice",
+                Table = "invoices",
+                From = "changes",
+                Key = ["id"],
+                Record = ["invoice"],
+                At = "at",
+                Kind = new MappingHistoryKind("action", new Dictionary<string, string> { ["U"] = "update" }),
+            },
+            Entry = Invoices(),
+            Columns = new Dictionary<string, int> { ["id"] = 0, ["invoice"] = 1, ["at"] = 2, ["action"] = 3 },
+            Changes = [],
+            Read = new LoadRead { From = "changes", Columns = [], KeyLength = 1, IsSecret = static _ => false },
+        };
+        var plan = new LoadPlan { Entries = [], TimeZone = TimeZoneInfo.Utc, Series = [], History = [history] };
+        object? value = kind switch { "missing" => null, "unreadable" => LoadBadValue.Instance, _ => "X" };
+
+        var prepared = LoadHistoryValues.Prepare(plan, "oldshop", history, [1, 2, "2024-01-01T10:00:00", value]);
+
+        Assert.Equal((code, "action"), (prepared.Rejection?.Code, prepared.Rejection?.Field));
     }
 
     private sealed class ShopModule : IEolentModule
