@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Eolent.Files.Contracts;
 using Eolent.Files.Domain;
 using Eolent.Kernel.Load;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
@@ -52,8 +53,11 @@ public abstract partial class LoadContract
         ]);
     }
 
-    private Task<LoadResult> RunFilesAsync(Host host)
-        => LoadRunner.RunAsync(host.Services, new LoadRequest { Mapping = LoadMapping.Parse(FilesMapping), Source = new FolderLoadSource(_folder), TenantId = TenantA, Key = Key, MappingFolder = _folder }, default);
+    private Task<LoadResult> RunFilesAsync(Host host, bool deleteGone = false, string? mapping = null)
+        => LoadRunner.RunAsync(
+            host.Services,
+            new LoadRequest { Mapping = LoadMapping.Parse(mapping ?? FilesMapping), Source = new FolderLoadSource(_folder), TenantId = TenantA, Key = Key, MappingFolder = _folder, DeleteGone = deleteGone, Confirm = static (_, _) => Task.FromResult(true) },
+            default);
 
     private static Task<List<StoredFile>> StoredAsync(Host host) => ReadAsync(host, TenantA, static db => db.Set<StoredFile>().AsNoTracking().OrderBy(static f => f.Size).ToListAsync());
 
@@ -169,4 +173,76 @@ public abstract partial class LoadContract
 
         Assert.Empty(await ReadAsync(host, TenantA, static db => db.Customers.ToListAsync()));
     }
+
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("erasure")]
+    public async Task The_rows_of_the_old_files_go_with_their_record_and_its_files_do_not_come_back(string how)
+    {
+        await using var host = await HostAsync(files: true);
+        WriteSample();
+        Put("a.pdf", "%PDF-1.4 first");
+        Put("b.pdf", "%PDF-1.4 other");
+        Write("scans", [Scan(1, "a.pdf"), Scan(2, "b.pdf")]);
+        await RunFilesAsync(host);
+        var id = Key.IdOf(TenantA, "Sales.Invoice", "oldshop:bills:1");
+        Assert.Equal(2, (await FileRowsAsync(host)).Count);
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            if (how == "delete")
+            {
+                await SalesWriters.DeleteInvoiceAsync(scope.ServiceProvider, id, default);
+            }
+            else
+            {
+                // The module forgets the record; here it does so without deleting it, so only the load's rows can go.
+                await scope.ServiceProvider.GetRequiredService<ILoadErasure>().ForgetAsync("Sales.Invoice", id, default);
+                await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(default);
+            }
+        }
+
+        Assert.Equal(Key.IdOf(TenantA, "Sales.Invoice", "oldshop:bills:2"), Assert.Single(await FileRowsAsync(host)));
+        var stored = (await StoredAsync(host)).Count;
+
+        var again = await RunFilesAsync(host);
+
+        Assert.Equal(0, again.Files[0].Added);
+        Assert.Equal(stored, (await StoredAsync(host)).Count);
+        Assert.Single(await FileRowsAsync(host));
+    }
+
+    // Delete-gone removes only a record with a version, so this is of projects and not of invoices.
+    [Fact]
+    public async Task The_rows_of_the_old_files_go_with_a_record_that_delete_gone_removes()
+    {
+        const string mapping = """
+            { "mappingVersion": "1", "source": "oldshop", "timeZone": "UTC",
+              "entities": [{ "target": "Sales.Project", "from": "projects", "key": ["id"], "fields": { "title": { "column": "title" } } }],
+              "files": [ { "entity": "Sales.Project", "table": "projects", "from": "scans", "record": ["project"], "path": "file", "folder": "old-files" } ] }
+            """;
+        await using var host = await HostAsync(files: true);
+        Put("a.pdf", "%PDF-1.4 first");
+        Put("b.pdf", "%PDF-1.4 other");
+        Write("projects", [Old(1, "one"), Old(2, "two")]);
+        Write("scans", [new() { ["project"] = 1, ["file"] = "a.pdf" }, new() { ["project"] = 2, ["file"] = "b.pdf" }]);
+        await RunFilesAsync(host, mapping: mapping);
+        Assert.Equal(2, (await FileRowsAsync(host, "file:Sales.Project")).Count);
+
+        Write("projects", [Old(2, "two")]);
+        var gone = await RunFilesAsync(host, deleteGone: true, mapping: mapping);
+
+        Assert.Equal(1, gone.DeletedGone);
+        Assert.Equal(Key.IdOf(TenantA, "Sales.Project", "oldshop:projects:2"), Assert.Single(await FileRowsAsync(host, "file:Sales.Project")));
+        Assert.Single(await StoredAsync(host));
+
+        var again = await RunFilesAsync(host, mapping: mapping);
+
+        Assert.Equal(0, again.Files[0].Added);
+        Assert.Single(await StoredAsync(host));
+    }
+
+    private static Task<List<Guid>> FileRowsAsync(Host host, string carried = "file:Sales.Invoice")
+        => ReadAsync(host, TenantA, db => db.Set<LoadMapRow>().Where(r => r.Entity == carried).Select(static r => r.NewId).ToListAsync());
 }
