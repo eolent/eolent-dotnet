@@ -30,7 +30,7 @@ public sealed class LoadCheckRequest
     /// <summary>The text of <c>load/accepted.json</c>: the differences a person has accepted, each with its reason. Null when there is no such file.</summary>
     public string? Accepted { get; init; }
 
-    /// <summary>The folder that gets <c>report.html</c> and <c>report.json</c>; null writes no file. The files hold personal data.</summary>
+    /// <summary>The folder that gets <c>report.html</c> and <c>report.json</c>; null writes no file, and then a pass is not recorded, so it does not count for a close. The files hold personal data.</summary>
     public string? ReportFolder { get; init; }
 
     /// <summary>The version of the application, for the report; the version of the load program when not given.</summary>
@@ -189,8 +189,10 @@ public static partial class LoadRunner
                     Samples = await SampleAsync(snapshot, db, lookup, plan, request.Mapping, cancellationToken).ConfigureAwait(false),
                 };
 
-                // A pass is recorded only when its report is written: close reads it, and a report that nobody has is no check. The run counts as not passed while the files are written.
-                if (request.Record)
+                // A pass is recorded only when its report is written: close reads it, and a report that nobody has is no check. A check that passed and writes no file leaves the record as it was; one that failed takes a pass
+                // away, file or not. The run counts as not passed while the files are written.
+                var written = request.ReportFolder is not null;
+                if (request.Record && (written || !passed))
                 {
                     state.CheckedRun = state.Run;
                     state.CheckedMapping = request.Mapping.Fingerprint;
@@ -205,11 +207,12 @@ public static partial class LoadRunner
                     LoadFiles.Write(Path.Combine(folder, "report.html"), LoadReportHtml.Write(report));
                 }
 
-                if (request.Record && passed)
+                if (request.Record && written && passed)
                 {
                     state.Passed = true;
                     await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
                 }
+
                 return report;
             }
         }

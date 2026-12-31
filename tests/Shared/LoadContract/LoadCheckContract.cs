@@ -41,7 +41,7 @@ public abstract partial class LoadContract
     }
 
     private Task<LoadReport> CheckAsync(Host host, string mapping = Checked, string? accepted = null, string? folder = null)
-        => LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = LoadMapping.Parse(mapping), Source = new FolderLoadSource(_folder), TenantId = TenantA, Accepted = accepted, ReportFolder = folder, ApplicationVersion = "1.2.3" });
+        => LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = LoadMapping.Parse(mapping), Source = new FolderLoadSource(_folder), TenantId = TenantA, Accepted = accepted, ReportFolder = folder ?? Path.Combine(_folder, "checked"), ApplicationVersion = "1.2.3" });
 
     private static Task CloseAsync(Host host, string mapping = Checked, bool confirm = true)
         => LoadRunner.CloseAsync(host.Services, new LoadCloseRequest { Mapping = LoadMapping.Parse(mapping), TenantId = TenantA, Confirm = _ => Task.FromResult(confirm) });
@@ -112,6 +112,20 @@ public abstract partial class LoadContract
 
         Assert.DoesNotContain("Novakova", string.Join('\n', logs.Lines), StringComparison.Ordinal);
         Assert.DoesNotContain("oldshop:", string.Join('\n', logs.Lines), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_check_that_writes_no_report_does_not_count_as_passed()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Checked);
+
+        var report = await LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = LoadMapping.Parse(Checked), Source = new FolderLoadSource(_folder), TenantId = TenantA });
+
+        Assert.Equal("passed", report.Verdict);
+        Assert.Contains("no check", (await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host))).Message, StringComparison.Ordinal);
     }
 
     [Fact]
