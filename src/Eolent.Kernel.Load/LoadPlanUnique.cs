@@ -94,7 +94,7 @@ internal sealed class PlanUnique
             var mapped = rule.Fields.Select(n => fields[n]).ToList();
             var properties = mapped.Select(f => type?.GetProperties().FirstOrDefault(p => string.Equals(p.Name, f.Name, StringComparison.OrdinalIgnoreCase))).ToList();
             var ignoreCase = properties.Select(p => sqlServer && p is { } text && text.ClrType == typeof(string) && IgnoresCase(text.GetCollation())).ToList();
-            var ignoreTrailing = properties.Select(p => p is { ClrType: var clr } && clr == typeof(string) && IgnoresTrailing(sqlServer, p.IsFixedLength(), p.GetColumnType())).ToList();
+            var ignoreTrailing = properties.Select(p => p is { ClrType: var clr } && clr == typeof(string) && IgnoresTrailing(sqlServer, p.IsFixedLength(), p.GetColumnType() ?? string.Empty)).ToList();
             var read = new Rule(rule, mapped, properties, ignoreCase, ignoreTrailing);
             if (type is not null && properties.All(static p => p is not null))
             {
