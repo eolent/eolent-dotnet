@@ -11,7 +11,7 @@ The load is a program of its own, `src/<App>.Load`, that registers what the host
 3. Read `load/gaps.md`: every table, column and required field the command could not fill in. Finish the mapping by hand; add the writers that are missing to `Program.cs`.
 4. `eolent migrations add AddLoadMap` and apply it: the application owns the tables of the load.
 
-`load add` keeps every file that exists. The generated mapping assumes the time zone UTC, maps columns to fields of the same name, turns a foreign key into a `ref`, and writes a count per entity and a sum per decimal field, by month where the record has a date. It is a first draft: the checks are what the person accepts the load by, so read them.
+`load add` keeps every file that exists. The generated mapping assumes the time zone UTC, maps columns to fields of the same name, turns a foreign key into a `ref`, and writes a count per entity and a sum per decimal field, by month where the record has a date. A column of numbers or text that goes into a field with fixed values gets a `map`, with the codes the report read, and `gaps.md` says what is left to fill in: each `"?"`. It is a first draft: the checks are what the person accepts the load by, so read them.
 
 It does not fill in users (`"users"` needs an `ILoadUserDirectory` of the application), number series, merge rules, joins of a record that lies over several tables, or transforms.
 
@@ -51,6 +51,8 @@ A `--server` field that the mapping leaves out stays as a create would write it.
 | `eolent load close` | Ends the load after a passed check; asks for a yes, or `--confirm`. A later run needs `--reopen`. |
 
 Each takes `--json`; `--dry-run` writes nothing (`run --dry-run` is a plan; a dry check does not count for a close). The `eolent` command passes no terminal on, so it cannot ask: run the project itself (`dotnet run --project src/<App>.Load -- close`) to be asked.
+
+A run that stops goes on when it is started again. When the connection is lost while a batch is committed, the load does not write that batch again, because it may have arrived: the run stops, and the next one finds what did. This holds for the batches of records, history and files. The rows of merged duplicates and `close` are saved on their own and are not covered: a repeated close writes the same values again, and a repeated save of merged rows can only be refused by their keys, which stops the run. A file whose commit did not arrive is added again by the next run; the content that the lost commit left has no row, and the cleanup of the files removes it after 7 days.
 
 An agent passes `--confirm` or `--confirm-changes` only with the consent of the person whose data it is.
 

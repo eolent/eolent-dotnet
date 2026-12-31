@@ -4,14 +4,17 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Eolent.Files.Application;
 using Eolent.Files.Contracts;
 using Eolent.Files.Domain;
+using Eolent.Files.Infrastructure;
 using Eolent.Kernel.Load;
 using Eolent.Kernel.Loading;
 using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Eolent.Kernel.Data.LoadContract;
 
@@ -60,6 +63,59 @@ public abstract partial class LoadContract
             default);
 
     private static Task<List<StoredFile>> StoredAsync(Host host) => ReadAsync(host, TenantA, static db => db.Set<StoredFile>().AsNoTracking().OrderBy(static f => f.Size).ToListAsync());
+
+    [Fact]
+    public async Task A_file_whose_commit_arrived_before_the_connection_was_lost_is_not_added_again_or_called_refused()
+    {
+        var lose = new LoseTheAnswerOfACommit { AtSaveOf = "file:" };
+        await using var host = await HostAsync(files: true, configure: services => services.ConfigureDbContext<LoadContext>(options => options.AddInterceptors(lose)));
+        WriteFiles();
+
+        var failure = await Assert.ThrowsAsync<LoadFailedException>(() => RunFilesAsync(host));
+
+        Assert.Equal(1, lose.Lost);
+        // The batch was not run again: that would end in a duplicate key of its own rows.
+        Assert.StartsWith("The run stopped: CommitUnknownException", failure.Message, StringComparison.Ordinal);
+        var again = await RunFilesAsync(host);
+        Assert.Equal((1, 1, 4), (again.Files[0].Added, again.Files[0].Unchanged, again.Files[0].Refused));
+        Assert.Equal(["Contract 1.pdf", "a.pdf"], (await StoredAsync(host)).Select(static f => f.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(2, await CountedAsync(host, "Files.StoredFile"));
+    }
+
+    [Fact]
+    public async Task A_file_whose_commit_did_not_arrive_is_added_by_the_next_run_and_the_cleanup_removes_the_content_left_over()
+    {
+        var lose = new LoseTheAnswerOfACommit { AtSaveOf = "file:", BeforeItArrives = true };
+        await using var host = await HostAsync(files: true, configure: services => services.ConfigureDbContext<LoadContext>(options => options.AddInterceptors(lose)));
+        WriteFiles();
+
+        var failure = await Assert.ThrowsAsync<LoadFailedException>(() => RunFilesAsync(host));
+
+        Assert.Equal(1, lose.Lost);
+        Assert.StartsWith("The run stopped: CommitUnknownException", failure.Message, StringComparison.Ordinal);
+        Assert.Empty(await StoredAsync(host));
+        var again = await RunFilesAsync(host);
+        Assert.Equal((2, 0, 4), (again.Files[0].Added, again.Files[0].Unchanged, again.Files[0].Refused));
+        Assert.Equal(["Contract 1.pdf", "a.pdf"], (await StoredAsync(host)).Select(static f => f.Name).Order(StringComparer.Ordinal));
+
+        // The content of the lost commit is in the store without a row, until the cleanup of the files takes it.
+        var store = host.Services.GetRequiredService<IFileStore>();
+        Assert.Equal(3, await store.ListAsync(default).CountAsync());
+        var cleanup = new FileCleanup(
+            host.Services.GetRequiredService<IServiceScopeFactory>(),
+            store,
+            host.Services.GetRequiredService<FilesOptions>(),
+            new DaysLater(8),
+            NullLogger<FileCleanup>.Instance);
+        Assert.Equal(1, await cleanup.RunAsync(default));
+        var kept = (await StoredAsync(host)).Select(static f => f.StorageKey).Order(StringComparer.Ordinal);
+        Assert.Equal(kept, (await store.ListAsync(default).Select(static c => c.Key).ToListAsync()).Order(StringComparer.Ordinal));
+    }
+
+    private sealed class DaysLater(int days) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow().AddDays(days);
+    }
 
     [Fact]
     public async Task Old_files_are_added_with_the_checks_of_the_files_module_and_a_refused_one_does_not_stop_the_run()

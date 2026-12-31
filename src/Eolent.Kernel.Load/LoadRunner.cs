@@ -142,6 +142,7 @@ public static partial class LoadRunner
             var prepared = prepare();
             await CheckTenantAsync(services, tenantId, cancellationToken).ConfigureAwait(false);
             using var tenant = AmbientTenantContext.Use(tenantId);
+            using var once = CommitOnce.Enter();
             using var records = AmbientRecordScope.UseSystem();
             using var actor = AmbientEventContext.Use(new EventContext(tenantId, ActorType.System, null)
             {
@@ -740,7 +741,7 @@ public static partial class LoadRunner
                     return await WriteBatchAsync(scope, db, unit, load, entry, rows, alone: false, () => failedSaves, cancellationToken).ConfigureAwait(false);
                 }
 #pragma warning disable CA1031 // Whatever failed, the second pass finds the row or fails with what stops the run.
-                catch (Exception exception) when (exception is not (OperationCanceledException or LoadRefusedException))
+                catch (Exception exception) when (exception is not (OperationCanceledException or LoadRefusedException or CommitUnknownException))
 #pragma warning restore CA1031
                 {
                     db.ChangeTracker.Clear();

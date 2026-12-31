@@ -339,9 +339,19 @@ public static partial class LoadRunner
                         var name = part.Mapping.Name is { } column && row[part.Columns[column]] is string given && given.Trim().Length > 0 ? given : Path.GetFileName(path.Replace('\\', '/'));
                         using (LoadScope.Enter())
                         {
-                            var added = await scope.ServiceProvider.GetRequiredService<ILoadFiles>().AddAsync(entity, map.NewId, name, content, cancellationToken).ConfigureAwait(false);
-                            db.Set<LoadMapRow>().Add(new LoadMapRow { Entity = carried, LegacyKey = known, LegacyId = request.Mapping.Source + ":" + part.Mapping.From + ":" + known, NewId = map.NewId, State = "file" });
-                            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken).ConfigureAwait(false);
+                            // A batch of one: its commit is not repeated when its answer was lost.
+                            var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                            await unit.ExecuteBatchAsync(
+                                async (_, token) =>
+                                {
+                                    content.Position = 0;
+                                    var added = await scope.ServiceProvider.GetRequiredService<ILoadFiles>().AddAsync(entity, map.NewId, name, content, token).ConfigureAwait(false);
+                                    db.Set<LoadMapRow>().Add(new LoadMapRow { Entity = carried, LegacyKey = known, LegacyId = request.Mapping.Source + ":" + part.Mapping.From + ":" + known, NewId = map.NewId, State = "file" });
+                                    await unit.CommitAsync(token).ConfigureAwait(false);
+                                    return true;
+                                },
+                                static _ => true,
+                                cancellationToken).ConfigureAwait(false);
                         }
 
                         result.Added++;

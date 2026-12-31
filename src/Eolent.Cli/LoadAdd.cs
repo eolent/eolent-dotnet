@@ -40,6 +40,9 @@ internal static partial class LoadAdd
         public bool HasDefault { get; init; }
 
         public bool Required => !HasDefault && !Type.EndsWith('?');
+
+        // The values a field of fixed values takes, as its create validator lists them; empty for any other field.
+        public IReadOnlyList<string> Values { get; init; } = [];
     }
 
     // A Create record that the load cannot use.
@@ -291,7 +294,8 @@ internal static partial class LoadAdd
                     else
                     {
                         var loading = LoadingFields(folder, name);
-                        found.Add(new AppEntity(module, name, ns, loading ?? fields) { Manifest = manifest ?? module.ToLowerInvariant(), Loads = loading is not null });
+                        var valued = FixedValues(folder, name, loading ?? fields);
+                        found.Add(new AppEntity(module, name, ns, valued) { Manifest = manifest ?? module.ToLowerInvariant(), Loads = loading is not null });
                     }
                 }
             }
@@ -299,6 +303,36 @@ internal static partial class LoadAdd
 
         return (found, unreadable);
     }
+
+    // The create validator of a generated entity lists the values of a field as "{Name}Values".
+    private static List<AppField> FixedValues(string folder, string name, List<AppField> fields)
+    {
+        var values = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            var code = WithoutComments(File.ReadAllText(file));
+            var at = Regex.Match(code, $@"\bclass\s+Create{Regex.Escape(name)}Validator\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            if (!at.Success)
+            {
+                continue;
+            }
+
+            var next = code.IndexOf(" class ", at.Index + at.Length, StringComparison.Ordinal);
+            var body = code[at.Index..(next < 0 ? code.Length : next)];
+            foreach (Match list in ValuesList().Matches(body))
+            {
+                values[list.Groups["name"].Value] = [.. Literal().Matches(list.Groups["values"].Value).Select(static m => m.Groups[1].Value)];
+            }
+        }
+
+        return [.. fields.Select(f => values.TryGetValue(f.Name, out var takes) ? f with { Values = takes } : f)];
+    }
+
+    [GeneratedRegex(@"IReadOnlyList<string>\s+(?<name>\w+)Values\s*=\s*\[(?<values>(?>""[^""]*""|[^\]""])*)\]")]
+    private static partial Regex ValuesList();
+
+    [GeneratedRegex(@"""([^""]*)""")]
+    private static partial Regex Literal();
 
     // The fields of the request of the module's loading operation: its service has LoadAsync(Load{name} ...) and ReloadAsync, and the record Load{name} is read like a create's. Null without one.
     private static List<AppField>? LoadingFields(string folder, string name)
@@ -411,6 +445,47 @@ internal static partial class LoadAdd
         return report;
     }
 
+    // An old column of codes or of free text in a field that takes only some values: the "map" is drafted with what is known, and "?" marks what a person says. A row with a value that is not mapped is rejected.
+    private static void FixedMap(string where, string into, AppField field, ReportColumn column, JsonObject rule, List<string> gaps)
+    {
+        const string Fill = "?";
+        var takes = string.Join(", ", field.Values);
+        var map = new JsonObject();
+        rule["map"] = map;
+        if (column.Codes is { Count: > 0 } codes)
+        {
+            foreach (var code in codes)
+            {
+                map[code.Value] = code.Name ?? (field.Values.Contains(code.Value) ? code.Value : Fill);
+            }
+
+            if (map.Any(static e => e.Value!.GetValue<string>() == Fill))
+            {
+                gaps.Add($"{where} holds codes and {into} takes only {takes}: fill in each \"{Fill}\" of its \"map\" with one of these.");
+            }
+
+            var refused = codes.Where(c => c.Name is not null && !field.Values.Contains(c.Name)).Select(static c => c.Name).ToList();
+            if (refused.Count > 0)
+            {
+                gaps.Add($"{where}: its codes are named {string.Join(", ", refused)}, which {into} does not take (it takes only {takes}): change them in its \"map\".");
+            }
+        }
+        else if (column.Type is "int" or "long")
+        {
+            map[Fill] = Fill;
+            gaps.Add($"{where} holds numbers and {into} takes only {takes}: no codes were read, so replace the \"{Fill}\" of its \"map\" by an entry for each old value.");
+        }
+        else
+        {
+            foreach (var value in field.Values)
+            {
+                map[value] = value;
+            }
+
+            gaps.Add($"{where} goes into {into}, which takes only {takes}, and no codes were read: its \"map\" passes these values as they are; add every other old value to it.");
+        }
+    }
+
     private sealed record Entry(AppEntity Target, ReportTable Table, string Key, List<(AppField Field, JsonObject Rule, string? RefTarget, ReportColumn Column)> Fields);
 
     internal static Draft Fill(string source, IReadOnlyList<ImportReport> reports, IReadOnlyList<AppEntity> app, IReadOnlyList<Unreadable> unreadable, bool namesOnly)
@@ -517,7 +592,11 @@ internal static partial class LoadAdd
                 else
                 {
                     rule["column"] = column.Column;
-                    if (column.Codes is { Count: > 0 } codes)
+                    if (field.Type.TrimEnd('?') == "string" && field.Values.Count > 0 && column.Type is null or "" or "int" or "long" or "string")
+                    {
+                        FixedMap($"column {from}.{column.Column}", $"{target.Full}.{field.Wire}", field, column, rule, gaps);
+                    }
+                    else if (column.Codes is { Count: > 0 } codes)
                     {
                         if (codes.TrueForAll(static c => c.Name is not null))
                         {
