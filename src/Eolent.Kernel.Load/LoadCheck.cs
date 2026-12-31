@@ -36,7 +36,7 @@ public sealed class LoadCheckRequest
     /// <summary>The version of the application, for the report; the version of the load program when not given.</summary>
     public string? ApplicationVersion { get; init; }
 
-    /// <summary>False leaves nothing behind: the database does not learn of this check, so it does not count for a close.</summary>
+    /// <summary>False records no pass: the check does not count for a close. One that fails still takes an earlier pass away.</summary>
     public bool Record { get; init; } = true;
 }
 
@@ -65,7 +65,7 @@ public static partial class LoadRunner
 
     /// <summary>
     /// Compares the old data with the new (spec/load.md section 12) and gives the report. There is no tolerance: the check passes only when every difference of every check, every rejected row and every conflict of the
-    /// last run is zero or has its line among the accepted ones. It writes a record of its outcome, which closing needs, only with <c>Record</c> set.
+    /// last run is zero or has its line among the accepted ones. It records a pass, which closing needs, only with <c>Record</c> set; a failure takes a pass away with or without it.
     /// </summary>
     /// <exception cref="LoadRefusedException">The mapping does not fit, no run has finished, or the accepted differences cannot be read.</exception>
     /// <exception cref="LoadFailedException">The check stopped.</exception>
@@ -192,7 +192,7 @@ public static partial class LoadRunner
                 // A pass is recorded only when its report is written: close reads it, and a report that nobody has is no check. A check that passed and writes no file leaves the record as it was; one that failed takes a pass
                 // away, file or not. The run counts as not passed while the files are written.
                 var written = request.ReportFolder is not null;
-                if (request.Record && (written || !passed))
+                if ((request.Record && written) || !passed)
                 {
                     state.CheckedRun = state.Run;
                     state.CheckedMapping = request.Mapping.Fingerprint;
