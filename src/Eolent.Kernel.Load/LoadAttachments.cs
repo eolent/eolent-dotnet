@@ -340,7 +340,7 @@ public static partial class LoadRunner
                         using (LoadScope.Enter())
                         {
                             var added = await scope.ServiceProvider.GetRequiredService<ILoadFiles>().AddAsync(entity, map.NewId, name, content, cancellationToken).ConfigureAwait(false);
-                            db.Set<LoadMapRow>().Add(new LoadMapRow { Entity = carried, LegacyKey = known, LegacyId = request.Mapping.Source + ":" + part.Mapping.From + ":" + known, NewId = added, State = "file" });
+                            db.Set<LoadMapRow>().Add(new LoadMapRow { Entity = carried, LegacyKey = known, LegacyId = request.Mapping.Source + ":" + part.Mapping.From + ":" + known, NewId = map.NewId, State = "file" });
                             await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken).ConfigureAwait(false);
                         }
 

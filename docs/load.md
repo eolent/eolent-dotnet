@@ -90,9 +90,9 @@ If the deployment removes audit entries after some time, say so with `--history-
 
 The load program needs the files module, its settings and `AddRecordFiles<T>` for the entity, as the host has them. A `folder` that is not absolute starts at the folder of the mapping file. A path cannot leave the folder, also not through a link.
 
-- A missing or refused file is listed (`missing-file`, `refused-file`) with the old key of its record, and the run goes on. `eolent load plan` counts the missing ones and the ones outside the folder; it does not check type, size or scan.
+- A missing or refused file is listed (`missing-file`, `refused-file`) with the old key of its record, and the run goes on. An error while storing a file (the file store or the database) stops the run; a second run adds what is left. `eolent load plan` counts the missing ones and the ones outside the folder; it does not check type, size or scan.
 - A repeat adds nothing twice: the same path with the same content on the same record is remembered, also after a person removed the file. A changed file is added as a further file.
-- A file goes when its record goes: with a delete (`--delete-gone` too) or an erasure by the module. An old row that is gone leaves the file.
+- A file goes when its record goes: with a delete (`--delete-gone` too) or an erasure by the module. An old row that is gone leaves the file. The load map's rows of a record's files go with them.
 
 ## Personal data
 
@@ -114,6 +114,7 @@ Measured on PostgreSQL with `build/measure-load.sh`: a test application with cus
 - The first run takes its time in the database, not in the tool: every record is created by the application's own create, one row at a time. It loaded about 400 rows a second here, so a million rows would take about 40 minutes (not measured).
 - A run reads a table of the old database up to three times (for the number series, for what a confirmation asks about, and to load), and asks once for each user and each series. None of this showed in the times above.
 - Memory grows little with the rows: the tool keeps a short key of each row, not the row and not the load map.
+- Old files are not part of these figures: the test application has none.
 - What does grow: `duplicates` keeps the rows of the entities that have a merge rule, about 400 MB for a million of them, and the report and `check` keep the rows that were marked or rejected.
 
 ## Nobody writes during a check
