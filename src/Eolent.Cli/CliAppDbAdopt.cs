@@ -88,6 +88,14 @@ public sealed partial class CliApp
                 return null;
             }
 
+            // What can be told without the database is told first: the connection string is asked for only when there is something to run.
+            var written = AdoptionScripts.Parse(await File.ReadAllTextAsync(file).ConfigureAwait(false));
+            if (written.Count == 0)
+            {
+                session.Skip("run", file, "it has no statement: there is nothing to do");
+                return null;
+            }
+
             DbProviderFactory? driver = null;
             if (kind == DbKind.SqlServer)
             {
@@ -104,13 +112,6 @@ public sealed partial class CliApp
             if (string.IsNullOrEmpty(connectionString))
             {
                 throw new ImportException($"set the environment variable {variable} to the connection string");
-            }
-
-            var written = AdoptionScripts.Parse(await File.ReadAllTextAsync(file).ConfigureAwait(false));
-            if (written.Count == 0)
-            {
-                session.Skip("run", file, "it has no statement: there is nothing to do");
-                return null;
             }
 
             // What the script is made of now, from the database and the report: the file has to say the same.
