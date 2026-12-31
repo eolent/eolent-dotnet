@@ -92,7 +92,7 @@ The load program needs the files module, its settings and `AddRecordFiles<T>` fo
 
 - A missing or refused file is listed (`missing-file`, `refused-file`) with the old key of its record, and the run goes on. An error while storing a file (the file store or the database) stops the run; a second run adds what is left. `eolent load plan` counts the missing ones and the ones outside the folder; it does not check type, size or scan.
 - A repeat adds nothing twice: the same path with the same content on the same record is remembered, also after a person removed the file. A changed file is added as a further file.
-- A file goes when its record goes: with a delete (`--delete-gone` too) or an erasure by the module. An old row that is gone leaves the file. The load map's rows of a record's files go with them.
+- A file goes when the row of its record is deleted: by a delete (`--delete-gone` too), or by an erasure that deletes the record. The load map's rows of its files go with them. `ILoadErasure.ForgetAsync` forgets what the load holds and removes no file: an erasure that keeps the record must remove its files itself (`IRecordFiles.RemoveAllAsync`). An old row that is gone leaves the file.
 
 ## Personal data
 

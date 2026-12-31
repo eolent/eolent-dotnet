@@ -149,9 +149,19 @@ public static partial class LoadRunner
             foreach (var entity in plan.Entries.Select(static e => e.Entity).Distinct(StringComparer.Ordinal))
             {
                 var here = there[entity] = [];
-                await foreach (var legacyId in db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).Select(static r => r.LegacyId).AsAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
+                // Page by page: a context that retries holds a whole answer in memory.
+                var after = string.Empty;
+                while (true)
                 {
-                    here.Add(LegacyIds.Short(legacyId));
+                    var page = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.LegacyKey.CompareTo(after) > 0)
+                        .OrderBy(static r => r.LegacyKey).Take(Page).Select(static r => new { r.LegacyKey, r.LegacyId }).ToListAsync(cancellationToken).ConfigureAwait(false);
+                    here.UnionWith(page.Select(static r => LegacyIds.Short(r.LegacyId)));
+                    if (page.Count < Page)
+                    {
+                        break;
+                    }
+
+                    after = page[^1].LegacyKey;
                 }
             }
 
