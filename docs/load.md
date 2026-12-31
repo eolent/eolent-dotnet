@@ -19,10 +19,10 @@ It does not fill in users (`"users"` needs an `ILoadUserDirectory` of the applic
 
 `eolent entity add` and `module add` write for every entity, except a mirror, a column `legacyId`, a request `Load<Entity>`, the methods `LoadAsync` and `ReloadAsync` of its service and a class `<Entity>BusinessRules`. `load add` then writes a writer that calls them.
 
-A load goes the same way as a create: one private method of the service does both, so what you add to it holds for a load too. A rule that the old data may break belongs into `<Entity>BusinessRules.Check`, with a code of its own. A create and a change refuse a record that breaks it. A load refuses it too, until you add the code to `LoadMayMark`: then the record is written as it is and marked, and the report lists it. What a load does differently:
+A load goes the same way as a create: one private method of the service does both, so what you add to it holds for a load too. A rule that the old data may break belongs into `<Entity>BusinessRules.Check`, with a code of its own. A create and a change refuse a record that breaks it, whether or not its code is in `LoadMayMark`, which only changes what a load does: a marked record cannot be changed in the application unless the change puts it right, and a new rule also refuses changes of records that were there before it. A load refuses a broken rule too, until you add the code to `LoadMayMark`: then the record is written as it is and marked, and the report lists it. What a load does differently:
 
 - It writes the fields that only the module writes (`--server`), the old `createdAt` and `updatedAt`, and `legacyId`.
-- A department is taken as the old record has it, when it is an active one; there is no caller whose departments could be asked. A record without an owner or department is marked `no-owner`.
+- A department is taken as the old record has it, when it is an active one; there is no caller whose departments could be asked. A record without an owner or department is marked `no-owner`; when a changed old record no longer has a department, the record loses it too.
 - It can only be called by a load: elsewhere the method throws.
 
 An entity that was generated before has no loading operation. It is loaded by its create, which refuses every row that breaks a rule, and a changed old row is listed as `not-updatable`. To give it one, run `entity add` with the same definition in a scratch folder and copy the parts over; `legacyId` needs a migration.
@@ -46,7 +46,7 @@ A `--server` field that the mapping leaves out stays as a create would write it.
 |---|---|
 | `eolent load plan` | Reads and transforms everything, writes nothing, and says what would be rejected, marked, merged and left out, which entities have no `"import"` in their manifest, and whether the source user can write. |
 | `eolent load duplicates` | Writes `load/merge.csv`: groups of duplicates by the mapping's `merge` rules. A person confirms them in the file. |
-| `eolent load run` | Loads. `--overwrite <Module.Entity>` and `--delete-gone` change or delete what a second run would otherwise keep; without a terminal they also need `--confirm-changes`. |
+| `eolent load run` | Loads. `--overwrite <Module.Entity>` and `--delete-gone` change or delete what a second run would otherwise keep; without a terminal they also need `--confirm-changes`. A record is gone when no old row that the mapping reads and keeps has its key: a row that `where` now leaves out counts too, so check the list of `gone` records of a run before you add `--delete-gone`, above all after you narrowed a `where`. |
 | `eolent load check` | Compares old and new, and writes `load/report/report.html` and `report.json`. A difference fails until it is accepted in `load/accepted.json` with its amount and a reason. |
 | `eolent load close` | Ends the load after a passed check; asks for a yes, or `--confirm`. A later run needs `--reopen`. |
 
