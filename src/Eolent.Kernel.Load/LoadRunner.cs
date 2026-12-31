@@ -162,7 +162,7 @@ public static partial class LoadRunner
         catch (Exception exception) when (exception is not (LoadRefusedException or LoadFailedException or OperationCanceledException))
         {
             // Neither the message nor the exception goes on: either can repeat a value. Its type, and where it was thrown, say what happened.
-            throw new LoadFailedException("The run stopped: " + LoadStopped.Describe(exception)) { Trace = exception.StackTrace };
+            throw new LoadFailedException("The run stopped: " + LoadStopped.Describe(exception)) { Trace = LoadStopped.Trace(exception) };
         }
     }
 
@@ -433,7 +433,8 @@ public static partial class LoadRunner
 
                 if (row.LegacyId is { } legacyId)
                 {
-                    if (rows == 1 && _into.ContainsKey((entry.Entity, legacyId)))
+                    // A row that cannot be loaded is rejected as any other, not merged.
+                    if (rows == 1 && row.Rejection is null && _into.ContainsKey((entry.Entity, legacyId)))
                     {
                         // Written after the rows of the entity, when its survivor has its record.
                         _merging.Add((entry, row, result));

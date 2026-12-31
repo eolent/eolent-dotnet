@@ -7,7 +7,7 @@ The load is a program of its own, `src/<App>.Load`, that registers what the host
 ## Start
 
 1. Describe the old database: `eolent db import --module <Name> [--describe names.json]` writes `import/<Name>.import.json` from a PostgreSQL or SQL Server database, read-only. Edit it where it asks.
-2. `eolent load add [--source <name>]` makes the load project and `load/mapping.json`, and makes the load key in `load/load-key.env`. Without a report it reads `--describe <names.json>` alone, which names tables and columns and no more.
+2. `eolent load add [--source <name>]` makes the load project and `load/mapping.json`, and makes the load key in `load/load-key.env`. Without a report it reads `--describe <names.json>` alone, which names tables and columns and no more; with a report it refuses `--describe`.
 3. Read `load/gaps.md`: every table, column and required field the command could not fill in. Finish the mapping by hand; add the writers that are missing to `Program.cs`.
 4. `eolent migrations add AddLoadMap` and apply it: the application owns the tables of the load.
 
@@ -54,7 +54,7 @@ A `--server` field that the mapping leaves out stays as a create would write it.
 | `eolent load check` | Compares old and new, and writes `load/report/report.html` and `report.json`. A difference fails until it is accepted in `load/accepted.json` with its amount and a reason. A check's `expected` total is information: the report shows it and nothing judges it. |
 | `eolent load close` | Ends the load after a passed check; asks for a yes, or `--confirm`. A later run needs `--reopen`. |
 
-Each takes `--json`; `--dry-run` writes nothing (`run --dry-run` is a plan; a dry check does not count for a close). The `eolent` command passes no terminal on, so it cannot ask: run the project itself (`dotnet run --project src/<App>.Load -- close`) to be asked.
+Each takes `--json`; `--dry-run` writes nothing, with one exception: a `check --dry-run` that fails takes the pass of an earlier check away. (`run --dry-run` is a plan; a dry check does not count for a close.) The `eolent` command passes no terminal on, so it cannot ask: run the project itself (`dotnet run --project src/<App>.Load -- close`) to be asked.
 
 A run that stops goes on when it is started again. When the connection is lost while a batch is committed, the load does not write that batch again, because it may have arrived: the run stops, and the next one finds what did. This holds for the batches of records, history and files. The rows of merged duplicates and `close` are saved on their own and are not covered: a repeated close writes the same values again, and a repeated save of merged rows can only be refused by their keys, which stops the run. A file whose commit did not arrive is added again by the next run; the content that the lost commit left has no row, and the cleanup of the files removes it after 7 days.
 
