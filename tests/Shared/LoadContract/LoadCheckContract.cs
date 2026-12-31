@@ -341,6 +341,14 @@ public abstract partial class LoadContract
 
         var refused = await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host));
         Assert.Contains("did not pass", refused.Message, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "mapping.json"), Checked);
+        var (_, said) = await CommandAsync(host, args: ["check", "--dry-run"]);
+        Assert.Contains("a pass of an earlier check no longer counts", said, StringComparison.Ordinal);
+
+        // A recorded check that passes records a pass again.
+        Write("bills", Bills());
+        Assert.Equal("passed", (await CheckAsync(host)).Verdict);
+        await CloseAsync(host);
     }
 
     [Fact]
