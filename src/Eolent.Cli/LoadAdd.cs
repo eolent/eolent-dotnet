@@ -72,13 +72,6 @@ internal static partial class LoadAdd
         var description = args.Get("describe") is { } file ? Path.GetFullPath(file, session.WorkingDirectory) : null;
         var folder = Path.Combine(root, "import");
         var reports = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.import.json").Order(StringComparer.Ordinal).ToList() : [];
-        // With reports the mapping is made from them: a description given here would be dropped without a word.
-        if (description is not null && reports.Count > 0)
-        {
-            session.Fail("import/ holds the reports of `eolent db import`, which the mapping is made from: --describe is only for an application without them. Give the file to `eolent db import --describe`, or leave it out.");
-            return null;
-        }
-
         List<ImportReport> parsed;
         ImportDescription? names = null;
         try
@@ -115,7 +108,41 @@ internal static partial class LoadAdd
             return null;
         }
 
+        if (names is not null)
+        {
+            Undecided(names);
+            Apply(names, parsed);
+        }
+
         var draft = Fill(source, parsed.Count > 0 ? parsed : [FromDescription(names!)], entities, unreadable, parsed.Count == 0, addOns);
+        // Tables whose names say no entity of the application: a person says which is which, in a file that is proposed to them.
+        var proposal = Path.Combine(root, "load", "names.json");
+        var proposed = names is null && parsed.Count > 0 ? Proposal(parsed, entities, addOns) : null;
+        var record = Path.Combine(root, "load", "added.txt");
+        var done = File.Exists(record)
+            ? (await File.ReadAllLinesAsync(record).ConfigureAwait(false)).Where(static l => l.Length > 0 && l[0] != '#').ToHashSet(StringComparer.Ordinal)
+            : [];
+        // A proposal that the person removed is not made again.
+        if (done.Contains("names file") && !File.Exists(proposal))
+        {
+            proposed = null;
+        }
+
+        if (proposed is not null && draft.Writers.Count == 0 && addOns.Count == 0)
+        {
+            Keep(session, proposal, proposed);
+            done.Add("names file");
+            session.Gaps.AddRange(draft.Gaps);
+            WriteRecord(session, record, done);
+            if (!session.Failed)
+            {
+                session.Next.Add("No table has the name of an entity of the application, so nothing else is written: in load/names.json fill each \"?\" with your entity and its field (what stays \"?\" is not loaded)");
+                session.Next.Add("Then `eolent load add --describe load/names.json`");
+            }
+
+            return null;
+        }
+
         if (draft.Writers.Count == 0 && addOns.Count == 0)
         {
             session.Fail("no table of the description matches an entity of the application: name the entities in the description file (--describe). " + string.Join(" ", draft.Gaps.Take(5)));
@@ -136,10 +163,6 @@ internal static partial class LoadAdd
         }
 
         var writers = draft.Writers.Concat(entities.Where(e => mapped?.Contains(e.Full) == true)).DistinctBy(static w => w.Full).ToList();
-        var record = Path.Combine(root, "load", "added.txt");
-        var done = File.Exists(record)
-            ? (await File.ReadAllLinesAsync(record).ConfigureAwait(false)).Where(static l => l.Length > 0 && l[0] != '#').ToHashSet(StringComparer.Ordinal)
-            : [];
         // A package of an add-on that the person removed with its writers is not added again.
         var newAddOns = addOns.Where(a => !done.Contains("add-on " + a.Name)).ToList();
         if (File.Exists(csproj))
@@ -171,6 +194,14 @@ internal static partial class LoadAdd
             session.WriteFile(program, loadProgram);
             // Nothing is added to what was just written: this notes what it holds.
             _ = LoadAddOns.Extend(loadProgram, hostProgram, addOns, added, done, []);
+        }
+
+        // After a step that failed there is nothing to fill in yet.
+        var propose = proposed is not null && !session.Failed;
+        if (propose)
+        {
+            Keep(session, proposal, proposed!);
+            done.Add("names file");
         }
 
         gaps.InsertRange(0, LoadAddOns.Setup(hostProgram, loadProgram, addOns));
@@ -233,6 +264,11 @@ internal static partial class LoadAdd
         // After a step that failed there is nothing to apply or to plan yet.
         if (!session.Failed)
         {
+            if (propose)
+            {
+                session.Next.Add("Some tables have names of no entity: fill each \"?\" in load/names.json, delete load/mapping.json if you have not changed it, and run `eolent load add --describe load/names.json`");
+            }
+
             session.Next.Add($"Read load/gaps.md ({told.Count}{(repeated ? " new" : string.Empty)}) and finish load/mapping.json and its checks");
             session.Next.Add("`eolent migrations add AddLoadMap`, then apply it to the database of the application");
             session.Next.Add("Set the variables: APP_CONNECTION (the application's database), EOLENT_LOAD_SOURCE (the old one, a user that only reads), and for a run `set -a; . load/load-key.env; set +a` (keep a copy of the key outside the repository)");
@@ -264,6 +300,99 @@ internal static partial class LoadAdd
         // After the whole statement: the registration may go over several lines.
         lines.Insert(StatementEnd(lines, at) + 1, "// The tables of a load from an old system (spec/load.md): in this application's migrations.\nbuilder.Services.AddEolentLoadMap();");
         return string.Join('\n', lines);
+    }
+
+    private const string Unknown = "?";
+
+    // What the names file leaves as "?" is not said.
+    private static void Undecided(ImportDescription names)
+    {
+        foreach (var table in names.Tables.Values)
+        {
+            table.Entity = table.Entity == Unknown ? null : table.Entity;
+            foreach (var column in table.Columns.Values)
+            {
+                column.Property = column.Property == Unknown ? null : column.Property;
+            }
+        }
+    }
+
+    // A names file over reports: what it says of a table or a column goes before what the report reads.
+    private static void Apply(ImportDescription names, List<ImportReport> reports)
+    {
+        foreach (var report in reports)
+        {
+            foreach (var (table, described) in names.Tables)
+            {
+                if (report.Table(table) is not { } read)
+                {
+                    continue;
+                }
+
+                if (described.Entity is { } entity)
+                {
+                    var known = report.Entities.Find(e => e.Root == table);
+                    if (known is null)
+                    {
+                        report.Entities.Add(new ReportEntity { Name = entity, Root = table });
+                    }
+                    else
+                    {
+                        known.Name = entity;
+                    }
+                }
+
+                foreach (var (column, about) in described.Columns)
+                {
+                    if (read.Columns.Find(c => c.Column == column) is { } target)
+                    {
+                        target.Property = about.Property ?? target.Property;
+                        target.Codes = about.Codes.Count == 0 ? target.Codes : [.. about.Codes.Select(static c => new ReportCode { Value = c.Key, Name = c.Value })];
+                    }
+                }
+            }
+        }
+    }
+
+    // The names file to fill in, in the form that --describe reads: the names as the tool reads them, and "?" where a person decides. Null when every table has its entity.
+    private static string? Proposal(IReadOnlyList<ImportReport> reports, IReadOnlyList<AppEntity> entities, IReadOnlyList<LoadAddOns.AddOn> addOns)
+    {
+        var tables = new JsonObject();
+        var open = false;
+        foreach (var report in reports)
+        {
+            foreach (var entity in report.Entities)
+            {
+                if (report.Table(entity.Root) is not { } table || table.Decision != "import" || tables.ContainsKey(table.Table))
+                {
+                    continue;
+                }
+
+                var target = entities.FirstOrDefault(e => Plain(e.Name) == Plain(entity.Name));
+                var ofAddOn = addOns.Any(a => a.Entities.Any(e => Plain(e) == Plain(entity.Name)));
+                open |= target is null && !ofAddOn;
+                var columns = new JsonObject();
+                foreach (var column in table.Columns.Where(c => c.Use is not ("secret" or "skip" or "key" or "version") && c.Column != table.Key?.Column))
+                {
+                    var field = target?.Fields.FirstOrDefault(f => Plain(f.Name) == Plain(column.Property ?? column.Column) || Plain(f.Name) == Plain(column.Column));
+                    columns[column.Column] = new JsonObject { ["property"] = field?.Wire ?? Unknown, ["readAs"] = column.Property ?? column.Column };
+                }
+
+                tables[table.Table] = new JsonObject { ["entity"] = target?.Name ?? (ofAddOn ? entity.Name : Unknown), ["readAs"] = entity.Name, ["columns"] = columns };
+            }
+        }
+
+        if (!open)
+        {
+            return null;
+        }
+
+        var json = new JsonObject
+        {
+            ["entitiesOfTheApplication"] = new JsonObject(entities.DistinctBy(static e => e.Full).Select(static e => KeyValuePair.Create(e.Full, (JsonNode?)new JsonArray([.. e.Fields.Select(static f => (JsonNode)JsonValue.Create(f.Wire))])))),
+            ["tables"] = tables,
+        };
+        return json.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, NewLine = "\n" }) + "\n";
     }
 
     // The entities a mapping names, or null when it cannot be read: the load says why.

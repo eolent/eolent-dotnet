@@ -167,6 +167,28 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_reference_to_a_merged_row_whose_survivor_was_erased_says_so()
+    {
+        await using var host = await HostAsync();
+        Write("clients", [Company(1, "Acme s.r.o.")]);
+        Write("bills", []);
+        await RunAsync(host, mapping: Merging);
+        await ChangeAsync(host, static (services, _) =>
+            services.GetRequiredService<ILoadErasure>().ForgetAsync("Sales.Customer", Key.IdOf(TenantA, "Sales.Customer", First), default));
+        WriteCompanies();
+        await DuplicatesAsync(host);
+        await ConfirmAllAsync();
+        // The merged row is gone from the old data, so it got no tombstone of its own; a bill still names it.
+        Write("clients", [Company(1, "Acme s.r.o."), Company(3, "Beta")]);
+
+        var result = await MergingRunAsync(host);
+
+        Assert.Equal(
+            ["oldshop:bills:1 customerId Eolent.Load.ReferenceErased", "oldshop:bills:2 customerId Eolent.Load.ReferenceErased"],
+            result.Rejected.Select(static r => $"{r.LegacyId} {r.Field} {r.Code}").Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task Rows_that_were_loaded_apart_are_not_merged_later_and_that_is_listed()
     {
         await using var host = await HostAsync();
