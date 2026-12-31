@@ -55,6 +55,14 @@ public sealed class LoadAddTests : IDisposable
           ] }
         """;
 
+    private const string Foreign = """
+            { "formatVersion": 1, "module": "Sales", "schema": "public", "entities": [ { "name": "Bestellung", "plural": "Bestellungen", "root": "bestellung" } ],
+              "tables": [ { "table": "bestellung", "key": { "column": "id" }, "columns": [
+                { "column": "id", "use": "key" },
+                { "column": "nummer", "property": "Nummer" },
+                { "column": "kennwort", "use": "secret" } ] } ] }
+            """;
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "eolent-load-" + Guid.NewGuid().ToString("N"));
     private readonly Runner _runner = new();
     private readonly StringWriter _output = new();
@@ -199,12 +207,39 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_names_file_that_a_person_removed_is_not_proposed_again_where_no_table_matches()
+    {
+        Write("import/Sales.import.json", Foreign);
+        Assert.Equal(0, await RunAsync("load", "add"));
+        Assert.Contains("Then `eolent load add --describe load/names.json`", _output.ToString(), StringComparison.Ordinal);
+        File.Delete(Path.Combine(_root, "load", "names.json"));
+
+        Assert.Equal(1, await RunAsync("load", "add"));
+
+        Assert.False(File.Exists(Path.Combine(_root, "load", "names.json")));
+    }
+
+    [Fact]
+    public async Task No_next_step_about_the_names_file_is_told_after_a_step_that_failed()
+    {
+        Write("import/Sales.import.json", Report.Replace("{ \"name\": \"AuditNote\", \"plural\": \"AuditNotes\", \"root\": \"audit_note\" }", "{ \"name\": \"Vermerk\", \"plural\": \"Vermerke\", \"root\": \"audit_note\" }", StringComparison.Ordinal));
+        Write("src/Acme.Host/Program.cs", AddOnsHost);
+        // No package of Eolent to put the add-on's next to.
+        Write("src/Acme.Load/Acme.Load.csproj", "<Project />\n");
+
+        Assert.Equal(1, await RunAsync("load", "add"));
+
+        Assert.DoesNotContain("Some tables have names of no entity", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_names_file_that_a_person_removed_is_not_proposed_again()
     {
         // One table has the name of an entity and one has not, so the project is written and a names file proposed.
         Write("import/Sales.import.json", Report.Replace("{ \"name\": \"AuditNote\", \"plural\": \"AuditNotes\", \"root\": \"audit_note\" }", "{ \"name\": \"Vermerk\", \"plural\": \"Vermerke\", \"root\": \"audit_note\" }", StringComparison.Ordinal));
         Assert.Equal(0, await RunAsync("load", "add"));
         Assert.True(File.Exists(Path.Combine(_root, "load", "names.json")));
+        Assert.Contains("Some tables have names of no entity", _output.ToString(), StringComparison.Ordinal);
         File.Delete(Path.Combine(_root, "load", "names.json"));
 
         Assert.Equal(0, await RunAsync("load", "add"));
@@ -363,13 +398,7 @@ public sealed class LoadAddTests : IDisposable
     [Fact]
     public async Task Foreign_table_names_give_a_names_file_to_fill_in_and_not_an_error()
     {
-        Write("import/Sales.import.json", """
-            { "formatVersion": 1, "module": "Sales", "schema": "public", "entities": [ { "name": "Bestellung", "plural": "Bestellungen", "root": "bestellung" } ],
-              "tables": [ { "table": "bestellung", "key": { "column": "id" }, "columns": [
-                { "column": "id", "use": "key" },
-                { "column": "nummer", "property": "Nummer" },
-                { "column": "kennwort", "use": "secret" } ] } ] }
-            """);
+        Write("import/Sales.import.json", Foreign);
 
         Assert.Equal(0, await RunAsync("load", "add"));
 

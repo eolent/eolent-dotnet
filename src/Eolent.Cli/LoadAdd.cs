@@ -118,12 +118,23 @@ internal static partial class LoadAdd
         // Tables whose names say no entity of the application: a person says which is which, in a file that is proposed to them.
         var proposal = Path.Combine(root, "load", "names.json");
         var propose = names is null && parsed.Count > 0 && Proposal(parsed, entities, addOns) is not null;
+        var record = Path.Combine(root, "load", "added.txt");
+        var done = File.Exists(record)
+            ? (await File.ReadAllLinesAsync(record).ConfigureAwait(false)).Where(static l => l.Length > 0 && l[0] != '#').ToHashSet(StringComparer.Ordinal)
+            : [];
+        // A proposal that the person removed is not made again.
+        propose = propose && (done.Add("names file") || File.Exists(proposal));
         if (propose && draft.Writers.Count == 0 && addOns.Count == 0)
         {
             Keep(session, proposal, Proposal(parsed, entities, addOns)!);
             session.Gaps.AddRange(draft.Gaps);
-            session.Hint("No table has the name of an entity of the application, so nothing else is written: in load/names.json fill each \"?\" with your entity and its field (what stays \"?\" is not loaded)");
-            session.Hint("Then `eolent load add --describe load/names.json`");
+            WriteRecord(session, record, done);
+            if (!session.Failed)
+            {
+                session.Next.Add("No table has the name of an entity of the application, so nothing else is written: in load/names.json fill each \"?\" with your entity and its field (what stays \"?\" is not loaded)");
+                session.Next.Add("Then `eolent load add --describe load/names.json`");
+            }
+
             return null;
         }
 
@@ -147,10 +158,6 @@ internal static partial class LoadAdd
         }
 
         var writers = draft.Writers.Concat(entities.Where(e => mapped?.Contains(e.Full) == true)).DistinctBy(static w => w.Full).ToList();
-        var record = Path.Combine(root, "load", "added.txt");
-        var done = File.Exists(record)
-            ? (await File.ReadAllLinesAsync(record).ConfigureAwait(false)).Where(static l => l.Length > 0 && l[0] != '#').ToHashSet(StringComparer.Ordinal)
-            : [];
         // A package of an add-on that the person removed with its writers is not added again.
         var newAddOns = addOns.Where(a => !done.Contains("add-on " + a.Name)).ToList();
         if (File.Exists(csproj))
@@ -184,11 +191,13 @@ internal static partial class LoadAdd
             _ = LoadAddOns.Extend(loadProgram, hostProgram, addOns, added, done, []);
         }
 
-        // A proposal that the person removed is not made again.
-        if (propose && (done.Add("names file") || File.Exists(proposal)))
+        if (propose)
         {
             Keep(session, proposal, Proposal(parsed, entities, addOns)!);
-            session.Hint("Some tables have names of no entity: fill each \"?\" in load/names.json, delete load/mapping.json if you have not changed it, and run `eolent load add --describe load/names.json`");
+            if (!session.Failed)
+            {
+                session.Next.Add("Some tables have names of no entity: fill each \"?\" in load/names.json, delete load/mapping.json if you have not changed it, and run `eolent load add --describe load/names.json`");
+            }
         }
 
         gaps.InsertRange(0, LoadAddOns.Setup(hostProgram, loadProgram, addOns));
