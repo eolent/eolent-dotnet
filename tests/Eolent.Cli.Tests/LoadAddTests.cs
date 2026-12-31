@@ -457,6 +457,23 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_reference_goes_to_the_table_of_its_own_report_when_another_report_has_one_of_the_name()
+    {
+        Write("import/Sales.import.json", Report);
+        Write("import/Shop.import.json", """
+            { "formatVersion": 1, "module": "Shop", "database": "postgresql", "schema": "public",
+              "entities": [ { "name": "OrderLine", "plural": "OrderLines", "root": "orders" } ],
+              "tables": [ { "table": "orders", "key": { "column": "id" }, "columns": [ { "column": "id", "use": "key" }, { "column": "amount", "property": "Amount" } ] } ] }
+            """);
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
+        var lines = mapping.RootElement.GetProperty("entities").EnumerateArray().Single(static e => e.GetProperty("from").GetString() == "order_line");
+        Assert.Equal("Sales.Order", lines.GetProperty("fields").GetProperty("orderId").GetProperty("ref").GetString());
+    }
+
+    [Fact]
     public void A_report_for_a_load_asks_nothing_that_only_an_adoption_needs()
     {
         var report = ImportReport.Parse("""

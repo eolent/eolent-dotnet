@@ -752,15 +752,20 @@ public abstract class DbImportContract
         using var folder = new ImportFolder();
         var description = Path.Combine(Path.GetTempPath(), "eolent-describe-" + Guid.NewGuid().ToString("N") + ".json");
         await File.WriteAllTextAsync(description, """
-            { "tables": { "Shop.parties": { "columns": { "kind": { "codes": { "P": "Person" } } } }, "Other.parties": { "columns": { "kind": { "codes": { "C": "Nothing" } } } } } }
+            { "tables": { "Shop.parties": { "columns": { "kind": { "codes": { "P": "Person" } } } }, "Catalog.parties": { "columns": { "kind": { "codes": { "C": "Nothing" } } } } } }
             """);
         try
         {
+            Assert.Equal(0, await folder.RunAsync(database, "--module", "Catalog", "--tables", "categories"));
             await folder.ImportAsync(database, "--tables", "parties", "--describe", description);
 
             var codes = folder.Report().Table("parties")!.Columns.Single(static c => c.Column == "kind").Codes!;
             Assert.Contains(codes, static c => c.Name == "Person");
             Assert.DoesNotContain(codes, static c => c.Name == "Nothing");
+
+            await File.WriteAllTextAsync(description, """{ "tables": { "Shpo.parties": {} } }""");
+            Assert.NotEqual(0, await folder.RunAsync(database, "--module", "Shop", "--tables", "parties", "--describe", description));
+            Assert.Contains("no import/Shpo.import.json", folder.Output, StringComparison.Ordinal);
         }
         finally
         {

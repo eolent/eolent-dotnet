@@ -840,8 +840,8 @@ internal static partial class LoadAdd
         var gaps = unreadable.Select(static u => $"{u.Module}.{u.Entity} is not loaded: {u.Reason}.").ToList();
         var entries = new List<Entry>();
         var secrets = new SortedSet<string>(StringComparer.Ordinal);
-        // Table of the old database, with its schema where that is not the default one, and the entity it becomes.
-        var targets = new Dictionary<string, AppEntity>(StringComparer.Ordinal);
+        // The module of a report and a table of the old database, and the entity it becomes: two reports may have a table of one name.
+        var targets = new Dictionary<(string Module, string Table), AppEntity>();
         var chosen = new List<(ImportReport Report, ReportEntity Entity, ReportTable Table, AppEntity Target)>();
         foreach (var report in reports)
         {
@@ -872,7 +872,7 @@ internal static partial class LoadAdd
                     continue;
                 }
 
-                targets[table.Table] = target;
+                targets[(report.Module, table.Table)] = target;
                 chosen.Add((report, entity, table, target));
                 if (entity.RequiredParts.Count > 0 || entity.OptionalParts.Count > 0)
                 {
@@ -925,13 +925,15 @@ internal static partial class LoadAdd
 
                 var rule = new JsonObject();
                 string? refTarget = null;
-                var referred = column.References?.Table
-                    ?? (field.Type.TrimEnd('?') == "Guid" && field.Name.EndsWith("Id", StringComparison.Ordinal)
-                        ? chosen.Where(c => Plain(c.Target.Name) == Plain(field.Name[..^2])).Select(static c => c.Table.Table).FirstOrDefault()
-                        : null);
-                if (column.References is not null || referred is not null)
+                // Without a reference in the report, the name of the field may say it: the table of this report before one of another.
+                var guessed = column.References is null && field.Type.TrimEnd('?') == "Guid" && field.Name.EndsWith("Id", StringComparison.Ordinal)
+                    ? chosen.Where(c => Plain(c.Target.Name) == Plain(field.Name[..^2])).OrderBy(c => c.Report == report ? 0 : 1).FirstOrDefault()
+                    : default;
+                var referred = column.References?.Table ?? guessed.Table?.Table;
+                if (referred is not null)
                 {
-                    if (referred is null || !targets.TryGetValue(referred, out var other) || chosen.TrueForAll(c => c.Target != other || c.Table.Key is null))
+                    var other = guessed.Target ?? Referred(targets, report, column.References!);
+                    if (other is null || chosen.TrueForAll(c => c.Target != other || c.Table.Key is null))
                     {
                         gaps.Add($"column {from}.{column.Column} refers to {referred}, which is not loaded: {target.Full}.{field.Wire} is left out.");
                         continue;
@@ -1037,6 +1039,24 @@ internal static partial class LoadAdd
             ["columns"] = new JsonArray(column),
             ["target"] = new JsonObject { ["entity"] = e.Target.Full, ["field"] = field },
         };
+    }
+
+    // The entity that a referred table becomes. A reference names the module when another one imported the table; else the table is
+    // of this report, and only a table that the report does not list at all is looked for in the others, where one alone has it.
+    private static AppEntity? Referred(Dictionary<(string Module, string Table), AppEntity> targets, ImportReport report, ReportReference reference)
+    {
+        if (targets.TryGetValue((reference.Module ?? report.Module, reference.Table), out var target))
+        {
+            return target;
+        }
+
+        if (reference.Module is not null || report.Table(reference.Table) is not null)
+        {
+            return null;
+        }
+
+        var others = targets.Where(t => t.Key.Table == reference.Table).Select(static t => t.Value).Take(2).ToList();
+        return others.Count == 1 ? others[0] : null;
     }
 
     // Referred entities first. A reference that would close a circle, or to the entity itself, is set later.

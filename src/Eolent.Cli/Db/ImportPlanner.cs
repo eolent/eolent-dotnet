@@ -14,7 +14,8 @@ internal sealed record PlanInput(
     IReadOnlyCollection<string>? Chosen,
     ImportReport? Previous,
     ImportDescription? Description,
-    IReadOnlyDictionary<string, EarlierTable> Earlier);
+    IReadOnlyDictionary<string, EarlierTable> Earlier,
+    IReadOnlySet<string>? Modules = null);
 
 /// <summary>
 /// Makes the report from what the reader found: what Eolent proposes, then the description's names, and over both what the owner changed in the report before. The same database, report and description give the same report.
@@ -72,7 +73,7 @@ internal static class ImportPlanner
         var described = input.Description is null ? auto : Propose(proposal with { Previous = null });
         if (input.Description is not null)
         {
-            Describe(described, input.Description);
+            Describe(described, input.Description, input.Modules);
         }
 
         var result = input.Previous is null ? described : Merge(input.Previous, auto, described, input.Chosen);
@@ -502,19 +503,30 @@ internal static class ImportPlanner
             ?? columns.Find(c => c.Property!.EndsWith("Name", StringComparison.Ordinal)) ?? columns.Find(c => !c.Nullable) ?? columns.FirstOrDefault())?.Property;
     }
 
-    private static void Describe(ImportReport report, ImportDescription description)
+    private static void Describe(ImportReport report, ImportDescription description, IReadOnlySet<string>? modules)
     {
         foreach (var (key, table) in description.Tables)
         {
-            // A names file of `load add` writes <Module>.<table> where two modules have a table of one name.
-            var qualified = report.Table(key) is null && key.IndexOf('.', StringComparison.Ordinal) is var dot and > 0 ? key[(dot + 1)..] : null;
-            var ofTable = qualified is not null && report.Table(qualified) is not null;
-            if (ofTable && !key.StartsWith(report.Module + ".", StringComparison.Ordinal))
+            // A names file of `load add` writes <Module>.<table> where two modules have a table of one name. Another module's entry is
+            // passed over; a module that has no report is a mistake, and is said.
+            var name = key;
+            if (report.Table(key) is null && key.IndexOf('.', StringComparison.Ordinal) is var dot and > 0)
             {
-                continue;
+                var module = key[..dot];
+                if (module == report.Module)
+                {
+                    name = key[(dot + 1)..];
+                }
+                else if (modules?.Contains(module) == true)
+                {
+                    continue;
+                }
+                else
+                {
+                    throw new ImportException($"the description names \"{key}\": there is no table of that name, and no import/{module}.import.json of a module {module}");
+                }
             }
 
-            var name = ofTable ? qualified! : key;
             var entry = report.Table(name) ?? throw new ImportException($"the description names the table \"{name}\", which the schema does not have");
             foreach (var (columnName, column) in table.Columns)
             {
