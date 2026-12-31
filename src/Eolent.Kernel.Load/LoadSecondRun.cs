@@ -27,6 +27,7 @@ public static partial class LoadRunner
 
             var overwritten = 0;
             var deleted = 0;
+            var deletedLeftOut = 0;
             foreach (var entry in plan.Entries)
             {
                 var overwrite = MayOverwrite(entry);
@@ -38,6 +39,7 @@ public static partial class LoadRunner
                 }
 
                 var seen = new HashSet<UInt128>();
+                var leftOut = new HashSet<UInt128>();
                 var batch = new List<PreparedRow>(request.BatchSize);
                 async Task CountBatchAsync()
                 {
@@ -53,7 +55,7 @@ public static partial class LoadRunner
                     batch.Clear();
                 }
 
-                await foreach (var (row, rows) in ReadRowsAsync(snapshot, entry, null, cancellationToken).ConfigureAwait(false))
+                await foreach (var (row, rows) in ReadRowsAsync(snapshot, entry, null, cancellationToken, leftOut).ConfigureAwait(false))
                 {
                     if (row.LegacyKey is null)
                     {
@@ -82,13 +84,15 @@ public static partial class LoadRunner
                         {
                             var records = await LoadRecords.ReadAsync(db, entry.Writer.RecordType, [.. chunk.Select(static r => r.NewId)], cancellationToken).ConfigureAwait(false);
                             var held = await HeldAsync(db, entry.Entity, chunk, cancellationToken).ConfigureAwait(false);
-                            deleted += chunk.Count(m => Untouched(records, m) && !held.Contains(m.NewId));
+                            var deletable = chunk.Where(m => Untouched(records, m) && !held.Contains(m.NewId)).ToList();
+                            deleted += deletable.Count;
+                            deletedLeftOut += deletable.Count(m => leftOut.Contains(LegacyIds.ShortOfKey(m.LegacyKey)));
                         }
                     }
                 }
             }
 
-            var counts = new LoadConfirmation(overwritten, deleted);
+            var counts = new LoadConfirmation(overwritten, deleted) { DeletedLeftOut = deletedLeftOut };
             if (counts.IsEmpty)
             {
                 return;
@@ -96,7 +100,7 @@ public static partial class LoadRunner
 
             if (request.Confirm is null || !await request.Confirm(counts, cancellationToken).ConfigureAwait(false))
             {
-                throw new LoadRefusedException($"The run would overwrite {overwritten} records that were changed in the application and delete {deleted}; it was not confirmed, and nothing was written.");
+                throw new LoadRefusedException($"The run would overwrite {overwritten} records that were changed in the application and delete {deleted}{counts.Cases()}; it was not confirmed, and nothing was written.");
             }
 
             _confirmed = counts;
@@ -145,9 +149,9 @@ public static partial class LoadRunner
         private const int MapPage = 5000;
 
         // Records that refer are handled before the records they refer to.
-        private async Task GoneAsync(CancellationToken cancellationToken)
+        private async Task GoneAsync(IReadOnlyList<LoadEntryResult> results, CancellationToken cancellationToken)
         {
-            foreach (var entry in plan.Entries.Reverse())
+            foreach (var (entry, result) in plan.Entries.Zip(results).Reverse())
             {
                 List<LoadMapRow> gone;
                 var scope = services.CreateAsyncScope();
@@ -158,12 +162,12 @@ public static partial class LoadRunner
 
                 foreach (var chunk in gone.Chunk(request.BatchSize))
                 {
-                    await GoneBatchAsync(entry, chunk, cancellationToken).ConfigureAwait(false);
+                    await GoneBatchAsync(entry, result, chunk, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
 
-        private async Task GoneBatchAsync(PlanEntry entry, LoadMapRow[] rows, CancellationToken cancellationToken)
+        private async Task GoneBatchAsync(PlanEntry entry, LoadEntryResult result, LoadMapRow[] rows, CancellationToken cancellationToken)
         {
             var scope = services.CreateAsyncScope();
             await using (scope.ConfigureAwait(false))
@@ -176,6 +180,16 @@ public static partial class LoadRunner
                 foreach (var row in rows)
                 {
                     var here = records.TryGetValue(row.NewId, out var record) && !record.Deleted;
+                    // Counted whether it is deleted now or kept; one that was deleted before is not.
+                    if (here && _leftOut[entry].Contains(LegacyIds.ShortOfKey(row.LegacyKey)))
+                    {
+                        result.GoneLeftOut++;
+                    }
+                    else if (here)
+                    {
+                        result.GoneAbsent++;
+                    }
+
                     if (here && request.DeleteGone && entry.Writer.Delete is not null && Untouched(records, row) && !held.Contains(row.NewId) && _deletedGone + delete.Count < _confirmed.Deleted)
                     {
                         delete.Add(row);
