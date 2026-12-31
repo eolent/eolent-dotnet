@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Manifests;
@@ -37,6 +39,33 @@ public sealed class LoadTests
             Assert.Equal(record.GetProperty("legacyId").GetString(), legacyId);
             Assert.Equal(record.GetProperty("id").GetGuid(), key.IdOf(tenant, record.GetProperty("entity").GetString()!, legacyId));
         }
+    }
+
+    [Theory]
+    [InlineData("from")]
+    [InlineData("key")]
+    [InlineData("record")]
+    [InlineData("at")]
+    [InlineData("kind")]
+    [InlineData("kind.column")]
+    [InlineData("kind.map")]
+    public void A_history_entry_without_a_part_it_is_read_by_is_refused_before_anything_is_read(string part)
+    {
+        var mapping = JsonNode.Parse(
+            """
+            { "mappingVersion": "1", "source": "oldshop", "timeZone": "UTC",
+              "entities": [{ "target": "Sales.Invoice", "from": "invoices", "key": ["id"], "fields": { "number": { "column": "number" } } }],
+              "history": [{ "entity": "Sales.Invoice", "table": "invoices", "from": "changes", "key": ["id"], "record": ["invoice_id"], "at": "changed_at",
+                "kind": { "column": "action", "map": { "U": "update" } }, "changes": [] }] }
+            """)!;
+        var history = mapping["history"]![0]!.AsObject();
+        Assert.NotNull(LoadMapping.Parse(mapping.ToJsonString()));
+
+        var path = part.Split('.');
+        Assert.True((path.Length == 1 ? history : history[path[0]]!.AsObject()).Remove(path[^1]));
+        var refused = Assert.Throws<LoadRefusedException>(() => LoadMapping.Parse(mapping.ToJsonString()));
+
+        Assert.Contains("/history/0", refused.Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -125,6 +154,8 @@ public sealed class LoadTests
     [InlineData("\"name\": { \"column\": \"other.title\" }", null, "", "does not read")]
     [InlineData("\"name\": { \"column\": \"title\" }, \"colour\": { \"column\": \"c\" }", null, "", "not a field")]
     [InlineData("\"count\": { \"column\": \"n\" }", null, "", "name")]
+    [InlineData(Name, null, ", \"history\": [ { \"entity\": \"Shop.Item\", \"table\": \"items\", \"from\": \"log\", \"key\": [\"id\"], \"record\": [\"item\"], \"at\": \"at\", \"user\": \"api_key\", \"kind\": { \"column\": \"k\", \"map\": { \"U\": \"update\" } }, \"changes\": [ { \"field\": \"name\", \"new\": \"v\", \"confirmed\": true } ] } ]", "secret")]
+    [InlineData(Name, null, ", \"history\": [ { \"entity\": \"Shop.Item\", \"table\": \"items\", \"from\": \"log\", \"key\": [\"id\"], \"record\": [\"item\"], \"at\": \"at\", \"kind\": { \"column\": \"k\", \"map\": { \"U\": \"update\" } }, \"changes\": [ { \"field\": \"colour\", \"new\": \"v\", \"confirmed\": true } ] } ]", "not a field")]
     public void A_mapping_that_does_not_fit_the_application_is_refused_before_anything_is_read(string fields, string? entry, string rest, string problem)
     {
         var refused = Assert.Throws<LoadRefusedException>(() => entry is null ? Plan(fields, rest: rest) : Plan(fields, entry, rest));
@@ -135,7 +166,6 @@ public sealed class LoadTests
     // What a mapping asks for is done or refused, never left out without a word.
     [Theory]
     [InlineData("files", "[]")]
-    [InlineData("history", "[]")]
     public void A_part_that_is_not_built_yet_is_refused(string part, string value)
         => Assert.Contains($"\"{part}\" is not built", Assert.Throws<LoadRefusedException>(() => Plan(Name, rest: $", \"{part}\": {value}")).Message, StringComparison.Ordinal);
 
@@ -227,6 +257,54 @@ public sealed class LoadTests
         {
             System.IO.Directory.Delete(folder, true);
         }
+    }
+
+    private static PlanEntry Invoices() => new(
+        new MappingEntry { Target = "Sales.Invoice", From = "invoices" },
+        new LoadWriter<object> { Module = "sales", Entity = "Invoice", RecordType = typeof(object), Create = static (_, _, _, _) => Task.FromResult(Guid.Empty) },
+        "Sales.Invoice");
+
+    [Fact]
+    public void History_of_an_entity_in_no_manifest_is_refused()
+    {
+        var problems = new List<string>();
+        var mapping = new LoadMapping { Source = "oldshop", TimeZone = "UTC" };
+
+        var built = PlanHistory.Build(mapping, [new MappingHistory { Entity = "Sales.Invoice", Table = "invoices", From = "changes" }], [Invoices()], [], problems);
+
+        Assert.Empty(built);
+        Assert.Contains("in no manifest", Assert.Single(problems), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("missing", "Eolent.Validation.Required")]
+    [InlineData("unreadable", "Eolent.Validation.Invalid")]
+    [InlineData("other", "Eolent.Validation.UnknownValue")]
+    public void A_history_row_says_what_is_wrong_with_its_kind(string kind, string code)
+    {
+        var history = new PlanHistory
+        {
+            Mapping = new MappingHistory
+            {
+                Entity = "Sales.Invoice",
+                Table = "invoices",
+                From = "changes",
+                Key = ["id"],
+                Record = ["invoice"],
+                At = "at",
+                Kind = new MappingHistoryKind("action", new Dictionary<string, string> { ["U"] = "update" }),
+            },
+            Entry = Invoices(),
+            Columns = new Dictionary<string, int> { ["id"] = 0, ["invoice"] = 1, ["at"] = 2, ["action"] = 3 },
+            Changes = [],
+            Read = new LoadRead { From = "changes", Columns = [], KeyLength = 1, IsSecret = static _ => false },
+        };
+        var plan = new LoadPlan { Entries = [], TimeZone = TimeZoneInfo.Utc, Series = [], History = [history] };
+        object? value = kind switch { "missing" => null, "unreadable" => LoadBadValue.Instance, _ => "X" };
+
+        var prepared = LoadHistoryValues.Prepare(plan, "oldshop", history, [1, 2, "2024-01-01T10:00:00", value]);
+
+        Assert.Equal((code, "action"), (prepared.Rejection?.Code, prepared.Rejection?.Field));
     }
 
     private sealed class ShopModule : IEolentModule

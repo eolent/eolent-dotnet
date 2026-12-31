@@ -31,6 +31,9 @@ public sealed class LoadPlanRequest
 
     /// <summary>The load key when there is one; a plan makes no record, so it does not need it.</summary>
     public LoadKey? Key { get; init; }
+
+    /// <summary>As <see cref="LoadRequest.HistoryRetention"/>.</summary>
+    public TimeSpan? HistoryRetention { get; init; }
 }
 
 /// <summary>What one entry would read.</summary>
@@ -38,6 +41,16 @@ public sealed record LoadPlanEntry(string Entity, string Table, int Read, int Le
 
 /// <summary>Records that would be loaded with a mark that the values alone give. Marks of a module's rules appear in a run.</summary>
 public sealed record LoadPlanMark(string Entity, string Field, string Code, int Count);
+
+/// <summary>What a run would carry of one part of "history".</summary>
+/// <param name="Entity">The entity.</param>
+/// <param name="From">The table of the changes.</param>
+/// <param name="Read">The rows read.</param>
+/// <param name="Rejected">The rows that cannot be read.</param>
+/// <param name="Expired">The rows older than the retention period.</param>
+/// <param name="Values">The fields whose old and new values would be in the audit log.</param>
+/// <param name="Redacted">The fields of which the log would only say that they changed.</param>
+public sealed record LoadPlanHistory(string Entity, string From, int Read, int Rejected, int Expired, IReadOnlyList<string> Values, IReadOnlyList<string> Redacted);
 
 /// <summary>
 /// What a run would do, as far as the old data, the mapping and the application's model say (spec/load.md section 1). What only the module and the database can tell, such as a unique value or a business rule, shows
@@ -53,6 +66,9 @@ public sealed class LoadPlanReport
 
     /// <summary>Other things to look at.</summary>
     public required IReadOnlyList<LoadListed> Listed { get; init; }
+
+    /// <summary>What would be carried of the old change history.</summary>
+    public IReadOnlyList<LoadPlanHistory> History { get; init; } = [];
 
     /// <summary>The marks.</summary>
     public required IReadOnlyList<LoadPlanMark> Marked { get; init; }
@@ -124,7 +140,7 @@ public static partial class LoadRunner
             var snapshot = await request.Source.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using (snapshot.ConfigureAwait(false))
             {
-                var canWrite = await snapshot.CanWriteAsync([.. plan.Entries.SelectMany(static e => e.Mapping.Join.Select(static j => j.Table).Prepend(e.Mapping.From)).Distinct(StringComparer.Ordinal)], cancellationToken).ConfigureAwait(false);
+                var canWrite = await snapshot.CanWriteAsync([.. plan.Entries.SelectMany(static e => e.Mapping.Join.Select(static j => j.Table).Prepend(e.Mapping.From)).Concat(plan.History.Select(static h => h.Mapping.From)).Distinct(StringComparer.Ordinal)], cancellationToken).ConfigureAwait(false);
                 Dictionary<string, Guid?>? users = null;
                 if (request.Mapping.Users is { } mapped && request.UsersFile is { } file && services.GetService<IServiceScopeFactory>() is not null && scope.ServiceProvider.GetService<ILoadUserDirectory>() is not null)
                 {
@@ -213,6 +229,36 @@ public static partial class LoadRunner
                     entries.Add(new LoadPlanEntry(entry.Entity, entry.Mapping.Name, counts.Read, counts.LeftOut, merged, refused));
                 }
 
+                var carried = new List<LoadPlanHistory>();
+                var oldest = request.HistoryRetention is { } kept ? (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow() - kept : DateTimeOffset.MinValue;
+                foreach (var history in plan.History)
+                {
+                    var (read, unreadable, expired) = (0, 0, 0);
+                    await foreach (var (change, rows) in ChangesOfAsync(snapshot, plan, source, history, cancellationToken).ConfigureAwait(false))
+                    {
+                        read += rows;
+                        if (rows > 1)
+                        {
+                            change.Rejection = new LoadRowException(LoadRowException.Duplicate);
+                        }
+
+                        if (change.Rejection is { } rejection)
+                        {
+                            unreadable += rows;
+                            rejected.Add(new LoadRejection(history.Entity, change.LegacyId, rejection.Field, rejection.Code));
+                        }
+                        else if (change.OccurredAt < oldest)
+                        {
+                            expired++;
+                        }
+                    }
+
+                    carried.Add(new LoadPlanHistory(
+                        history.Entity, history.Mapping.From, read, unreadable, expired,
+                        [.. history.Changes.Where(static c => c.Field is not null).Select(static c => c.Mapping.Field).Distinct(StringComparer.Ordinal)],
+                        [.. history.Changes.Where(static c => c.Field is null).Select(static c => c.Mapping.Field).Distinct(StringComparer.Ordinal)]));
+                }
+
                 foreach (var (entity, field, target, legacyId) in waiting)
                 {
                     if (!there[target].Contains(legacyId))
@@ -227,6 +273,7 @@ public static partial class LoadRunner
                     Entries = entries,
                     Rejected = rejected,
                     Listed = listed,
+                    History = carried,
                     Marked = [.. marks.Select(static m => new LoadPlanMark(m.Key.Entity, m.Key.Field, m.Key.Code, m.Value))],
                     NoImport = [.. plan.Entries.Where(e => catalog.Find(e.Writer.Module)!.Entities.Single(x => x.Name == e.Writer.Entity).Import is false).Select(static e => e.Entity).Distinct(StringComparer.Ordinal)],
                     UnconfirmedGroups = LoadMergeFile.Unfinished(lines),

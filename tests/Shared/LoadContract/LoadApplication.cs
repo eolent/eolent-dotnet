@@ -257,7 +257,7 @@ internal sealed class SalesModule : IEolentModule
             { "name": "Sales.Projects.ReadAll", "description": "Read all projects." },
             { "name": "Sales.Projects.WriteAll", "description": "Change all projects." }
           ],
-          "entities": [{ "name": "Customer", "softDelete": true }, { "name": "Invoice" },
+          "entities": [{ "name": "Customer", "softDelete": true, "sensitiveProperties": ["note"] }, { "name": "Invoice" },
             { "name": "Deal", "recordAccess": { "rule": "person", "readAll": "Sales.Deals.ReadAll", "writeAll": "Sales.Deals.WriteAll" } },
             { "name": "Project", "recordAccess": { "rule": "person", "readAll": "Sales.Projects.ReadAll", "writeAll": "Sales.Projects.WriteAll" } }],
           "events": [{ "name": "sales.customer.created", "direction": "publishes", "entity": "Customer" }] }

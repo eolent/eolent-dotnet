@@ -36,7 +36,7 @@ public sealed class LoadMapping
 
     internal JsonElement? Files { get; init; }
 
-    internal JsonElement? History { get; init; }
+    internal IReadOnlyList<MappingHistory> History { get; init; } = [];
 
     internal IReadOnlyList<MappingMerge> Merge { get; init; } = [];
 
@@ -77,7 +77,7 @@ public sealed class LoadMapping
             Entities = Read<List<MappingEntry>>("entities", []),
             Users = Read<MappingUsers?>("users", null),
             Files = Part("files"),
-            History = Part("history"),
+            History = Read<List<MappingHistory>>("history", []),
             Series = Read<List<MappingSeries>>("series", []),
             Merge = Read<List<MappingMerge>>("merge", []),
             Checks = Read<List<MappingCheck>>("checks", []),

@@ -84,7 +84,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         eolent load add [--source <name>] [--describe <names.json>]
             Makes the load project of the application (src/<App>.Load) and load/mapping.json with its checks from import/*.import.json (`eolent db import`), or from the description file alone, lists every gap in load/gaps.md
             and makes the load key (load/load-key.env, never committed). It never overwrites a file that exists.
-        eolent load plan|duplicates|run|check|close [--mapping <file>] [--tenant <id>] [--folder <folder>]; run: [--overwrite <Module.Entity>]... [--delete-gone] [--confirm-changes] [--reopen]; close: [--confirm]
+        eolent load plan|duplicates|run|check|close [--mapping <file>] [--tenant <id>] [--folder <folder>]; run: [--overwrite <Module.Entity>]... [--delete-gone] [--confirm-changes] [--reopen] [--history-retention-days <n>]; close: [--confirm]
             Runs the load project (spec/load.md, docs/load.md). APP_CONNECTION, EOLENT_LOAD_SOURCE and, for run, EOLENT_LOAD_KEY come from the environment. Nothing can be asked here: what needs a yes needs its option.
         eolent db import --module <Name> --generate [--prefix <Prefix>] [--external] [--host <Host.csproj>] [--ui] [--web <folder>]
             Generates, from the answered report alone, the module over the tables: entities with their lists, lookups and screen definitions, read-only unless the report switches writing on. Nothing is

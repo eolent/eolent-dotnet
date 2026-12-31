@@ -32,6 +32,7 @@ internal static class LoadReportHtml
         ["unmatched-user"] = "an old user has no user here",
         ["inexact-time"] = "a time did not exist or existed twice in the time zone",
         ["outside-series"] = "a number does not have the shape of its series",
+        ["expired-history"] = "an old change is older than the audit log keeps entries, and was not carried",
         ["unused-acceptance"] = "an accepted difference that no longer matches anything",
         ["trimmed"] = "spaces at the ends removed",
         ["blank"] = "a text of spaces became empty",
