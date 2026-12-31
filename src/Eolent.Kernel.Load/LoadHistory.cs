@@ -97,7 +97,14 @@ internal sealed class PlanHistory
             }
 
             var declared = manifests.Select(m => m?.Entities.FirstOrDefault(e => ManifestNaming.PascalModule(m.Name) + "." + e.Name == history.Entity)).FirstOrDefault(static e => e is not null);
-            if (declared is { Auditing: false })
+            // The manifest says which properties are sensitive: without it a value that must not be logged could be.
+            if (declared is null)
+            {
+                problems.Add($"{where}: the entity is in no manifest, so it is not known which of its values must not be logged");
+                continue;
+            }
+
+            if (!declared.Auditing)
             {
                 problems.Add($"{where}: the entity has no audit log, so no history can be carried");
             }
@@ -164,7 +171,7 @@ internal sealed class PlanHistory
                 var rule = entry.Mapping.Fields.GetValueOrDefault(change.Field) ?? new MappingRule();
                 var type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
                 // A secret, a sensitive property, a reference and every id: that the field changed, never what it held. A text only when a person confirmed that it names nobody.
-                var redacted = AuditRedaction.IsSecret(change.Field, declared?.SensitiveProperties ?? [])
+                var redacted = AuditRedaction.IsSecret(change.Field, declared.SensitiveProperties)
                     || rule.Ref is not null || rule.User is not null || type == typeof(Guid) || type == typeof(byte[]) || !LoadValues.IsSupported(type)
                     || (type == typeof(string) && !change.Confirmed);
                 if (!redacted)
@@ -242,10 +249,12 @@ internal static class LoadHistoryValues
             var old = At(history.Mapping.At);
             var moment = old is null ? null : LoadValues.Moment(plan.TimeZone, old, out var inexact) is { } read ? Noted(read, inexact) : null;
             prepared.OccurredAt = moment ?? throw new LoadRowException(old is null ? LoadRowException.Required : LoadRowException.Invalid, history.Mapping.At);
-            var kind = At(history.Mapping.Kind.Column) is { } value and not LoadBadValue ? LegacyIds.Text(value) : null;
+            // A value that is there and cannot be read is not a missing one.
+            var value = At(history.Mapping.Kind.Column);
+            var kind = value is null or LoadBadValue ? null : LegacyIds.Text(value);
             prepared.Kind = kind is not null && history.Mapping.Kind.Map.TryGetValue(kind, out var mapped)
                 ? mapped switch { "create" => AuditKind.Create, "delete" => AuditKind.Delete, _ => AuditKind.Update }
-                : throw new LoadRowException(kind is null ? LoadRowException.Required : LoadRowException.UnknownValue, history.Mapping.Kind.Column);
+                : throw new LoadRowException(value is null ? LoadRowException.Required : kind is null ? LoadRowException.Invalid : LoadRowException.UnknownValue, history.Mapping.Kind.Column);
 
             // An id of the old system and nothing else: a column of names or addresses is left out of the entry.
             if (history.Mapping.User is { } column && At(column) is { } user and not LoadBadValue && LegacyIds.Text(user) is { } text
