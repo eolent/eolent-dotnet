@@ -108,13 +108,16 @@ internal static partial class LoadAdd
             return null;
         }
 
+        // With a description file alone, every name in it is a table of the old database.
+        var unused = names is not null && parsed.Count > 0 ? Unmatched(names, parsed) : [];
         if (names is not null)
         {
             Undecided(names);
             Apply(names, parsed);
         }
 
-        var draft = Fill(source, parsed.Count > 0 ? parsed : [FromDescription(names!)], entities, unreadable, parsed.Count == 0, addOns);
+        var filled = Fill(source, parsed.Count > 0 ? parsed : [FromDescription(names!)], entities, unreadable, parsed.Count == 0, addOns);
+        var draft = filled with { Gaps = [.. unused, .. filled.Gaps] };
         // Tables whose names say no entity of the application: a person says which is which, in a file that is proposed to them.
         var proposal = Path.Combine(root, "load", "names.json");
         var proposed = names is null && parsed.Count > 0 ? Proposal(parsed, entities, addOns) : null;
@@ -264,6 +267,12 @@ internal static partial class LoadAdd
         // After a step that failed there is nothing to apply or to plan yet.
         if (!session.Failed)
         {
+            // Said here too: gaps.md may hold them since an earlier run, and then they are not told as new.
+            foreach (var name in unused)
+            {
+                session.Next.Add(name);
+            }
+
             if (propose)
             {
                 session.Next.Add("Some tables have names of no entity: fill each \"?\" in load/names.json, delete load/mapping.json if you have not changed it, and run `eolent load add --describe load/names.json`");
@@ -317,13 +326,57 @@ internal static partial class LoadAdd
         }
     }
 
-    // A names file over reports: what it says of a table or a column goes before what the report reads.
+    // What a names file says of no table and no column of the reports, each as a gap.
+    private static List<string> Unmatched(ImportDescription names, List<ImportReport> reports)
+    {
+        var unused = new List<string>();
+        foreach (var (key, described) in names.Tables)
+        {
+            // The tables the key is applied to: a plain name is of each module's table of that name, unless the file names that one with its module.
+            var tables = reports.SelectMany(r => r.Tables
+                    .Where(t => key == $"{r.Module}.{t.Table}" || (key == t.Table && !names.Tables.ContainsKey($"{r.Module}.{t.Table}")))
+                    .Select(t => (r.Module, Table: t)))
+                .ToList();
+            if (tables.Count == 0)
+            {
+                if (!reports.Exists(r => r.Table(key) is not null))
+                {
+                    unused.Add($"names file: the reports have no table {key}, so what it says of it is not used.");
+                }
+
+                continue;
+            }
+
+            // A table that a report skips has no columns to speak of where another report imports it.
+            var read = tables.Exists(static t => t.Table.Decision == "import") ? tables.FindAll(static t => t.Table.Decision == "import") : tables;
+            foreach (var (module, table) in read)
+            {
+                var where = read.Count > 1 ? $"the report of {module}" : "the reports";
+                unused.AddRange(described.Columns.Keys
+                    .Where(column => !table.Columns.Exists(c => c.Column == column))
+                    .Select(column => $"names file: the table {key} has no column {column} in {where}, so it is not used."));
+            }
+        }
+
+        return unused;
+    }
+
+    // A names file over reports: what it says of a table or a column goes before what the report reads. A key is a table's name, or
+    // <Module>.<table> where the reports of two modules have a table of one name.
     private static void Apply(ImportDescription names, List<ImportReport> reports)
     {
         foreach (var report in reports)
         {
-            foreach (var (table, described) in names.Tables)
+            var prefix = report.Module + ".";
+            foreach (var (key, described) in names.Tables)
             {
+                var table = report.Table(key) is null && key.StartsWith(prefix, StringComparison.Ordinal) ? key[prefix.Length..] : key;
+                // A name with the module goes before a plain one.
+                if (table == key && names.Tables.ContainsKey(prefix + key))
+                {
+                    continue;
+                }
+
                 if (report.Table(table) is not { } read)
                 {
                     continue;
@@ -347,7 +400,8 @@ internal static partial class LoadAdd
                     if (read.Columns.Find(c => c.Column == column) is { } target)
                     {
                         target.Property = about.Property ?? target.Property;
-                        target.Codes = about.Codes.Count == 0 ? target.Codes : [.. about.Codes.Select(static c => new ReportCode { Value = c.Key, Name = c.Value })];
+                        // A code left as "?" keeps the name that the report has for it, and its value.
+                        target.Codes = about.Codes.Count == 0 ? target.Codes : [.. about.Codes.Select(c => new ReportCode { Value = c.Key, Name = c.Value == Unknown ? target.Codes?.Find(r => r.Value == c.Key)?.Name : c.Value })];
                     }
                 }
             }
@@ -359,11 +413,27 @@ internal static partial class LoadAdd
     {
         var tables = new JsonObject();
         var open = false;
+        // Table names are unique in a schema only: a name that two modules import is written with its module, also where one of the tables is
+        // not the root of an entity, since a plain name is of every table of that name.
+        var shared = reports.SelectMany(static r => r.Tables
+                .Where(static t => t.Decision == "import")
+                .Select(t => (r.Module, t.Table)))
+            .Distinct()
+            .GroupBy(static t => t.Table, StringComparer.Ordinal)
+            .Where(static g => g.Count() > 1)
+            .Select(static g => g.Key)
+            .ToHashSet(StringComparer.Ordinal);
         foreach (var report in reports)
         {
             foreach (var entity in report.Entities)
             {
-                if (report.Table(entity.Root) is not { } table || table.Decision != "import" || tables.ContainsKey(table.Table))
+                if (report.Table(entity.Root) is not { } table || table.Decision != "import")
+                {
+                    continue;
+                }
+
+                var key = shared.Contains(table.Table) ? $"{report.Module}.{table.Table}" : table.Table;
+                if (tables.ContainsKey(key))
                 {
                     continue;
                 }
@@ -378,7 +448,7 @@ internal static partial class LoadAdd
                     columns[column.Column] = new JsonObject { ["property"] = field?.Wire ?? Unknown, ["readAs"] = column.Property ?? column.Column };
                 }
 
-                tables[table.Table] = new JsonObject { ["entity"] = target?.Name ?? (ofAddOn ? entity.Name : Unknown), ["readAs"] = entity.Name, ["columns"] = columns };
+                tables[key] = new JsonObject { ["entity"] = target?.Name ?? (ofAddOn ? entity.Name : Unknown), ["readAs"] = entity.Name, ["columns"] = columns };
             }
         }
 
@@ -727,7 +797,7 @@ internal static partial class LoadAdd
                 {
                     Column = column,
                     Property = about.Property,
-                    Codes = about.Codes.Count == 0 ? null : [.. about.Codes.Select(static c => new ReportCode { Value = c.Key, Name = c.Value })],
+                    Codes = about.Codes.Count == 0 ? null : [.. about.Codes.Select(static c => new ReportCode { Value = c.Key, Name = c.Value == Unknown ? null : c.Value })],
                 });
             }
 

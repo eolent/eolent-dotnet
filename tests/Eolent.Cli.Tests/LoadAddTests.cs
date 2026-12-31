@@ -427,6 +427,80 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task Tables_of_one_name_in_two_modules_are_named_and_decided_apart()
+    {
+        Write("import/Sales.import.json", Foreign);
+        Write("import/Shop.import.json", Foreign.Replace("\"module\": \"Sales\"", "\"module\": \"Shop\"", StringComparison.Ordinal));
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        using (var json = JsonDocument.Parse(Read("load/names.json")))
+        {
+            var tables = json.RootElement.GetProperty("tables");
+            Assert.Equal(["Sales.bestellung", "Shop.bestellung"], tables.EnumerateObject().Select(static t => t.Name));
+        }
+
+        Write("names.json", """
+            { "tables": {
+              "Shop.bestellung": { "entity": "Order", "columns": { "nummer": { "property": "Number" }, "nope": { "property": "X" } } },
+              "Gone.bestellung": { "entity": "Order" }, "rechnung": { "entity": "Order" } } }
+            """);
+
+        Assert.Equal(0, await RunAsync("load", "add", "--describe", "names.json"));
+
+        using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
+        Assert.Equal("Sales.Order", Assert.Single(mapping.RootElement.GetProperty("entities").EnumerateArray()).GetProperty("target").GetString());
+        var said = _output.ToString();
+        Assert.Contains("no table rechnung", said, StringComparison.Ordinal);
+        Assert.Contains("no table Gone.bestellung", said, StringComparison.Ordinal);
+        Assert.Contains("Shop.bestellung has no column nope", said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_table_of_one_name_is_named_with_its_module_also_where_it_is_no_root()
+    {
+        Write("import/Sales.import.json", Foreign);
+        Write("import/Shop.import.json", """
+            { "formatVersion": 1, "module": "Shop", "schema": "shop", "entities": [],
+              "tables": [ { "table": "bestellung", "key": { "column": "id" }, "columns": [] } ] }
+            """);
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        using var json = JsonDocument.Parse(Read("load/names.json"));
+        Assert.Equal(["Sales.bestellung"], json.RootElement.GetProperty("tables").EnumerateObject().Select(static t => t.Name));
+    }
+
+    [Fact]
+    public async Task A_code_that_a_names_file_leaves_open_is_no_name()
+    {
+        Write("import/Sales.import.json", Report);
+        Write("names.json", """{ "tables": { "orders": { "columns": { "state": { "codes": { "1": "?" } } } } } }""");
+
+        Assert.Equal(0, await RunAsync("load", "add", "--describe", "names.json"));
+
+        using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
+        var order = mapping.RootElement.GetProperty("entities").EnumerateArray().Single(static e => e.GetProperty("target").GetString() == "Sales.Order");
+        Assert.Equal("Open", order.GetProperty("fields").GetProperty("state").GetProperty("map").GetProperty("1").GetString());
+    }
+
+    [Fact]
+    public async Task A_column_that_one_modules_table_lacks_is_told_for_that_module()
+    {
+        Write("import/Sales.import.json", Foreign);
+        Write("import/Shop.import.json", """
+            { "formatVersion": 1, "module": "Shop", "schema": "shop", "entities": [],
+              "tables": [ { "table": "bestellung", "key": { "column": "id" }, "columns": [ { "column": "id", "use": "key" } ] } ] }
+            """);
+        Write("names.json", """{ "tables": { "bestellung": { "entity": "Order", "columns": { "nummer": { "property": "Number" } } } } }""");
+
+        Assert.Equal(0, await RunAsync("load", "add", "--describe", "names.json"));
+
+        Assert.Contains("bestellung has no column nummer in the report of Shop", _output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("in the report of Sales", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_report_for_a_load_asks_nothing_that_only_an_adoption_needs()
     {
         var report = ImportReport.Parse("""
