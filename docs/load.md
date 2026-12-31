@@ -76,7 +76,7 @@ An agent passes `--confirm` or `--confirm-changes` only with the consent of the 
 
 - A secret, a property in `sensitiveProperties`, a reference or any id is recorded as changed, without values.
 - A text has its values only when its change says `"confirmed": true`: confirm a field only when it cannot name a person.
-- A value that cannot be read as the field's type is left out.
+- A value that cannot be read as the field's type makes that change one without values: the entry records only that the field changed.
 - `user` gives `x-sourceUserId` only when the column holds a whole number or a UUID. A column of names or addresses gives none.
 
 `eolent load plan` says for each table which fields would be in the log with values. Read it before the run: **an entry cannot be taken back**, and an old row that is changed later is not carried again. So try a load on a database that you throw away.
