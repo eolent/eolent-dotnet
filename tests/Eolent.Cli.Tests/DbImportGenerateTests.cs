@@ -648,7 +648,7 @@ public sealed class DbImportGenerateTests : IDisposable
 
         var folder = Path.Combine(_root, "src", "Acme.Shop");
         var record = File.ReadAllText(Path.Combine(folder, "Acme.Shop.Application", "Category.cs"));
-        Assert.Contains("[RegularExpression(\"^-?[0-9]+$\")]", record, StringComparison.Ordinal);
+        Assert.Contains("[RegularExpression(\"^(0|-?[1-9][0-9]*)$\")]", record, StringComparison.Ordinal);
         Assert.Contains("public required string Number { get; init; }", record, StringComparison.Ordinal);
         Assert.Contains("ValueFilter<long>? Number = null", record, StringComparison.Ordinal);
         var store = File.ReadAllText(Path.Combine(folder, "Acme.Shop.Infrastructure", "CategoryStore.cs"));

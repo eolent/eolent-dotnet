@@ -195,7 +195,7 @@ internal static class ImportGenerator
     {
         var members = new List<string> { "    /// <summary>The identifier.</summary>\n    public required Guid Id { get; init; }\n" };
         members.AddRange(entity.Properties.Select(x => (x.Omit && x.Nullable ? "    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]\n" : "")
-            + (x.Column.AsText ? "    [RegularExpression(\"^-?[0-9]+$\")]\n" : "")
+            + (x.Column.AsText ? "    [RegularExpression(\"^(0|-?[1-9][0-9]*)$\")]\n" : "")
             + $"    public {(x.Nullable ? "" : "required ")}{x.Declared} {x.Name} {{ get; init; }}\n").Select((text, i) => $"    /// <summary>The property {entity.Properties[i].Wire}.</summary>\n" + text));
         if (entity.Created is { } created)
         {
