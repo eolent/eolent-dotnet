@@ -104,6 +104,15 @@ internal sealed class LoadErasure(EolentDbContext context) : ILoadErasure
         var known = await context.Set<LoadTombstoneRow>().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).Select(static t => t.LegacyKey).ToListAsync(cancellationToken).ConfigureAwait(false);
         context.AddRange(keys.Except(known, StringComparer.Ordinal).Select(key => new LoadTombstoneRow { Entity = entity, LegacyKey = key }));
         context.RemoveRange(rows);
+        // A passed check no longer holds: the new side has a record less than it saw, and close reads its verdict.
+        if (rows.Count > 0)
+        {
+            foreach (var state in await context.Set<LoadStateRow>().Where(static s => s.Passed).ToListAsync(cancellationToken).ConfigureAwait(false))
+            {
+                state.Passed = false;
+            }
+        }
+
         context.RemoveRange(await context.Set<LoadLineRow>().Where(l => l.Entity == entity && keys.Contains(l.LegacyKey)).ToListAsync(cancellationToken).ConfigureAwait(false));
         context.RemoveRange(await context.Set<LoadMarkRow>().Where(m => m.Entity == entity && m.RecordId == recordId).ToListAsync(cancellationToken).ConfigureAwait(false));
     }
