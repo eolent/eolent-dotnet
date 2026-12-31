@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Manifests;
@@ -37,6 +38,33 @@ public sealed class LoadTests
             Assert.Equal(record.GetProperty("legacyId").GetString(), legacyId);
             Assert.Equal(record.GetProperty("id").GetGuid(), key.IdOf(tenant, record.GetProperty("entity").GetString()!, legacyId));
         }
+    }
+
+    [Theory]
+    [InlineData("from")]
+    [InlineData("key")]
+    [InlineData("record")]
+    [InlineData("at")]
+    [InlineData("kind")]
+    [InlineData("kind.column")]
+    [InlineData("kind.map")]
+    public void A_history_entry_without_a_part_it_is_read_by_is_refused_before_anything_is_read(string part)
+    {
+        var mapping = JsonNode.Parse(
+            """
+            { "mappingVersion": "1", "source": "oldshop", "timeZone": "UTC",
+              "entities": [{ "target": "Sales.Invoice", "from": "invoices", "key": ["id"], "fields": { "number": { "column": "number" } } }],
+              "history": [{ "entity": "Sales.Invoice", "table": "invoices", "from": "changes", "key": ["id"], "record": ["invoice_id"], "at": "changed_at",
+                "kind": { "column": "action", "map": { "U": "update" } }, "changes": [] }] }
+            """)!;
+        var history = mapping["history"]![0]!.AsObject();
+        Assert.NotNull(LoadMapping.Parse(mapping.ToJsonString()));
+
+        var path = part.Split('.');
+        Assert.True((path.Length == 1 ? history : history[path[0]]!.AsObject()).Remove(path[^1]));
+        var refused = Assert.Throws<LoadRefusedException>(() => LoadMapping.Parse(mapping.ToJsonString()));
+
+        Assert.Contains("/history/0", refused.Message, StringComparison.Ordinal);
     }
 
     [Theory]
