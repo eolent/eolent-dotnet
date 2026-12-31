@@ -248,8 +248,20 @@ public abstract partial class LoadContract
         Assert.Equal("failed", report.Verdict);
         Assert.Equal("oldshop:bills:2", Assert.Single(report.Rejected).LegacyId);
         Assert.Equal("oldshop:clients:1", Assert.Single(report.Conflicts).LegacyId);
-        var accepted = await CheckAsync(host, mapping, Acceptance(new { entity = "Sales.Invoice", legacyId = "oldshop:bills:2", reason = "typed again by hand" },
-            new { entity = "Sales.Customer", legacyId = "oldshop:clients:1", reason = "ours is right" }));
+        var code = report.Rejected[0].Code;
+        var conflict = new { entity = "Sales.Customer", legacyId = "oldshop:clients:1", reason = "ours is right" };
+
+        // A rejected row is accepted only by a line with the code of its rejection.
+        var without = await CheckAsync(host, mapping, Acceptance(new { entity = "Sales.Invoice", legacyId = "oldshop:bills:2", reason = "typed again by hand" }, conflict));
+        var other = await CheckAsync(host, mapping, Acceptance(new { entity = "Sales.Invoice", legacyId = "oldshop:bills:2", code = code + ".Other", reason = "typed again by hand" }, conflict));
+        foreach (var refused in new[] { without, other })
+        {
+            Assert.Equal("failed", refused.Verdict);
+            Assert.False(Assert.Single(refused.Rejected).Accepted);
+            Assert.Equal("oldshop:bills:2", Assert.Single(refused.Listed, static l => l.Code == "unused-acceptance").LegacyId);
+        }
+
+        var accepted = await CheckAsync(host, mapping, Acceptance(new { entity = "Sales.Invoice", legacyId = "oldshop:bills:2", code, reason = "typed again by hand" }, conflict));
         Assert.Equal("passed", accepted.Verdict);
         Assert.True(Assert.Single(accepted.Rejected).Accepted);
     }
