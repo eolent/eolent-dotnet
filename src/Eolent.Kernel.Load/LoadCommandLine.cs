@@ -75,7 +75,10 @@ public static class LoadCommandLine
             var (ok, result, text) = await ExecuteAsync(services, command, terminal, cancellationToken).ConfigureAwait(false);
             await terminal.Output.WriteLineAsync(command.AsJson
                 ? JsonSerializer.Serialize(new { command = command.Name, ok, dryRun = command.DryRun, result }, Json)
-                : text.TrimEnd() + (command.DryRun ? "\nDry run: nothing was changed." : string.Empty)).ConfigureAwait(false);
+                : text.TrimEnd() + (!command.DryRun ? string.Empty
+                    // A failed check takes a pass away, dry run or not.
+                    : command.Name == "check" && !ok ? "\nDry run: no report was written, and a pass of an earlier check no longer counts."
+                    : "\nDry run: nothing was changed.")).ConfigureAwait(false);
             return ok ? 0 : 1;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

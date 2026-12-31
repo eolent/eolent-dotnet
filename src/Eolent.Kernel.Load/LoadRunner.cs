@@ -433,7 +433,8 @@ public static partial class LoadRunner
 
                 if (row.LegacyId is { } legacyId)
                 {
-                    if (rows == 1 && _into.ContainsKey((entry.Entity, legacyId)))
+                    // A row that cannot be loaded is rejected as any other, not merged.
+                    if (rows == 1 && row.Rejection is null && _into.ContainsKey((entry.Entity, legacyId)))
                     {
                         // Written after the rows of the entity, when its survivor has its record.
                         _merging.Add((entry, row, result));
