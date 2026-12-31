@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Data;
@@ -30,14 +31,20 @@ public sealed record LoadUniqueRule(IReadOnlyList<string> Fields, string Code)
 /// <param name="Entity">The entity.</param>
 /// <param name="Code">The rule.</param>
 /// <param name="Fields">The fields of the rule.</param>
-/// <param name="LegacyIds">The rows, the one a run would load first; the value itself is never named.</param>
-/// <param name="AlreadyThere">Whether a record that is in the application already holds it: then none of the rows would be loaded.</param>
+/// <param name="LegacyIds">The rows; unless <paramref name="AlreadyThere"/>, the first is the one that a run loads. The value itself is never named.</param>
+/// <param name="AlreadyThere">Whether a record that is in the application, and that is none of these rows, holds the value: then none of the rows would be loaded.</param>
 public sealed record LoadPlanRepeat(string Entity, string Code, IReadOnlyList<string> Fields, IReadOnlyList<string> LegacyIds, bool AlreadyThere);
 
 // The unique values of one entry: of the application's unique indexes and of the writer's rules.
 internal sealed class PlanUnique
 {
     private const int Page = 10_000;
+
+    private const string Column = @"(""[^""]+""|\[[^\]]+\]|`[^`]+`|\w+)";
+    private const string Deleted = @"(""is_?deleted""|\[is_?deleted\]|`is_?deleted`|is_?deleted)";
+    private static readonly TimeSpan FilterTimeout = TimeSpan.FromSeconds(1);
+    private static readonly Regex NotNull = new(@"^\s*" + Column + @"\s+IS\s+NOT\s+NULL\s*$", RegexOptions.IgnoreCase, FilterTimeout);
+    private static readonly Regex NotDeleted = new(@"^\s*(NOT\s+" + Deleted + "|" + Deleted + @"\s*(=|\bIS\b)\s*(FALSE|0))\s*$", RegexOptions.IgnoreCase, FilterTimeout);
 
     private sealed record Rule(LoadUniqueRule Declared, IReadOnlyList<PlanField> Fields, IReadOnlyList<IProperty?> Properties, IReadOnlyList<bool> IgnoreCase)
     {
@@ -60,21 +67,31 @@ internal sealed class PlanUnique
         var fields = entry.Fields.ToDictionary(static f => f.Name, StringComparer.OrdinalIgnoreCase);
 
         var declared = new List<LoadUniqueRule>(entry.Writer.Unique);
+        // The rules of indexes that leave deleted records out: a deleted record does not hold their values.
+        var liveOnly = new HashSet<LoadUniqueRule>(ReferenceEqualityComparer.Instance);
         foreach (var index in type?.GetIndexes().Where(static i => i.IsUnique) ?? [])
         {
-            // A filtered index holds for some of the rows only; which, is not read here, except "is not null" and "is not deleted".
-            var filter = index.GetFilter();
+            // A filtered index holds for some of the rows only; which, is read here only for "is not null" and "is not deleted".
             var names = index.Properties.Select(static p => p.Name).Where(static n => n is not ("TenantId" or "LegacyId")).ToList();
             if (names.Count == 0 || index.Properties.Any(static p => p.Name == "LegacyId") || !names.All(fields.ContainsKey)
-                || (filter is not null && !filter.Contains("IS NOT NULL", StringComparison.OrdinalIgnoreCase) && !filter.Contains("IsDeleted", StringComparison.Ordinal)))
+                || ReadFilter(index.GetFilter()) is not { } deletedLeftOut)
             {
                 continue;
             }
 
             var named = names.Select(n => fields[n].Name).ToList();
-            if (!declared.Any(d => d.Fields.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(named.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase)))
+            var same = declared.Find(d => d.Fields.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(named.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase));
+            if (same is null)
             {
-                declared.Add(new LoadUniqueRule(named, LoadRowException.Duplicate));
+                declared.Add(same = new LoadUniqueRule(named, LoadRowException.Duplicate));
+                if (deletedLeftOut)
+                {
+                    liveOnly.Add(same);
+                }
+            }
+            else if (!deletedLeftOut)
+            {
+                liveOnly.Remove(same);
             }
         }
 
@@ -91,7 +108,7 @@ internal sealed class PlanUnique
             var read = new Rule(rule, mapped, properties, ignoreCase);
             if (type is not null && properties.All(static p => p is not null))
             {
-                var there = typeof(ISoftDeletable).IsAssignableFrom(type.ClrType) ? nameof(ThereWithDeletedAsync) : nameof(ThereAsync);
+                var there = typeof(ISoftDeletable).IsAssignableFrom(type.ClrType) && !liveOnly.Contains(rule) ? nameof(ThereWithDeletedAsync) : nameof(ThereAsync);
                 await (Task)typeof(PlanUnique).GetMethod(there, BindingFlags.NonPublic | BindingFlags.Static)!
                     .MakeGenericMethod(type.ClrType)
                     .Invoke(null, [db, read, type, cancellationToken])!;
@@ -101,6 +118,25 @@ internal sealed class PlanUnique
         }
 
         return unique;
+    }
+
+    // Whether a filter of an index leaves deleted records out; null when it has a condition that is not understood, so the index is not read.
+    internal static bool? ReadFilter(string? filter)
+    {
+        var deletedLeftOut = false;
+        foreach (var term in filter is null ? [] : Regex.Split(filter.Replace("(", " ", StringComparison.Ordinal).Replace(")", " ", StringComparison.Ordinal), @"\bAND\b", RegexOptions.IgnoreCase, FilterTimeout))
+        {
+            if (NotDeleted.IsMatch(term))
+            {
+                deletedLeftOut = true;
+            }
+            else if (!NotNull.IsMatch(term))
+            {
+                return null;
+            }
+        }
+
+        return deletedLeftOut;
     }
 
     // What the row would hold, per rule; null where a part is empty, which no unique rule counts. Read before the row is bound, which changes its references.

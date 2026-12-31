@@ -84,6 +84,31 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_plan_says_which_old_rows_a_run_refuses()
+    {
+        const string First = "A run loads only the first of the old rows that share a value.";
+        const string Every = "Where the application holds a value already, a run refuses every old row with it.";
+        await using var host = await HostAsync();
+        await File.WriteAllTextAsync(Path.Combine(_folder, "mapping.json"), Mapping);
+        var clients = Clients(2);
+        Write("clients", clients);
+        Write("bills", []);
+        await RunAsync(host);
+
+        var more = Clients(3);
+        more[2]["code"] = "C001";
+        Write("clients", more);
+        var (_, shared) = await CommandAsync(host, args: "plan");
+        Assert.Contains(First, shared, StringComparison.Ordinal);
+        Assert.DoesNotContain(Every, shared, StringComparison.Ordinal);
+
+        Write("clients", more.Skip(2).ToList());
+        var (_, held) = await CommandAsync(host, args: "plan");
+        Assert.Contains(Every, held, StringComparison.Ordinal);
+        Assert.DoesNotContain(First, held, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_plan_reads_the_unique_values_that_a_writer_declares_as_the_module_compares_them()
     {
         await using var host = await HostAsync(configure: static services =>

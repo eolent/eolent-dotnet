@@ -149,7 +149,7 @@ new LoadWriter<CreateCompany>
 }
 ```
 
-An index with a filter is read only when the filter says "is not null" or names `IsDeleted`. Texts are compared as the database compares them: without case on SQL Server, unless the column compares exactly.
+An index with a filter is read only when the filter is made of "is not null" and "not deleted" conditions joined by AND; one that leaves deleted records out is compared with the records that are not deleted. Texts are compared as the database compares them: without case on SQL Server, unless the column compares exactly.
 
 ## What only a run shows
 
