@@ -137,7 +137,7 @@ A command that stops says the type of the error, the code of the database and wh
 
 ## Unique values
 
-`plan` names the rows that a unique rule will refuse: two old rows with one value of a property that only one record may hold, and a value that a record of the application holds already. It lists the entity, the fields, the rule and the old rows, never the value, and it counts the rows that would be rejected because the row they refer to is. There is no option that loads them anyway: merge the rows (a rule in `merge`, then `duplicates`, then confirm the groups), or map the field so that the values differ.
+`plan` names the rows that a unique rule will refuse: two old rows with one value of a property that only one record may hold, and a value that a record of the application holds already. It lists the entity, the fields, the rule and the old rows, never the value, and it counts the rows that would be rejected only because the row they refer to is. There is no option that loads them anyway: merge the rows (a rule in `merge`, then `duplicates`, then confirm the groups), or map the field so that the values differ.
 
 The rules it knows are the unique indexes of the application's model over fields that a mapping sets, and the rules that a writer declares for what a module checks in its code:
 

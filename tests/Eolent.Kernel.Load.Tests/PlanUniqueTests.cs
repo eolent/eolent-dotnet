@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace Eolent.Kernel.Load.Tests;
 
@@ -57,6 +59,23 @@ public class PlanUniqueTests
     [InlineData("NOT \"IsArchived\"")]
     public void A_filter_with_another_condition_is_not_read(string filter)
         => Assert.Null(PlanUnique.ReadFilter(filter));
+
+    [Theory]
+    [InlineData(new[] { true }, true)]
+    [InlineData(new[] { false }, false)]
+    [InlineData(new[] { true, false }, false)]
+    [InlineData(new[] { false, true }, false)]
+    [InlineData(new bool[0], false)]
+    public void A_rule_leaves_deleted_records_out_when_every_index_of_its_fields_does(bool[] indexes, bool leftOut)
+    {
+        var declared = new LoadUniqueRule(["code"], "Sales.Customers.CodeTaken");
+        List<LoadUniqueRule> rules = [declared];
+
+        var liveOnly = PlanUnique.Add(rules, indexes.Select(static i => ((IReadOnlyList<string>)["Code"], i)));
+
+        Assert.Equal([declared], rules);
+        Assert.Equal(leftOut, liveOnly.Contains(declared));
+    }
 
     [Fact]
     public void Only_the_parts_of_a_column_that_compares_without_case_are_written_in_one_case()
