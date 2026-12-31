@@ -194,10 +194,6 @@ internal static partial class LoadAdd
         if (propose)
         {
             Keep(session, proposal, Proposal(parsed, entities, addOns)!);
-            if (!session.Failed)
-            {
-                session.Next.Add("Some tables have names of no entity: fill each \"?\" in load/names.json, delete load/mapping.json if you have not changed it, and run `eolent load add --describe load/names.json`");
-            }
         }
 
         gaps.InsertRange(0, LoadAddOns.Setup(hostProgram, loadProgram, addOns));
@@ -260,6 +256,11 @@ internal static partial class LoadAdd
         // After a step that failed there is nothing to apply or to plan yet.
         if (!session.Failed)
         {
+            if (propose)
+            {
+                session.Next.Add("Some tables have names of no entity: fill each \"?\" in load/names.json, delete load/mapping.json if you have not changed it, and run `eolent load add --describe load/names.json`");
+            }
+
             session.Next.Add($"Read load/gaps.md ({told.Count}{(repeated ? " new" : string.Empty)}) and finish load/mapping.json and its checks");
             session.Next.Add("`eolent migrations add AddLoadMap`, then apply it to the database of the application");
             session.Next.Add("Set the variables: APP_CONNECTION (the application's database), EOLENT_LOAD_SOURCE (the old one, a user that only reads), and for a run `set -a; . load/load-key.env; set +a` (keep a copy of the key outside the repository)");
