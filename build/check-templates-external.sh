@@ -57,6 +57,17 @@ if (cd repo-clash && "$eolent" new Acme --here >/dev/null 2>&1); then echo "eole
 [[ "$(cat repo-clash/.editorconfig)" == "mine" && ! -e repo-clash/Acme.slnx ]] || { echo "eolent new --here changed a folder that it refused."; exit 1; }
 rm -rf here-app not-empty not-empty.out clash repo repo.out repo-clash
 cd Acme
+# The feed is named before the first module: module add may restore, and the released packages have the same version as the ones packed here.
+cat > nuget.config <<NUGET
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="$feed" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+NUGET
 "$eolent" module add Billing --entity Invoice --plural Invoices >/dev/null
 again=$("$eolent" module add Billing --entity Invoice --plural Invoices --json) || { echo "The second module add failed: $again"; exit 1; }
 if echo "$again" | grep -q '"status": "done"'; then echo "The second module add changed something."; exit 1; fi
@@ -88,17 +99,6 @@ grep -q 'ProjectReference Include="..\\Acme.Billing' src/Acme.Host/Acme.Host.csp
 echo "2b. The module follows the namespace layout the kernel derives its root from (audit and the model check match entities by it: Acme.Billing.Api holds the module class, Acme.Billing.Domain the entities)."
 grep -qE '^namespace Acme\.Billing\.Api;' src/Acme.Billing/Acme.Billing.Api/BillingModule.cs || { echo "The module class is not in the namespace Acme.Billing.Api."; exit 1; }
 grep -qE '^namespace Acme\.Billing\.Domain;' src/Acme.Billing/Acme.Billing.Domain/Invoice.cs || { echo "The entity is not in the namespace Acme.Billing.Domain."; exit 1; }
-
-cat > nuget.config <<NUGET
-<?xml version="1.0" encoding="utf-8"?>
-<configuration>
-  <packageSources>
-    <clear />
-    <add key="local" value="$feed" />
-    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-  </packageSources>
-</configuration>
-NUGET
 
 echo "3. Restore from the feed, build with warnings as errors, test."
 dotnet restore Acme.slnx >/dev/null
