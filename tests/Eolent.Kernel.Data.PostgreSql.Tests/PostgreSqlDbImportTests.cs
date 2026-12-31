@@ -21,6 +21,26 @@ public sealed class PostgreSqlDbImportTests(PostgreSqlFixture fixture) : DbImpor
         => Task.FromResult(new ImportDatabase("postgresql", fixture.EmptyConnectionString(Guid.NewGuid().ToString("N")), "shop", () => new NpgsqlConnection(), []));
 
     [Fact]
+    public async Task Only_a_btree_index_over_every_row_makes_a_column_one_that_a_list_can_be_ordered_by()
+    {
+        var database = await ShopAsync();
+        await database.ExecuteAsync($"CREATE INDEX products_name_hash ON {database.Schema}.products USING hash (name)");
+        await database.ExecuteAsync($"CREATE INDEX products_added_brin ON {database.Schema}.products USING brin (added_on)");
+        using var folder = new ImportFolder();
+
+        await folder.ImportAsync(database);
+
+        var indexed = folder.Report().Table("products")!.Indexed ?? [];
+        Assert.DoesNotContain("name", indexed);
+        Assert.DoesNotContain("added_on", indexed);
+
+        await database.ExecuteAsync($"CREATE INDEX products_name_btree ON {database.Schema}.products (name)");
+        await folder.ImportAsync(database);
+
+        Assert.Contains("name", folder.Report().Table("products")!.Indexed ?? []);
+    }
+
+    [Fact]
     public async Task Rows_hidden_by_row_level_security_are_said_to_be_missing()
     {
         var database = await LabelsAsync();

@@ -210,7 +210,9 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
             JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
             """;
         foreach (var (table, index, unique, primary) in await QueryAsync(
-            Indexes + " " + InSchema + " AND i.indpred IS NULL AND i.indexprs IS NULL ORDER BY c.relname, x.relname",
+            Indexes + " " + InSchema
+            // A hash, GIN, GiST or BRIN index gives a list no order; a unique index is always a B-tree.
+            + " AND i.indpred IS NULL AND i.indexprs IS NULL AND x.relam = (SELECT oid FROM pg_catalog.pg_am WHERE amname = 'btree') ORDER BY c.relname, x.relname",
             r => (r.GetString(0), new DbUnique(r.GetString(1), r.GetFieldValue<string[]>(3), r.GetBoolean(2)), r.GetBoolean(4), r.GetBoolean(5)),
             cancellationToken).ConfigureAwait(false))
         {

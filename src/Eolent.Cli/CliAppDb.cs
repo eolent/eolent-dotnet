@@ -219,6 +219,8 @@ public sealed partial class CliApp
         var databases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var values = new List<string>();
         var secrets = new HashSet<string>(StringComparer.Ordinal);
+        // What the other keys hold: a user or a host of the database's name is taken out all the same.
+        var others = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var parsed = true;
         try
         {
@@ -231,6 +233,10 @@ public sealed partial class CliApp
                 if (keepDatabase && (key.Equals("database", StringComparison.OrdinalIgnoreCase) || key.Equals("initial catalog", StringComparison.OrdinalIgnoreCase)))
                 {
                     databases.Add(value);
+                }
+                else
+                {
+                    others.UnionWith(value.Split(',').Append(value));
                 }
 
                 values.AddRange(value.Split(',').Append(value));
@@ -263,6 +269,7 @@ public sealed partial class CliApp
             secrets.Add(password);
         }
 
+        databases.ExceptWith(others);
         return values.Where(value => value.Length > 0 && (!databases.Contains(value) || secrets.Contains(value, StringComparer.OrdinalIgnoreCase))).Distinct().OrderByDescending(value => value.Length).Aggregate(message, (text, value) =>
             // A short value that is no password is removed where it stands as a whole word, so that it does not take letters out of the other words.
             value.Length >= 3 || secrets.Contains(value)
