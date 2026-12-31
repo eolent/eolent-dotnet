@@ -386,6 +386,45 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_deleted_gap_stays_deleted_and_an_item_to_place_by_hand_goes_once_it_is_there()
+    {
+        Write("import/Sales.import.json", Report);
+        Assert.Equal(0, await RunAsync("load", "add"));
+        var path = "src/Acme.Load/Program.cs";
+        var deleted = Read("load/gaps.md").Split('\n').First(static l => l.StartsWith("- ", StringComparison.Ordinal));
+        Write("load/gaps.md", Read("load/gaps.md").Replace(deleted + "\n", string.Empty, StringComparison.Ordinal));
+        // Without these lines nothing says where a writer or a module goes.
+        var program = Read(path);
+        Write(path, program.Replace("await using var app = builder.Build();", "var app = builder.Build();", StringComparison.Ordinal)
+            .Replace("modules.AddModule(new SalesModule());", "modules.AddModule(new SalesModule())\n    ;", StringComparison.Ordinal));
+        Entity("AuditNote", "string Text");
+        Write("import/Sales.import.json", Report.Replace("{ \"table\": \"audit_note\", \"key\": { \"column\": \"id\" }, \"columns\": [] }", "{ \"table\": \"audit_note\", \"key\": { \"column\": \"id\" }, \"columns\": [ { \"column\": \"text\", \"property\": \"Text\" } ] }", StringComparison.Ordinal));
+        Write("src/Acme.Host/Program.cs", Read("src/Acme.Host/Program.cs")
+            .Replace("using Acme.Sales.Api;", "using Acme.Sales.Api;\nusing Eolent.Parties.Api;", StringComparison.Ordinal)
+            .Replace("modules.AddModule(new SalesModule());", "modules.AddModule(new SalesModule());\n    modules.AddModule(new PartiesModule());", StringComparison.Ordinal));
+        Assert.Equal(0, await RunAsync("load", "add"));
+        var gaps = Read("load/gaps.md");
+        Assert.DoesNotContain(deleted, gaps, StringComparison.Ordinal);
+        Assert.Contains("- the writer of Sales.AuditNote", gaps, StringComparison.Ordinal);
+        Assert.Contains("- PartiesModule: register it", gaps, StringComparison.Ordinal);
+        Write("load/gaps.md", gaps + "- a note of mine\n");
+
+        // The person places the writer and the module by hand, and puts the line back, so that the command places the add-on.
+        var block = gaps[gaps.IndexOf("```csharp", gaps.IndexOf("- the writer of Sales.AuditNote", StringComparison.Ordinal), StringComparison.Ordinal)..];
+        var writer = block["```csharp".Length..block.IndexOf("```", 3, StringComparison.Ordinal)];
+        Write(path, Read(path).Replace("var app = builder.Build();", writer + "\nawait using var app = builder.Build();", StringComparison.Ordinal)
+            .Replace("modules.AddModule(new SalesModule())\n    ;", "modules.AddModule(new SalesModule())\n    ;\n    modules.AddModule(new PartiesModule());", StringComparison.Ordinal));
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        var left = Read("load/gaps.md");
+        Assert.DoesNotContain("Sales.AuditNote: the load project", left, StringComparison.Ordinal);
+        Assert.DoesNotContain("PartiesModule", left, StringComparison.Ordinal);
+        Assert.DoesNotContain("```", left, StringComparison.Ordinal);
+        Assert.Contains("- a note of mine", left, StringComparison.Ordinal);
+        Assert.DoesNotContain(deleted, left, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_repeat_does_not_put_back_what_a_person_removed()
     {
         Write("src/Acme.Host/Program.cs", AddOnsHost);

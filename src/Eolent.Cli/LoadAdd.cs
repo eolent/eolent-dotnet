@@ -173,12 +173,12 @@ internal static partial class LoadAdd
             _ = LoadAddOns.Extend(loadProgram, hostProgram, addOns, added, done, []);
         }
 
-        WriteRecord(session, record, done);
         gaps.InsertRange(0, LoadAddOns.Setup(hostProgram, loadProgram, addOns));
         Keep(session, mapping, draft.Mapping);
         var gapsFile = Path.Combine(root, "load", "gaps.md");
         var repeated = File.Exists(gapsFile);
-        var told = WriteGaps(session, gapsFile, [.. gaps.Distinct(StringComparer.Ordinal)], mapped is not null);
+        var told = WriteGaps(session, gapsFile, [.. gaps.Distinct(StringComparer.Ordinal)], mapped is not null, done);
+        WriteRecord(session, record, done);
 
         session.Edit(host, "lets the load project use the host's database context", text => text.Contains($"InternalsVisibleTo Include=\"{app}.Load\"", StringComparison.Ordinal)
             ? text
@@ -282,10 +282,10 @@ internal static partial class LoadAdd
         }
     }
 
-    // What has been put into the load project, so that a repeat does not put back what a person removed.
+    // What has been put into the load project and listed as a gap, so that a repeat does not put back what a person removed.
     private static void WriteRecord(Session session, string path, HashSet<string> done)
     {
-        const string Head = "# What `eolent load add` has put into the load project. A line here is not added again: delete it to have it added.\n";
+        const string Head = "# What `eolent load add` has put into the load project and listed in gaps.md. A line here is not added again: delete it to have it added.\n";
         var text = Head + string.Concat(done.Order(StringComparer.Ordinal).Select(static d => d + "\n"));
         if (File.Exists(path))
         {
@@ -297,13 +297,25 @@ internal static partial class LoadAdd
         }
     }
 
-    // The list of what is left to a person. One that exists keeps what it says and gets what is new; an item of the command that no longer holds goes. Answers what it got.
-    private static List<string> WriteGaps(Session session, string path, List<string> gaps, bool mappingRead)
+    // The list of what is left to a person. One that exists keeps what it says and gets what is new; an item of the command that no longer holds goes. An item that a person deleted stays deleted: done names what was listed.
+    // Answers what it got.
+    private static List<string> WriteGaps(Session session, string path, List<string> gaps, bool mappingRead, HashSet<string> done)
     {
         const string Head = "# What `eolent load add` could not fill in\n\n";
         const string Nothing = "Nothing.";
         // A gap of several lines, such as one with the writer to add by hand, is one item of the list.
         static string Item(string gap) => "- " + string.Join('\n', gap.Split('\n').Select(static (l, i) => i == 0 || l.Length == 0 ? l : "  " + l));
+
+        // The first line names a gap; the code under it may change with the writer.
+        static string Key(string gap) => "gap " + gap.Split('\n')[0];
+        // An item that the command takes out when it no longer holds, so that it is listed again when it holds again.
+        bool Passing(string line) => line == "- " + LoadAddOns.PaymentStateNeeded
+            || (mappingRead && line.StartsWith("- load/mapping.json has no entry for ", StringComparison.Ordinal))
+            || Unplaced().IsMatch(line);
+        var current = gaps.Select(Key).ToHashSet(StringComparer.Ordinal);
+        var listedBefore = done.ToHashSet(StringComparer.Ordinal);
+        done.RemoveWhere(k => k.StartsWith("gap ", StringComparison.Ordinal) && Passing("- " + k[4..]) && !current.Contains(k));
+        done.UnionWith(current);
 
         if (!File.Exists(path))
         {
@@ -315,10 +327,27 @@ internal static partial class LoadAdd
         session.Edit(path, "what is new since it was written", text =>
         {
             var lines = text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').ToList();
-            var holds = gaps.Select(Item).ToHashSet(StringComparer.Ordinal);
-            var removed = lines.RemoveAll(l => (l == "- " + LoadAddOns.PaymentStateNeeded || (mappingRead && l.StartsWith("- load/mapping.json has no entry for ", StringComparison.Ordinal))) && !holds.Contains(l));
+            var removed = 0;
+            for (var i = lines.Count - 1; i >= 0; i--)
+            {
+                if (!Passing(lines[i]) || current.Contains(Key(lines[i][2..])))
+                {
+                    continue;
+                }
+
+                // The item and the lines under it, such as its block of code.
+                var end = i + 1;
+                while (end < lines.Count && (lines[end].Length == 0 || lines[end].StartsWith("  ", StringComparison.Ordinal)))
+                {
+                    end++;
+                }
+
+                lines.RemoveRange(i, end - i);
+                removed++;
+            }
+
             var known = "\n" + string.Join('\n', lines) + "\n";
-            added = gaps.Where(g => !known.Contains("\n" + Item(g) + "\n", StringComparison.Ordinal)).ToList();
+            added = gaps.Where(g => !listedBefore.Contains(Key(g)) && !known.Contains("\n" + Item(g) + "\n", StringComparison.Ordinal)).ToList();
             if (added.Count == 0 && removed == 0)
             {
                 return text;
@@ -331,6 +360,10 @@ internal static partial class LoadAdd
         });
         return added;
     }
+
+    // An item for a writer or a module that had no place to go to.
+    [GeneratedRegex(@"^- (the writers? of [\w.]+: the load project's Program\.cs has no line |\w+Module: register it in the load project's Program\.cs )")]
+    private static partial Regex Unplaced();
 
     // The line that ends the statement starting at `start`: one that closes it, outside any block it opened.
     private static int StatementEnd(IReadOnlyList<string> lines, int start)
