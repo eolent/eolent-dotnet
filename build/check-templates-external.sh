@@ -100,7 +100,6 @@ echo "2b. The module follows the namespace layout the kernel derives its root fr
 grep -qE '^namespace Acme\.Billing\.Api;' src/Acme.Billing/Acme.Billing.Api/BillingModule.cs || { echo "The module class is not in the namespace Acme.Billing.Api."; exit 1; }
 grep -qE '^namespace Acme\.Billing\.Domain;' src/Acme.Billing/Acme.Billing.Domain/Invoice.cs || { echo "The entity is not in the namespace Acme.Billing.Domain."; exit 1; }
 
-
 echo "3. Restore from the feed, build with warnings as errors, test."
 dotnet restore Acme.slnx >/dev/null
 dotnet build Acme.slnx --no-restore -c Release 2>&1 | grep -E "error|warn|Build succeeded" | sort -u | head -20
