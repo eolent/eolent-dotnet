@@ -25,6 +25,24 @@ public sealed class Currency
     public string Code { get; set; } = string.Empty;
 }
 
+/// <summary>A row with a value of each type a list sorts and filters by: the contract of the list order.</summary>
+public sealed class Listed : ITenantScoped
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid TenantId { get; set; }
+
+    public string Title { get; set; } = string.Empty;
+
+    public decimal Amount { get; set; }
+
+    public DateOnly Day { get; set; }
+
+    public DateTimeOffset At { get; set; }
+
+    public int? Rank { get; set; }
+}
+
 /// <summary>Holds amounts of money: the contract of the money mapping.</summary>
 public sealed class Charge : ITenantScoped
 {
