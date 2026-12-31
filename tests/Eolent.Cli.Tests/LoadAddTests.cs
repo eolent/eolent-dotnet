@@ -401,11 +401,14 @@ public sealed class LoadAddTests : IDisposable
         Write(path, removed);
         var project = Read("src/Acme.Load/Acme.Load.csproj").Replace("<PackageReference Include=\"Eolent.Parties.Load\" />", string.Empty, StringComparison.Ordinal);
         Write("src/Acme.Load/Acme.Load.csproj", project);
+        var versions = Read("Directory.Packages.props").Replace("<PackageVersion Include=\"Eolent.Parties.Load\" Version=\"$(EolentVersion)\" />", string.Empty, StringComparison.Ordinal);
+        Write("Directory.Packages.props", versions);
 
         Assert.Equal(0, await RunAsync("load", "add"));
 
         Assert.Equal(removed, Read(path));
         Assert.Equal(project, Read("src/Acme.Load/Acme.Load.csproj"));
+        Assert.Equal(versions, Read("Directory.Packages.props"));
         Assert.Contains("writer Sales.Order\n", Read("load/added.txt"), StringComparison.Ordinal);
 
         // Its line taken out of the record, it is added again.
@@ -420,7 +423,7 @@ public sealed class LoadAddTests : IDisposable
         Write("import/Sales.import.json", Report);
         Assert.Equal(0, await RunAsync("load", "add"));
         var path = "src/Acme.Load/Program.cs";
-        Write(path, Read(path).Replace("builder.Services.AddEolentLoad();", "builder.Services.AddEolentSettingsStore();\n/*\nbuilder.Services.AddEolentLoad();\nmodules.AddModule(new OldModule());\n*/\nbuilder.Services.AddEolentLoad();", StringComparison.Ordinal));
+        Write(path, Read(path).Replace("builder.Services.AddEolentLoad();", "builder.Services.AddEolentSettingsStore();\n/*\nbuilder.Services.AddEolentLoad();\nmodules.AddModule(new OldModule());\nbuilder.Services.AddEolentSettings();\nbuilder.Services.AddPartiesLoadWriters();\n*/\n// modules.AddModule(new PartiesModule());\nbuilder.Services.AddEolentLoad();", StringComparison.Ordinal));
         Write("src/Acme.Host/Program.cs", Read("src/Acme.Host/Program.cs")
             .Replace("using Acme.Sales.Api;", "using Acme.Sales.Api;\nusing Eolent.Parties.Api;", StringComparison.Ordinal)
             .Replace("modules.AddModule(new SalesModule());", "modules.AddModule(new SalesModule());\n    modules.AddModule(new PartiesModule());", StringComparison.Ordinal)
@@ -429,10 +432,12 @@ public sealed class LoadAddTests : IDisposable
         Assert.Equal(0, await RunAsync("load", "add"));
 
         var program = Read(path);
-        Assert.Contains("builder.Services.AddEolentSettings();", program, StringComparison.Ordinal);
         var end = program.IndexOf("*/", StringComparison.Ordinal);
-        Assert.True(program.IndexOf("builder.Services.AddEolentSettings();", StringComparison.Ordinal) > end);
-        Assert.DoesNotContain("PartiesModule", program[program.IndexOf("/*", StringComparison.Ordinal)..end], StringComparison.Ordinal);
+        // Added although a comment has the same line, and outside the comment.
+        Assert.True(program.LastIndexOf("builder.Services.AddEolentSettings();", StringComparison.Ordinal) > end);
+        Assert.True(program.LastIndexOf("builder.Services.AddPartiesLoadWriters();", StringComparison.Ordinal) > end);
+        Assert.Matches(@"(?m)^\s*modules\.AddModule\(new PartiesModule\(\)\);", program);
+        Assert.DoesNotContain("new PartiesModule", program[program.IndexOf("/*", StringComparison.Ordinal)..end], StringComparison.Ordinal);
     }
 
     [Fact]

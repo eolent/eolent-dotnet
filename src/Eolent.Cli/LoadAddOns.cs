@@ -61,7 +61,8 @@ internal static partial class LoadAddOns
                 return false;
             }
 
-            if (!Regex.IsMatch(Text(), probe, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+            // A line that is commented out does not say it.
+            if (!Regex.IsMatch(Code(Text()), probe, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
             {
                 return true;
             }

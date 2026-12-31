@@ -197,7 +197,8 @@ internal static partial class LoadAdd
         var packages = Path.Combine(root, "Directory.Packages.props");
         if (File.Exists(packages))
         {
-            foreach (var package in addOns.Select(static a => $"Eolent.{a.Name}.Load").Prepend("Eolent.Kernel.Load"))
+            // A project that is written anew references every add-on; in one that exists, only what is new needs a version.
+            foreach (var package in (created ? addOns : newAddOns).Select(static a => $"Eolent.{a.Name}.Load").Prepend("Eolent.Kernel.Load"))
             {
                 session.Edit(packages, "the version of " + package, xml => HostWiring.AddPackageVersion(xml, package));
             }
