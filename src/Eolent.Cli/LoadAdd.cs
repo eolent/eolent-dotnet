@@ -27,6 +27,9 @@ internal static partial class LoadAdd
         public required string Manifest { get; init; }
 
         public string Full => Module + "." + Name;
+
+        // The module has a loading operation: its request is Load{Name}, and these fields are that request's.
+        public bool Loads { get; init; }
     }
 
     internal sealed record AppField(string Type, string Name)
@@ -287,13 +290,28 @@ internal static partial class LoadAdd
                     }
                     else
                     {
-                        found.Add(new AppEntity(module, name, ns, fields) { Manifest = manifest ?? module.ToLowerInvariant() });
+                        var loading = LoadingFields(folder, name);
+                        found.Add(new AppEntity(module, name, ns, loading ?? fields) { Manifest = manifest ?? module.ToLowerInvariant(), Loads = loading is not null });
                     }
                 }
             }
         }
 
         return (found, unreadable);
+    }
+
+    // The fields of the request of the module's loading operation: its service has LoadAsync(Load{name} ...) and ReloadAsync, and the record Load{name} is read like a create's. Null without one.
+    private static List<AppField>? LoadingFields(string folder, string name)
+    {
+        var files = Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(static f => (Name: Path.GetFileName(f), Code: WithoutComments(File.ReadAllText(f)))).ToList();
+        if (!files.Any(f => f.Name == name + "Service.cs" && f.Code.Contains($"LoadAsync(Load{name} ", StringComparison.Ordinal) && f.Code.Contains("ReloadAsync(", StringComparison.Ordinal))
+            || !files.Any(f => f.Code.Contains($"class {name}BusinessRules", StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
+        var record = new Regex($@"record\s+Load{Regex.Escape(name)}\s*\(", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        return files.Select(f => (f.Code, Match: record.Match(f.Code))).Where(static f => f.Match.Success).Select(static f => Fields(f.Code, f.Match.Index + f.Match.Length)).FirstOrDefault();
     }
 
     // The code with its comments blanked; a string or a character literal is kept whole, whatever it holds.
@@ -683,23 +701,42 @@ internal static partial class LoadAdd
         return string.Join('\n', text.ToString().Split('\n').Select(static l => l.TrimEnd()));
     }
 
+    // A module with a loading operation: the writer calls it, and may mark the rules that the module names.
+    private static string LoadingWriter(AppEntity w) => string.Create(CultureInfo.InvariantCulture, $$"""
+                builder.Services.AddEolentLoadWriter(new LoadWriter<{{w.Namespace}}.Application.Load{{w.Name}}>
+                {
+                    Module = "{{w.Manifest}}",
+                    Entity = "{{w.Name}}",
+                    RecordType = typeof({{w.Namespace}}.Domain.{{w.Name}}),
+                    MayMark = {{w.Namespace}}.Application.{{w.Name}}BusinessRules.LoadMayMark,
+                    Create = static async (services, request, record, cancellationToken)
+                        => (await services.GetRequiredService<{{w.Namespace}}.Application.{{w.Name}}Service>().LoadAsync(request, record.LegacyId, record.Mark, cancellationToken)).Id,
+                    Update = static (services, request, record, cancellationToken)
+                        => services.GetRequiredService<{{w.Namespace}}.Application.{{w.Name}}Service>().ReloadAsync(record.Id, request, record.Mark, cancellationToken),
+                });
+
+        """);
+
+    // A module without one: its ordinary create, which refuses every row that breaks a rule.
+    private static string CreatingWriter(AppEntity w) => string.Create(CultureInfo.InvariantCulture, $$"""
+                builder.Services.AddEolentLoadWriter(new LoadWriter<{{w.Namespace}}.Application.Create{{w.Name}}>
+                {
+                    Module = "{{w.Manifest}}",
+                    Entity = "{{w.Name}}",
+                    RecordType = typeof({{w.Namespace}}.Domain.{{w.Name}}),
+                    Create = static async (services, request, _, cancellationToken)
+                        => (await services.GetRequiredService<{{w.Namespace}}.Application.{{w.Name}}Service>().CreateAsync(request, cancellationToken)).Id,
+                });
+
+        """);
+
     private static string ProgramFile(string app, string hostProgram, IReadOnlyList<AppEntity> writers)
     {
         var usings = hostProgram.ReplaceLineEndings("\n").Split('\n').Where(static l => l.StartsWith("using ", StringComparison.Ordinal) && l.EndsWith(';') && !l.Contains('('))
             .Concat([$"using {app}.Host;", "using Eolent.Kernel.Load;", "using System;", "using System.Threading.Tasks;", "using Microsoft.Extensions.DependencyInjection;", "using Microsoft.Extensions.Logging;", "using Microsoft.Extensions.Logging.Console;", "using Microsoft.Extensions.Configuration;", "using Microsoft.AspNetCore.Builder;"])
             .Distinct(StringComparer.Ordinal);
         var registrations = Registrations(hostProgram);
-        var entries = string.Concat(writers.DistinctBy(static w => w.Full).Select(static w => string.Create(CultureInfo.InvariantCulture, $$"""
-                    builder.Services.AddEolentLoadWriter(new LoadWriter<{{w.Namespace}}.Application.Create{{w.Name}}>
-                    {
-                        Module = "{{w.Manifest}}",
-                        Entity = "{{w.Name}}",
-                        RecordType = typeof({{w.Namespace}}.Domain.{{w.Name}}),
-                        Create = static async (services, request, _, cancellationToken)
-                            => (await services.GetRequiredService<{{w.Namespace}}.Application.{{w.Name}}Service>().CreateAsync(request, cancellationToken)).Id,
-                    });
-
-            """)));
+        var entries = string.Concat(writers.DistinctBy(static w => w.Full).Select(static w => w.Loads ? LoadingWriter(w) : CreatingWriter(w)));
         return $$"""
             // The load program of this application (spec/load.md), written by `eolent load add`. It registers what the host registers: keep the two alike.
             #pragma warning disable IDE0005
@@ -725,7 +762,7 @@ internal static partial class LoadAdd
             {{registrations.TrimEnd('\n')}}
                     builder.Services.AddEolentLoad();
 
-                    // How each entity is written: its own create, so every rule of it holds.
+                    // How each entity is written: the loading operation of its module, else its own create, which refuses every row that breaks a rule.
             {{entries.TrimEnd('\n')}}
 
                     await using var app = builder.Build();
