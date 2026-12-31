@@ -93,6 +93,23 @@ public sealed class DbImportGenerateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_report_answered_before_the_question_about_a_shown_key_generates_as_it_did_and_so_does_one_with_the_question_open()
+    {
+        var report = Report();
+        Assert.All(report.Tables, t => Assert.Null(t.Key!.Shown));
+        await SaveAsync(report);
+        Assert.Equal(0, await GenerateAsync());
+        var before = Texts(InShop());
+
+        // What the next import adds to such a report: the question, not answered.
+        report.Tables[0].Key!.Shown = new ReportShownKey();
+        await SaveAsync(report);
+
+        Assert.Equal(0, await GenerateAsync());
+        Assert.Equal(before, Texts(InShop()));
+    }
+
+    [Fact]
     public async Task A_second_run_of_the_same_report_changes_no_file()
     {
         await SaveAsync(Report());
