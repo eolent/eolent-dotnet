@@ -327,6 +327,31 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_check_that_records_nothing_takes_a_pass_away_when_it_fails()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Checked);
+        Assert.Equal("passed", (await CheckAsync(host)).Verdict);
+
+        Write("bills", Bills()[..^1]);
+        var dry = await LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = LoadMapping.Parse(Checked), Source = new FolderLoadSource(_folder), TenantId = TenantA, Record = false });
+        Assert.Equal("failed", dry.Verdict);
+
+        var refused = await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host));
+        Assert.Contains("did not pass", refused.Message, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "mapping.json"), Checked);
+        var (_, said) = await CommandAsync(host, args: ["check", "--dry-run"]);
+        Assert.Contains("a pass of an earlier check no longer counts", said, StringComparison.Ordinal);
+
+        // A recorded check that passes records a pass again.
+        Write("bills", Bills());
+        Assert.Equal("passed", (await CheckAsync(host)).Verdict);
+        await CloseAsync(host);
+    }
+
+    [Fact]
     public async Task A_check_that_names_a_secret_column_is_refused()
     {
         await using var host = await HostAsync();
