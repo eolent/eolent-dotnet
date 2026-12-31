@@ -198,6 +198,18 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_description_is_refused_where_there_are_reports()
+    {
+        Write("import/Sales.import.json", Report);
+        Write("names.json", """{ "tables": {} }""");
+
+        Assert.Equal(1, await RunAsync("load", "add", "--describe", "names.json"));
+
+        Assert.Contains("--describe is only for", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_root, "load", "mapping.json")));
+    }
+
+    [Fact]
     public async Task A_description_file_alone_names_the_tables_and_what_it_cannot_say_is_a_gap()
     {
         Write("names.json", """{ "tables": { "bestellung": { "entity": "Order", "columns": { "nummer": { "property": "Number" } } } } }""");
