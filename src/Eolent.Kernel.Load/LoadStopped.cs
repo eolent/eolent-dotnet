@@ -43,7 +43,7 @@ internal static class LoadStopped
             socket |= cause is SocketException;
         }
 
-        var state = database?.SqlState;
+        var state = database?.SqlState is { Length: > 0 } given ? given : null;
         // The driver of SQL Server gives a number, not a state.
         var number = database is not null && database.GetType().GetProperty("Number")?.GetValue(database) is int n ? n : 0;
         var code = state ?? (number == 0 ? null : number.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -79,7 +79,7 @@ internal static class LoadStopped
         return $"{name}.\n{advice}";
     }
 
-    private const string Migrations = "A database lacks a table or column that the load needs: apply the application's migrations to its database (`dotnet ef database update`), and check that the mapping names columns that the old data has.";
+    private const string Migrations = "A database lacks a table or column that the load needs: apply the application's migrations to its database (`eolent migrations apply`, or the host run with `--migrate`), and check that the mapping names columns that the old data has.";
 
     private const string Login = "A database refuses the login: check the user and the password in APP_CONNECTION (the application) or EOLENT_LOAD_SOURCE (the old data).";
 

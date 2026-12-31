@@ -17,6 +17,14 @@ public class CouldNotStartTests
         public override string SqlState => "23505";
     }
 
+    // As SQL Server's driver does: an empty state and a number.
+    private sealed class NumberedRefusal : DbException
+    {
+        public override string SqlState => string.Empty;
+
+        public int Number { get; } = 208;
+    }
+
     public static TheoryData<Exception> OfTheDatabase => new()
     {
         Thrown(new DatabaseRefusal()),
@@ -49,6 +57,17 @@ public class CouldNotStartTests
         await LoadCommandLine.CouldNotStartAsync(new InvalidOperationException("Set APP_CONNECTION to the database of the application."), ["plan"], new LoadTerminal { Output = output });
 
         Assert.Contains("Set APP_CONNECTION", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_empty_state_leaves_the_number_to_say_what_happened()
+    {
+        var output = new StringWriter();
+
+        await LoadCommandLine.CouldNotStartAsync(new NumberedRefusal(), ["run"], new LoadTerminal { Output = output });
+
+        Assert.Contains("NumberedRefusal 208.", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("eolent migrations apply", output.ToString(), StringComparison.Ordinal);
     }
 
     private static T Thrown<T>(T exception)
