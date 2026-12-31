@@ -981,13 +981,18 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
     /// </summary>
     private static async Task<bool> RestoreIfNeededAsync(Session session, string host)
     {
-        var assets = Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json");
-        if (File.Exists(assets) && File.GetLastWriteTimeUtc(assets) >= File.GetLastWriteTimeUtc(host))
+        if (IsRestored(host))
         {
             return true;
         }
 
         return await session.RunAsync(Path.GetDirectoryName(host)!, "dotnet", "restore", host).ConfigureAwait(false);
+    }
+
+    private static bool IsRestored(string host)
+    {
+        var assets = Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json");
+        return File.Exists(assets) && File.GetLastWriteTimeUtc(assets) >= File.GetLastWriteTimeUtc(host);
     }
 
     /// <summary>
@@ -1010,9 +1015,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
                 return (null, false);
             }
         }
-        else if (host is not null && !File.Exists(Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json")))
+        else if (host is not null && !IsRestored(host))
         {
-            session.Next.Add("the host was never restored and a dry run restores nothing, so the paths of its installed add-ons were not checked: the real run checks them");
+            session.Next.Add("the host has no restore that is as new as its project file and a dry run restores nothing, so the paths of its installed add-ons were not fully checked: the real run checks them");
         }
 
         return (ServedPaths.Problem(root, host, moduleFolder, segment), true);
