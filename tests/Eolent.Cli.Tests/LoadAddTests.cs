@@ -230,6 +230,12 @@ public sealed class LoadAddTests : IDisposable
         Assert.Equal(1, await RunAsync("load", "add"));
 
         Assert.DoesNotContain("Some tables have names of no entity", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_root, "load", "names.json")));
+
+        // Once the step works, the file is proposed.
+        File.Delete(Path.Combine(_root, "src/Acme.Load/Acme.Load.csproj"));
+        Assert.Equal(0, await RunAsync("load", "add"));
+        Assert.True(File.Exists(Path.Combine(_root, "load", "names.json")));
     }
 
     [Fact]

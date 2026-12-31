@@ -117,16 +117,21 @@ internal static partial class LoadAdd
         var draft = Fill(source, parsed.Count > 0 ? parsed : [FromDescription(names!)], entities, unreadable, parsed.Count == 0, addOns);
         // Tables whose names say no entity of the application: a person says which is which, in a file that is proposed to them.
         var proposal = Path.Combine(root, "load", "names.json");
-        var propose = names is null && parsed.Count > 0 && Proposal(parsed, entities, addOns) is not null;
+        var proposed = names is null && parsed.Count > 0 ? Proposal(parsed, entities, addOns) : null;
         var record = Path.Combine(root, "load", "added.txt");
         var done = File.Exists(record)
             ? (await File.ReadAllLinesAsync(record).ConfigureAwait(false)).Where(static l => l.Length > 0 && l[0] != '#').ToHashSet(StringComparer.Ordinal)
             : [];
         // A proposal that the person removed is not made again.
-        propose = propose && (done.Add("names file") || File.Exists(proposal));
-        if (propose && draft.Writers.Count == 0 && addOns.Count == 0)
+        if (done.Contains("names file") && !File.Exists(proposal))
         {
-            Keep(session, proposal, Proposal(parsed, entities, addOns)!);
+            proposed = null;
+        }
+
+        if (proposed is not null && draft.Writers.Count == 0 && addOns.Count == 0)
+        {
+            Keep(session, proposal, proposed);
+            done.Add("names file");
             session.Gaps.AddRange(draft.Gaps);
             WriteRecord(session, record, done);
             if (!session.Failed)
@@ -191,9 +196,12 @@ internal static partial class LoadAdd
             _ = LoadAddOns.Extend(loadProgram, hostProgram, addOns, added, done, []);
         }
 
+        // After a step that failed there is nothing to fill in yet.
+        var propose = proposed is not null && !session.Failed;
         if (propose)
         {
-            Keep(session, proposal, Proposal(parsed, entities, addOns)!);
+            Keep(session, proposal, proposed!);
+            done.Add("names file");
         }
 
         gaps.InsertRange(0, LoadAddOns.Setup(hostProgram, loadProgram, addOns));

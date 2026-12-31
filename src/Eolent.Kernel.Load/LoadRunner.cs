@@ -665,7 +665,7 @@ public static partial class LoadRunner
         }
 
         // Of the references without a record, those whose old row has a tombstone (spec/load.md section 9.3).
-        private static async Task<HashSet<(string Entity, string LegacyKey)>> ErasedAsync(
+        private async Task<HashSet<(string Entity, string LegacyKey)>> ErasedAsync(
             EolentDbContext db, IEnumerable<PreparedRow> rows, Dictionary<(string Entity, string LegacyKey), Guid> found, CancellationToken cancellationToken)
         {
             var erased = new HashSet<(string Entity, string LegacyKey)>();
@@ -676,10 +676,12 @@ public static partial class LoadRunner
             foreach (var target in missing)
             {
                 var entity = target.Key;
-                var keys = target.Distinct(StringComparer.Ordinal).Select(static id => LegacyIds.Sha256(id)).ToList();
+                // A merged row is erased with its survivor, also one that has no tombstone of its own.
+                var asked = target.Distinct(StringComparer.Ordinal).ToDictionary(static id => LegacyIds.Sha256(id), id => LegacyIds.Sha256(_into.GetValueOrDefault((entity, id), id)), StringComparer.Ordinal);
+                var keys = asked.Keys.Union(asked.Values, StringComparer.Ordinal).ToList();
                 var there = await db.Set<LoadTombstoneRow>().AsNoTracking().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).Select(static t => t.LegacyKey)
                     .ToListAsync(cancellationToken).ConfigureAwait(false);
-                erased.UnionWith(there.Select(key => (entity, key)));
+                erased.UnionWith(asked.Where(a => there.Contains(a.Key) || there.Contains(a.Value)).Select(a => (entity, a.Key)));
             }
 
             return erased;

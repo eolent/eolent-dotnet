@@ -111,9 +111,13 @@ public sealed partial class CliApp
             if (forLoad)
             {
                 // A load writes into the application's own tables: nothing is adopted, so there is no script and no question about the other application.
-                session.Next.Add(session.DryRun
-                    ? "run the command without --dry-run to write these files"
-                    : $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then `eolent load add`");
+                if (!session.Failed)
+                {
+                    session.Next.Add(session.DryRun
+                        ? "run the command without --dry-run to write these files"
+                        : $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then `eolent load add`");
+                }
+
                 return null;
             }
 
@@ -138,11 +142,14 @@ public sealed partial class CliApp
                 WriteOutput(session, rollback, scripts.Rollback);
             }
 
-            session.Next.Add(session.DryRun
-                ? "run the command without --dry-run to write these files"
-                : ImportModel.Open(report).Count > 0
-                    ? $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again"
-                    : $"`eolent db import --module {module} --generate` writes the module; what is left to answer in import/{module}.import.md is needed only to switch writing on or to name codes");
+            if (!session.Failed)
+            {
+                session.Next.Add(session.DryRun
+                    ? "run the command without --dry-run to write these files"
+                    : ImportModel.Open(report).Count > 0
+                        ? $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again"
+                        : $"`eolent db import --module {module} --generate` writes the module; what is left to answer in import/{module}.import.md is needed only to switch writing on or to name codes");
+            }
         }
         catch (ImportException exception)
         {
