@@ -1,25 +1,68 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
+using System.IO;
+using System.Linq;
 using System.Net.Sockets;
 using Eolent.Kernel.Errors;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Eolent.Kernel.Load;
 
 // What an error that stops a load may say: its type and the database's code, never its message, which can repeat a value of the old data; and what to do about it.
 internal static class LoadStopped
 {
+    // The errors that are known to be about the program's settings and registrations, whose message holds no value of a record. An error of any other kind, or with a database behind it, can repeat one: EF names the key
+    // of a tracked record in an InvalidOperationException, and a dictionary its key in an ArgumentException.
+    public static bool IsOfSetup(Exception exception)
+        => IsKnownSetup(exception) && !Causes(exception).Any(static c => c is DbException or DbUpdateException);
+
+    private static readonly string[] SetupMessages =
+    [
+        "Set ",
+        "Unable to resolve service for type",
+        "No service for type",
+        "AddEolentLoad needs ",
+        "The services are not those of a load program",
+    ];
+
+    private static bool IsKnownSetup(Exception exception) => exception switch
+    {
+        OptionsValidationException or LoadRefusedException or IOException or UnauthorizedAccessException => true,
+        AggregateException several => several.InnerExceptions.All(IsKnownSetup),
+        InvalidOperationException one => SetupMessages.Any(start => one.Message.StartsWith(start, StringComparison.Ordinal))
+            // What the check of the registrations says of each service it cannot make.
+            || (one.Message.StartsWith("Error while validating the service descriptor", StringComparison.Ordinal) && one.InnerException is { } inner && IsKnownSetup(inner)),
+        _ => false,
+    };
+
+    // Where the error and every one behind it were thrown: types and stacks, never a message.
+    public static string Trace(Exception exception)
+        => string.Join("\n", Causes(exception).Select(static c => c.GetType().Name + (c.StackTrace is { } stack ? "\n" + stack : string.Empty)));
+
+    private static IEnumerable<Exception> Causes(Exception exception)
+    {
+        yield return exception;
+        IEnumerable<Exception> inner = exception is AggregateException several ? several.InnerExceptions : exception.InnerException is { } one ? [one] : [];
+        foreach (var cause in inner.SelectMany(Causes))
+        {
+            yield return cause;
+        }
+    }
+
     public static string Describe(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
         DbException? database = null;
         var socket = false;
-        for (var cause = exception; cause is not null; cause = cause.InnerException)
+        foreach (var cause in Causes(exception))
         {
             database ??= cause as DbException;
             socket |= cause is SocketException;
         }
 
-        var state = database?.SqlState;
+        var state = database?.SqlState is { Length: > 0 } given ? given : null;
         // The driver of SQL Server gives a number, not a state.
         var number = database is not null && database.GetType().GetProperty("Number")?.GetValue(database) is int n ? n : 0;
         var code = state ?? (number == 0 ? null : number.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -55,7 +98,7 @@ internal static class LoadStopped
         return $"{name}.\n{advice}";
     }
 
-    private const string Migrations = "A database lacks a table or column that the load needs: apply the application's migrations to its database (`dotnet ef database update`), and check that the mapping names columns that the old data has.";
+    private const string Migrations = "A database lacks a table or column that the load needs: apply the application's migrations to its database (`eolent migrations apply`, or the host run with `--migrate`), and check that the mapping names columns that the old data has.";
 
     private const string Login = "A database refuses the login: check the user and the password in APP_CONNECTION (the application) or EOLENT_LOAD_SOURCE (the old data).";
 

@@ -17,6 +17,9 @@ public sealed class LoadTerminal
     /// <summary>Where the answer goes.</summary>
     public TextWriter Output { get; init; } = Console.Out;
 
+    /// <summary>Where a question goes when the answer is JSON, so that <see cref="Output"/> holds the answer only.</summary>
+    public TextWriter Questions { get; init; } = Console.Error;
+
     /// <summary>Where a confirmation is typed.</summary>
     public TextReader Input { get; init; } = Console.In;
 
@@ -75,7 +78,10 @@ public static class LoadCommandLine
             var (ok, result, text) = await ExecuteAsync(services, command, terminal, cancellationToken).ConfigureAwait(false);
             await terminal.Output.WriteLineAsync(command.AsJson
                 ? JsonSerializer.Serialize(new { command = command.Name, ok, dryRun = command.DryRun, result }, Json)
-                : text.TrimEnd() + (command.DryRun ? "\nDry run: nothing was changed." : string.Empty)).ConfigureAwait(false);
+                : text.TrimEnd() + (!command.DryRun ? string.Empty
+                    // A failed check takes a pass away, dry run or not.
+                    : command.Name == "check" && !ok ? "\nDry run: no report was written, and a pass of an earlier check no longer counts."
+                    : "\nDry run: nothing was changed.")).ConfigureAwait(false);
             return ok ? 0 : 1;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -84,7 +90,7 @@ public static class LoadCommandLine
             var error = exception is LoadRefusedException or LoadFailedException or IOException or UnauthorizedAccessException
                 ? exception.Message
                 : "The command stopped: " + LoadStopped.Describe(exception);
-            var trace = !command.Flags.Contains("verbose") ? null : exception is LoadFailedException failed ? failed.Trace : exception.StackTrace;
+            var trace = !command.Flags.Contains("verbose") ? null : exception is LoadFailedException failed ? failed.Trace ?? LoadStopped.Trace(failed.InnerException ?? failed) : LoadStopped.Trace(exception);
             await terminal.Output.WriteLineAsync(command.AsJson
                 ? JsonSerializer.Serialize(new { command = command.Name, ok = false, dryRun = command.DryRun, error, trace }, Json)
                 : "Error: " + error + (trace is null ? string.Empty : "\n" + trace)).ConfigureAwait(false);
@@ -93,16 +99,16 @@ public static class LoadCommandLine
     }
 
     /// <summary>
-    /// What a load program says when it cannot start, before any command runs: the message of the error, which is about the program's settings and registrations, since no old data has been read; where it was
-    /// thrown only with <c>--verbose</c>.
+    /// What a load program says when it cannot start, before any command runs: the message of an error about the program's settings and registrations; of any other, such as one of the database, only its type, the
+    /// database's code and what to do. Where it was thrown only with <c>--verbose</c>, without any message.
     /// </summary>
     public static async Task<int> CouldNotStartAsync(Exception exception, IReadOnlyList<string> args, LoadTerminal? terminal = null)
     {
         ArgumentNullException.ThrowIfNull(exception);
         ArgumentNullException.ThrowIfNull(args);
         terminal ??= new LoadTerminal();
-        var error = "The load program could not start: " + exception.Message;
-        var trace = args.Contains("--verbose") ? exception.ToString() : null;
+        var error = "The load program could not start: " + (LoadStopped.IsOfSetup(exception) ? exception.Message : LoadStopped.Describe(exception));
+        var trace = args.Contains("--verbose") ? LoadStopped.Trace(exception) : null;
         await terminal.Output.WriteLineAsync(args.Contains("--json")
             ? JsonSerializer.Serialize(new { ok = false, error, trace }, Json)
             : "Error: " + error + (trace is null ? "\nWith --verbose the command also says where it happened." : "\n" + trace)).ConfigureAwait(false);
@@ -218,7 +224,7 @@ public static class LoadCommandLine
                         HistoryRetention = command.HistoryRetention,
                         MappingFolder = folder,
                         Confirm = (counts, token) => ConfirmAsync(
-                            terminal, command.Flags.Contains("confirm-changes"), $"The run would overwrite {counts.Overwritten} records that were changed in the application and delete {counts.Deleted}{counts.Cases()}.", token),
+                            terminal, command.AsJson, command.Flags.Contains("confirm-changes"), $"The run would overwrite {counts.Overwritten} records that were changed in the application and delete {counts.Deleted}{counts.Cases()}.", token),
                     },
                     cancellationToken).ConfigureAwait(false);
                 return (true, result, Say(result));
@@ -268,7 +274,7 @@ public static class LoadCommandLine
                         Mapping = mapping,
                         TenantId = tenant,
                         DryRun = command.DryRun,
-                        Confirm = token => ConfirmAsync(terminal, command.Flags.Contains("confirm"), "Closing sets the number series and refuses further runs.", token),
+                        Confirm = token => ConfirmAsync(terminal, command.AsJson, command.Flags.Contains("confirm"), "Closing sets the number series and refuses further runs.", token),
                     },
                     cancellationToken).ConfigureAwait(false);
                 return (true, new { closed = !command.DryRun }, command.DryRun ? "The load can be closed." : "The load is closed.");
@@ -276,20 +282,21 @@ public static class LoadCommandLine
         }
     }
 
-    private static async Task<bool> ConfirmAsync(LoadTerminal terminal, bool given, string what, CancellationToken cancellationToken)
+    private static async Task<bool> ConfirmAsync(LoadTerminal terminal, bool asJson, bool given, string what, CancellationToken cancellationToken)
     {
         if (given)
         {
             return true;
         }
 
+        var asked = asJson ? terminal.Questions : terminal.Output;
         if (!terminal.Interactive)
         {
-            await terminal.Output.WriteLineAsync(what + " There is no terminal to ask at: pass the option that confirms it, and only with the consent of the owner of the data.").ConfigureAwait(false);
+            await asked.WriteLineAsync(what + " There is no terminal to ask at: pass the option that confirms it, and only with the consent of the owner of the data.").ConfigureAwait(false);
             return false;
         }
 
-        await terminal.Output.WriteAsync(what + " Type yes to go on: ").ConfigureAwait(false);
+        await asked.WriteAsync(what + " Type yes to go on: ").ConfigureAwait(false);
         return (await terminal.Input.ReadLineAsync(cancellationToken).ConfigureAwait(false))?.Trim() == "yes";
     }
 

@@ -13,7 +13,7 @@ The load is a program of its own, `src/<App>.Load`, that registers what the host
 
 **Add-ons.** For each installed add-on that brings writers for a load (Parties, Invoicing, Payments: the host registers its module), `load add` adds its package `Eolent.<Name>.Load` and calls `Add<Name>LoadWriters()`, which register its writers and number series. It does not map their tables: `gaps.md` names each table that belongs to an add-on, and you add its entry to the mapping. What the host must say for such a load to run is in `gaps.md` before the first run (the load of Payments needs `new InvoicingModule { AcceptsPaymentState = true }`).
 
-**A repeat** adds to the load project what the application got since: a module's registration, a new `builder.Services.Add...` statement of the host, the writers of an add-on and of an entity. What is already in `Program.cs` stays as you wrote it, and `mapping.json` is never changed. What it cannot place, and an entity that the mapping has no entry for, are printed and added to `gaps.md`.
+**A repeat** adds to the load project what the application got since: a module's registration, a new `builder.Services.Add...` statement of the host, the writers of an add-on and of an entity. What is already in `Program.cs` stays as you wrote it, and `mapping.json` is never changed. What it cannot place, and an entity that the mapping has no entry for, are printed once and added to `gaps.md`; an item that you delete there is not listed again, and one for something to place by hand goes once it is there. `load/added.txt` names what the command has put into the load project: what you removed is not added again, and deleting its line there has it added.
 
 `load add` keeps every other file that exists. The generated mapping assumes the time zone UTC, maps columns to fields of the same name, turns a foreign key into a `ref`, and writes a count per entity and a sum per decimal field, by month where the record has a date. A column of numbers or text that goes into a field with fixed values gets a `map`, with the codes the report read, and `gaps.md` says what is left to fill in: each `"?"`. It is a first draft: the checks are what the person accepts the load by, so read them.
 
@@ -54,7 +54,7 @@ A `--server` field that the mapping leaves out stays as a create would write it.
 | `eolent load check` | Compares old and new, and writes `load/report/report.html` and `report.json`. A difference fails until it is accepted in `load/accepted.json` with its amount and a reason. A check's `expected` total is information: the report shows it and nothing judges it. |
 | `eolent load close` | Ends the load after a passed check; asks for a yes, or `--confirm`. A later run needs `--reopen`. |
 
-Each takes `--json`; `--dry-run` writes nothing (`run --dry-run` is a plan; a dry check does not count for a close). The `eolent` command passes no terminal on, so it cannot ask: run the project itself (`dotnet run --project src/<App>.Load -- close`) to be asked.
+Each takes `--json`; `--dry-run` writes nothing, with one exception: a `check --dry-run` that fails takes the pass of an earlier check away. (`run --dry-run` is a plan; a dry check does not count for a close.) The `eolent` command passes no terminal on, so it cannot ask: run the project itself (`dotnet run --project src/<App>.Load -- close`) to be asked.
 
 A run that stops goes on when it is started again. When the connection is lost while a batch is committed, the load does not write that batch again, because it may have arrived: the run stops, and the next one finds what did. This holds for the batches of records, history and files. The rows of merged duplicates and `close` are saved on their own and are not covered: a repeated close writes the same values again, and a repeated save of merged rows can only be refused by their keys, which stops the run. A file whose commit did not arrive is added again by the next run; the content that the lost commit left has no row, and the cleanup of the files removes it after 7 days.
 
@@ -137,7 +137,7 @@ A command that stops says the type of the error, the code of the database and wh
 
 ## Unique values
 
-`plan` names the rows that a unique rule will refuse: two old rows with one value of a property that only one record may hold, and a value that a record of the application holds already. It lists the entity, the fields, the rule and the old rows, never the value, and it counts the rows that would be rejected only because the row they refer to is. There is no option that loads them anyway: merge the rows (a rule in `merge`, then `duplicates`, then confirm the groups), or map the field so that the values differ.
+`plan` names the rows that a unique rule will refuse: two old rows with one value of a property that only one record may hold, and a value that a record of the application holds already. It lists the entity, the fields, the rule and the old rows, never the value, and it counts the rows that would be rejected only because the row they refer to is. For each unique rule it reads the records of the entity that the application already holds once more, page by page. There is no option that loads them anyway: merge the rows (a rule in `merge`, then `duplicates`, then confirm the groups), or map the field so that the values differ.
 
 The rules it knows are the unique indexes of the application's model over fields that a mapping sets, and the rules that a writer declares for what a module checks in its code:
 
@@ -149,7 +149,7 @@ new LoadWriter<CreateCompany>
 }
 ```
 
-An index with a filter is read only when the filter is made of "is not null" and "not deleted" conditions joined by AND; one that leaves deleted records out is compared with the records that are not deleted. Texts are compared as the database compares them: without case on SQL Server, unless the column compares exactly.
+An index with a filter is read only when the filter is made of "is not null" and "not deleted" conditions joined by AND; one that leaves deleted records out is compared with the records that are not deleted. Texts are compared as the database compares them: without case on SQL Server, unless the column compares exactly; spaces at the end count, except on SQL Server and in a column of a fixed width.
 
 ## What only a run shows
 
