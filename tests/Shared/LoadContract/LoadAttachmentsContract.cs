@@ -101,6 +101,30 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_file_that_cannot_be_read_is_refused_and_the_run_goes_on()
+    {
+        await using var host = await HostAsync(files: true);
+        WriteSample();
+        Put("held.pdf", "%PDF-1.4 held");
+        Put("free.pdf", "%PDF-1.4 free");
+        Write("scans", [Scan(1, "held.pdf"), Scan(2, "free.pdf")]);
+
+        LoadResult result;
+        // Another program holds the file: opening it fails with an IOException.
+        await using (new FileStream(Path.Combine(_folder, "old-files", "held.pdf"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            result = await RunFilesAsync(host);
+        }
+
+        Assert.Equal((2, 1, 1), (result.Files[0].Read, result.Files[0].Added, result.Files[0].Refused));
+        Assert.Equal(["refused-file oldshop:bills:1"], result.Listed.Select(static l => l.Code + " " + l.LegacyId));
+
+        var again = await RunFilesAsync(host);
+
+        Assert.Equal((1, 1), (again.Files[0].Added, again.Files[0].Unchanged));
+    }
+
+    [Fact]
     public async Task A_file_over_the_size_limit_is_refused_and_a_plan_counts_what_is_not_there()
     {
         await using var host = await HostAsync(files: true);
