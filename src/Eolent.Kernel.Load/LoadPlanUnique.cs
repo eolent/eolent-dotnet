@@ -39,7 +39,7 @@ internal sealed class PlanUnique
 {
     private const int Page = 10_000;
 
-    private sealed record Rule(LoadUniqueRule Declared, IReadOnlyList<PlanField> Fields, IReadOnlyList<IProperty?> Properties, bool IgnoreCase)
+    private sealed record Rule(LoadUniqueRule Declared, IReadOnlyList<PlanField> Fields, IReadOnlyList<IProperty?> Properties, IReadOnlyList<bool> IgnoreCase)
     {
         // The value, and the record that holds it: one that is there already (its id), or an old row of this plan.
         public Dictionary<string, List<(Guid? Record, string? LegacyId)>> Claimed { get; } = new(StringComparer.Ordinal);
@@ -87,8 +87,7 @@ internal sealed class PlanUnique
 
             var mapped = rule.Fields.Select(n => fields[n]).ToList();
             var properties = mapped.Select(f => type?.GetProperties().FirstOrDefault(p => string.Equals(p.Name, f.Name, StringComparison.OrdinalIgnoreCase))).ToList();
-            // SQL Server compares texts without case, unless the column says that it compares them exactly.
-            var ignoreCase = sqlServer && properties.Any(static p => p is { } text && text.ClrType == typeof(string) && text.GetCollation() is null);
+            var ignoreCase = properties.Select(p => sqlServer && p is { } text && text.ClrType == typeof(string) && IgnoresCase(text.GetCollation())).ToList();
             var read = new Rule(rule, mapped, properties, ignoreCase);
             if (type is not null && properties.All(static p => p is not null))
             {
@@ -134,7 +133,7 @@ internal sealed class PlanUnique
                 parts.Add(part);
             }
 
-            values[i] = parts.Count == rule.Fields.Count ? Key(rule, parts) : null;
+            values[i] = parts.Count == rule.Fields.Count ? Key(parts, rule.Declared.Compare, rule.IgnoreCase) : null;
         }
 
         return values;
@@ -177,15 +176,16 @@ internal sealed class PlanUnique
 
     public IEnumerable<LoadPlanRepeat> Repeats(string entity)
     {
+        // A record stands for more than one old row where rows were merged into it.
+        var mine = _mine.ToLookup(static m => m.Value, static m => m.Key);
         foreach (var rule in _rules)
         {
-            var mine = _mine.ToDictionary(static m => m.Value, static m => m.Key);
             foreach (var holders in rule.Claimed.Values)
             {
                 // The row whose record holds it comes first, as it is the one that stays.
                 var rows = holders.Where(static h => h.LegacyId is not null).OrderBy(static h => h.Record is null).Select(static h => h.LegacyId!).ToList();
                 // A record that the application holds and that is not one of these rows.
-                var already = holders.Any(h => h.LegacyId is null && !(mine.TryGetValue(h.Record!.Value, out var old) && rows.Any(r => LegacyIds.Short(r) == old)));
+                var already = holders.Any(h => h.LegacyId is null && !rows.Any(r => mine[h.Record!.Value].Contains(LegacyIds.Short(r))));
                 if (rows.Count > 1 || (rows.Count == 1 && already))
                 {
                     yield return new LoadPlanRepeat(entity, rule.Declared.Code, [.. rule.Fields.Select(static f => f.Name)], rows, already);
@@ -194,24 +194,32 @@ internal sealed class PlanUnique
         }
     }
 
-    // Null when the form in which the module compares leaves nothing of a part: the field is empty then.
-    private static string? Key(Rule rule, IEnumerable<string> parts)
+    // Null when the form in which the module compares leaves nothing of a part: the field is empty then. A part of a column that compares without case is written in one case.
+    internal static string? Key(IEnumerable<string> parts, Func<string, string>? compare, IReadOnlyList<bool> ignoreCase)
     {
-        var compared = parts.Select(p => rule.Declared.Compare is { } compare ? compare(p) : p).ToList();
-        if (compared.Exists(string.IsNullOrEmpty))
-        {
-            return null;
-        }
-
-        var key = string.Join('\u001f', compared);
-        return rule.IgnoreCase ? key.ToUpperInvariant() : key;
+        var compared = parts.Select((part, i) => (Form: compare is null ? part : compare(part), Ignore: ignoreCase[i])).ToList();
+        return compared.Exists(static p => string.IsNullOrEmpty(p.Form)) ? null : string.Join('\u001f', compared.Select(static p => p.Ignore ? p.Form.ToUpperInvariant() : p.Form));
     }
 
-    private static string Canonical(string text, Type type)
+    // SQL Server compares texts without case, unless the column says that it compares them exactly.
+    internal static bool IgnoresCase(string? collation) => collation is null || collation.Contains("_CI", StringComparison.OrdinalIgnoreCase);
+
+    // The one form of a value of a column, for a value of the old data as it is bound and for one of a record.
+    internal static string Canonical(string text, Type type)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
         var invariant = CultureInfo.InvariantCulture;
-        if ((type == typeof(decimal) || type == typeof(int) || type == typeof(long)) && decimal.TryParse(text, NumberStyles.Float, invariant, out var number))
+        if (type.IsEnum)
+        {
+            return Enum.TryParse(type, text.Trim(), ignoreCase: true, out var named) ? named.ToString()! : text.Trim();
+        }
+
+        if (type == typeof(bool) && bool.TryParse(text, out var flag))
+        {
+            return flag ? "true" : "false";
+        }
+
+        if (Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.Decimal && decimal.TryParse(text, NumberStyles.Float, invariant, out var number))
         {
             return number.ToString("G29", invariant);
         }
@@ -226,12 +234,28 @@ internal sealed class PlanUnique
             return day.ToString("yyyy-MM-dd", invariant);
         }
 
-        if (type == typeof(DateTimeOffset) && DateTimeOffset.TryParse(text, invariant, DateTimeStyles.AssumeUniversal, out var moment))
+        if ((type == typeof(DateTimeOffset) || type == typeof(DateTime)) && DateTimeOffset.TryParse(text, invariant, DateTimeStyles.AssumeUniversal, out var moment))
         {
             return moment.UtcDateTime.ToString("O", invariant);
         }
 
         return text.Trim();
+    }
+
+    internal static string Canonical(object? value)
+    {
+        var invariant = CultureInfo.InvariantCulture;
+        var text = value switch
+        {
+            null => string.Empty,
+            byte[] bytes => Convert.ToBase64String(bytes),
+            DateOnly day => day.ToString("yyyy-MM-dd", invariant),
+            // A moment kept without its kind is the universal time that was written.
+            DateTime moment => (moment.Kind == DateTimeKind.Local ? moment.ToUniversalTime() : DateTime.SpecifyKind(moment, DateTimeKind.Utc)).ToString("O", invariant),
+            DateTimeOffset moment => moment.ToString("O", invariant),
+            _ => Convert.ToString(value, invariant)!,
+        };
+        return value is null ? text : Canonical(text, value.GetType());
     }
 
     private static Task ThereAsync<T>(EolentDbContext db, Rule rule, IEntityType type, CancellationToken cancellationToken)
@@ -280,14 +304,8 @@ internal sealed class PlanUnique
 
     private static void Hold(Rule rule, Guid record, IEnumerable<object?> values)
     {
-        var parts = values.Select(static value => value switch
-        {
-            DateOnly day => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            DateTimeOffset moment => moment.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-            { } other => Canonical(Convert.ToString(other, CultureInfo.InvariantCulture)!, other.GetType()),
-            null => string.Empty,
-        }).ToList();
-        if (Key(rule, parts) is not { } key)
+        var parts = values.Select(Canonical).ToList();
+        if (Key(parts, rule.Declared.Compare, rule.IgnoreCase) is not { } key)
         {
             return;
         }
