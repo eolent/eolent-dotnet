@@ -19,6 +19,8 @@ public sealed record LoadRecord(Guid Id, string LegacyId)
 
     internal IReadOnlySet<string> MayMark { get; init; } = new HashSet<string>();
 
+    internal IReadOnlySet<string> Entities { get; init; } = new HashSet<string>();
+
     internal IReadOnlyList<(string Rule, string Field)> Marks => _marks;
 
     /// <summary>
@@ -37,6 +39,13 @@ public sealed record LoadRecord(Guid Id, string LegacyId)
 
         _marks.Add((rule, field ?? string.Empty));
     }
+
+    /// <summary>
+    /// Whether the mapping of this load fills <paramref name="entity"/>. A writer asks it where what is true of its record depends on what else the old system gives: an invoice of a source without payments is not known to be
+    /// unpaid.
+    /// </summary>
+    /// <param name="entity">The entity as a mapping names it, <c>Module.Entity</c>.</param>
+    public bool Loads(string entity) => Entities.Contains(entity);
 
     /// <summary>Names the record by its new id only: the legacy identifier can hold personal data.</summary>
     public override string ToString() => Id.ToString();
@@ -64,6 +73,9 @@ public abstract class LoadWriter
     /// </summary>
     public IReadOnlyList<string> MayMark { get; init; } = [];
 
+    /// <summary>Unique values that the module checks in its code and the application's model does not say. The unique indexes of the model need no rule here.</summary>
+    public IReadOnlyList<LoadUniqueRule> Unique { get; init; } = [];
+
     /// <summary>For a module that fills a read model from its events: builds it, after the module's entities are loaded (spec/load.md section 6).</summary>
     public Func<IServiceProvider, CancellationToken, Task>? Rebuild { get; init; }
 
@@ -80,6 +92,11 @@ public abstract class LoadWriter
     internal abstract JsonTypeInfo Request { get; }
 
     internal abstract object Bind(JsonObject values);
+
+    // What the writer says about a request before the create, for a plan.
+    internal virtual void Look(object request)
+    {
+    }
 
     internal abstract Task<Guid> CreateAsync(IServiceProvider services, object request, LoadRecord record, CancellationToken cancellationToken);
 }
@@ -108,6 +125,8 @@ public sealed class LoadWriter<TRequest> : LoadWriter
     internal override JsonTypeInfo Request => Options.GetTypeInfo(typeof(TRequest));
 
     internal override object Bind(JsonObject values) => values.Deserialize<TRequest>(Options)!;
+
+    internal override void Look(object request) => Validate?.Invoke((TRequest)request);
 
     internal override Task UpdateAsync(IServiceProvider services, object request, LoadRecord record, CancellationToken cancellationToken)
     {

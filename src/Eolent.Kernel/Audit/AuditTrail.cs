@@ -62,6 +62,14 @@ public interface IAuditTrail
     /// </summary>
     void RecordLoad(string moduleName, string entity, int count)
         => throw new NotSupportedException("This audit trail does not record loads.");
+
+    /// <summary>
+    /// Adds one change carried from the history of an old application to the resource <paramref name="resourceId"/> (spec/load.md section 7.2); nothing when the entity's manifest turns auditing off. Its actor is
+    /// always the system with <c>x-component</c> <c>load</c>, so it cannot pass for an entry of something this application did. It is for a load: a caller's request cannot add one.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">There is a caller, or the entry is added inside the scope of a load, where it would be lost.</exception>
+    void RecordCarried(string moduleName, string entity, string resourceId, CarriedAuditEntry carried)
+        => throw new NotSupportedException("This audit trail does not record carried history.");
 }
 
 /// <inheritdoc />
@@ -142,6 +150,25 @@ public sealed class AuditTrail : IAuditTrail
     }
 
     /// <inheritdoc />
+    public void RecordCarried(string moduleName, string entity, string resourceId, CarriedAuditEntry carried)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(moduleName);
+        ArgumentException.ThrowIfNullOrEmpty(entity);
+        ArgumentException.ThrowIfNullOrEmpty(resourceId);
+        ArgumentNullException.ThrowIfNull(carried);
+        if (Loading.LoadScope.IsActive || new Authorization.AmbientCaller().Current is not null)
+        {
+            throw new InvalidOperationException("Carried history is added by a load, outside its scope and outside every request.");
+        }
+
+        var (type, tenantId) = Declared(moduleName, entity);
+        if (type is not null)
+        {
+            _outbox.Add(_factory.CreateCarried(type, resourceId, tenantId, carried));
+        }
+    }
+
+    /// <inheritdoc />
     public void RecordUpdate(string moduleName, string entity, string? resourceId, IReadOnlyList<AuditChange> changes)
     {
         ArgumentException.ThrowIfNullOrEmpty(moduleName);
@@ -152,9 +179,8 @@ public sealed class AuditTrail : IAuditTrail
 
     private void Add(string moduleName, string entity, string? resourceId, AuditKind kind, IReadOnlyList<AuditChange> changes, string? action, int? count = null)
     {
-        var manifest = _catalog.Find(moduleName) ?? throw new ArgumentException($"The module \"{moduleName}\" is not installed.", nameof(moduleName));
-        var declared = manifest.Entities.FirstOrDefault(e => e.Name == entity) ?? throw new ArgumentException($"The module \"{moduleName}\" declares no entity \"{entity}\".", nameof(entity));
-        if (!declared.Auditing)
+        var (resourceType, tenantId) = Declared(moduleName, entity);
+        if (resourceType is null)
         {
             return;
         }
@@ -164,10 +190,17 @@ public sealed class AuditTrail : IAuditTrail
             resourceId = null;
         }
 
-        var tenantId = declared.Tenancy != Manifests.Tenancy.None ? _tenant.RequireTenantId() : (Guid?)null;
-        var resourceType = Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity;
         _outbox.Add(count is not { } records ? _factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action)
             : action == "load" ? _factory.CreateLoad(resourceType, tenantId, records)
             : _factory.CreateImport(resourceType, tenantId, records));
+    }
+
+    // The resource type and tenant of an entry; no type when the entity is not audited.
+    private (string? Type, Guid? TenantId) Declared(string moduleName, string entity)
+    {
+        var manifest = _catalog.Find(moduleName) ?? throw new ArgumentException($"The module \"{moduleName}\" is not installed.", nameof(moduleName));
+        var declared = manifest.Entities.FirstOrDefault(e => e.Name == entity) ?? throw new ArgumentException($"The module \"{moduleName}\" declares no entity \"{entity}\".", nameof(entity));
+        return !declared.Auditing ? (null, null)
+            : (Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity, declared.Tenancy != Manifests.Tenancy.None ? _tenant.RequireTenantId() : null);
     }
 }

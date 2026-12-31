@@ -738,6 +738,59 @@ public abstract class DbImportContract
     }
 
     [Fact]
+    public async Task For_a_load_nothing_about_adopting_the_tables_is_asked_or_written()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+
+        await folder.ImportAsync(database, "--for-load");
+
+        var report = await File.ReadAllTextAsync(folder.PathOf("Shop.import.md"));
+        Assert.Contains("Written by `eolent db import --for-load`", report, StringComparison.Ordinal);
+        Assert.Contains("## Tables", report, StringComparison.Ordinal);
+        foreach (var part in new[] { "## Entities", "## Space", "## Grants", "## Risks", "compatibility.", "Identifier:", "required without" })
+        {
+            Assert.DoesNotContain(part, report, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(folder.PathOf("Shop.import.json"))!, "*.sql"));
+        Assert.Contains("eolent load add", folder.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_description_may_name_a_table_with_its_module_and_another_modules_entry_is_passed_over()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        var description = Path.Combine(Path.GetTempPath(), "eolent-describe-" + Guid.NewGuid().ToString("N") + ".json");
+        // Catalog's entries name a table that both have and one that this schema does not have; the plain entry of parties gives way to Shop's.
+        await File.WriteAllTextAsync(description, """
+            { "tables": {
+              "Shop.parties": { "columns": { "kind": { "codes": { "P": "Person" } } } },
+              "parties": { "columns": { "kind": { "codes": { "C": "Plain" } } } },
+              "Catalog.parties": { "columns": { "kind": { "codes": { "C": "Nothing" } } } },
+              "Catalog.no_such_table": { "entity": "Nothing" } } }
+            """);
+        try
+        {
+            Assert.Equal(0, await folder.RunAsync(database, "--module", "Catalog", "--tables", "categories"));
+            await folder.ImportAsync(database, "--tables", "parties", "--describe", description);
+
+            var codes = folder.Report().Table("parties")!.Columns.Single(static c => c.Column == "kind").Codes!;
+            Assert.Contains(codes, static c => c.Name == "Person");
+            Assert.DoesNotContain(codes, static c => c.Name is "Nothing" or "Plain");
+
+            await File.WriteAllTextAsync(description, """{ "tables": { "Shpo.parties": {} } }""");
+            Assert.NotEqual(0, await folder.RunAsync(database, "--module", "Shop", "--tables", "parties", "--describe", description));
+            Assert.Contains("no import/Shpo.import.json", folder.Output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(description);
+        }
+    }
+
+    [Fact]
     public async Task A_description_gives_names_codes_and_parts()
     {
         var database = await ShopAsync();

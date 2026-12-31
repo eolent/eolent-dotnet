@@ -116,7 +116,7 @@ public sealed partial class CliApp
 
         // A host that issues its own tokens and has nothing that answers "what may I do" gets the endpoint from this module, or the web project cannot sign anyone in.
         var program = host is null ? null : Path.Combine(Path.GetDirectoryName(host)!, "Program.cs");
-        var access = repeat ? record!.Access : program is not null && File.Exists(program) && HostWiring.NeedsAccessEndpoint(File.ReadAllText(program));
+        var access = repeat ? record!.Access : program is not null && HostWiring.NeedsAccessEndpoint(program);
         IReadOnlyList<GenFile> files;
         try
         {

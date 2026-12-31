@@ -19,11 +19,12 @@ internal static class LoadReportHtml
         ["Eolent.Validation.OutOfRange"] = "a number is out of range",
         ["Eolent.Validation.Duplicate"] = "the same value or row exists already",
         ["Eolent.Validation.UnknownValue"] = "it refers to something that is not there",
+        ["Eolent.Load.ReferenceErased"] = "it refers to a record that was erased here",
         ["defaulted"] = "a value was missing and a default was put in",
         ["no-owner"] = "nobody owns the record",
         ["unresolved"] = "it refers to something that is not there, so the field is empty",
         ["kept"] = "it was changed in the new application, which keeps its version",
-        ["gone"] = "the old row is no longer there; the record was kept",
+        ["gone"] = "the old row is no longer there, or the entry now leaves it out; the record was kept",
         ["deleted"] = "the record was deleted in the new application and stays so",
         ["erased"] = "the record was erased and is not loaded again",
         ["not-updatable"] = "the old row changed, but this record cannot be changed by a load",
@@ -32,6 +33,9 @@ internal static class LoadReportHtml
         ["unmatched-user"] = "an old user has no user here",
         ["inexact-time"] = "a time did not exist or existed twice in the time zone",
         ["outside-series"] = "a number does not have the shape of its series",
+        ["expired-history"] = "an old change is older than the audit log keeps entries, and was not carried",
+        ["missing-file"] = "an old file is not in the folder",
+        ["refused-file"] = "an old file was not taken: its type, size, name, content or path",
         ["unused-acceptance"] = "an accepted difference that no longer matches anything",
         ["trimmed"] = "spaces at the ends removed",
         ["blank"] = "a text of spaces became empty",
@@ -47,6 +51,7 @@ internal static class LoadReportHtml
             .Append(".failed{color:#a00}.passed{color:#060}tr{page-break-inside:avoid}.sign{margin-top:4em}</style></head><body>\n");
         var passed = report.Verdict == "passed";
         page.Append(CultureInfo.InvariantCulture, $"<h1 class=\"{report.Verdict}\">{(passed ? "PASSED: the old and the new data agree" : "NOT PASSED: the old and the new data do not agree yet")}</h1>\n");
+        page.Append(CultureInfo.InvariantCulture, $"<p><strong>{report.HoldsIf}</strong></p>\n");
         page.Append("<p><strong>This report holds personal data.</strong> Keep it where only those who need it can read it.</p>\n");
         Table(page, "What was compared", ["", ""],
         [
@@ -54,10 +59,10 @@ internal static class LoadReportHtml
             ["Application version", report.ApplicationVersion], ["Mapping", report.MappingFingerprint],
             ["The reader of the old database can also change it", report.SourceUserCanWrite ? "yes: give the load a user that only reads" : "no"],
         ]);
-        Table(page, "Rows", ["Records", "Old table", "Read", "New", "Updated", "Unchanged", "Kept", "Merged", "Not loaded", "Left out", "Deleted here", "Erased"],
-            report.Counts.Select(static c => new[] { c.Entity, c.Table, N(c.Read), N(c.Created), N(c.Updated), N(c.Unchanged), N(c.Kept), N(c.Merged), N(c.Rejected), N(c.LeftOut), N(c.Deleted), N(c.Erased) }));
-        Table(page, "Totals, old against new", ["Check", "Group", "Old", "New", "Difference", "Judged"],
-            report.Sums.Select(static s => new[] { s.Check, s.Group ?? string.Empty, s.Source, s.Target, s.Difference, s.Difference == "0" ? "agrees" : s.Accepted ? "accepted: " + s.Reason : "DOES NOT AGREE" }));
+        Table(page, "Rows", ["Records", "Old table", "Read", "New", "Updated", "Unchanged", "Kept", "Merged", "Not loaded", "Left out", "Deleted here", "Erased", "Old row not there", "Old row left out"],
+            report.Counts.Select(static c => new[] { c.Entity, c.Table, N(c.Read), N(c.Created), N(c.Updated), N(c.Unchanged), N(c.Kept), N(c.Merged), N(c.Rejected), N(c.LeftOut), N(c.Deleted), N(c.Erased), N(c.GoneAbsent), N(c.GoneLeftOut) }));
+        Table(page, "Totals, old against new", ["Check", "Group", "Old", "New", "Difference", "Of it from merged rows", "Judged"],
+            report.Sums.Select(static s => new[] { s.Check, s.Group ?? string.Empty, s.Source, s.Target, s.Difference, s.Merged, s.Difference == "0" ? "agrees" : s.Accepted ? "accepted: " + s.Reason : "DOES NOT AGREE" }));
         Table(page, "Rows that were not loaded", ["Records", "Old row", "Field", "Why", "Judged"],
             report.Rejected.Select(static r => new[] { r.Entity, r.LegacyId, r.Field ?? string.Empty, Say(r.Code), r.Accepted ? "accepted: " + r.Reason : "NOT ACCEPTED" }));
         Table(page, "Changed both here and in the old system", ["Records", "Old row", "Judged"],

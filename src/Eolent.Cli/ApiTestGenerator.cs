@@ -267,7 +267,7 @@ internal static class ApiTestGenerator
                     }
 
                     using var client = host.Client(@Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
-                    var search = "/api/v1/@plural@?limit=2&includeTotal=true{{(EntityDefinition.CanSort(named) ? $"&sort={named.Wire}" : string.Empty)}}&q=" + Uri.EscapeDataString({{named.Sample}});
+                    var search = "/api/v1/@segment@?limit=2&includeTotal=true{{(EntityDefinition.CanSort(named) ? $"&sort={named.Wire}" : string.Empty)}}&q=" + Uri.EscapeDataString({{named.Sample}});
                     using var first = await client.GetAsync(new Uri(search, UriKind.Relative));
                     Assert.Equal(HttpStatusCode.OK, first.StatusCode);
                     var page = await @Module@ApiHost.ReadAsync(first);

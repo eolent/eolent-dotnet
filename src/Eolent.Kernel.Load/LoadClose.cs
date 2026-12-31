@@ -18,6 +18,9 @@ public sealed class LoadCloseRequest
 
     /// <summary>Asked before anything is changed: true closes. A command line asks the person here, and never answers for them.</summary>
     public required Func<CancellationToken, Task<bool>> Confirm { get; init; }
+
+    /// <summary>Only says whether the load can be closed: nothing is asked and nothing is changed.</summary>
+    public bool DryRun { get; init; }
 }
 
 public static partial class LoadRunner
@@ -57,6 +60,11 @@ public static partial class LoadRunner
                     if (reason is not null)
                     {
                         throw new LoadRefusedException($"The load of \"{source}\" cannot be closed: {reason}.");
+                    }
+
+                    if (request.DryRun)
+                    {
+                        return 0;
                     }
 
                     if (!await request.Confirm(cancellationToken).ConfigureAwait(false))

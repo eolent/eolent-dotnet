@@ -294,6 +294,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     private static string? FilterProblem(EntityField f)
         => f.IsSecret || f.Long ? $"\"{f.Name}\" cannot be filterable: a list is not filtered by a secret or by long text"
         : f.Name is "SearchText" or "SortBy" or "Ascending" or "Deleted" ? $"\"{f.Name}\" cannot be filterable: the list has a parameter of that name; choose another name"
+        : f.Type == FieldType.String && f.Length > MaxSortLength ? $"\"{f.Name}\" cannot be filterable: a text of more than {MaxSortLength} characters does not fit into an index"
         : null;
 
     private const int MaxSortLength = 500;
@@ -349,7 +350,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return (rows, null);
     }
 
-    private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "Id", "TenantId", "CreatedAt", "UpdatedAt", "Version", "Cleared" };
+    private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "Id", "TenantId", "CreatedAt", "UpdatedAt", "Version", "Cleared", "LegacyId" };
 
     private static readonly string[] SecretSuffixes = ["Password", "Secret", "Token", "ApiKey", "PrivateKey"];
 
