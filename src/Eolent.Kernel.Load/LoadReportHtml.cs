@@ -23,7 +23,7 @@ internal static class LoadReportHtml
         ["no-owner"] = "nobody owns the record",
         ["unresolved"] = "it refers to something that is not there, so the field is empty",
         ["kept"] = "it was changed in the new application, which keeps its version",
-        ["gone"] = "the old row is no longer there; the record was kept",
+        ["gone"] = "the old row is no longer there, or the entry now leaves it out; the record was kept",
         ["deleted"] = "the record was deleted in the new application and stays so",
         ["erased"] = "the record was erased and is not loaded again",
         ["not-updatable"] = "the old row changed, but this record cannot be changed by a load",
@@ -55,8 +55,8 @@ internal static class LoadReportHtml
             ["Application version", report.ApplicationVersion], ["Mapping", report.MappingFingerprint],
             ["The reader of the old database can also change it", report.SourceUserCanWrite ? "yes: give the load a user that only reads" : "no"],
         ]);
-        Table(page, "Rows", ["Records", "Old table", "Read", "New", "Updated", "Unchanged", "Kept", "Merged", "Not loaded", "Left out", "Deleted here", "Erased"],
-            report.Counts.Select(static c => new[] { c.Entity, c.Table, N(c.Read), N(c.Created), N(c.Updated), N(c.Unchanged), N(c.Kept), N(c.Merged), N(c.Rejected), N(c.LeftOut), N(c.Deleted), N(c.Erased) }));
+        Table(page, "Rows", ["Records", "Old table", "Read", "New", "Updated", "Unchanged", "Kept", "Merged", "Not loaded", "Left out", "Deleted here", "Erased", "Old row not there", "Old row left out"],
+            report.Counts.Select(static c => new[] { c.Entity, c.Table, N(c.Read), N(c.Created), N(c.Updated), N(c.Unchanged), N(c.Kept), N(c.Merged), N(c.Rejected), N(c.LeftOut), N(c.Deleted), N(c.Erased), N(c.GoneAbsent), N(c.GoneLeftOut) }));
         Table(page, "Totals, old against new", ["Check", "Group", "Old", "New", "Difference", "Of it from merged rows", "Judged"],
             report.Sums.Select(static s => new[] { s.Check, s.Group ?? string.Empty, s.Source, s.Target, s.Difference, s.Merged, s.Difference == "0" ? "agrees" : s.Accepted ? "accepted: " + s.Reason : "DOES NOT AGREE" }));
         Table(page, "Rows that were not loaded", ["Records", "Old row", "Field", "Why", "Judged"],

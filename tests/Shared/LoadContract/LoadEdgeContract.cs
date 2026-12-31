@@ -51,6 +51,37 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task Delete_gone_counts_an_absent_old_row_and_a_left_out_one_apart()
+    {
+        await using var host = await HostAsync();
+        var open = Projects.Replace("\"key\": [\"id\"],", "\"key\": [\"id\"], \"where\": [{ \"column\": \"state\", \"equals\": \"open\" }],", StringComparison.Ordinal);
+        var rows = new[] { Old(1, "one"), Old(2, "two"), Old(3, "three") };
+        foreach (var row in rows)
+        {
+            row["state"] = "open";
+        }
+
+        Write("projects", [.. rows]);
+        await RunAsync(host, mapping: open);
+        rows[1]["state"] = "closed";
+        Write("projects", [rows[0], rows[1]]);
+
+        var kept = await RunAsync(host, mapping: open);
+        Assert.Equal((1, 1), (kept.Entries[0].GoneAbsent, kept.Entries[0].GoneLeftOut));
+
+        LoadConfirmation? asked = null;
+        var deleted = await RunAsync(host, mapping: open, deleteGone: true, confirm: (counts, _) =>
+        {
+            asked = counts;
+            return Task.FromResult(true);
+        });
+
+        Assert.Equal(new LoadConfirmation(0, 2) { DeletedLeftOut = 1 }, asked);
+        Assert.Equal((2, 1, 1), (deleted.DeletedGone, deleted.Entries[0].GoneAbsent, deleted.Entries[0].GoneLeftOut));
+        Assert.Equal(["one"], await ProjectsAsync(host));
+    }
+
+    [Fact]
     public async Task A_change_made_while_a_record_is_being_deleted_keeps_the_record()
     {
         await using var host = await HostAsync();

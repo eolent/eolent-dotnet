@@ -70,6 +70,14 @@ public sealed class LoadRequest
 /// <param name="Deleted">The records that the run would delete.</param>
 public sealed record LoadConfirmation(int Overwritten, int Deleted)
 {
+    /// <summary>Those of <see cref="Deleted"/> whose old row is still there and that the entry now leaves out; the old rows of the others are no longer there.</summary>
+    public int DeletedLeftOut { get; init; }
+
+    // The two ways an old record is gone, told apart where a person is asked: a change of "where" is easy to make by mistake.
+    internal string Cases()
+        => Deleted == 0 ? string.Empty
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $" ({Deleted - DeletedLeftOut} whose old row is no longer there, {DeletedLeftOut} whose old row is there but the entry leaves it out)");
+
     /// <summary>Whether the run would change none.</summary>
     public bool IsEmpty => Overwritten == 0 && Deleted == 0;
 }
@@ -226,7 +234,7 @@ public static partial class LoadRunner
     // The rows of an entry that it keeps, prepared, each with the number of rows that have its key: they follow each other.
     private static async IAsyncEnumerable<(PreparedRow Row, int Rows)> RowsOfAsync(
         ILoadSnapshot snapshot, LoadPlan plan, string source, PlanEntry entry, IReadOnlyDictionary<string, Guid?>? users, LoadEntryResult? result,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken, HashSet<string>? leftOut = null)
     {
         PreparedRow? previous = null;
         var rows = 0;
@@ -242,6 +250,11 @@ public static partial class LoadRunner
                 if (result is not null)
                 {
                     result.LeftOut++;
+                }
+
+                if (leftOut is not null && MapKeyOf(source, entry, values) is { } leftOutKey)
+                {
+                    leftOut.Add(leftOutKey);
                 }
 
                 continue;
@@ -265,6 +278,19 @@ public static partial class LoadRunner
         if (previous is not null)
         {
             yield return (previous, rows);
+        }
+    }
+
+    // The key of a row in the load map; null when the row has no usable key, so that no record was made from it.
+    private static string? MapKeyOf(string source, PlanEntry entry, object?[] row)
+    {
+        try
+        {
+            return LoadValues.Key(row.Take(entry.Read.KeyLength)) is { } key ? LegacyIds.Sha256(LegacyIds.Of(source, entry.Mapping.Name, key).LegacyId) : null;
+        }
+        catch (LoadRowException)
+        {
+            return null;
         }
     }
 
@@ -294,6 +320,9 @@ public static partial class LoadRunner
         private Dictionary<string, Guid?>? _users;
         // The keys of the rows each entry read and keeps: what is in the map and not here is gone.
         private readonly Dictionary<PlanEntry, HashSet<string>> _seen = [];
+
+        // The keys of the rows each entry read and leaves out: a record that is gone and has one of them still has its old row.
+        private readonly Dictionary<PlanEntry, HashSet<string>> _leftOut = [];
         private LoadConfirmation _confirmed = new(0, 0);
         private int _overwritten;
         private int _deletedGone;
@@ -345,7 +374,7 @@ public static partial class LoadRunner
                     await LaterAsync(snapshot, entry, result, cancellationToken).ConfigureAwait(false);
                 }
 
-                await GoneAsync(cancellationToken).ConfigureAwait(false);
+                await GoneAsync(results, cancellationToken).ConfigureAwait(false);
 
                 // What the last passes wrote is in the read models too.
                 foreach (var module in plan.Entries.Where(e => e.Mapping.Later.Count > 0 || _deletedGone > 0).Select(static e => e.Writer.Module).Distinct(StringComparer.Ordinal))
@@ -373,7 +402,8 @@ public static partial class LoadRunner
         {
             var batch = new List<PreparedRow>(request.BatchSize);
             var seen = _seen[entry] = new HashSet<string>(StringComparer.Ordinal);
-            await foreach (var (row, rows) in ReadRowsAsync(snapshot, entry, result, cancellationToken).ConfigureAwait(false))
+            var leftOut = _leftOut[entry] = new HashSet<string>(StringComparer.Ordinal);
+            await foreach (var (row, rows) in ReadRowsAsync(snapshot, entry, result, cancellationToken, leftOut).ConfigureAwait(false))
             {
                 Notice(entry, row);
                 if (row.LegacyKey is { } key)
@@ -423,8 +453,8 @@ public static partial class LoadRunner
             }
         }
 
-        private IAsyncEnumerable<(PreparedRow Row, int Rows)> ReadRowsAsync(ILoadSnapshot snapshot, PlanEntry entry, LoadEntryResult? result, CancellationToken cancellationToken)
-            => RowsOfAsync(snapshot, plan, request.Mapping.Source, entry, _users, result, cancellationToken);
+        private IAsyncEnumerable<(PreparedRow Row, int Rows)> ReadRowsAsync(ILoadSnapshot snapshot, PlanEntry entry, LoadEntryResult? result, CancellationToken cancellationToken, HashSet<string>? leftOut = null)
+            => RowsOfAsync(snapshot, plan, request.Mapping.Source, entry, _users, result, cancellationToken, leftOut);
 
         private void Reject(PlanEntry entry, LoadEntryResult result, PreparedRow row, LoadRowException rejection)
         {
