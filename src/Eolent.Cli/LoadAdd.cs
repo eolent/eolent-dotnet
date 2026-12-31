@@ -103,8 +103,11 @@ internal static partial class LoadAdd
         }
 
         var app = Path.GetFileName(host)[..^".Host.csproj".Length];
+        var hostProgramPath = Path.Combine(Path.GetDirectoryName(host)!, "Program.cs");
+        var hostProgram = await File.ReadAllTextAsync(hostProgramPath).ConfigureAwait(false);
+        var addOns = LoadAddOns.Installed(hostProgram);
         var (entities, unreadable) = AppEntities(root);
-        if (entities.Count == 0)
+        if (entities.Count == 0 && addOns.Count == 0)
         {
             session.Fail(unreadable.Count == 0
                 ? "the application's modules have no Create<Entity> record: add the entities first (`eolent module add`, `eolent entity add`)."
@@ -112,8 +115,8 @@ internal static partial class LoadAdd
             return null;
         }
 
-        var draft = Fill(source, parsed.Count > 0 ? parsed : [FromDescription(names!)], entities, unreadable, parsed.Count == 0);
-        if (draft.Writers.Count == 0)
+        var draft = Fill(source, parsed.Count > 0 ? parsed : [FromDescription(names!)], entities, unreadable, parsed.Count == 0, addOns);
+        if (draft.Writers.Count == 0 && addOns.Count == 0)
         {
             session.Fail("no table of the description matches an entity of the application: name the entities in the description file (--describe). " + string.Join(" ", draft.Gaps.Take(5)));
             return null;
@@ -122,10 +125,60 @@ internal static partial class LoadAdd
         var project = Path.Combine(root, "src", app + ".Load");
         var csproj = Path.Combine(project, app + ".Load.csproj");
         var created = !File.Exists(csproj);
-        Keep(session, csproj, ProjectFile(app));
-        Keep(session, Path.Combine(project, "Program.cs"), ProgramFile(app, File.ReadAllText(Path.Combine(Path.GetDirectoryName(host)!, "Program.cs")), draft.Writers));
-        Keep(session, Path.Combine(root, "load", "mapping.json"), draft.Mapping);
-        Keep(session, Path.Combine(root, "load", "gaps.md"), "# What `eolent load add` could not fill in\n\n" + (draft.Gaps.Count == 0 ? "Nothing.\n" : string.Concat(draft.Gaps.Select(static g => "- " + g + "\n"))));
+        var program = Path.Combine(project, "Program.cs");
+        var mapping = Path.Combine(root, "load", "mapping.json");
+        var gaps = new List<string>(draft.Gaps);
+        // What the mapping of the person names is written too, and what the draft has that theirs lacks is told.
+        var mapped = File.Exists(mapping) ? Targets(await File.ReadAllTextAsync(mapping).ConfigureAwait(false)) : null;
+        if (mapped is not null)
+        {
+            gaps.AddRange(draft.Writers.DistinctBy(static w => w.Full).Where(w => !mapped.Contains(w.Full)).Select(static w => $"load/mapping.json has no entry for {w.Full}: add one, or it is not loaded."));
+        }
+
+        var writers = draft.Writers.Concat(entities.Where(e => mapped?.Contains(e.Full) == true)).DistinctBy(static w => w.Full).ToList();
+        var record = Path.Combine(root, "load", "added.txt");
+        var done = File.Exists(record)
+            ? (await File.ReadAllLinesAsync(record).ConfigureAwait(false)).Where(static l => l.Length > 0 && l[0] != '#').ToHashSet(StringComparer.Ordinal)
+            : [];
+        // A package of an add-on that the person removed with its writers is not added again.
+        var newAddOns = addOns.Where(a => !done.Contains("add-on " + a.Name)).ToList();
+        if (File.Exists(csproj))
+        {
+            foreach (var addOn in newAddOns)
+            {
+                session.Edit(csproj, $"the load package of {addOn.Name}", text => HostWiring.AddPackageReference(text, $"Eolent.{addOn.Name}.Load"));
+            }
+        }
+        else
+        {
+            session.WriteFile(csproj, ProjectFile(app, addOns));
+        }
+
+        var added = writers.Select(static w => (
+            Probe: $@"\b{Regex.Escape(w.Namespace)}\.(?:Domain\.{w.Name}\b|Application\.(?:Load|Create){w.Name}\b)",
+            Name: w.Full,
+            Text: w.Loads ? LoadingWriter(w) : CreatingWriter(w))).ToList();
+        string loadProgram;
+        if (File.Exists(program))
+        {
+            var before = await File.ReadAllTextAsync(program).ConfigureAwait(false);
+            loadProgram = before;
+            session.Edit(program, "what the application got since: modules, add-ons and writers", text => loadProgram = LoadAddOns.Extend(text, hostProgram, addOns, added, done, gaps));
+        }
+        else
+        {
+            loadProgram = ProgramFile(app, hostProgram, writers, addOns);
+            session.WriteFile(program, loadProgram);
+            // Nothing is added to what was just written: this notes what it holds.
+            _ = LoadAddOns.Extend(loadProgram, hostProgram, addOns, added, done, []);
+        }
+
+        gaps.InsertRange(0, LoadAddOns.Setup(hostProgram, loadProgram, addOns));
+        Keep(session, mapping, draft.Mapping);
+        var gapsFile = Path.Combine(root, "load", "gaps.md");
+        var repeated = File.Exists(gapsFile);
+        var told = WriteGaps(session, gapsFile, [.. gaps.Distinct(StringComparer.Ordinal)], mapped is not null, done);
+        WriteRecord(session, record, done);
 
         session.Edit(host, "lets the load project use the host's database context", text => text.Contains($"InternalsVisibleTo Include=\"{app}.Load\"", StringComparison.Ordinal)
             ? text
@@ -144,7 +197,11 @@ internal static partial class LoadAdd
         var packages = Path.Combine(root, "Directory.Packages.props");
         if (File.Exists(packages))
         {
-            session.Edit(packages, "the version of Eolent.Kernel.Load", static xml => HostWiring.AddPackageVersion(xml, "Eolent.Kernel.Load"));
+            // A project that is written anew references every add-on; in one that exists, only what is new needs a version.
+            foreach (var package in (created ? addOns : newAddOns).Select(static a => $"Eolent.{a.Name}.Load").Prepend("Eolent.Kernel.Load"))
+            {
+                session.Edit(packages, "the version of " + package, xml => HostWiring.AddPackageVersion(xml, package));
+            }
         }
 
         var ignore = Path.Combine(root, ".gitignore");
@@ -172,11 +229,11 @@ internal static partial class LoadAdd
             }
         }
 
-        session.Gaps.AddRange(draft.Gaps);
+        session.Gaps.AddRange(told);
         // After a step that failed there is nothing to apply or to plan yet.
         if (!session.Failed)
         {
-            session.Next.Add($"Read load/gaps.md ({draft.Gaps.Count}) and finish load/mapping.json and its checks");
+            session.Next.Add($"Read load/gaps.md ({told.Count}{(repeated ? " new" : string.Empty)}) and finish load/mapping.json and its checks");
             session.Next.Add("`eolent migrations add AddLoadMap`, then apply it to the database of the application");
             session.Next.Add("Set the variables: APP_CONNECTION (the application's database), EOLENT_LOAD_SOURCE (the old one, a user that only reads), and for a run `set -a; . load/load-key.env; set +a` (keep a copy of the key outside the repository)");
             session.Next.Add("Then `eolent load plan`");
@@ -208,6 +265,105 @@ internal static partial class LoadAdd
         lines.Insert(StatementEnd(lines, at) + 1, "// The tables of a load from an old system (spec/load.md): in this application's migrations.\nbuilder.Services.AddEolentLoadMap();");
         return string.Join('\n', lines);
     }
+
+    // The entities a mapping names, or null when it cannot be read: the load says why.
+    private static HashSet<string>? Targets(string mapping)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(mapping, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            return json.RootElement.TryGetProperty("entities", out var entities) && entities.ValueKind == JsonValueKind.Array
+                ? [.. entities.EnumerateArray().Select(static e => e.TryGetProperty("target", out var target) ? target.ToString() : string.Empty)]
+                : [];
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // What has been put into the load project and listed as a gap, so that a repeat does not put back what a person removed.
+    private static void WriteRecord(Session session, string path, HashSet<string> done)
+    {
+        const string Head = "# What `eolent load add` has put into the load project and listed in gaps.md. A line here is not added again: delete it to have it added.\n";
+        var text = Head + string.Concat(done.Order(StringComparer.Ordinal).Select(static d => d + "\n"));
+        if (File.Exists(path))
+        {
+            session.Edit(path, "what the load project got", _ => text);
+        }
+        else
+        {
+            session.WriteFile(path, text);
+        }
+    }
+
+    // The list of what is left to a person. One that exists keeps what it says and gets what is new; an item of the command that no longer holds goes. An item that a person deleted stays deleted: done names what was listed.
+    // Answers what it got.
+    private static List<string> WriteGaps(Session session, string path, List<string> gaps, bool mappingRead, HashSet<string> done)
+    {
+        const string Head = "# What `eolent load add` could not fill in\n\n";
+        const string Nothing = "Nothing.";
+        // A gap of several lines, such as one with the writer to add by hand, is one item of the list.
+        static string Item(string gap) => "- " + string.Join('\n', gap.Split('\n').Select(static (l, i) => i == 0 || l.Length == 0 ? l : "  " + l));
+
+        // The first line names a gap; the code under it may change with the writer.
+        static string Key(string gap) => "gap " + gap.Split('\n')[0];
+        // An item that the command takes out when it no longer holds, so that it is listed again when it holds again.
+        bool Passing(string line) => line == "- " + LoadAddOns.PaymentStateNeeded
+            || (mappingRead && line.StartsWith("- load/mapping.json has no entry for ", StringComparison.Ordinal))
+            || Unplaced().IsMatch(line);
+        var current = gaps.Select(Key).ToHashSet(StringComparer.Ordinal);
+        var listedBefore = done.ToHashSet(StringComparer.Ordinal);
+        done.RemoveWhere(k => k.StartsWith("gap ", StringComparison.Ordinal) && Passing("- " + k[4..]) && !current.Contains(k));
+        done.UnionWith(current);
+
+        if (!File.Exists(path))
+        {
+            session.WriteFile(path, Head + (gaps.Count == 0 ? Nothing + "\n" : string.Concat(gaps.Select(static g => Item(g) + "\n"))));
+            return gaps;
+        }
+
+        var added = new List<string>();
+        session.Edit(path, "what is new since it was written", text =>
+        {
+            var lines = text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').ToList();
+            var removed = 0;
+            for (var i = lines.Count - 1; i >= 0; i--)
+            {
+                if (!Passing(lines[i]) || current.Contains(Key(lines[i][2..])))
+                {
+                    continue;
+                }
+
+                // The item and the lines under it, such as its block of code.
+                var end = i + 1;
+                while (end < lines.Count && (lines[end].Length == 0 || lines[end].StartsWith("  ", StringComparison.Ordinal)))
+                {
+                    end++;
+                }
+
+                lines.RemoveRange(i, end - i);
+                removed++;
+            }
+
+            var known = "\n" + string.Join('\n', lines) + "\n";
+            added = gaps.Where(g => !listedBefore.Contains(Key(g)) && !known.Contains("\n" + Item(g) + "\n", StringComparison.Ordinal)).ToList();
+            if (added.Count == 0 && removed == 0)
+            {
+                return text;
+            }
+
+            lines.RemoveAll(static l => l == Nothing);
+            lines.AddRange(added.Select(Item));
+            var listed = lines.Any(static l => l.StartsWith("- ", StringComparison.Ordinal));
+            return string.Join('\n', lines).TrimEnd('\n') + (listed ? "\n" : "\n\n" + Nothing + "\n");
+        });
+        return added;
+    }
+
+    // An item for a writer or a module that had no place to go to.
+    [GeneratedRegex(@"^- (the writers? of [\w.]+: the load project's Program\.cs has no line |\w+Module: register it in the load project's Program\.cs )")]
+    private static partial Regex Unplaced();
 
     // The line that ends the statement starting at `start`: one that closes it, outside any block it opened.
     private static int StatementEnd(IReadOnlyList<string> lines, int start)
@@ -495,7 +651,7 @@ internal static partial class LoadAdd
 
     private sealed record Entry(AppEntity Target, ReportTable Table, string Key, List<(AppField Field, JsonObject Rule, string? RefTarget, ReportColumn Column)> Fields);
 
-    internal static Draft Fill(string source, IReadOnlyList<ImportReport> reports, IReadOnlyList<AppEntity> app, IReadOnlyList<Unreadable> unreadable, bool namesOnly)
+    internal static Draft Fill(string source, IReadOnlyList<ImportReport> reports, IReadOnlyList<AppEntity> app, IReadOnlyList<Unreadable> unreadable, bool namesOnly, IReadOnlyList<LoadAddOns.AddOn>? addOns = null)
     {
         // Named whether or not a table of the description is theirs: such an entity must not be silently missing.
         var gaps = unreadable.Select(static u => $"{u.Module}.{u.Entity} is not loaded: {u.Reason}.").ToList();
@@ -518,6 +674,12 @@ internal static partial class LoadAdd
                 if (target is null && unreadable.FirstOrDefault(u => Plain(u.Entity) == Plain(entity.Name)) is { } known)
                 {
                     gaps.Add($"table {table.Table}: {known.Module}.{known.Entity} cannot be loaded: {known.Reason}.");
+                    continue;
+                }
+
+                if (target is null && matches.Count == 0 && addOns?.FirstOrDefault(a => a.Entities.Any(e => Plain(e) == Plain(entity.Name))) is { } addOn)
+                {
+                    gaps.Add($"table {table.Table}: {addOn.Name}.{addOn.Entities.First(e => Plain(e) == Plain(entity.Name))} is written by the {addOn.Name} add-on: add its entry to load/mapping.json by hand.");
                     continue;
                 }
 
@@ -738,7 +900,7 @@ internal static partial class LoadAdd
         }
     }
 
-    private static string ProjectFile(string app) => $"""
+    private static string ProjectFile(string app, IReadOnlyList<LoadAddOns.AddOn> addOns) => $"""
         <Project Sdk="Microsoft.NET.Sdk">
 
           <!-- The load program of this application (spec/load.md): run by a person or a build step, never by the web host. -->
@@ -750,7 +912,7 @@ internal static partial class LoadAdd
 
           <ItemGroup>
             <FrameworkReference Include="Microsoft.AspNetCore.App" />
-            <PackageReference Include="Eolent.Kernel.Load" />
+            <PackageReference Include="Eolent.Kernel.Load" />{string.Concat(addOns.Select(static a => $"\n    <PackageReference Include=\"Eolent.{a.Name}.Load\" />"))}
           </ItemGroup>
 
           <ItemGroup>
@@ -816,13 +978,15 @@ internal static partial class LoadAdd
 
         """);
 
-    private static string ProgramFile(string app, string hostProgram, IReadOnlyList<AppEntity> writers)
+    private static string ProgramFile(string app, string hostProgram, IReadOnlyList<AppEntity> writers, IReadOnlyList<LoadAddOns.AddOn> addOns)
     {
         var usings = hostProgram.ReplaceLineEndings("\n").Split('\n').Where(static l => l.StartsWith("using ", StringComparison.Ordinal) && l.EndsWith(';') && !l.Contains('('))
             .Concat([$"using {app}.Host;", "using Eolent.Kernel.Load;", "using System;", "using System.Threading.Tasks;", "using Microsoft.Extensions.DependencyInjection;", "using Microsoft.Extensions.Logging;", "using Microsoft.Extensions.Logging.Console;", "using Microsoft.Extensions.Configuration;", "using Microsoft.AspNetCore.Builder;"])
+            .Concat(addOns.Select(LoadAddOns.Using))
             .Distinct(StringComparer.Ordinal);
         var registrations = Registrations(hostProgram);
-        var entries = string.Concat(writers.DistinctBy(static w => w.Full).Select(static w => w.Loads ? LoadingWriter(w) : CreatingWriter(w)));
+        var entries = string.Concat(writers.Select(static w => w.Loads ? LoadingWriter(w) : CreatingWriter(w)))
+            + string.Concat(addOns.Select(static a => "        " + LoadAddOns.Call(a) + "\n"));
         return $$"""
             // The load program of this application (spec/load.md), written by `eolent load add`. It registers what the host registers: keep the two alike.
             #pragma warning disable IDE0005

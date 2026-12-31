@@ -272,6 +272,230 @@ public sealed class LoadAddTests : IDisposable
         Assert.Contains("\"placedOn\"", Read("load/mapping.json"), StringComparison.Ordinal);
     }
 
+    private const string AddOnsHost = """
+        using Acme.Sales.Api;
+        using Eolent.Invoicing.Api;
+        using Eolent.Kernel.Data;
+        using Eolent.Parties.Api;
+        using Eolent.Payments.Api;
+
+        var builder = WebApplication.CreateBuilder(args);
+        var connection = builder.Configuration["APP_CONNECTION"];
+        builder.Services.AddEolent(modules =>
+        {
+            modules.AddModule(new SalesModule());
+            modules.AddModule(new PartiesModule());
+            modules.AddModule(new InvoicingModule());
+            modules.AddModule(new PaymentsModule());
+        });
+        builder.Services.AddEolentData<HostContext>((_, options) => options.UseEolentPostgreSql(connection));
+
+        var app = builder.Build();
+        app.Run();
+        """;
+
+    [Fact]
+    public async Task The_add_ons_that_have_writers_for_a_load_are_registered_and_what_their_load_needs_is_named()
+    {
+        Write("src/Acme.Host/Program.cs", AddOnsHost);
+        Write("import/Sales.import.json", Report.Replace("{ \"name\": \"AuditNote\", \"plural\": \"AuditNotes\", \"root\": \"audit_note\" }", "{ \"name\": \"Company\", \"plural\": \"Companies\", \"root\": \"audit_note\" }", StringComparison.Ordinal));
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        var program = Read("src/Acme.Load/Program.cs");
+        foreach (var addOn in new[] { "Parties", "Invoicing", "Payments" })
+        {
+            Assert.Contains($"using Eolent.{addOn}.Load;", program, StringComparison.Ordinal);
+            Assert.Contains($"builder.Services.Add{addOn}LoadWriters();", program, StringComparison.Ordinal);
+            Assert.Contains($"<PackageReference Include=\"Eolent.{addOn}.Load\" />", Read("src/Acme.Load/Acme.Load.csproj"), StringComparison.Ordinal);
+            Assert.Contains($"<PackageVersion Include=\"Eolent.{addOn}.Load\"", Read("Directory.Packages.props"), StringComparison.Ordinal);
+        }
+
+        Assert.True(program.IndexOf("AddPartiesLoadWriters", StringComparison.Ordinal) < program.IndexOf("AddInvoicingLoadWriters", StringComparison.Ordinal));
+        var gaps = Read("load/gaps.md");
+        Assert.Contains("AcceptsPaymentState = true", gaps, StringComparison.Ordinal);
+        Assert.Contains("table audit_note: Parties.Company is written by the Parties add-on", gaps, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_repeat_adds_what_the_application_got_since_and_keeps_what_a_person_changed()
+    {
+        Write("import/Sales.import.json", Report);
+        Assert.Equal(0, await RunAsync("load", "add"));
+        var path = "src/Acme.Load/Program.cs";
+        Write(path, Read(path).Replace("builder.Services.AddEolentLoad();", "builder.Services.AddEolentLoad();\n        builder.Services.AddSingleton<MyUsers>();", StringComparison.Ordinal));
+        var mapping = Read("load/mapping.json").Replace("\"UTC\"", "\"Europe/Prague\"", StringComparison.Ordinal);
+        Write("load/mapping.json", mapping);
+
+        // Nothing new: nothing changes.
+        var before = Read(path);
+        Assert.Equal(0, await RunAsync("load", "add"));
+        Assert.Equal(before, Read(path));
+
+        // An entity and an add-on that came since.
+        Entity("AuditNote", "string Text");
+        Write("import/Sales.import.json", Report.Replace("{ \"table\": \"audit_note\", \"key\": { \"column\": \"id\" }, \"columns\": [] }", "{ \"table\": \"audit_note\", \"key\": { \"column\": \"id\" }, \"columns\": [ { \"column\": \"text\", \"property\": \"Text\" } ] }", StringComparison.Ordinal));
+        Write("src/Acme.Host/Program.cs", Read("src/Acme.Host/Program.cs")
+            .Replace("using Acme.Sales.Api;", "using Acme.Sales.Api;\nusing Eolent.Parties.Api;", StringComparison.Ordinal)
+            .Replace("modules.AddModule(new SalesModule());", "modules.AddModule(new SalesModule());\n    modules.AddModule(new PartiesModule());", StringComparison.Ordinal)
+            .Replace("builder.Services.AddEolentAudit();", "builder.Services.AddEolentAudit();\nbuilder.Services.AddEolentSettings();", StringComparison.Ordinal));
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        var program = Read(path);
+        Assert.Contains("builder.Services.AddSingleton<MyUsers>();", program, StringComparison.Ordinal);
+        Assert.Contains("modules.AddModule(new PartiesModule());", program, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddEolentSettings();", program, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddPartiesLoadWriters();", program, StringComparison.Ordinal);
+        Assert.Contains("using Eolent.Parties.Load;", program, StringComparison.Ordinal);
+        Assert.Contains("new LoadWriter<Acme.Sales.Application.CreateAuditNote>", program, StringComparison.Ordinal);
+        Assert.Single(program.Split("new LoadWriter<Acme.Sales.Application.CreateOrder>").Skip(1));
+        Assert.Single(program.Split("AddEolentData<").Skip(1));
+        // The mapping is the person's: what it lacks is told, not written.
+        Assert.Equal(mapping, Read("load/mapping.json"));
+        Assert.Contains("load/mapping.json has no entry for Sales.AuditNote", Read("load/gaps.md"), StringComparison.Ordinal);
+        Assert.Contains("Eolent.Parties.Load", Read("src/Acme.Load/Acme.Load.csproj"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_repeat_tells_once_what_it_cannot_place_and_adds_no_module_that_the_host_has_only_in_a_comment()
+    {
+        Write("import/Sales.import.json", Report);
+        Assert.Equal(0, await RunAsync("load", "add"));
+        var path = "src/Acme.Load/Program.cs";
+        // Without this line nothing says where a writer goes.
+        Write(path, Read(path).Replace("await using var app = builder.Build();", "var app = builder.Build();", StringComparison.Ordinal));
+        Entity("AuditNote", "string Text");
+        Write("import/Sales.import.json", Report.Replace("{ \"table\": \"audit_note\", \"key\": { \"column\": \"id\" }, \"columns\": [] }", "{ \"table\": \"audit_note\", \"key\": { \"column\": \"id\" }, \"columns\": [ { \"column\": \"text\", \"property\": \"Text\" } ] }", StringComparison.Ordinal));
+        Write("src/Acme.Host/Program.cs", Read("src/Acme.Host/Program.cs")
+            .Replace("modules.AddModule(new SalesModule());", "modules.AddModule(new SalesModule());\n    // modules.AddModule(new PartiesModule());", StringComparison.Ordinal));
+
+        Assert.Equal(0, await RunAsync("load", "add", "--json"));
+        var gaps = Read("load/gaps.md");
+        var said = _output.ToString().Length;
+        Assert.Equal(0, await RunAsync("load", "add", "--json"));
+
+        Assert.DoesNotContain("the writer of Sales.AuditNote", _output.ToString()[said..], StringComparison.Ordinal);
+        Assert.Contains("the writer of Sales.AuditNote", _output.ToString()[..said], StringComparison.Ordinal);
+        Assert.Contains("the writer of Sales.AuditNote", gaps, StringComparison.Ordinal);
+        Assert.Equal(gaps, Read("load/gaps.md"));
+        // One item, with the writer as a block of code inside it.
+        Assert.Contains("Add it by hand:\n  ```csharp\n  builder.Services.AddEolentLoadWriter(", gaps, StringComparison.Ordinal);
+        Assert.All(gaps.Split('\n').Skip(2).Where(static l => l.Length > 0), static l => Assert.True(l.StartsWith("- ", StringComparison.Ordinal) || l.StartsWith("  ", StringComparison.Ordinal), l));
+        Assert.DoesNotContain("PartiesModule", Read(path), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_deleted_gap_stays_deleted_and_an_item_to_place_by_hand_goes_once_it_is_there()
+    {
+        Write("import/Sales.import.json", Report);
+        Assert.Equal(0, await RunAsync("load", "add"));
+        var path = "src/Acme.Load/Program.cs";
+        var deleted = Read("load/gaps.md").Split('\n').First(static l => l.StartsWith("- ", StringComparison.Ordinal));
+        Write("load/gaps.md", Read("load/gaps.md").Replace(deleted + "\n", string.Empty, StringComparison.Ordinal));
+        // Without these lines nothing says where a writer or a module goes.
+        var program = Read(path);
+        Write(path, program.Replace("await using var app = builder.Build();", "var app = builder.Build();", StringComparison.Ordinal)
+            .Replace("modules.AddModule(new SalesModule());", "modules.AddModule(new SalesModule())\n    ;", StringComparison.Ordinal));
+        Entity("AuditNote", "string Text");
+        Write("import/Sales.import.json", Report.Replace("{ \"table\": \"audit_note\", \"key\": { \"column\": \"id\" }, \"columns\": [] }", "{ \"table\": \"audit_note\", \"key\": { \"column\": \"id\" }, \"columns\": [ { \"column\": \"text\", \"property\": \"Text\" } ] }", StringComparison.Ordinal));
+        Write("src/Acme.Host/Program.cs", Read("src/Acme.Host/Program.cs")
+            .Replace("using Acme.Sales.Api;", "using Acme.Sales.Api;\nusing Eolent.Parties.Api;", StringComparison.Ordinal)
+            .Replace("modules.AddModule(new SalesModule());", "modules.AddModule(new SalesModule());\n    modules.AddModule(new PartiesModule());", StringComparison.Ordinal));
+        Assert.Equal(0, await RunAsync("load", "add"));
+        var gaps = Read("load/gaps.md");
+        Assert.DoesNotContain(deleted, gaps, StringComparison.Ordinal);
+        Assert.Contains("- the writer of Sales.AuditNote", gaps, StringComparison.Ordinal);
+        Assert.Contains("- PartiesModule: register it", gaps, StringComparison.Ordinal);
+        Write("load/gaps.md", gaps + "- a note of mine\n");
+
+        // The person places the writer and the module by hand, and puts the line back, so that the command places the add-on.
+        var block = gaps[gaps.IndexOf("```csharp", gaps.IndexOf("- the writer of Sales.AuditNote", StringComparison.Ordinal), StringComparison.Ordinal)..];
+        var writer = block["```csharp".Length..block.IndexOf("```", 3, StringComparison.Ordinal)];
+        Write(path, Read(path).Replace("var app = builder.Build();", writer + "\nawait using var app = builder.Build();", StringComparison.Ordinal)
+            .Replace("modules.AddModule(new SalesModule())\n    ;", "modules.AddModule(new SalesModule())\n    ;\n    modules.AddModule(new PartiesModule());", StringComparison.Ordinal));
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        var left = Read("load/gaps.md");
+        Assert.DoesNotContain("Sales.AuditNote: the load project", left, StringComparison.Ordinal);
+        Assert.DoesNotContain("PartiesModule", left, StringComparison.Ordinal);
+        Assert.DoesNotContain("```", left, StringComparison.Ordinal);
+        Assert.Contains("- a note of mine", left, StringComparison.Ordinal);
+        Assert.DoesNotContain(deleted, left, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_repeat_does_not_put_back_what_a_person_removed()
+    {
+        Write("src/Acme.Host/Program.cs", AddOnsHost);
+        Write("import/Sales.import.json", Report);
+        Assert.Equal(0, await RunAsync("load", "add"));
+        var path = "src/Acme.Load/Program.cs";
+        var program = Read(path);
+        var writer = program.IndexOf("builder.Services.AddEolentLoadWriter(new LoadWriter<Acme.Sales.Application.CreateOrder>", StringComparison.Ordinal);
+        var end = program.IndexOf("});", writer, StringComparison.Ordinal) + 3;
+        var removed = (program[..writer] + program[end..])
+            .Replace("builder.Services.AddPartiesLoadWriters();", string.Empty, StringComparison.Ordinal)
+            .Replace("modules.AddModule(new PaymentsModule());", string.Empty, StringComparison.Ordinal);
+        Write(path, removed);
+        var project = Read("src/Acme.Load/Acme.Load.csproj").Replace("<PackageReference Include=\"Eolent.Parties.Load\" />", string.Empty, StringComparison.Ordinal);
+        Write("src/Acme.Load/Acme.Load.csproj", project);
+        var versions = Read("Directory.Packages.props").Replace("<PackageVersion Include=\"Eolent.Parties.Load\" Version=\"$(EolentVersion)\" />", string.Empty, StringComparison.Ordinal);
+        Write("Directory.Packages.props", versions);
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        Assert.Equal(removed, Read(path));
+        Assert.Equal(project, Read("src/Acme.Load/Acme.Load.csproj"));
+        Assert.Equal(versions, Read("Directory.Packages.props"));
+        Assert.Contains("writer Sales.Order\n", Read("load/added.txt"), StringComparison.Ordinal);
+
+        // Its line taken out of the record, it is added again.
+        Write("load/added.txt", Read("load/added.txt").Replace("writer Sales.Order\n", string.Empty, StringComparison.Ordinal));
+        Assert.Equal(0, await RunAsync("load", "add"));
+        Assert.Contains("new LoadWriter<Acme.Sales.Application.CreateOrder>", Read(path), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_registration_whose_name_begins_another_is_added_and_a_commented_line_places_nothing()
+    {
+        Write("import/Sales.import.json", Report);
+        Assert.Equal(0, await RunAsync("load", "add"));
+        var path = "src/Acme.Load/Program.cs";
+        Write(path, Read(path).Replace("builder.Services.AddEolentLoad();", "builder.Services.AddEolentSettingsStore();\n/*\nbuilder.Services.AddEolentLoad();\nmodules.AddModule(new OldModule());\nbuilder.Services.AddEolentSettings();\nbuilder.Services.AddPartiesLoadWriters();\n*/\n// modules.AddModule(new PartiesModule());\nbuilder.Services.AddEolentLoad();", StringComparison.Ordinal));
+        Write("src/Acme.Host/Program.cs", Read("src/Acme.Host/Program.cs")
+            .Replace("using Acme.Sales.Api;", "using Acme.Sales.Api;\nusing Eolent.Parties.Api;", StringComparison.Ordinal)
+            .Replace("modules.AddModule(new SalesModule());", "modules.AddModule(new SalesModule());\n    modules.AddModule(new PartiesModule());", StringComparison.Ordinal)
+            .Replace("builder.Services.AddEolentAudit();", "builder.Services.AddEolentAudit();\nbuilder.Services.AddEolentSettings();", StringComparison.Ordinal));
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        var program = Read(path);
+        var end = program.IndexOf("*/", StringComparison.Ordinal);
+        // Added although a comment has the same line, and outside the comment.
+        Assert.True(program.LastIndexOf("builder.Services.AddEolentSettings();", StringComparison.Ordinal) > end);
+        Assert.True(program.LastIndexOf("builder.Services.AddPartiesLoadWriters();", StringComparison.Ordinal) > end);
+        Assert.Matches(@"(?m)^\s*modules\.AddModule\(new PartiesModule\(\)\);", program);
+        Assert.DoesNotContain("new PartiesModule", program[program.IndexOf("/*", StringComparison.Ordinal)..end], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_setup_that_Payments_needs_goes_from_the_gaps_once_it_is_said()
+    {
+        Write("src/Acme.Host/Program.cs", AddOnsHost);
+        Write("import/Sales.import.json", Report);
+        Assert.Equal(0, await RunAsync("load", "add"));
+        Assert.Contains("AcceptsPaymentState = true", Read("load/gaps.md"), StringComparison.Ordinal);
+        foreach (var program in new[] { "src/Acme.Host/Program.cs", "src/Acme.Load/Program.cs" })
+        {
+            Write(program, Read(program).Replace("new InvoicingModule()", "new InvoicingModule { AcceptsPaymentState = true }", StringComparison.Ordinal));
+        }
+
+        Assert.Equal(0, await RunAsync("load", "add"));
+
+        Assert.DoesNotContain("AcceptsPaymentState", Read("load/gaps.md"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Without_a_description_it_says_how_to_make_one()
     {

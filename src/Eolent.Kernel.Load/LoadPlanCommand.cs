@@ -43,7 +43,7 @@ public sealed class LoadPlanRequest
 /// <summary>What one entry would read.</summary>
 public sealed record LoadPlanEntry(string Entity, string Table, int Read, int LeftOut, int Merged, int Rejected)
 {
-    /// <summary>How many of the rejected rows are rejected only because a row that they refer to is.</summary>
+    /// <summary>How many of the rejected rows are rejected only because a row that they refer to is. A reference to a row of the same entity that comes further down in the old data is not counted: that row has not been judged yet.</summary>
     public int ForReferred { get; init; }
 }
 
