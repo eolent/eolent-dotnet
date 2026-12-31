@@ -106,7 +106,8 @@ internal static partial class EntityGenerator
 
         if (department)
         {
-            reload.Append("        if (request.DepartmentId is { } given && given != entity.DepartmentId)\n        {\n            entity.DepartmentId = await LoadedDepartmentAsync(given, cancellationToken).ConfigureAwait(false);\n        }\n\n");
+            // An old record that lost its department loses it here too, and the load marks it. An unchanged one is not asked about again: it may have been closed since.
+            reload.Append("        if (request.DepartmentId != entity.DepartmentId)\n        {\n            entity.DepartmentId = await LoadedDepartmentAsync(request.DepartmentId, cancellationToken).ConfigureAwait(false);\n        }\n\n");
         }
 
         var departmentMethod = department
