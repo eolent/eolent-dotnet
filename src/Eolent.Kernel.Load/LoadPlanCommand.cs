@@ -161,11 +161,25 @@ public static partial class LoadRunner
                 var here = there[entity] = [];
                 var made = records[entity] = [];
                 refusedRows[entity] = [];
-                await foreach (var row in db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).Select(static r => new { r.LegacyId, r.NewId }).AsAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
+                // Page by page: a context that retries holds a whole answer in memory.
+                var after = string.Empty;
+                while (true)
                 {
-                    var old = LegacyIds.Short(row.LegacyId);
-                    here.Add(old);
-                    made[old] = row.NewId;
+                    var page = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.LegacyKey.CompareTo(after) > 0)
+                        .OrderBy(static r => r.LegacyKey).Take(Page).Select(static r => new { r.LegacyKey, r.LegacyId, r.NewId }).ToListAsync(cancellationToken).ConfigureAwait(false);
+                    foreach (var row in page)
+                    {
+                        var old = LegacyIds.Short(row.LegacyId);
+                        here.Add(old);
+                        made[old] = row.NewId;
+                    }
+
+                    if (page.Count < Page)
+                    {
+                        break;
+                    }
+
+                    after = page[^1].LegacyKey;
                 }
             }
 
