@@ -860,7 +860,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
     /// <summary>The properties of an existing first entity beyond those of the template's (the placeholder field name and the standard ones); empty when the file is not there.</summary>
     private static List<string> ExtraProperties(string projectFolder, string entity)
     {
-        var standard = new HashSet<string>(["Id", "TenantId", "Name", "CreatedAt", "Version", "UpdatedAt"], StringComparer.Ordinal);
+        var standard = new HashSet<string>(["Id", "TenantId", "Name", "LegacyId", "CreatedAt", "Version", "UpdatedAt"], StringComparer.Ordinal);
         var file = Directory.EnumerateFiles(projectFolder, entity + ".cs", SearchOption.AllDirectories).FirstOrDefault(static f => f.Contains(".Domain", StringComparison.Ordinal));
         return file is null
             ? []
