@@ -182,7 +182,7 @@ public static partial class LoadRunner
                     CheckedMappingFingerprint = outcome.Mapping == request.Mapping.Fingerprint ? null : request.Mapping.Fingerprint,
                     Source = new LoadReportSource(source, outcome.ReadAt),
                     SourceUserCanWrite = outcome.SourceUserCanWrite,
-                    Counts = [.. outcome.Counts.Select(static c => new LoadReportCounts(c.Entity, c.Table, c.Read, c.Created, c.Updated, c.Unchanged, c.Kept, c.Merged, c.Rejected, c.LeftOut, c.Deleted, c.Erased))],
+                    Counts = [.. outcome.Counts.Select(static c => new LoadReportCounts(c.Entity, c.Table, c.Read, c.Created, c.Updated, c.Unchanged, c.Kept, c.Merged, c.Rejected, c.LeftOut, c.Deleted, c.Erased, c.GoneAbsent, c.GoneLeftOut))],
                     Sums = sums,
                     Rejected = rejected,
                     Marked = [.. marks.Where(m => byRecord.ContainsKey((m.Entity, m.RecordId))).Select(m => new LoadReportMark(m.Entity, byRecord[(m.Entity, m.RecordId)], m.RecordId, m.Field, m.Code))
