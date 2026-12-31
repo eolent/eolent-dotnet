@@ -316,25 +316,32 @@ public static partial class LoadRunner
                         _into[(entity, merged)] = survivor;
                     }
 
-                    // What is merged stays merged, whatever the file says now.
-                    var already = (await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.State == "merged").ToListAsync(cancellationToken).ConfigureAwait(false))
-                        .Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).ToList();
-                    var creators = new Dictionary<Guid, string>();
-                    foreach (var ids in already.Select(static r => r.NewId).Distinct().Chunk(request.BatchSize))
+                    // What is merged stays merged, whatever the file says now. Page by page: the merged rows are as many as the old data has duplicates.
+                    var after = string.Empty;
+                    while (true)
                     {
+                        var page = await db.Set<LoadMapRow>().AsNoTracking()
+                            .Where(r => r.Entity == entity && r.State == "merged" && r.LegacyId.StartsWith(prefix) && r.LegacyKey.CompareTo(after) > 0)
+                            .OrderBy(static r => r.LegacyKey).Take(request.BatchSize).ToListAsync(cancellationToken).ConfigureAwait(false);
+                        // Compared here too: a database may compare text without case.
+                        var already = page.Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+                        var ids = already.Select(static r => r.NewId).Distinct().ToList();
                         var rows = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.State != "merged" && ids.Contains(r.NewId)).ToListAsync(cancellationToken).ConfigureAwait(false);
-                        foreach (var group in rows.Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).GroupBy(static r => r.NewId))
+                        var creators = rows.Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).GroupBy(static r => r.NewId).ToDictionary(static g => g.Key, static g => g.Min(static r => r.LegacyId)!);
+                        foreach (var row in already)
                         {
-                            creators[group.Key] = group.Min(static r => r.LegacyId)!;
+                            if (creators.TryGetValue(row.NewId, out var survivor))
+                            {
+                                _into[(entity, row.LegacyId)] = survivor;
+                            }
                         }
-                    }
 
-                    foreach (var row in already)
-                    {
-                        if (creators.TryGetValue(row.NewId, out var survivor))
+                        if (page.Count < request.BatchSize)
                         {
-                            _into[(entity, row.LegacyId)] = survivor;
+                            break;
                         }
+
+                        after = page[^1].LegacyKey;
                     }
                 }
             }
