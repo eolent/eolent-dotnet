@@ -211,7 +211,8 @@ public sealed partial class CliApp
             }
             catch (DbException exception)
             {
-                outcome = "failed: " + Scrub(exception.Message, connectionString);
+                // The record is a file of the project: the database's message can quote values of rows, so only its code goes in.
+                outcome = exception.SqlState is { } state ? $"failed (SQL state {state})" : "failed";
                 session.Fail(Scrub(exception.Message, connectionString) + (together ? "\nThe transaction was rolled back: nothing of the script is applied." : "\nThe statements before it are applied; the script can be run again."));
             }
             finally

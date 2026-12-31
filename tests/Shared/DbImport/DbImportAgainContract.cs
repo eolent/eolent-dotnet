@@ -54,6 +54,10 @@ public abstract class DbImportAgainContract
         await database.ExecuteAsync("ALTER TABLE shop.customers DROP COLUMN full_name");
         await database.ExecuteAsync("CREATE TABLE shop.brands (brand_id integer NOT NULL PRIMARY KEY, name varchar(50) NOT NULL)");
 
+        Assert.Equal(1, await folder.RunAsync(database, "--module", "Shop", "--dry-run"));
+        Assert.Contains("nothing is written (--dry-run)", folder.Output, StringComparison.Ordinal);
+        Assert.False(File.Exists(folder.PathOf("Shop.changes.md")));
+
         Assert.Equal(1, await folder.RunAsync(database, "--module", "Shop"));
 
         Assert.Contains("[stop] change: column customers.full_name removed", folder.Output, StringComparison.Ordinal);
@@ -197,7 +201,10 @@ public abstract class DbImportAgainContract
 
         Assert.Contains("nothing of the script is applied", folder.Output, StringComparison.Ordinal);
         Assert.Equal(adopted, await SchemaAsync(database));
-        Assert.Contains("\"outcome\": \"failed", folder.Read("Shop.applied.json"), StringComparison.Ordinal);
+        // The record has the code of the refusal where the driver gives one, not the database's words, which can quote what a row holds.
+        var applied = folder.Read("Shop.applied.json");
+        Assert.Contains(database.Provider == "postgresql" ? "\"outcome\": \"failed (SQL state 2BP01)\"" : "\"outcome\": \"failed", applied, StringComparison.Ordinal);
+        Assert.DoesNotContain("links", applied, StringComparison.Ordinal);
 
         await database.ExecuteAsync("DROP TABLE other.links");
         await using var user = await database.OpenAsync();

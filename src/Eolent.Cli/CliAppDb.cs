@@ -25,7 +25,7 @@ public sealed partial class CliApp
 
     private async Task<string?> DbImportAsync(Session session, Args args)
     {
-        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver", "generate", "prefix", "external", "host", "ui", "web"], 2);
+        var problem = Check(args, ["connection", "provider", "schema", "tables", "module", "describe", "driver", "generate", "prefix", "external", "host", "ui", "web", "for-load"], 2);
         if (problem is not null)
         {
             return problem;
@@ -40,6 +40,11 @@ public sealed partial class CliApp
         if (!args.Flag("generate") && (args.Get("ui") ?? args.Get("web")) is not null)
         {
             return "--ui and --web write the screens of a generated module: use them with --generate";
+        }
+
+        if (args.Flag("generate") && args.Flag("for-load"))
+        {
+            return "--generate makes a module over the old tables, --for-load reads for a load into an application of its own: give one";
         }
 
         if (args.Flag("generate"))
@@ -97,11 +102,25 @@ public sealed partial class CliApp
             }
 
             // The merge changes the earlier report it is given, so each plan reads it anew.
-            PlanInput Input(DbSchema read) => new(module, read, chosen, previous is null ? null : ImportReport.Parse(previous, file), description, Earlier(folder, module, read));
+            PlanInput Input(DbSchema read) => new(module, read, chosen, previous is null ? null : ImportReport.Parse(previous, file), description, Earlier(folder, module, read), Modules(folder));
             var (schema, report) = await ReadAndPlanAsync(kind, driver, connectionString, schemaName, Input).ConfigureAwait(false);
             ReferenceEnforcement.Mark(report, schema);
             WriteOutput(session, file, report.ToJson());
-            WriteOutput(session, Path.Combine(folder, module + ".import.md"), ImportMarkdown.Render(report));
+            var forLoad = args.Flag("for-load");
+            WriteOutput(session, Path.Combine(folder, module + ".import.md"), ImportMarkdown.Render(report, forLoad));
+            if (forLoad)
+            {
+                // A load writes into the application's own tables: nothing is adopted, so there is no script and no question about the other application.
+                if (!session.Failed)
+                {
+                    session.Next.Add(session.DryRun
+                        ? "run the command without --dry-run to write these files"
+                        : $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then `eolent load add`");
+                }
+
+                return null;
+            }
+
             NameUnreachable(session, report);
             var stops = await NameChangesAsync(session, folder, module, earlierReport, report).ConfigureAwait(false);
             var scripts = AdoptionScripts.Generate(report, schema);
@@ -124,14 +143,18 @@ public sealed partial class CliApp
                 WriteOutput(session, rollback, scripts.Rollback);
             }
 
-            session.Next.Add(session.DryRun
-                ? "run the command without --dry-run to write these files"
-                : ImportModel.Open(report).Count > 0
-                    ? $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again"
-                    : $"`eolent db import --module {module} --generate` writes the module; what is left to answer in import/{module}.import.md is needed only to switch writing on, to name codes or to show a key as a number");
+            if (!session.Failed)
+            {
+                session.Next.Add(session.DryRun
+                    ? "run the command without --dry-run to write these files"
+                    : ImportModel.Open(report).Count > 0
+                        ? $"answer what is open in import/{module}.import.md (edit import/{module}.import.json), then run the command again"
+                        : $"`eolent db import --module {module} --generate` writes the module; what is left to answer in import/{module}.import.md is needed only to switch writing on, to name codes or to show a key as a number");
+            }
+
             if (stops > 0)
             {
-                session.Fail($"{stops} change(s) of the database stop the generated code (import/{module}.changes.md); the report and the scripts are written. `eolent db import --module {module} --generate` changes the files that nobody changed");
+                session.Fail($"{stops} change(s) of the database stop the generated code (import/{module}.changes.md); {(session.DryRun ? "nothing is written (--dry-run)" : "the report and the scripts are written")}. `eolent db import --module {module} --generate` changes the files that nobody changed");
             }
         }
         catch (ImportException exception)
@@ -275,6 +298,12 @@ public sealed partial class CliApp
             throw new ImportException($"{path} is not a description (line {exception.LineNumber + 1})", exception);
         }
     }
+
+    // The modules that have a report, which a description may name before a table.
+    private static HashSet<string> Modules(string folder)
+        => Directory.Exists(folder)
+            ? Directory.GetFiles(folder, "*.import.json").Select(static f => Path.GetFileName(f)[..^".import.json".Length]).ToHashSet(StringComparer.Ordinal)
+            : [];
 
     /// <summary>The tables that the reports of other modules import from the same database, by their name in this schema (<c>schema.table</c> for another schema).</summary>
     private static Dictionary<string, EarlierTable> Earlier(string folder, string module, DbSchema schema)

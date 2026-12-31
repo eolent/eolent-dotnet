@@ -116,7 +116,7 @@ public sealed partial class CliApp
 
         // A host that issues its own tokens and has nothing that answers "what may I do" gets the endpoint from this module, or the web project cannot sign anyone in.
         var program = host is null ? null : Path.Combine(Path.GetDirectoryName(host)!, "Program.cs");
-        var access = repeat ? record!.Access : program is not null && File.Exists(program) && HostWiring.NeedsAccessEndpoint(File.ReadAllText(program));
+        var access = repeat ? record!.Access : program is not null && HostWiring.NeedsAccessEndpoint(program);
         IReadOnlyList<GenFile> files;
         try
         {
@@ -366,7 +366,7 @@ public sealed partial class CliApp
 
         string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
         session.Next.Add($"The screens of {string.Join(", ", changed.Select(static e => e.Name))} are left as they are, although what defines them changed. To write them again, run for each "
-            + $"`npx -y {WebTool.PackageSpec(WebTool.ApplicationVersion(root))} screens --definition <definition> --web {Relative(web)}`, delete the files that it names as different and that you have not changed, and run it again. "
+            + $"`npx --yes --package {WebTool.PackageSpec(WebTool.ApplicationVersion(root))} eolent-web screens --definition <definition> --web {Relative(web)}`, delete the files that it names as different and that you have not changed, and run it again. "
             + "Definitions: " + string.Join(", ", changed.Select(e => Relative(e.Definition))));
     }
 

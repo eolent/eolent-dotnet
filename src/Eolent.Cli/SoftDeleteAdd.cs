@@ -61,7 +61,7 @@ public sealed partial class CliApp
         }
 
         var text = File.ReadAllText(endpointsPath);
-        var plural = Regex.Match(text, "RequirePermission\\(\"" + Regex.Escape(module) + "\\.(?<plural>[A-Z][A-Za-z0-9]*)\\.Read\"\\)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Groups["plural"].Value;
+        var plural = CliApp.ReadPermission(module, text).Groups["plural"].Value;
         if (plural.Length == 0)
         {
             session.Fail($"{endpointsPath} does not look like the endpoints of an entity made by eolent entity add (its Read permission): make the delete keep the row by hand (docs/plans/soft-delete.md).");

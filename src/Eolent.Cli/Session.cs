@@ -188,5 +188,14 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
 
     public List<string> Next { get; } = [];
 
-    public Report ToReport(string command) => new(command, !Failed, DryRun, _steps, Error, Next.Count == 0 ? null : Next);
+    /// <summary>What a command could not fill in.</summary>
+    public List<string> Gaps { get; } = [];
+
+    /// <summary>A step that the command did itself (or plans to).</summary>
+    public void Record(string action, string target, string detail) => _steps.Add(new ReportStep(action, target, DryRun ? "planned" : "done", detail));
+
+    public Report ToReport(string command) => new(command, !Failed, DryRun, _steps, Error, Next.Count == 0 ? null : Next)
+    {
+        Data = Gaps.Count == 0 ? null : Gaps.Select(static (gap, i) => (gap, i)).ToDictionary(static g => "gap" + (g.i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), static g => g.gap),
+    };
 }
