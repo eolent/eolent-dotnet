@@ -38,6 +38,26 @@ public class PlanUniqueTests
     public void A_value_of_the_old_data_and_of_a_record_have_one_form(string old, object held)
         => Assert.Equal(PlanUnique.Canonical(held), PlanUnique.Canonical(old, held.GetType()));
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("\"Code\" IS NOT NULL", false)]
+    [InlineData("([Code] IS NOT NULL AND [Name] IS NOT NULL)", false)]
+    [InlineData("NOT \"IsDeleted\"", true)]
+    [InlineData("\"IsDeleted\" = FALSE", true)]
+    [InlineData("([IsDeleted]=(0))", true)]
+    [InlineData("`is_deleted` = 0 and `code` is not null", true)]
+    public void A_filter_of_not_null_and_not_deleted_is_understood(string? filter, bool deletedLeftOut)
+        => Assert.Equal(deletedLeftOut, PlanUnique.ReadFilter(filter));
+
+    [Theory]
+    [InlineData("\"Code\" IS NOT NULL AND \"Kind\" = 'main'")]
+    [InlineData("\"Code\" IS NOT NULL OR \"Name\" IS NOT NULL")]
+    [InlineData("\"IsDeleted\" = TRUE")]
+    [InlineData("\"Code\" IS NULL")]
+    [InlineData("NOT \"IsArchived\"")]
+    public void A_filter_with_another_condition_is_not_read(string filter)
+        => Assert.Null(PlanUnique.ReadFilter(filter));
+
     [Fact]
     public void Only_the_parts_of_a_column_that_compares_without_case_are_written_in_one_case()
     {
