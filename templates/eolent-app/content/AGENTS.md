@@ -143,7 +143,7 @@ The `Eolent.*` packages come from nuget.org and the `@eolent/*` web kit from npm
 <!--#endif-->
 <!--#endif-->
 - **Database**: `APP_CONNECTION` is the PostgreSQL connection string (unset: `localhost:DB_PORT`, 5432 by default; if the port is taken, set another `DB_PORT` for `docker run` and the host). Use only the database this application started, never another one, and never change rows by hand. The host creates the tables from the model for development; an application owns migrations (`docs/data-layer.md` in the eolent-dotnet repository).
-- **Existing tables** of another application: [`eolent db import`](https://github.com/eolent/eolent-dotnet/blob/main/docs/database-first.md).
+- **Existing tables**: `eolent db import` (`docs/database-first.md` in eolent-dotnet).
 
 <!--#if (AuthOwn)-->
 ## The web project and running it locally
