@@ -508,7 +508,7 @@ internal static class ImportPlanner
         foreach (var (key, table) in description.Tables)
         {
             // A names file of `load add` writes <Module>.<table> where two modules have a table of one name. Another module's entry is
-            // passed over; a module that has no report is a mistake, and is said.
+            // passed over, whether or not this schema has its table; a module that has no report is a mistake, and is said.
             var name = key;
             if (report.Table(key) is null && key.IndexOf('.', StringComparison.Ordinal) is var dot and > 0)
             {
@@ -525,6 +525,11 @@ internal static class ImportPlanner
                 {
                     throw new ImportException($"the description names \"{key}\": there is no table of that name, and no import/{module}.import.json of a module {module}");
                 }
+            }
+            else if (description.Tables.ContainsKey($"{report.Module}.{key}"))
+            {
+                // As in `load add`: a name with the module goes before a plain one.
+                continue;
             }
 
             var entry = report.Table(name) ?? throw new ImportException($"the description names the table \"{name}\", which the schema does not have");
