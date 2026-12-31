@@ -88,13 +88,6 @@ public static partial class LoadRunner
             async prepared =>
             {
                 var report = await CompareAsync(services, request, prepared.Plan, prepared.Accepted, cancellationToken).ConfigureAwait(false);
-                if (request.ReportFolder is { } folder)
-                {
-                    LoadFiles.MakeFolder(folder);
-                    LoadFiles.Write(Path.Combine(folder, "report.json"), report.ToJson());
-                    LoadFiles.Write(Path.Combine(folder, "report.html"), LoadReportHtml.Write(report));
-                }
-
                 LogChecked(logger, report.Verdict);
                 return report;
             },
@@ -196,11 +189,25 @@ public static partial class LoadRunner
                     Samples = await SampleAsync(snapshot, db, lookup, plan, request.Mapping, cancellationToken).ConfigureAwait(false),
                 };
 
+                // A pass is recorded only when its report is written: close reads it, and a report that nobody has is no check. The run counts as not passed while the files are written.
                 if (request.Record)
                 {
                     state.CheckedRun = state.Run;
                     state.CheckedMapping = request.Mapping.Fingerprint;
-                    state.Passed = passed;
+                    state.Passed = false;
+                    await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                if (request.ReportFolder is { } folder)
+                {
+                    LoadFiles.MakeFolder(folder);
+                    LoadFiles.Write(Path.Combine(folder, "report.json"), report.ToJson());
+                    LoadFiles.Write(Path.Combine(folder, "report.html"), LoadReportHtml.Write(report));
+                }
+
+                if (request.Record && passed)
+                {
+                    state.Passed = true;
                     await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
                 }
                 return report;

@@ -115,6 +115,24 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_check_whose_report_cannot_be_written_does_not_count_as_passed()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Checked);
+        // A file where the folder of the report would be.
+        var taken = Path.Combine(_folder, "taken");
+        await File.WriteAllTextAsync(taken, "x");
+
+        await Assert.ThrowsAnyAsync<Exception>(() => CheckAsync(host, folder: taken));
+        Assert.Contains("did not pass", (await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host))).Message, StringComparison.Ordinal);
+
+        Assert.Equal("passed", (await CheckAsync(host, folder: Path.Combine(_folder, "report"))).Verdict);
+        await CloseAsync(host);
+    }
+
+    [Fact]
     public async Task A_mapping_made_wrong_on_purpose_fails_the_check_with_the_sum_that_shows_it()
     {
         await using var host = await HostAsync();
