@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Lines;
@@ -65,7 +66,11 @@ public static class RecordLineRequests
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(limit);
         ArgumentNullException.ThrowIfNull(errors);
-        if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("lines", out var lines) || (nullIsNone && lines.ValueKind == JsonValueKind.Null))
+        // The name is matched whatever its letter case, as ReadRecord leaves it out: lines that were sent are never dropped.
+        JsonElement? found = body.ValueKind == JsonValueKind.Object
+            ? body.EnumerateObject().Where(static p => string.Equals(p.Name, "lines", StringComparison.OrdinalIgnoreCase)).Select(static p => (JsonElement?)p.Value).LastOrDefault()
+            : null;
+        if (found is not { } lines || (nullIsNone && lines.ValueKind == JsonValueKind.Null))
         {
             return null;
         }
