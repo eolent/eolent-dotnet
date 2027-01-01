@@ -6,6 +6,8 @@ Watch a recording of the run, with each command shown: <https://eolentislabs.com
 
 It continues [Getting started](getting-started.md): you are in `Tickets/`, the database is running, the host is running in a second terminal (`http://127.0.0.1:5190`), and `$ADMIN` holds the administrator's token. The same commands, in the same order, are run by [`build/check-tutorial.sh`](../build/check-tutorial.sh) in CI. A block that says **Documented only** is not run there, and says why.
 
+For an order whose lines are typed and saved with it, see [Tutorial: an order with lines](tutorial-order-with-lines.md).
+
 The tutorial follows the nine steps of the *stranger test*, the task that an outside developer is asked to do before Eolent is called ready; a heading that says "(step N)" is that step. The parts are numbered in the order you do them, and that is not the order of the steps (part 4 does step 6, part 5 step 5, part 6 step 7). Step 1 and 2 are Getting started, step 9 is the [deployment guide](../templates/eolent-app/content/DEPLOYMENT.md).
 
 ## 1. A module with two entities

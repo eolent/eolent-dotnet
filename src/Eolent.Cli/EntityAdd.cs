@@ -12,10 +12,20 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "sortable", "filterable", "attachments", "owned", "import", "no-import", "number"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "sortable", "filterable", "attachments", "owned", "import", "no-import", "lines-of", "total", "history", "number"], 3);
         if (problem is not null)
         {
             return problem;
+        }
+
+        if (args.Flag("lines-of") || args.Get("lines-of") is not null)
+        {
+            return await LinesAddAsync(session, args).ConfigureAwait(false);
+        }
+
+        if (args.Flag("total") || args.Get("total") is not null)
+        {
+            return "--total names what is computed from the lines of a record: give --lines-of too";
         }
 
         var name = args.Positional[2];
@@ -172,6 +182,8 @@ public sealed partial class CliApp
             return attachmentsProblem;
         }
 
+        var history = args.Flag("history");
+
         string? web = null;
         if (args.Flag("ui"))
         {
@@ -197,6 +209,11 @@ public sealed partial class CliApp
         if (args.Get("plural") is null && RecordedPlural(moduleFolder, prefix, module, name) is { } recorded)
         {
             plural = recorded;
+        }
+
+        if (history && HistoryProblem(root) is { } historyProblem)
+        {
+            return historyProblem;
         }
 
         var ns = prefix + "." + module;
@@ -356,7 +373,21 @@ public sealed partial class CliApp
         }
 
         // The definition for the web project once the entity is wired in, so a failed edit leaves none without the backend it describes.
-        WriteDefinition(session, moduleFolder, module, entity, targets, attachments);
+        WriteDefinition(session, moduleFolder, module, entity, targets, attachments, history);
+        var historyOwner = history ? HistoryOfNew(moduleFolder, prefix, module, entity, targets) : null;
+        if (historyOwner is not null)
+        {
+            AddHistory(session, root, moduleFolder, historyOwner);
+            if (session.Failed)
+            {
+                return null;
+            }
+
+            if (WebTool.HistoryProblem(WebTool.ApplicationVersion(root)) is { } older)
+            {
+                session.Next.Add(older);
+            }
+        }
         if (shape is not null)
         {
             // The files written above are what the dry run of the import reads.
@@ -386,6 +417,11 @@ public sealed partial class CliApp
         {
             // The module's tests failed after the host was wired: a repeat finds the files module there and would not name the migration.
             AttachmentsMigration(session, wiredFiles);
+        }
+
+        if (historyOwner is not null && !session.Failed)
+        {
+            HistoryNext(session, historyOwner);
         }
 
         if (shape is not null && !session.Failed)
@@ -594,7 +630,7 @@ public sealed partial class CliApp
     /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
     /// definition now exists) replaces it; the entity's own files are what is checked for another definition.
     /// </summary>
-    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false)
+    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false, bool history = false)
     {
         var path = WebDefinition.PathOf(moduleFolder, entity.Name);
         // The module's folder is src/<Prefix>.<Module> under the application's root.
@@ -603,7 +639,7 @@ public sealed partial class CliApp
         // A list that is there from before has no search beside its filters and pages, so its definition does not say it has.
         var endpoints = Path.Combine(moduleFolder, Path.GetFileName(moduleFolder) + ".Api", entity.Name + "Endpoints.cs");
         var search = !File.Exists(endpoints) || File.ReadAllText(endpoints).Contains(entity.Name + "Order.Properties", StringComparison.Ordinal);
-        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path), search: search);
+        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path), search: search, history: WebDefinition.HasHistory(path) || (history && WebTool.HistoryProblem(WebTool.ApplicationVersion(root)) is null));
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");

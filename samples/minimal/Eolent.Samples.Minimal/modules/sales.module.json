@@ -10,6 +10,11 @@
       "displayName": "Orders"
     },
     {
+      "name": "Sales.Orders.ReadHistory",
+      "displayName": "Read the history of orders",
+      "parent": "Sales.Orders"
+    },
+    {
       "name": "Sales.Orders.Read",
       "displayName": "Read orders",
       "parent": "Sales.Orders"
@@ -44,6 +49,11 @@
       "displayName": "Quotes"
     },
     {
+      "name": "Sales.Quotes.ReadHistory",
+      "displayName": "Read the history of quotes",
+      "parent": "Sales.Quotes"
+    },
+    {
       "name": "Sales.Quotes.Read",
       "displayName": "Read quotes",
       "parent": "Sales.Quotes"
@@ -66,6 +76,11 @@
     {
       "name": "Sales.Visits",
       "displayName": "Visits"
+    },
+    {
+      "name": "Sales.Visits.ReadHistory",
+      "displayName": "Read the history of visits",
+      "parent": "Sales.Visits"
     },
     {
       "name": "Sales.Visits.Read",
@@ -101,14 +116,22 @@
   "entities": [
     {
       "name": "Order",
-      "softDelete": true
+      "softDelete": true,
+      "history": true,
+      "sensitiveProperties": [
+        "accountNumber"
+      ]
     },
     {
       "name": "OrderLine",
       "linesOf": "Sales.Order"
     },
     {
-      "name": "Quote"
+      "name": "Quote",
+      "history": true,
+      "sensitiveProperties": [
+        "accountNumber"
+      ]
     },
     {
       "name": "QuoteLine",
@@ -116,6 +139,10 @@
     },
     {
       "name": "Visit",
+      "history": true,
+      "sensitiveProperties": [
+        "accountNumber"
+      ],
       "recordAccess": {
         "rule": "person",
         "readAll": "Sales.Visits.ReadAll",
@@ -210,6 +237,15 @@
       "entity": "Order"
     },
     {
+      "operationId": "salesOrdersHistory",
+      "method": "GET",
+      "path": "/api/v1/orders/{orderId}/history",
+      "description": "Who changed the record and when, newest first.",
+      "permission": "Sales.Orders.ReadHistory",
+      "tenancy": "tenantScoped",
+      "entity": "Order"
+    },
+    {
       "operationId": "salesQuoteLinesList",
       "method": "GET",
       "path": "/api/v1/quote-lines",
@@ -273,6 +309,15 @@
       "entity": "Quote"
     },
     {
+      "operationId": "salesQuotesHistory",
+      "method": "GET",
+      "path": "/api/v1/quotes/{quoteId}/history",
+      "description": "Who changed the record and when, newest first.",
+      "permission": "Sales.Quotes.ReadHistory",
+      "tenancy": "tenantScoped",
+      "entity": "Quote"
+    },
+    {
       "operationId": "salesVisitLinesList",
       "method": "GET",
       "path": "/api/v1/visit-lines",
@@ -332,6 +377,15 @@
       "path": "/api/v1/visits/{visitId}",
       "description": "Change a visit; lines, when sent, are the whole set.",
       "permission": "Sales.Visits.Update",
+      "tenancy": "tenantScoped",
+      "entity": "Visit"
+    },
+    {
+      "operationId": "salesVisitsHistory",
+      "method": "GET",
+      "path": "/api/v1/visits/{visitId}/history",
+      "description": "Who changed the record and when, newest first.",
+      "permission": "Sales.Visits.ReadHistory",
       "tenancy": "tenantScoped",
       "entity": "Visit"
     }

@@ -102,6 +102,11 @@ internal static class ManifestChecks
             CheckImport(problems, manifest, entity, permissions, prefix);
         }
 
+        foreach (var entity in manifest.Entities.Where(static e => e.History))
+        {
+            CheckHistory(problems, manifest, entity, permissions, prefix);
+        }
+
         CheckLines(problems, manifest);
 
         CheckDuplicates(problems, "permission", manifest.Permissions.Select(static p => p.Name));
@@ -344,9 +349,9 @@ internal static class ManifestChecks
                 problems.Add($"entity \"{entity.Name}\" must have the tenancy of its parent \"{name}\"");
             }
 
-            if (entity.SoftDelete || entity.Import || entity.RecordAccess is not null)
+            if (entity.SoftDelete || entity.Import || entity.History || entity.RecordAccess is not null)
             {
-                problems.Add($"entity \"{entity.Name}\" is lines and cannot declare softDelete, import or recordAccess: it takes them from its parent");
+                problems.Add($"entity \"{entity.Name}\" is lines and cannot declare softDelete, import, history or recordAccess: it takes them from its parent");
             }
 
             var own = manifest.Operations.Where(o => o.Entity == entity.Name).ToList();
@@ -386,6 +391,25 @@ internal static class ManifestChecks
         if (!declared)
         {
             problems.Add($"entity \"{entity.Name}\" declares import but the module declares no tenant permission \"{expected ?? prefix + "<Plural>.Import"}\"");
+        }
+    }
+
+    // spec/history.md section 1: audited tenant data, and the permission Module.Plural.ReadHistory, scope tenant. The plural is the one of the entity's read, when the operations are listed.
+    private static void CheckHistory(List<string> problems, ModuleManifest manifest, ManifestEntity entity, Dictionary<string, PermissionDeclaration> permissions, string prefix)
+    {
+        if (!entity.Auditing || entity.Tenancy == Tenancy.None)
+        {
+            problems.Add($"entity \"{entity.Name}\" declares history, so it must be audited tenant data: its history is read from the audit log");
+        }
+
+        var read = manifest.Operations.FirstOrDefault(o => o.Entity == entity.Name && o.Method == "GET" && o.Path.EndsWith('}') && o.Permission is { } p && p.EndsWith(".Read", StringComparison.Ordinal))?.Permission;
+        var expected = read is null ? null : read[..^".Read".Length] + ".ReadHistory";
+        var declared = expected is null
+            ? permissions.Values.Any(p => p.Name.StartsWith(prefix, StringComparison.Ordinal) && p.Name.EndsWith(".ReadHistory", StringComparison.Ordinal) && p.Scope == PermissionScope.Tenant)
+            : permissions.TryGetValue(expected, out var permission) && permission.Scope == PermissionScope.Tenant;
+        if (!declared)
+        {
+            problems.Add($"entity \"{entity.Name}\" declares history but the module declares no tenant permission \"{expected ?? prefix + "<Plural>.ReadHistory"}\"");
         }
     }
 

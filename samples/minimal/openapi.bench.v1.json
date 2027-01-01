@@ -10462,6 +10462,19 @@
                               "null"
                             ]
                           },
+                          "accountNumber": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "widgetId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uuid"
+                          },
                           "total": {
                             "type": "number"
                           },
@@ -10508,6 +10521,8 @@
                           "id",
                           "title",
                           "note",
+                          "accountNumber",
+                          "widgetId",
                           "total",
                           "number",
                           "ownerUserId",
@@ -10605,6 +10620,19 @@
                       "null"
                     ]
                   },
+                  "accountNumber": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "widgetId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
                   "lines": {
                     "type": [
                       "array",
@@ -10657,6 +10685,8 @@
                 "required": [
                   "title",
                   "note",
+                  "accountNumber",
+                  "widgetId",
                   "lines"
                 ]
               }
@@ -10722,6 +10752,19 @@
                         "null"
                       ]
                     },
+                    "accountNumber": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "widgetId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
                     "total": {
                       "type": "number"
                     },
@@ -10769,6 +10812,8 @@
                     "id",
                     "title",
                     "note",
+                    "accountNumber",
+                    "widgetId",
                     "total",
                     "number",
                     "ownerUserId",
@@ -10862,6 +10907,19 @@
                       "null"
                     ]
                   },
+                  "accountNumber": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "widgetId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
                   "lines": {
                     "type": [
                       "array",
@@ -10915,6 +10973,8 @@
                   "id",
                   "title",
                   "note",
+                  "accountNumber",
+                  "widgetId",
                   "lines"
                 ]
               }
@@ -11175,6 +11235,19 @@
                         "null"
                       ]
                     },
+                    "accountNumber": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "widgetId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
                     "total": {
                       "type": "number"
                     },
@@ -11222,6 +11295,8 @@
                     "id",
                     "title",
                     "note",
+                    "accountNumber",
+                    "widgetId",
                     "total",
                     "number",
                     "ownerUserId",
@@ -11336,6 +11411,19 @@
                       "null"
                     ]
                   },
+                  "accountNumber": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "widgetId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
                   "lines": {
                     "type": [
                       "array",
@@ -11448,6 +11536,19 @@
                         "null"
                       ]
                     },
+                    "accountNumber": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "widgetId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
                     "total": {
                       "type": "number"
                     },
@@ -11495,6 +11596,8 @@
                     "id",
                     "title",
                     "note",
+                    "accountNumber",
+                    "widgetId",
                     "total",
                     "number",
                     "ownerUserId",
@@ -11733,6 +11836,19 @@
                         "null"
                       ]
                     },
+                    "accountNumber": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "widgetId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
                     "total": {
                       "type": "number"
                     },
@@ -11780,6 +11896,8 @@
                     "id",
                     "title",
                     "note",
+                    "accountNumber",
+                    "widgetId",
                     "total",
                     "number",
                     "ownerUserId",
@@ -11789,6 +11907,242 @@
                     "deletedAt",
                     "deletedBy"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or fails validation, or a tenant is required.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, the feature is off, or the tenant is suspended or does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orders/{orderId}/history": {
+      "get": {
+        "operationId": "salesOrdersHistory",
+        "tags": [
+          "sales"
+        ],
+        "summary": "Who changed the record and when, newest first.",
+        "x-eolent-permission": "Sales.Orders.ReadHistory",
+        "x-eolent-tenancy": "tenantScoped",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The entries of a page, 1 to 200; 20 when absent."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The nextCursor of the previous page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Who changed the record and when, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "occurredAt",
+                          "actor",
+                          "kind",
+                          "resource"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "occurredAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "actor": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "level": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "onBehalfOf": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "level": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          },
+                          "resource": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "parent": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "changes": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "path"
+                              ],
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "old": {},
+                                "new": {},
+                                "oldName": {
+                                  "type": "string"
+                                },
+                                "newName": {
+                                  "type": "string"
+                                },
+                                "redacted": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          },
+                          "changesTruncated": {
+                            "type": "boolean"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -12278,6 +12632,19 @@
                               "null"
                             ]
                           },
+                          "accountNumber": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "widgetId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uuid"
+                          },
                           "total": {
                             "type": "number"
                           },
@@ -12324,6 +12691,8 @@
                           "id",
                           "title",
                           "note",
+                          "accountNumber",
+                          "widgetId",
                           "total",
                           "number",
                           "ownerUserId",
@@ -12421,6 +12790,19 @@
                       "null"
                     ]
                   },
+                  "accountNumber": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "widgetId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
                   "lines": {
                     "type": [
                       "array",
@@ -12473,6 +12855,8 @@
                 "required": [
                   "title",
                   "note",
+                  "accountNumber",
+                  "widgetId",
                   "lines"
                 ]
               }
@@ -12538,6 +12922,19 @@
                         "null"
                       ]
                     },
+                    "accountNumber": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "widgetId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
                     "total": {
                       "type": "number"
                     },
@@ -12585,6 +12982,8 @@
                     "id",
                     "title",
                     "note",
+                    "accountNumber",
+                    "widgetId",
                     "total",
                     "number",
                     "ownerUserId",
@@ -12678,6 +13077,19 @@
                       "null"
                     ]
                   },
+                  "accountNumber": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "widgetId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
                   "lines": {
                     "type": [
                       "array",
@@ -12731,6 +13143,8 @@
                   "id",
                   "title",
                   "note",
+                  "accountNumber",
+                  "widgetId",
                   "lines"
                 ]
               }
@@ -12991,6 +13405,19 @@
                         "null"
                       ]
                     },
+                    "accountNumber": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "widgetId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
                     "total": {
                       "type": "number"
                     },
@@ -13038,6 +13465,8 @@
                     "id",
                     "title",
                     "note",
+                    "accountNumber",
+                    "widgetId",
                     "total",
                     "number",
                     "ownerUserId",
@@ -13152,6 +13581,19 @@
                       "null"
                     ]
                   },
+                  "accountNumber": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "widgetId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
                   "lines": {
                     "type": [
                       "array",
@@ -13264,6 +13706,19 @@
                         "null"
                       ]
                     },
+                    "accountNumber": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "widgetId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
                     "total": {
                       "type": "number"
                     },
@@ -13311,6 +13766,8 @@
                     "id",
                     "title",
                     "note",
+                    "accountNumber",
+                    "widgetId",
                     "total",
                     "number",
                     "ownerUserId",
@@ -13384,6 +13841,242 @@
           },
           "428": {
             "description": "If-Match is required and missing.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quotes/{quoteId}/history": {
+      "get": {
+        "operationId": "salesQuotesHistory",
+        "tags": [
+          "sales"
+        ],
+        "summary": "Who changed the record and when, newest first.",
+        "x-eolent-permission": "Sales.Quotes.ReadHistory",
+        "x-eolent-tenancy": "tenantScoped",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "quoteId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The entries of a page, 1 to 200; 20 when absent."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The nextCursor of the previous page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Who changed the record and when, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "occurredAt",
+                          "actor",
+                          "kind",
+                          "resource"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "occurredAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "actor": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "level": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "onBehalfOf": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "level": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          },
+                          "resource": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "parent": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "changes": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "path"
+                              ],
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "old": {},
+                                "new": {},
+                                "oldName": {
+                                  "type": "string"
+                                },
+                                "newName": {
+                                  "type": "string"
+                                },
+                                "redacted": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          },
+                          "changesTruncated": {
+                            "type": "boolean"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or fails validation, or a tenant is required.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, the feature is off, or the tenant is suspended or does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19809,6 +20502,19 @@
                               "null"
                             ]
                           },
+                          "accountNumber": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "widgetId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uuid"
+                          },
                           "total": {
                             "type": "number"
                           },
@@ -19855,6 +20561,8 @@
                           "id",
                           "title",
                           "note",
+                          "accountNumber",
+                          "widgetId",
                           "total",
                           "number",
                           "ownerUserId",
@@ -19952,6 +20660,19 @@
                       "null"
                     ]
                   },
+                  "accountNumber": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "widgetId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
                   "lines": {
                     "type": [
                       "array",
@@ -20004,6 +20725,8 @@
                 "required": [
                   "title",
                   "note",
+                  "accountNumber",
+                  "widgetId",
                   "lines"
                 ]
               }
@@ -20069,6 +20792,19 @@
                         "null"
                       ]
                     },
+                    "accountNumber": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "widgetId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
                     "total": {
                       "type": "number"
                     },
@@ -20116,6 +20852,8 @@
                     "id",
                     "title",
                     "note",
+                    "accountNumber",
+                    "widgetId",
                     "total",
                     "number",
                     "ownerUserId",
@@ -20209,6 +20947,19 @@
                       "null"
                     ]
                   },
+                  "accountNumber": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "widgetId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
                   "lines": {
                     "type": [
                       "array",
@@ -20262,6 +21013,8 @@
                   "id",
                   "title",
                   "note",
+                  "accountNumber",
+                  "widgetId",
                   "lines"
                 ]
               }
@@ -20522,6 +21275,19 @@
                         "null"
                       ]
                     },
+                    "accountNumber": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "widgetId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
                     "total": {
                       "type": "number"
                     },
@@ -20569,6 +21335,8 @@
                     "id",
                     "title",
                     "note",
+                    "accountNumber",
+                    "widgetId",
                     "total",
                     "number",
                     "ownerUserId",
@@ -20683,6 +21451,19 @@
                       "null"
                     ]
                   },
+                  "accountNumber": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "widgetId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
                   "lines": {
                     "type": [
                       "array",
@@ -20795,6 +21576,19 @@
                         "null"
                       ]
                     },
+                    "accountNumber": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "widgetId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
                     "total": {
                       "type": "number"
                     },
@@ -20842,6 +21636,8 @@
                     "id",
                     "title",
                     "note",
+                    "accountNumber",
+                    "widgetId",
                     "total",
                     "number",
                     "ownerUserId",
@@ -20915,6 +21711,242 @@
           },
           "428": {
             "description": "If-Match is required and missing.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/visits/{visitId}/history": {
+      "get": {
+        "operationId": "salesVisitsHistory",
+        "tags": [
+          "sales"
+        ],
+        "summary": "Who changed the record and when, newest first.",
+        "x-eolent-permission": "Sales.Visits.ReadHistory",
+        "x-eolent-tenancy": "tenantScoped",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "visitId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The entries of a page, 1 to 200; 20 when absent."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The nextCursor of the previous page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Who changed the record and when, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "occurredAt",
+                          "actor",
+                          "kind",
+                          "resource"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "occurredAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "actor": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "level": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "onBehalfOf": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "level": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          },
+                          "resource": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "parent": {
+                            "type": "object",
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "changes": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "path"
+                              ],
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "old": {},
+                                "new": {},
+                                "oldName": {
+                                  "type": "string"
+                                },
+                                "newName": {
+                                  "type": "string"
+                                },
+                                "redacted": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          },
+                          "changesTruncated": {
+                            "type": "boolean"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or fails validation, or a tenant is required.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, the feature is off, or the tenant is suspended or does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {

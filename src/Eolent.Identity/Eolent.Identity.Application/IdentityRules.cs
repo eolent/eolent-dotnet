@@ -473,6 +473,9 @@ public sealed class SeedPrincipal
     /// <summary>The e-mail address.</summary>
     public string Email { get; set; } = string.Empty;
 
+    /// <summary>The display name, when the principal is to have one.</summary>
+    public string? DisplayName { get; set; }
+
     /// <summary>Whether the principal is a tenant administrator.</summary>
     public bool Administrator { get; set; }
 

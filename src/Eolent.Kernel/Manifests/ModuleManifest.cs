@@ -165,6 +165,9 @@ public sealed record ManifestEntity
 
     public bool Import { get; init; }
 
+    /// <summary>A person who may read a record sees its history (spec/history.md).</summary>
+    public bool History { get; init; }
+
     public bool Auditing { get; init; } = true;
 
     public bool AuditReads { get; init; }
