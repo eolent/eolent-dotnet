@@ -367,7 +367,6 @@ public sealed class AuditEntryFactory
         AddChanges(entry, changes);
         return envelope with { Data = JsonSerializer.SerializeToElement(entry) };
     }
-    }
 
     /// <summary>
     /// The audit event of a denied attempt (spec/audit.md section 1): <paramref name="caller"/> lacked the permission of the operation or its feature was off. It has <c>outcome</c> <c>denied</c>,
