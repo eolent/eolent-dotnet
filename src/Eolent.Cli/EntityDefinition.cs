@@ -43,8 +43,9 @@ internal enum FieldType
 /// <param name="Group">The title of the group of the field on the screens (<c>group=Billing address</c>), or null. Only the web definition reads it.</param>
 /// <param name="Sortable">Whether the list was asked to sort by it (<c>sortable</c>, <c>--sortable</c>).</param>
 /// <param name="Filterable">Whether the list was asked to filter by it (<c>filterable</c>, <c>--filterable</c>).</param>
+/// <param name="PeopleNumber">Whether it is a number that people use (the shown key of an imported table): the screens write it without grouping.</param>
 /// <param name="ReadOnly">The API answers the value and takes none (a column of an imported table that the module or the other application writes): the web definition says so, and the screens show it and leave it off their forms.</param>
-internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null, bool Sortable = false, bool Filterable = false, bool ReadOnly = false, bool Numbered = false)
+internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null, bool Sortable = false, bool Filterable = false, bool ReadOnly = false, bool Numbered = false, bool PeopleNumber = false)
 {
     /// <summary>Whether a client writes the field: it is in the create and change requests.</summary>
     public bool Client => !Server;
