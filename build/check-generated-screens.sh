@@ -106,7 +106,7 @@ done
 
 call() { # token method path [body]: the answer is in $work/answer; anything but 2xx stops the check
   local status
-  status=$(curl -sS -o "$work/answer" -w '%{http_code}' -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' ${4:+--data "$4"} "$api$3")
+  status=$(curl -sS -o "$work/answer" -w '%{http_code}' -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' ${4:+--data "$4"} "$api$3" || true) # no answer at all is 000, and is reported below
   [[ "$status" == 2* ]] || { tail -n 20 "$work/host.log"; echo "$2 $3: $status $(head -c 400 "$work/answer")"; exit 1; }
 }
 answer() { jq -r "$1" "$work/answer"; }

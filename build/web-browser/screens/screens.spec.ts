@@ -80,7 +80,11 @@ test("a taken code is said on the form", async ({ admin: page }) => {
   await dialog.getByLabel("Code", { exact: true }).fill("HAR");
   await dialog.getByLabel("Priority", { exact: true }).selectOption({ label: "Low" });
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(dialog.getByRole("alert").or(dialog.getByText(/already/i)).first()).toBeVisible();
+  // The host refuses the code itself (400, /code), so the form says it on that field and on no other.
+  const code = dialog.getByLabel("Code", { exact: true });
+  await expect(code).toHaveAttribute("aria-invalid", "true");
+  await expect(code).toHaveAccessibleDescription(/The value is not valid\./);
+  await expect(dialog.getByText("The value is not valid.")).toHaveCount(1);
 });
 
 test("edit and save", async ({ admin: page }) => {
