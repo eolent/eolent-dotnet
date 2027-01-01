@@ -176,7 +176,7 @@ namespace Eolent.Samples.Minimal
                 document.Property(static d => d.Id).ValueGeneratedNever();
                 document.Property(static d => d.Title).HasMaxLength(200).IsRequired();
                 document.Property(static d => d.Note).HasMaxLength(2000);
-                document.Property(static d => d.Total).HasPrecision(19, 4);
+                document.Property(static d => d.Total).HasPrecision(28, 4);
                 document.HasIndex(static d => new { d.TenantId, d.CreatedAt });
             });
 
