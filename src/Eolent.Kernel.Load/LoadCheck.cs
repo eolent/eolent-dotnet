@@ -238,6 +238,7 @@ public static partial class LoadRunner
         var merged = new Dictionary<string, decimal>(comparer);
         // The check reads the table, not the query of an entry (spec/load.md section 12.2), and the key of such an entry may name columns that only its query has. The key only orders the rows and finds the merged ones,
         // so without merged amounts to set apart it is not read.
+        // A sum with merged rows still reads it: there a key that only the query has stops the check, which the error names.
         if (entries[0].Mapping.Query is not null && (check.Kind != "sum" || apart.Count == 0))
         {
             key = [];
