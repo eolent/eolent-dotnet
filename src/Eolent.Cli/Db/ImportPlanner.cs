@@ -1107,7 +1107,10 @@ internal static class ImportPlanner
 
         foreach (var root in report.Usable().GroupBy(e => e.Root).Where(g => g.Any(e => e.RootOnly)))
         {
-            if (input.Schema.RowsWithoutPart.TryGetValue(root.Key, out var count))
+            // "No row without a part" counts every part of the database. With a part that is not imported, rows that have only that one are in no entity over a part, so it is not said then: the screens keep the section
+            // of the entity over the root for them.
+            if (input.Schema.RowsWithoutPart.TryGetValue(root.Key, out var count)
+                && (count > 0 || input.Schema.SharedKeys.Where(s => s.Parent == root.Key).All(s => report.Table(s.Child)?.Decision == "import")))
             {
                 report.Table(root.Key)!.RowsWithoutPart = count;
             }
