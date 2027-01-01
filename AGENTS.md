@@ -291,6 +291,10 @@ CI generates a module in this repository from the template and builds and tests 
 - `EfSettingStore` replaces the in-memory store when the module is installed. Writes are saved at once through the scope's unit of work with their audit entry: an `update` of `Settings.SettingValue` / `Settings.HostSettingValue` named by the setting's name, one change at `/value`, redacted for a secret (the rows are `IAuditedByModule`). The jobs `Settings.Secrets.Reencrypt` and `Settings.HostSecrets.Reencrypt` rewrite values of an older key.
 - The `eolent-saas` template and the minimal sample install it; the sample claims the conformance capability `secretSettings` with `Widgets.Register.ApiKey`.
 
+### MongoDB (`Eolent.MongoDb`, hub spec/mongodb.md)
+
+An optional package, not a module: no manifest, no operations. `TenantCollection` uses the driver's collection as one of `BsonDocument`, so every document, filter, update and pipeline that is sent has passed it; the tenant's condition is one part of an `$and` with the caller's, or the first stage of a pipeline. `TenantGuard` holds what is refused: a stage is allowed by name, never refused by name. A new operation of `ITenantCollection` needs its case in `TenantCollectionTests` and in `TenantIsolationCheck`. Nothing may hand out the driver's client, database or collection; the layer rules ban them in modules. The connection string is never logged, and a `mongodb+srv` address is resolved at the first use, not at start. Tests that need a server are `Category=Database` and start the `mongo` image (SSPL: tests only, never shipped, hub ADR 0005).
+
 ### Outgoing HTTP calls (I3, `Eolent.Kernel.Http`)
 
 - `services.AddEolentHttpClient<TClient, TImpl>(name, o => ...)`: a typed client with a total timeout (30 s), retries of transient failures only for `GET`/`HEAD`/`OPTIONS` or a request marked `request.SetRetryable()` (it carries the service's idempotency key), a circuit breaker, a timeout per attempt (10 s), one log line per attempt (no query, no headers, no body; the factory's default loggers are removed), no redirects, and the base address from a setting (`BaseAddressSetting`, read per request in the tenant context). The convention is `docs/integrations.md`; the package is separate so Polly reaches only applications that call out.
@@ -310,6 +314,10 @@ CI generates a module in this repository from the template and builds and tests 
 - Targets go through `OutgoingAddressGuard` at creation and at each connection. The delivery client turns the circuit breaker off (`EolentHttpClientOptions.CircuitBreaker`), since one failing receiver must not stop the others.
 - `Eolent.Kernel.Http` ships `buildTransitive/Eolent.Kernel.Http.targets`: it removes the logging generator of Microsoft.Extensions.Telemetry.Abstractions before compiling, so a web project with `[LoggerMessage]` methods does not compile two generators (CS0757); a project that references it as a project imports the file itself (the minimal sample does).
 - The minimal sample publishes `widgets.widget.created` (subject = the widget id), installs the module and claims `webhooks`; CI starts the hub's `conformance/webhook-receiver` on port 8098 and exempts it. The test receiver of `WebhooksContract` verifies with the StandardWebhooks package (tests only; `license-overrides.json` has its MIT licence file).
+
+### The Kafka module (spec/kafka.md)
+
+- `Eolent.Kafka` (`src/Eolent.Kafka/AGENTS.md`) is one optional package and the only one that may reference the Kafka client (licence exception, hub ADR 0005). The minimal sample adds it when `EOLENT_SAMPLE_KAFKA` names a broker (`KafkaConformance.cs`); CI starts `apache/kafka` and runs the suite's "Kafka out" and "Kafka in" with `samples/minimal/kafka-command.mjs`. `eolent add kafka` puts it into an application.
 
 ### The localization module (D8c)
 

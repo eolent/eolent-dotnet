@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Eolent.Audit\Eolent.Audit\Eolent.Audit.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Kafka\Eolent.Kafka.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.Data.PostgreSql\Eolent.Kernel.Data.PostgreSql.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />

@@ -405,6 +405,14 @@ public sealed class PostgreSqlJobsTests(PostgreSqlFixture fixture) : Eolent.Jobs
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The Kafka module on a real PostgreSql: stored messages, the claim of source and id, the two jobs.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlKafkaTests(PostgreSqlFixture fixture) : Eolent.Kafka.DataContract.KafkaDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
 /// <summary>The settings store on a real PostgreSql: levels, tenants, protected secrets and their re-encryption.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]

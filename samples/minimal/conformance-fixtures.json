@@ -64,6 +64,15 @@
     "addPath": "/conformance/queue",
     "maxAttempts": 3
   },
+  "kafka": {
+    "commandEnv": "EOLENT_KAFKA_COMMAND",
+    "outTopic": "eolent.out",
+    "inTopic": "eolent.in",
+    "tenantTopic": "eolent.in.a",
+    "eventType": "widgets.widget.created",
+    "inboundType": "conformance.kafka.received",
+    "effectPath": "/api/v1/widgets?filter[name]={marker}"
+  },
   "jobs": {
     "succeeds": "Widgets.Jobs.Touch",
     "slow": "Widgets.Jobs.Slow",
@@ -306,6 +315,8 @@
       "groups",
       "jobs",
       "workQueue",
+      "kafkaOut",
+      "kafkaIn",
       "secretSettings",
       "incomingWebhooks",
       "webhooks",
