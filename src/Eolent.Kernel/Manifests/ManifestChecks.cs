@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Versioning;
 
@@ -56,6 +57,20 @@ internal static class ManifestChecks
             }
         }
 
+        foreach (var entity in manifest.Entities.Where(static e => e.TranslatedProperties.Count > 0))
+        {
+            // spec/content-languages.md section 1. That a property is not a key, a code or an enumeration is checked where the entity is registered (AddTranslations), which knows its type.
+            foreach (var property in entity.TranslatedProperties.Where(p => AuditRedaction.IsSecret(p, entity.SensitiveProperties)))
+            {
+                problems.Add($"entity \"{entity.Name}\" lists \"{property}\" in translatedProperties, which is secret or sensitive");
+            }
+
+            if (manifest.Name != "localization" && !manifest.Dependencies.Any(static d => d.Name == "localization"))
+            {
+                problems.Add($"entity \"{entity.Name}\" has translatedProperties, so the module must depend on \"localization\"");
+            }
+        }
+
         foreach (var entity in manifest.Entities.Where(static e => e.RecordAccess is not null))
         {
             var access = entity.RecordAccess!;
@@ -86,6 +101,8 @@ internal static class ManifestChecks
         {
             CheckImport(problems, manifest, entity, permissions, prefix);
         }
+
+        CheckLines(problems, manifest);
 
         CheckDuplicates(problems, "permission", manifest.Permissions.Select(static p => p.Name));
         CheckDuplicates(problems, "feature", manifest.Features.Select(static f => f.Name));
@@ -293,6 +310,71 @@ internal static class ManifestChecks
     internal static string PascalModule(string name) => ManifestNaming.PascalModule(name);
 
     // spec/jobs.md section 2: the run permission is the module's own and has the scope of the job's tenancy; the schedule and the durations can be read.
+    // spec/lines.md section 1: a lines entity is part of its parent: same module, same tenancy, one level, one per parent, and only its list.
+    private static void CheckLines(List<string> problems, ModuleManifest manifest)
+    {
+        var prefix = PascalModule(manifest.Name) + ".";
+        var entities = manifest.Entities.GroupBy(static e => e.Name, StringComparer.Ordinal).ToDictionary(static g => g.Key, static g => g.First(), StringComparer.Ordinal);
+        var linesOfParent = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entity in manifest.Entities.Where(static e => e.LinesOf is not null))
+        {
+            var name = entity.LinesOf!.StartsWith(prefix, StringComparison.Ordinal) ? entity.LinesOf[prefix.Length..] : null;
+            if (name is null || !entities.TryGetValue(name, out var parent))
+            {
+                problems.Add($"entity \"{entity.Name}\" linesOf \"{entity.LinesOf}\" must name an entity of this module, as \"{prefix}<Entity>\"");
+                continue;
+            }
+
+            if (parent == entity)
+            {
+                problems.Add($"entity \"{entity.Name}\" cannot be its own lines");
+            }
+            else if (parent.LinesOf is not null)
+            {
+                problems.Add($"entity \"{entity.Name}\" is the lines of \"{name}\", which is itself lines: lines have no lines");
+            }
+
+            if (!linesOfParent.TryAdd(name, entity.Name))
+            {
+                problems.Add($"entity \"{name}\" has two lines entities, \"{linesOfParent[name]}\" and \"{entity.Name}\"");
+            }
+
+            if (entity.Tenancy != parent.Tenancy)
+            {
+                problems.Add($"entity \"{entity.Name}\" must have the tenancy of its parent \"{name}\"");
+            }
+
+            if (entity.SoftDelete || entity.Import || entity.RecordAccess is not null)
+            {
+                problems.Add($"entity \"{entity.Name}\" is lines and cannot declare softDelete, import or recordAccess: it takes them from its parent");
+            }
+
+            var own = manifest.Operations.Where(o => o.Entity == entity.Name).ToList();
+            if (own.Count > 1)
+            {
+                problems.Add($"entity \"{entity.Name}\" is lines and has only its list, not {own.Count} operations");
+            }
+
+            var reads = manifest.Operations.Where(o => o.Entity == name && o.Method == "GET").Select(static o => o.Permission).ToHashSet(StringComparer.Ordinal);
+            foreach (var operation in own)
+            {
+                if (operation.Method != "GET" || operation.Path.Contains('{', StringComparison.Ordinal))
+                {
+                    problems.Add($"operation \"{operation.OperationId}\": lines are written through their parent, \"{entity.Name}\" has only its list");
+                }
+                else if (!reads.Contains(operation.Permission))
+                {
+                    problems.Add($"operation \"{operation.OperationId}\" lists lines and needs a permission that reads \"{name}\"");
+                }
+            }
+
+            if (manifest.Events.Any(e => e.Entity == entity.Name && e.Direction == EventDirection.Publishes))
+            {
+                problems.Add($"entity \"{entity.Name}\" is lines and publishes no events: the events are the parent's");
+            }
+        }
+    }
+
     // spec/import.md section 1: the permission Module.Plural.Import of the entity, scope tenant. The manifest does not name the plural; the create operation of the entity does, when the operations are listed.
     private static void CheckImport(List<string> problems, ModuleManifest manifest, ManifestEntity entity, Dictionary<string, PermissionDeclaration> permissions, string prefix)
     {

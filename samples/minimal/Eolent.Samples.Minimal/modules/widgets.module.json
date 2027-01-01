@@ -8,6 +8,10 @@
     {
       "name": "files",
       "versionRange": ">=0.2.0-alpha.20"
+    },
+    {
+      "name": "localization",
+      "versionRange": ">=0.2.0-alpha.20"
     }
   ],
   "permissions": [
@@ -83,7 +87,8 @@
     {
       "name": "Widget",
       "tenancy": "tenantScoped",
-      "auditing": true
+      "auditing": true,
+      "translatedProperties": ["name"]
     }
   ],
   "events": [

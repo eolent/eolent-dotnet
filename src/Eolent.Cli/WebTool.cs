@@ -75,6 +75,13 @@ internal static partial class WebTool
     /// <summary>The first @eolent/web with <c>soft-delete</c>, which brings written screens to the soft delete.</summary>
     internal const string FirstSoftDeleteScreensRelease = "0.2.0-alpha.21";
 
+    /// <summary>The first @eolent/web with <c>import</c>, which puts Import from Excel into written screens.</summary>
+    internal const string FirstImportScreensRelease = "0.2.0-alpha.21";
+
+    /// <summary>Whether @eolent/web of <paramref name="version"/> (or the package of <c>EOLENT_WEB_PACKAGE</c>) has <c>import</c>.</summary>
+    internal static bool CanAddImportButton(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is { Length: > 0 } || !IsOlder(version, FirstImportScreensRelease);
+
     /// <summary>The first @eolent/web that keeps a long text out of the list and shows it in a textarea.</summary>
     internal const string FirstLongTextWebVersion = "0.2.0-alpha.21";
 
