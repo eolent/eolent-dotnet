@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Eolent.Kernel.Data;
 
 /// <summary>What the data layer answers for a request that has no caller.</summary>
-public static class EolentDbContextAnonymousReads
+internal static class EolentDbContextAnonymousReads
 {
     private static readonly MethodInfo Query = typeof(EolentDbContextAnonymousReads).GetMethod(nameof(QueryAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
 
