@@ -97,7 +97,22 @@ public static partial class RecordFilesEndpoints
     {
         var file = (Guid.TryParse(fileId, out var id) ? await files.FindAsync(OwnerOf(context), id, context.RequestAborted).ConfigureAwait(false) : null) ?? throw EolentException.NotFound();
         var token = await publications.PublishAsync(file, context.RequestAborted).ConfigureAwait(false);
-        await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
+        try
+        {
+            await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (UniqueViolationException)
+        {
+            // Somebody else published it between the read and the commit: their address is the answer (spec/files.md section 8, P2).
+            var published = await publications.TokensAsync([file.Id], context.RequestAborted).ConfigureAwait(false);
+            if (!published.TryGetValue(file.Id, out var theirs))
+            {
+                throw;
+            }
+
+            token = theirs;
+        }
+
         return Results.Json(Show(file) with { PublicUrl = Address(options, token) });
     }
 
