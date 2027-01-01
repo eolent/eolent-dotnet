@@ -161,14 +161,14 @@ internal static partial class EntityGenerator
         var props = Lines(entity.Fields, static f => $"/// <summary>{(f.IsSecret ? $"The protected text of the {f.Wire}; only RecordSecret reads it" : $"The {f.Wire}")}.</summary>\n    public {f.PropertyType} {f.Name} {{ get; set; }}{(f is { IsText: true, Required: true } ? " = string.Empty;" : string.Empty)}\n", "    ", "\n");
         return $$"""
             using System;
-            using Eolent.Kernel.Audit;
+            {{(entity.NumberField is null ? string.Empty : "using System.Globalization;\n")}}using Eolent.Kernel.Audit;
             using Eolent.Kernel.Domain;
-            {{(entity.Owned is null ? string.Empty : "using Eolent.Kernel.RecordAccess;\n")}}using Eolent.Kernel.Tenants;
+            {{(entity.NumberField is null ? string.Empty : "using Eolent.Kernel.Numbering;\n")}}{{(entity.Owned is null ? string.Empty : "using Eolent.Kernel.RecordAccess;\n")}}using Eolent.Kernel.Tenants;
 
             namespace @Ns@.Domain;
 
             /// <summary>The @Entity@ of the @Module@ module. It is tenant-scoped, so the data layer isolates its rows by tenant, and versioned, so a change must say which version it is based on.</summary>
-            public sealed class @Entity@ : ITenantScoped, IVersioned{{(entity.Owned == "person" ? ", IOwnedByPerson" : entity.Owned == "department" ? ", IOwnedByDepartment" : string.Empty)}}{{(entity.SoftDelete ? ", ISoftDeletable" : string.Empty)}}
+            public sealed class @Entity@ : ITenantScoped, IVersioned{{(entity.Owned == "person" ? ", IOwnedByPerson" : entity.Owned == "department" ? ", IOwnedByDepartment" : string.Empty)}}{{(entity.SoftDelete ? ", ISoftDeletable" : string.Empty)}}{{(entity.NumberField is null ? string.Empty : ", IRequiresNumber")}}
             {
                 /// <summary>The identifier, a UUIDv7 from <c>IIdGenerator</c>.</summary>
                 public Guid Id { get; set; }
@@ -177,7 +177,7 @@ internal static partial class EntityGenerator
                 public Guid TenantId { get; set; }
 
             {{props.ToString().TrimEnd('\n')}}
-
+            {{NumberMembers(entity)}}
             {{(Loads(entity) ? LegacyIdProperty : string.Empty)}}
                 /// <summary>When the row was created.</summary>
                 public DateTimeOffset CreatedAt { get; set; }
@@ -193,6 +193,21 @@ internal static partial class EntityGenerator
 
             """;
     }
+
+    // The members of a numbered entity (--number): the series it waits for, and the number made of the counter.
+    private static string NumberMembers(EntityDefinition entity)
+        => entity.NumberField is not { } number ? string.Empty : $$"""
+
+                /// <summary>The series of the {{number.Wire}}, one per tenant.</summary>
+                public const string NumberSeries = "@modulekey@.{{entity.Name.ToLowerInvariant()}}";
+
+                /// <inheritdoc />
+                public string? NumberSequenceKey => {{number.Name}}.Length == 0 ? NumberSeries : null;
+
+                /// <summary>Makes the {{number.Wire}} of the counter; a prefix or a year is yours to add, before the first record.</summary>
+                public void AssignNumber(long counter) => {{number.Name}} = counter.ToString("D6", CultureInfo.InvariantCulture);
+
+            """;
 
     // The codes of a field of fixed values and its default, next to its length in the create validator.
     private static string ValueConsts(EntityField f)
@@ -309,7 +324,8 @@ internal static partial class EntityGenerator
     // The index of the field that names a row: the search is ordered by it and, when it can be sorted by, the list.
     private static string DisplayIndex(EntityDefinition entity)
     {
-        if (entity.Display is not { } display || (entity.KeyField == display && entity.KeyWithin is null))
+        // The number of --number has its unique index, which serves its order too.
+        if (entity.Display is not { } display || display.Numbered || (entity.KeyField == display && entity.KeyWithin is null))
         {
             return string.Empty;
         }
@@ -696,7 +712,7 @@ internal static partial class EntityGenerator
             {{(entity.Owned == "department" ? "        var departmentId = await RecordOwnership.ChooseDepartmentAsync(_departments, \"@modulekey@.@Entity@\", request.DepartmentId, cancellationToken).ConfigureAwait(false);\n" : string.Empty)}}
                     var now = _time.GetUtcNow();
             {{(entity.Secrets.Count > 0 ? "        var id = _ids.NewId();\n" : string.Empty)}}        var entity = new @Entity@ { Id = {{(entity.Secrets.Count > 0 ? "id" : "_ids.NewId()")}}, {{assign}}, CreatedAt = now, UpdatedAt = now };
-                    _store.Add(entity);
+            {{(entity.NumberField is null ? string.Empty : "        await _sequences.EnsureAsync(@Entity@.NumberSeries, 1, cancellationToken).ConfigureAwait(false);\n")}}        _store.Add(entity);
                     await {{commit}}(cancellationToken).ConfigureAwait(false);
                     return entity;
                 }
@@ -737,7 +753,7 @@ internal static partial class EntityGenerator
             using System.Threading.Tasks;
             using Eolent.Kernel.Errors;
             using Eolent.Kernel.Identifiers;
-            {{(Loads(entity) ? "using Eolent.Kernel.Loading;\n" : string.Empty)}}using Eolent.Kernel.Persistence;
+            {{(Loads(entity) ? "using Eolent.Kernel.Loading;\n" : string.Empty)}}{{(entity.NumberField is null ? string.Empty : "using Eolent.Kernel.Numbering;\n")}}using Eolent.Kernel.Persistence;
             {{(entity.Owned == "department" ? "using Eolent.Kernel.RecordAccess;\n" : string.Empty)}}{{(entity.Secrets.Count > 0 ? "using Eolent.Kernel.Settings;\n" : string.Empty)}}using Eolent.Kernel.Validation;
             using @Ns@.Contracts;
             using @Ns@.Domain;
@@ -751,9 +767,9 @@ internal static partial class EntityGenerator
                 private readonly IUnitOfWork _unit;
                 private readonly IIdGenerator _ids;
                 private readonly TimeProvider _time;
-            {{(entity.Secrets.Count > 0 ? "    private readonly RecordSecret _secrets;\n" : string.Empty)}}{{(entity.Owned == "department" ? "    private readonly IDepartmentMembership _departments;\n" : string.Empty)}}{{LookupFields(entity)}}
+            {{(entity.Secrets.Count > 0 ? "    private readonly RecordSecret _secrets;\n" : string.Empty)}}{{(entity.Owned == "department" ? "    private readonly IDepartmentMembership _departments;\n" : string.Empty)}}{{(entity.NumberField is null ? string.Empty : "    private readonly ISequenceAdmin _sequences;\n")}}{{LookupFields(entity)}}
                 /// <summary>Creates the service.</summary>
-                public @Entity@Service(I@Entity@Store store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time{{LookupParams(entity)}}{{(entity.Secrets.Count > 0 ? ", RecordSecret secrets" : string.Empty)}}{{(entity.Owned == "department" ? ", IDepartmentMembership departments" : string.Empty)}})
+                public @Entity@Service(I@Entity@Store store, IUnitOfWork unit, IIdGenerator ids, TimeProvider time{{LookupParams(entity)}}{{(entity.Secrets.Count > 0 ? ", RecordSecret secrets" : string.Empty)}}{{(entity.Owned == "department" ? ", IDepartmentMembership departments" : string.Empty)}}{{(entity.NumberField is null ? string.Empty : ", ISequenceAdmin sequences")}})
                 {
                     ArgumentNullException.ThrowIfNull(store);
                     ArgumentNullException.ThrowIfNull(unit);
@@ -763,7 +779,7 @@ internal static partial class EntityGenerator
                     _unit = unit;
                     _ids = ids;
                     _time = time;
-            {{(entity.Secrets.Count > 0 ? "        ArgumentNullException.ThrowIfNull(secrets);\n        _secrets = secrets;\n" : string.Empty)}}{{(entity.Owned == "department" ? "        ArgumentNullException.ThrowIfNull(departments);\n        _departments = departments;\n" : string.Empty)}}{{LookupAssigns(entity)}}
+            {{(entity.Secrets.Count > 0 ? "        ArgumentNullException.ThrowIfNull(secrets);\n        _secrets = secrets;\n" : string.Empty)}}{{(entity.Owned == "department" ? "        ArgumentNullException.ThrowIfNull(departments);\n        _departments = departments;\n" : string.Empty)}}{{(entity.NumberField is null ? string.Empty : "        ArgumentNullException.ThrowIfNull(sequences);\n        _sequences = sequences;\n")}}{{LookupAssigns(entity)}}
                 }
 
             {{(Loads(entity) ? LoadMethods(entity, assign, commit) : PlainCreate(entity, commit, assign))}}
@@ -959,6 +975,7 @@ internal static partial class EntityGenerator
             {{ReferenceIndexes(entity)}}
             {{QueryIndexes(entity)}}
             {{KeyIndex(entity)}}
+            {{(entity.NumberField is null ? string.Empty : $"            entity.HasIndex(static e => new {{ e.TenantId, e.{entity.NumberField.Name} }}).IsUnique();")}}
                         @LookupBegin@
                         entity.HasIndex(static e => new { e.TenantId, e.Code }).IsUnique();
                         @LookupEnd@
@@ -1366,7 +1383,7 @@ internal static partial class EntityGenerator
         }
 
         extra.Append(LoadTest(entity, sample));
-        var invalid = display is { Required: true }
+        var invalid = display is { Required: true, Client: true }
             ? "    [Theory]\n    [InlineData(\"\")]\n    [InlineData(\"   \")]\n    public async Task A_@Display@_that_is_empty_is_refused_and_nothing_is_stored(string text)\n    {\n        var (service, store, unit) = Create();\n        await Assert.ThrowsAsync<EolentValidationException>(() => service.CreateAsync(Valid() with { @Display@ = text }, CancellationToken.None));\n        Assert.Empty(store.Rows);\n        Assert.Equal(0, unit.Commits);\n    }\n"
             : string.Empty;
         if (entity.Fields.FirstOrDefault(static f => f.Reference is not null) is { } reference)
@@ -1430,7 +1447,7 @@ internal static partial class EntityGenerator
         }
 
         // The field the change tests change: the text that names a row, else any a client writes (not a secret, not the department that owns the row, not a bool, which Assert.Equal does not take).
-        var changed = display ?? entity.ClientFields.FirstOrDefault(f => f.Type is not (FieldType.Secret or FieldType.Bool) && !(entity.Owned == "department" && f.Name == "DepartmentId"));
+        var changed = (display is { Client: true } ? display : null) ?? entity.ClientFields.FirstOrDefault(f => f.Type is not (FieldType.Secret or FieldType.Bool) && !(entity.Owned == "department" && f.Name == "DepartmentId"));
         var changes = changed is null ? string.Empty : $$"""
 
                 [Fact]
@@ -1462,7 +1479,7 @@ internal static partial class EntityGenerator
             using System.Threading.Tasks;
             using Eolent.Kernel.Errors;
             using Eolent.Kernel.Identifiers;
-            using Eolent.Kernel.Persistence;
+            {{(entity.NumberField is null ? string.Empty : "using Eolent.Kernel.Numbering;\n")}}using Eolent.Kernel.Persistence;
             {{(entity.Owned == "department" ? "using Eolent.Kernel.RecordAccess;\n" : string.Empty)}}{{(entity.Secrets.Count > 0 ? "using Eolent.Kernel.Settings;\nusing Microsoft.Extensions.Logging.Abstractions;\n" : string.Empty)}}using @Ns@.Application;
             using @Ns@.Contracts;
 
@@ -1487,6 +1504,7 @@ internal static partial class EntityGenerator
                     public Guid NewId() => Guid.CreateVersion7();
                 }
             {{(entity.Owned == "department" ? "\n    private sealed class TestDepartments : IDepartmentMembership\n    {\n        public Task<System.Collections.Generic.IReadOnlyList<Guid>> ActiveDepartmentsOfAsync(Guid userId, CancellationToken cancellationToken) => Task.FromResult<System.Collections.Generic.IReadOnlyList<Guid>>([Guid.Parse(\"" + EntityDefinition.TestDepartment + "\")]);\n\n        public Task<bool> IsActiveAsync(Guid departmentId, CancellationToken cancellationToken) => Task.FromResult(true);\n    }\n" : string.Empty)}}
+            {{(entity.NumberField is null ? string.Empty : SequencesFake)}}
             {{FakeLookups(entity).TrimEnd('\n')}}
             {{SecretTestSupport(entity).TrimEnd('\n')}}
 
@@ -1496,7 +1514,7 @@ internal static partial class EntityGenerator
                 {
                     var store = new Memory@Entity@Store();
                     var unit = new CountingUnit();
-            {{(entity.Owned == "department" ? "        // The caller is a member of the sample department and may change every row: what the administrator of the API tests is.\n        _ = AmbientRecordScope.Use(new RecordScope(Guid.NewGuid(), [Guid.Parse(\"" + EntityDefinition.TestDepartment + "\")], new System.Collections.Generic.HashSet<string>(), new System.Collections.Generic.HashSet<string> { \"@modulekey@.@Entity@\" }));\n" : string.Empty)}}        return (new @Entity@Service(store, unit, new Ids(), TimeProvider.System{{FakeLookupArgs(entity)}}{{(entity.Secrets.Count > 0 ? ", Secrets()" : string.Empty)}}{{(entity.Owned == "department" ? ", new TestDepartments()" : string.Empty)}}), store, unit);
+            {{(entity.Owned == "department" ? "        // The caller is a member of the sample department and may change every row: what the administrator of the API tests is.\n        _ = AmbientRecordScope.Use(new RecordScope(Guid.NewGuid(), [Guid.Parse(\"" + EntityDefinition.TestDepartment + "\")], new System.Collections.Generic.HashSet<string>(), new System.Collections.Generic.HashSet<string> { \"@modulekey@.@Entity@\" }));\n" : string.Empty)}}        return (new @Entity@Service(store, unit, new Ids(), TimeProvider.System{{FakeLookupArgs(entity)}}{{(entity.Secrets.Count > 0 ? ", Secrets()" : string.Empty)}}{{(entity.Owned == "department" ? ", new TestDepartments()" : string.Empty)}}{{(entity.NumberField is null ? string.Empty : ", new Sequences()")}}), store, unit);
                 }
 
                 [Fact]
@@ -1741,6 +1759,33 @@ internal static partial class EntityGenerator
     }
 
     // The store in memory that the tests of the use cases share (one per entity, written with it): a query added to the store interface is added here once, or in a partial class of its own beside it.
+    // The series of the use-case tests: the memory store gives the numbers.
+    private const string SequencesFake = """
+
+            private sealed class Sequences : ISequenceAdmin
+            {
+                public Task EnsureAsync(string key, long first, CancellationToken cancellationToken) => Task.CompletedTask;
+
+                public Task<long?> LastAsync(string key, CancellationToken cancellationToken) => Task.FromResult<long?>(null);
+            }
+        """;
+
+    // The memory store numbers a new row as the data layer does when it is saved.
+    private const string MemoryNumberedAdd = """
+        private long _numbers;
+
+            /// <inheritdoc />
+            public void Add(@Entity@ entity)
+            {
+                if (entity.NumberSequenceKey is not null)
+                {
+                    entity.AssignNumber(++_numbers);
+                }
+
+                Rows.Add(entity);
+            }
+        """;
+
     private static string MemoryStoreFile(EntityDefinition entity)
     {
         var search = entity.Display is { } display
@@ -1809,7 +1854,7 @@ internal static partial class EntityGenerator
             {{key.TrimEnd('\n')}}
 
                 /// <inheritdoc />
-                public void Add(@Entity@ entity) => Rows.Add(entity);
+                {{(entity.NumberField is null ? "public void Add(@Entity@ entity) => Rows.Add(entity);" : MemoryNumberedAdd)}}
             @DeleteFake@
             @SoftFake@
             }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Eolent.Kernel.Audit;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Versioning;
 
@@ -54,6 +55,41 @@ internal static class ManifestChecks
             {
                 problems.Add($"error code \"{error.Code}\" must start with \"{prefix}\"");
             }
+
+            if (error.Warning && error.Status != 400)
+            {
+                problems.Add($"error code \"{error.Code}\" is a warning, so its status is 400");
+            }
+
+            if (error.Permission is { } confirm)
+            {
+                if (!error.Warning)
+                {
+                    problems.Add($"error code \"{error.Code}\" has a permission but is not a warning");
+                }
+                else if (!permissions.TryGetValue(confirm, out var declared))
+                {
+                    problems.Add($"error code \"{error.Code}\" names undeclared permission \"{confirm}\"");
+                }
+                else if (declared.Scope != PermissionScope.Tenant)
+                {
+                    problems.Add($"error code \"{error.Code}\" names permission \"{confirm}\", which is not of scope tenant");
+                }
+            }
+        }
+
+        foreach (var entity in manifest.Entities.Where(static e => e.TranslatedProperties.Count > 0))
+        {
+            // spec/content-languages.md section 1. That a property is not a key, a code or an enumeration is checked where the entity is registered (AddTranslations), which knows its type.
+            foreach (var property in entity.TranslatedProperties.Where(p => AuditRedaction.IsSecret(p, entity.SensitiveProperties)))
+            {
+                problems.Add($"entity \"{entity.Name}\" lists \"{property}\" in translatedProperties, which is secret or sensitive");
+            }
+
+            if (manifest.Name != "localization" && !manifest.Dependencies.Any(static d => d.Name == "localization"))
+            {
+                problems.Add($"entity \"{entity.Name}\" has translatedProperties, so the module must depend on \"localization\"");
+            }
         }
 
         foreach (var entity in manifest.Entities.Where(static e => e.RecordAccess is not null))
@@ -86,6 +122,19 @@ internal static class ManifestChecks
         {
             CheckImport(problems, manifest, entity, permissions, prefix);
         }
+
+        foreach (var entity in manifest.Entities.Where(static e => e.PublicImages))
+        {
+            CheckPublicImages(problems, manifest, entity, permissions, prefix);
+        }
+
+        foreach (var entity in manifest.Entities.Where(static e => e.History))
+        {
+            CheckHistory(problems, manifest, entity, permissions, prefix);
+        }
+
+        CheckLines(problems, manifest);
+        CheckBulk(problems, manifest, prefix);
 
         CheckDuplicates(problems, "permission", manifest.Permissions.Select(static p => p.Name));
         CheckDuplicates(problems, "feature", manifest.Features.Select(static f => f.Name));
@@ -293,6 +342,131 @@ internal static class ManifestChecks
     internal static string PascalModule(string name) => ManifestNaming.PascalModule(name);
 
     // spec/jobs.md section 2: the run permission is the module's own and has the scope of the job's tenancy; the schedule and the durations can be read.
+    // spec/lines.md section 1: a lines entity is part of its parent: same module, same tenancy, one level, one per parent, and only its list.
+    private static void CheckLines(List<string> problems, ModuleManifest manifest)
+    {
+        var prefix = PascalModule(manifest.Name) + ".";
+        var entities = manifest.Entities.GroupBy(static e => e.Name, StringComparer.Ordinal).ToDictionary(static g => g.Key, static g => g.First(), StringComparer.Ordinal);
+        var linesOfParent = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entity in manifest.Entities.Where(static e => e.LinesOf is not null))
+        {
+            var name = entity.LinesOf!.StartsWith(prefix, StringComparison.Ordinal) ? entity.LinesOf[prefix.Length..] : null;
+            if (name is null || !entities.TryGetValue(name, out var parent))
+            {
+                problems.Add($"entity \"{entity.Name}\" linesOf \"{entity.LinesOf}\" must name an entity of this module, as \"{prefix}<Entity>\"");
+                continue;
+            }
+
+            if (parent == entity)
+            {
+                problems.Add($"entity \"{entity.Name}\" cannot be its own lines");
+            }
+            else if (parent.LinesOf is not null)
+            {
+                problems.Add($"entity \"{entity.Name}\" is the lines of \"{name}\", which is itself lines: lines have no lines");
+            }
+
+            if (!linesOfParent.TryAdd(name, entity.Name))
+            {
+                problems.Add($"entity \"{name}\" has two lines entities, \"{linesOfParent[name]}\" and \"{entity.Name}\"");
+            }
+
+            if (entity.Tenancy != parent.Tenancy)
+            {
+                problems.Add($"entity \"{entity.Name}\" must have the tenancy of its parent \"{name}\"");
+            }
+
+            if (entity.SoftDelete || entity.Import || entity.Bulk || entity.History || entity.RecordAccess is not null)
+            {
+                problems.Add($"entity \"{entity.Name}\" is lines and cannot declare softDelete, import, bulk, history or recordAccess: it takes them from its parent");
+            }
+
+            var own = manifest.Operations.Where(o => o.Entity == entity.Name).ToList();
+            if (own.Count > 1)
+            {
+                problems.Add($"entity \"{entity.Name}\" is lines and has only its list, not {own.Count} operations");
+            }
+
+            var reads = manifest.Operations.Where(o => o.Entity == name && o.Method == "GET").Select(static o => o.Permission).ToHashSet(StringComparer.Ordinal);
+            foreach (var operation in own)
+            {
+                if (operation.Method != "GET" || operation.Path.Contains('{', StringComparison.Ordinal))
+                {
+                    problems.Add($"operation \"{operation.OperationId}\": lines are written through their parent, \"{entity.Name}\" has only its list");
+                }
+                else if (!reads.Contains(operation.Permission))
+                {
+                    problems.Add($"operation \"{operation.OperationId}\" lists lines and needs a permission that reads \"{name}\"");
+                }
+            }
+
+            if (manifest.Events.Any(e => e.Entity == entity.Name && e.Direction == EventDirection.Publishes))
+            {
+                problems.Add($"entity \"{entity.Name}\" is lines and publishes no events: the events are the parent's");
+            }
+        }
+    }
+
+    // spec/many-rows.md section 1: a delete or an update, the permissions of many, and the collection actions under them.
+    private static void CheckBulk(List<string> problems, ModuleManifest manifest, string prefix)
+    {
+        foreach (var entity in manifest.Entities.Where(static e => e.Bulk))
+        {
+            var own = manifest.Operations.Where(o => o.Entity == entity.Name).ToList();
+            bool Single(string method) => own.Any(o => o.Method == method && o.Path.EndsWith('}'));
+            bool Declared(string suffix) => manifest.Permissions.Any(p => p.Name.StartsWith(prefix, StringComparison.Ordinal) && p.Name.EndsWith(suffix, StringComparison.Ordinal) && p.Scope == PermissionScope.Tenant);
+            if (own.Count == 0)
+            {
+                // The operations are not written yet: only the permissions can be asked for.
+                if (!Declared(".DeleteMany") && !Declared(".ChangeMany"))
+                {
+                    problems.Add($"entity \"{entity.Name}\" has bulk but the module declares no DeleteMany or ChangeMany permission");
+                }
+
+                continue;
+            }
+
+            var needed = new[] { Single("DELETE") ? ".DeleteMany" : null, Single("PATCH") ? ".ChangeMany" : null }.OfType<string>().ToList();
+            if (needed.Count == 0)
+            {
+                problems.Add($"entity \"{entity.Name}\" has bulk but neither a delete nor an update");
+            }
+
+            foreach (var suffix in needed.Where(s => !Declared(s)))
+            {
+                problems.Add($"entity \"{entity.Name}\" has bulk but the module declares no tenant permission \"{prefix}<Plural>{suffix}\"");
+            }
+
+            foreach (var operation in own)
+            {
+                var (action, suffix) = new[] { ("delete-many", ".DeleteMany"), ("change-many", ".ChangeMany"), ("restore-many", ".DeleteMany") }
+                    .FirstOrDefault(a => operation.Path.EndsWith("/actions/" + a.Item1, StringComparison.Ordinal));
+                if (action is null)
+                {
+                    continue;
+                }
+
+                if (operation.Permission?.EndsWith(suffix, StringComparison.Ordinal) != true)
+                {
+                    problems.Add($"operation \"{operation.OperationId}\" needs the entity's {suffix[1..]} permission");
+                }
+
+                if (action == "restore-many" && !entity.SoftDelete)
+                {
+                    problems.Add($"operation \"{operation.OperationId}\": only an entity with soft delete restores");
+                }
+            }
+        }
+
+        foreach (var tool in manifest.AgentTools)
+        {
+            if (tool.Risk != AgentToolRisk.High && manifest.Operations.Any(o => o.OperationId == tool.Operation && o.Path.EndsWith("/actions/delete-many", StringComparison.Ordinal)))
+            {
+                problems.Add($"agent tool \"{tool.Operation}\" deletes data and must have risk \"high\"");
+            }
+        }
+    }
+
     // spec/import.md section 1: the permission Module.Plural.Import of the entity, scope tenant. The manifest does not name the plural; the create operation of the entity does, when the operations are listed.
     private static void CheckImport(List<string> problems, ModuleManifest manifest, ManifestEntity entity, Dictionary<string, PermissionDeclaration> permissions, string prefix)
     {
@@ -307,8 +481,65 @@ internal static class ManifestChecks
         }
     }
 
+    // spec/files.md section 8.1: the permission Module.Plural.PublishImages of the entity, scope tenant. As for an import, the plural is read from the entity's create operation, when the operations are listed.
+    private static void CheckPublicImages(List<string> problems, ModuleManifest manifest, ManifestEntity entity, Dictionary<string, PermissionDeclaration> permissions, string prefix)
+    {
+        var create = manifest.Operations.FirstOrDefault(o => o.Entity == entity.Name && o.OperationId.EndsWith("Create", StringComparison.Ordinal) && o.Permission is { } p && p.EndsWith(".Create", StringComparison.Ordinal))?.Permission;
+        var expected = create is null ? null : create[..^".Create".Length] + ".PublishImages";
+        var declared = expected is null
+            ? permissions.Values.Any(p => p.Name.StartsWith(prefix, StringComparison.Ordinal) && p.Name.EndsWith(".PublishImages", StringComparison.Ordinal) && p.Scope == PermissionScope.Tenant)
+            : permissions.TryGetValue(expected, out var permission) && permission.Scope == PermissionScope.Tenant;
+        if (!declared)
+        {
+            problems.Add($"entity \"{entity.Name}\" declares publicImages but the module declares no tenant permission \"{expected ?? prefix + "<Plural>.PublishImages"}\"");
+        }
+    }
+
+    // spec/history.md section 1: audited tenant data, and the permission Module.Plural.ReadHistory, scope tenant. The plural is the one of the entity's read, when the operations are listed.
+    private static void CheckHistory(List<string> problems, ModuleManifest manifest, ManifestEntity entity, Dictionary<string, PermissionDeclaration> permissions, string prefix)
+    {
+        if (!entity.Auditing || entity.Tenancy == Tenancy.None)
+        {
+            problems.Add($"entity \"{entity.Name}\" declares history, so it must be audited tenant data: its history is read from the audit log");
+        }
+
+        var read = manifest.Operations.FirstOrDefault(o => o.Entity == entity.Name && o.Method == "GET" && o.Path.EndsWith('}') && o.Permission is { } p && p.EndsWith(".Read", StringComparison.Ordinal))?.Permission;
+        var expected = read is null ? null : read[..^".Read".Length] + ".ReadHistory";
+        var declared = expected is null
+            ? permissions.Values.Any(p => p.Name.StartsWith(prefix, StringComparison.Ordinal) && p.Name.EndsWith(".ReadHistory", StringComparison.Ordinal) && p.Scope == PermissionScope.Tenant)
+            : permissions.TryGetValue(expected, out var permission) && permission.Scope == PermissionScope.Tenant;
+        if (!declared)
+        {
+            problems.Add($"entity \"{entity.Name}\" declares history but the module declares no tenant permission \"{expected ?? prefix + "<Plural>.ReadHistory"}\"");
+        }
+    }
+
     private static void CheckJob(List<string> problems, ManifestJob job, Dictionary<string, PermissionDeclaration> permissions)
     {
+        // A queued job has no times of its own, is always of a tenant, and needs a permission to run a failed entry again (spec/jobs.md, section 9).
+        if (job.Queue)
+        {
+            if (job.Schedule is not null)
+            {
+                problems.Add($"job \"{job.Name}\" is queued and must not declare \"schedule\"");
+            }
+
+            if (job.DeclaresMissedRuns)
+            {
+                problems.Add($"job \"{job.Name}\" is queued and must not declare \"missedRuns\"");
+            }
+
+            if (job.Tenancy == JobTenancy.Host)
+            {
+                problems.Add($"job \"{job.Name}\" is queued, so its tenancy must be \"perTenant\" or \"boundTenant\"");
+            }
+
+            if (job.RunPermission is null)
+            {
+                problems.Add($"job \"{job.Name}\" is queued and must declare a \"runPermission\"");
+            }
+        }
+
         if (job.RunPermission is not null)
         {
             if (!permissions.TryGetValue(job.RunPermission, out var permission))

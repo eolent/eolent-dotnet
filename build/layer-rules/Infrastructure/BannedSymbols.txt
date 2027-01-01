@@ -4,3 +4,8 @@ N:Microsoft.AspNetCore
 M:Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters``1(System.Linq.IQueryable{``0})
 # The same for the overload that names the filters to skip: hiding deleted rows is the SoftDelete filter (hub ADR 0039), and only the data layer lifts it.
 M:Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.IgnoreQueryFilters``1(System.Linq.IQueryable{``0},System.Collections.Generic.IReadOnlyCollection{System.String})
+# MongoDB is reached through Eolent.MongoDb's tenant collections only (spec/mongodb.md section 5): the driver's client, database and collection pass by the tenant filter.
+T:MongoDB.Driver.MongoClient
+T:MongoDB.Driver.IMongoClient
+T:MongoDB.Driver.IMongoDatabase
+T:MongoDB.Driver.IMongoCollection`1

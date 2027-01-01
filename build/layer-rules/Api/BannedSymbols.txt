@@ -1,3 +1,8 @@
 # Api: HTTP surface and module registration. Data access only through the Application layer.
 N:Microsoft.EntityFrameworkCore
 N:Dapper
+# MongoDB is reached through Eolent.MongoDb's tenant collections only (spec/mongodb.md section 5): the driver's client, database and collection pass by the tenant filter.
+T:MongoDB.Driver.MongoClient
+T:MongoDB.Driver.IMongoClient
+T:MongoDB.Driver.IMongoDatabase
+T:MongoDB.Driver.IMongoCollection`1

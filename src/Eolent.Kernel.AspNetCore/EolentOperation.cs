@@ -104,6 +104,13 @@ public sealed class EolentResponseSchemaAttribute : Attribute
     public System.Text.Json.Nodes.JsonObject Schema { get; }
 }
 
+// A request body whose schema is written by the kernel, because it is narrower than a type of the module (the listed properties of change-many).
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class EolentRequestSchemaAttribute(System.Text.Json.Nodes.JsonObject schema) : Attribute
+{
+    public System.Text.Json.Nodes.JsonObject Schema { get; } = schema;
+}
+
 /// <summary>Declares operations.</summary>
 public static class EolentOperationExtensions
 {

@@ -6,9 +6,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Jobs.Api;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.Errors;
 using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Tenants;
 using Eolent.Shared.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -27,6 +29,10 @@ public abstract class JobsDataContract
 {
     private const string Every = "Probe.Jobs.Every";
     private const string Slow = "Probe.Jobs.Slow";
+    private const string Send = "Probe.Jobs.Send";
+
+    private static readonly Guid TenantA = Guid.Parse("6b1f0f7e-0000-4000-8000-00000000000a");
+    private static readonly Guid TenantB = Guid.Parse("c2d4e6f8-0000-4000-8000-00000000000b");
 
     private static readonly DateTimeOffset Start = new(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
 
@@ -293,6 +299,123 @@ public abstract class JobsDataContract
         Assert.Equal(Start.AddMinutes(5), state.Cursor);
     }
 
+    [Fact]
+    public async Task Entries_are_saved_with_the_change_and_two_instances_work_each_of_them_once_in_its_tenant()
+    {
+        var database = Guid.NewGuid().ToString();
+        var time = new ManualClock(Start);
+        var probe = new Probe();
+        await using var one = Instance(database, "one", time, probe);
+        await using var two = Instance(database, "two", time, probe);
+
+        // Without a save there is no entry.
+        await AddAsync(one, TenantA, save: false, "lost");
+
+        // Two entries of one key at one instant are two.
+        await AddAsync(one, TenantA, save: true, "a", "a", "a2", "a3", "a4");
+        await AddAsync(one, TenantB, save: true, "b");
+        var schedulers = new[] { one.GetRequiredService<JobScheduler>(), two.GetRequiredService<JobScheduler>() };
+        for (var round = 0; round < 6; round++)
+        {
+            await TickAsync(schedulers);
+        }
+
+        var a = await RunsAsync(one, TenantA);
+        var b = Assert.Single(await RunsAsync(one, TenantB));
+        Assert.Equal(["a", "a", "a2", "a3", "a4"], a.Select(static r => r.Key).Order());
+        Assert.All(a.Append(b), static r => Assert.Equal((JobRunStatus.Succeeded, 1, JobTrigger.Queue), (r.Status, r.Attempt, r.Trigger)));
+        Assert.All(a.Append(b), r => Assert.Equal(1, probe.Attempts[r.Id]));
+    }
+
+    [Fact]
+    public async Task The_due_entries_are_read_by_tenant_without_those_of_a_paused_job_and_apart_from_other_runs()
+    {
+        var database = Guid.NewGuid().ToString();
+        await using var one = Instance(database, "one", new ManualClock(Start), new Probe());
+        await AddAsync(one, TenantA, save: true, "a");
+        await AddAsync(one, TenantB, save: true, "b");
+        string[] jobs = [Send];
+
+        Assert.Empty(await Store(one).GetDueAsync(Start, 10, jobs, CancellationToken.None));
+        Assert.Equal(new[] { TenantA, TenantB }.Order(), (await Store(one).GetDueEntryTenantsAsync(Start, jobs, CancellationToken.None)).Order());
+        Assert.Equal("a", Assert.Single(await Store(one).GetDueEntriesAsync(TenantA, Start, 10, jobs, CancellationToken.None)).Key);
+
+        await using (var scope = one.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<Eolent.Jobs.Application.IJobRunWriter>().SetPausedAsync(Send, TenantA, true, Start, CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<EolentDbContext>().SaveChangesAsync();
+        }
+
+        Assert.Equal([TenantB], await Store(one).GetDueEntryTenantsAsync(Start, jobs, CancellationToken.None));
+        Assert.Empty(await Store(one).GetDueEntriesAsync(TenantA, Start, 10, jobs, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_failed_entry_goes_back_in_the_queue_once_however_many_ask_and_the_failed_ones_in_batches()
+    {
+        var database = Guid.NewGuid().ToString();
+        await using var one = Instance(database, "one", new ManualClock(Start), new Probe());
+        await AddAsync(one, TenantA, save: true, "a1", "a2", "a3");
+        var entries = await RunsAsync(one, TenantA);
+        foreach (var entry in entries)
+        {
+            Assert.True(await Store(one).StartAttemptAsync(entry, "one", Start, null, CancellationToken.None));
+            Assert.True(await Store(one).FinishAttemptAsync(entry with { Status = JobRunStatus.Running, Attempt = 1 }, new JobAttemptOutcome(JobRunStatus.Failed, Start, Error: "x"), CancellationToken.None));
+        }
+
+        // Another tenant cannot run it again.
+        Assert.False(await RequeueAsync(one, TenantB, entries[0].Id));
+
+        await using (var first = one.CreateAsyncScope())
+        await using (var second = one.CreateAsyncScope())
+        {
+            var units = new[] { first, second }.Select(static s => s.ServiceProvider).ToList();
+            foreach (var services in units)
+            {
+                Assert.True(await services.GetRequiredService<Eolent.Jobs.Application.IJobRunWriter>().RequeueAsync(TenantA, entries[0].Id, Start, CancellationToken.None));
+            }
+
+            await units[0].GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+            await Assert.ThrowsAsync<ConcurrencyConflictException>(() => units[1].GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
+        }
+
+        Assert.False(await RequeueAsync(one, TenantA, entries[0].Id));
+        var counts = new List<int>();
+        while (counts.Count == 0 || counts[^1] > 0)
+        {
+            await using var scope = one.CreateAsyncScope();
+            counts.Add(await scope.ServiceProvider.GetRequiredService<Eolent.Jobs.Application.IJobRunWriter>().RequeueFailedAsync(Send, TenantA, Start, Start, 1, CancellationToken.None));
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+        }
+
+        Assert.Equal([1, 1, 0], counts);
+        Assert.All(await RunsAsync(one, TenantA), static r => Assert.Equal((JobRunStatus.Queued, 0, (string?)null), (r.Status, r.Attempt, r.Error)));
+    }
+
+    private static async Task<bool> RequeueAsync(IServiceProvider instance, Guid tenant, Guid id)
+    {
+        await using var scope = instance.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<Eolent.Jobs.Application.IJobRunWriter>().RequeueAsync(tenant, id, Start, CancellationToken.None);
+    }
+
+    private static async Task AddAsync(IServiceProvider instance, Guid tenant, bool save, params string[] keys)
+    {
+        using (AmbientTenantContext.Use(tenant))
+        {
+            await using var scope = instance.CreateAsyncScope();
+            var queue = scope.ServiceProvider.GetRequiredService<IJobEntries>();
+            foreach (var key in keys)
+            {
+                queue.Add(Send, key);
+            }
+
+            if (save)
+            {
+                await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+            }
+        }
+    }
+
     private static async Task<JobRun> SlowRunAsync(IServiceProvider instance) => Assert.Single(await RunsAsync(instance), static r => r.Job == Slow);
 
     private static (JobRunStatus, int, string?) Shape(JobRun run) => (run.Status, run.Attempt, run.Owner);
@@ -331,6 +454,7 @@ public abstract class JobsDataContract
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddSingleton(time);
         services.AddSingleton(probe);
+        services.AddSingleton<IActiveTenantList>(new Tenants());
         services.AddEolent(b => b.AddModule(new JobsModule()).AddModule(new ProbeModule()));
         services.AddEolentTenancy();
         services.AddEolentData<JobsContractContext>((_, o) => UseProvider(o, database));
@@ -344,6 +468,11 @@ public abstract class JobsDataContract
 
     private sealed class JobsContractContext(DbContextOptions<JobsContractContext> options, ITenantContext tenant, IEnumerable<IModuleModel> models)
         : EolentDbContext(options, tenant, null, models);
+
+    private sealed class Tenants : IActiveTenantList
+    {
+        public Task<IReadOnlyList<Guid>> ListActiveAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([TenantA, TenantB]);
+    }
 
     private sealed class Probe
     {
@@ -383,9 +512,11 @@ public abstract class JobsDataContract
               "manifestVersion": "0.2",
               "name": "probe",
               "version": "0.1.0",
+              "permissions": [ { "name": "Probe.Send", "scope": "tenant" } ],
               "jobs": [
                 { "name": "Probe.Jobs.Every", "tenancy": "host", "schedule": { "cron": "* * * * *" } },
-                { "name": "Probe.Jobs.Slow", "tenancy": "host", "timeout": "PT2M", "retry": { "backoff": "PT0S" } }
+                { "name": "Probe.Jobs.Slow", "tenancy": "host", "timeout": "PT2M", "retry": { "backoff": "PT0S" } },
+                { "name": "Probe.Jobs.Send", "tenancy": "perTenant", "queue": true, "runPermission": "Probe.Send" }
               ]
             }
             """,
@@ -396,6 +527,7 @@ public abstract class JobsDataContract
         {
             services.AddEolentJob<EveryJob>(Every);
             services.AddEolentJob<SlowJob>(Slow);
+            services.AddEolentJob<EveryJob>(Send);
         }
     }
 }

@@ -39,12 +39,15 @@ public sealed class AuditModel : IModuleModel
         entity.Property(static e => e.Operation).HasMaxLength(Eolent.Kernel.Audit.AuditLimits.Operation);
         entity.Property(static e => e.ResourceType).HasMaxLength(Eolent.Kernel.Audit.AuditLimits.ResourceType);
         entity.Property(static e => e.ResourceId).HasMaxLength(Eolent.Kernel.Audit.AuditLimits.ResourceId);
+        entity.Property(static e => e.ParentType).HasMaxLength(Eolent.Kernel.Audit.AuditLimits.ResourceType);
+        entity.Property(static e => e.ParentId).HasMaxLength(Eolent.Kernel.Audit.AuditLimits.ResourceId);
         entity.Property(static e => e.TraceId).HasMaxLength(Eolent.Kernel.Audit.AuditLimits.TraceId).IsRequired();
         entity.Property(static e => e.Json).IsRequired();
         entity.HasIndex(static e => e.OccurredAt);
         entity.HasIndex(static e => e.TraceId);
         entity.HasIndex(static e => new { e.ResourceType, e.ResourceId });
         entity.HasIndex(static e => e.ActorId);
+        entity.HasIndex(static e => new { e.ParentType, e.ParentId });
     }
 }
 

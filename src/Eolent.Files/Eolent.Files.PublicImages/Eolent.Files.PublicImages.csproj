@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.Files.PublicImages</RootNamespace>
+    <Description>Public pictures for the Eolent Files module: the copy without metadata that is published, made with SkiaSharp. Add it only to an application that publishes pictures.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Files.Contracts\Eolent.Files.Contracts.csproj" />
+    <PackageReference Include="SkiaSharp" />
+    <!-- SkiaSharp brings the native library for Windows and macOS itself, not for Linux. This one needs no system library (no fontconfig). -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

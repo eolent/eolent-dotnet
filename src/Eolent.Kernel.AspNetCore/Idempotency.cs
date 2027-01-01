@@ -18,6 +18,23 @@ namespace Eolent.Kernel.AspNetCore;
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
 public sealed class EolentIdempotentAttribute : Attribute;
 
+/// <summary>Declares that an operation can answer a warning and takes the keys in <c>Eolent-Confirm</c> (spec/warnings.md); read by the OpenAPI generator.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
+public sealed class EolentWarnsAttribute : Attribute;
+
+/// <summary>Marks the operations whose rules report warnings.</summary>
+public static class EolentWarningEndpoints
+{
+    /// <summary>Says in the OpenAPI description that the operation takes <c>Eolent-Confirm</c>.</summary>
+    public static TBuilder Warns<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.WithMetadata(new EolentWarnsAttribute());
+        return builder;
+    }
+}
+
 /// <summary>
 /// <c>Idempotency-Key</c> for operations that create resources or have side effects (spec/api-conventions.md section 7): a repeated request with the same key and the same body gets the original response,
 /// the same key with another body is <c>422 Eolent.IdempotencyKeyReuse</c>.
@@ -146,7 +163,7 @@ public static class EolentIdempotency
     {
         request.EnableBuffering();
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{request.Method}\n{request.Path}{request.QueryString}\n")));
+        hash.AppendData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{request.Method}\n{request.Path}{request.QueryString}\n{Confirmation(request)}")));
         var buffer = new byte[8192];
         int read;
         while ((read = await request.Body.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
@@ -158,12 +175,16 @@ public static class EolentIdempotency
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
+    // Confirming a warning makes another request (spec/warnings.md section 3). A request with no keys hashes as before.
+    private static string Confirmation(HttpRequest request)
+        => request.Headers.TryGetValue(AmbientConfirmation.Header, out var values) ? $"{AmbientConfirmation.Header}:{values}\n" : string.Empty;
+
     private static async Task<string> HashAsync(HttpContext http, Func<HttpContext, Task<string>> fingerprint)
     {
         http.Request.EnableBuffering();
         var body = await fingerprint(http).ConfigureAwait(false);
         http.Request.Body.Position = 0;
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{http.Request.Method}\n{http.Request.Path}{http.Request.QueryString}\n{body}"))));
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{http.Request.Method}\n{http.Request.Path}{http.Request.QueryString}\n{Confirmation(http.Request)}{body}"))));
     }
 
     // Executes the result into a buffer so that the response can be both sent and stored.

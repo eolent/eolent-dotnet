@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Files.Api;
 using Eolent.Kernel.AspNetCore;
@@ -37,6 +38,8 @@ namespace Eolent.Notes.Domain
 
         public string? Code { get; set; }
 
+        public string? Label { get; set; }
+
         public DateTimeOffset CreatedAt { get; set; }
 
         public bool IsDeleted { get; set; }
@@ -60,6 +63,8 @@ namespace Eolent.Notes.Domain
         public Guid TenantId { get; set; }
 
         public string Title { get; set; } = string.Empty;
+
+        public string? Label { get; set; }
 
         public DateTimeOffset CreatedAt { get; set; }
 
@@ -85,9 +90,9 @@ namespace Eolent.Samples.Minimal
         }
     }
 
-    internal sealed record NoteResponse(Guid Id, string Title, string? Code, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? DeletedAt, Guid? DeletedBy);
+    internal sealed record NoteResponse(Guid Id, string Title, string? Code, string? Label, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? DeletedAt, Guid? DeletedBy);
 
-    internal sealed record StampResponse(Guid Id, string Title, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    internal sealed record StampResponse(Guid Id, string Title, string? Label, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
     /// <summary>The operations of the notes module.</summary>
     internal static class NoteEndpoints
@@ -97,6 +102,9 @@ namespace Eolent.Samples.Minimal
         private const string CursorPurpose = "notes";
         private const int MaxTitle = 200;
         private const int MaxCode = 60;
+
+        // The label that the module's rule keeps: a note with it can be neither changed nor deleted (the conformance category "many rows" needs a rule).
+        private const string LockedLabel = "locked";
 
         private static readonly ListQuerySpec Spec = new()
         {
@@ -150,6 +158,49 @@ namespace Eolent.Samples.Minimal
                 Purge = static (context, id) => context.RequestServices.GetRequiredService<SoftDeleteOperations<SampleContext>>().PurgeAsync<Note>(id, context.RequestAborted),
             });
 
+            // Several notes at once (hub ADR 0051): each runs the same code as one note, and all of them or none are done.
+            endpoints.MapBulk(new BulkActions
+            {
+                Module = Module,
+                Entity = "Note",
+                CollectionPath = "/api/v1/notes",
+                OperationPrefix = "notesNotes",
+                Delete = new BulkDelete
+                {
+                    Permission = "Notes.Notes.Delete",
+                    ManyPermission = "Notes.Notes.DeleteMany",
+                    Run = static async (services, id, version, cancellation) =>
+                    {
+                        var db = services.GetRequiredService<SampleContext>();
+                        var note = await LoadNoteAsync(db, id, cancellation).ConfigureAwait(false);
+                        EolentPreconditions.CheckVersion(note, version);
+                        await RemoveNoteAsync(db, services.GetRequiredService<IUnitOfWork>(), note, cancellation).ConfigureAwait(false);
+                        return note.IsDeleted ? note.Version : null;
+                    },
+                },
+                Change = new BulkChange
+                {
+                    Permission = "Notes.Notes.Update",
+                    ManyPermission = "Notes.Notes.ChangeMany",
+                    Request = typeof(NoteBody),
+                    // The code is a unique key: it cannot be given to several notes.
+                    Excluded = ["code"],
+                    Run = static async (services, id, version, set, cancellation) =>
+                    {
+                        var note = await LoadNoteAsync(services.GetRequiredService<SampleContext>(), id, cancellation).ConfigureAwait(false);
+                        EolentPreconditions.CheckVersion(note, version);
+                        await ChangeNoteAsync(services.GetRequiredService<IUnitOfWork>(), services.GetRequiredService<TimeProvider>(), note, set, cancellation).ConfigureAwait(false);
+                        return note.Version;
+                    },
+                },
+                Restore = new BulkRestore
+                {
+                    Permission = "Notes.Notes.Restore",
+                    ManyPermission = "Notes.Notes.DeleteMany",
+                    Run = static async (services, id, version, cancellation) => (await services.GetRequiredService<SoftDeleteOperations<SampleContext>>().RestoreAsync<Note>(id, version, cancellation).ConfigureAwait(false)).Version,
+                },
+            });
+
             // The files of a note: a deleted note is not found, so it has no files until it is restored.
             endpoints.MapRecordFiles(new RecordFilesOperations
             {
@@ -182,12 +233,54 @@ namespace Eolent.Samples.Minimal
                 .EolentOperation(Module, "notesStampsDelete", Tenancy.TenantScoped, "Stamp", "Delete a stamp for good.")
                 .RequiresIfMatch()
                 .Produces(StatusCodes.Status204NoContent);
+            endpoints.MapPatch("/api/v1/stamps/{stampId}", (Func<string, HttpContext, SampleContext, IUnitOfWork, TimeProvider, Task<IResult>>)UpdateStampAsync)
+                .RequirePermission("Notes.Stamps.Update")
+                .EolentOperation(Module, "notesStampsUpdate", Tenancy.TenantScoped, "Stamp", "Change a stamp (JSON Merge Patch).")
+                .Accepts<StampBody>("application/merge-patch+json", "application/json")
+                .RequiresIfMatch()
+                .EmitsETag()
+                .Produces<StampResponse>(StatusCodes.Status200OK);
+            // Stamps have no soft delete, so there is no restore-many.
+            endpoints.MapBulk(new BulkActions
+            {
+                Module = Module,
+                Entity = "Stamp",
+                CollectionPath = "/api/v1/stamps",
+                OperationPrefix = "notesStamps",
+                Delete = new BulkDelete
+                {
+                    Permission = "Notes.Stamps.Delete",
+                    ManyPermission = "Notes.Stamps.DeleteMany",
+                    Run = static async (services, id, version, cancellation) =>
+                    {
+                        var db = services.GetRequiredService<SampleContext>();
+                        var stamp = await LoadStampAsync(db, id, cancellation).ConfigureAwait(false);
+                        EolentPreconditions.CheckVersion(stamp, version);
+                        db.Stamps.Remove(stamp);
+                        await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellation).ConfigureAwait(false);
+                        return null;
+                    },
+                },
+                Change = new BulkChange
+                {
+                    Permission = "Notes.Stamps.Update",
+                    ManyPermission = "Notes.Stamps.ChangeMany",
+                    Request = typeof(StampBody),
+                    Run = static async (services, id, version, set, cancellation) =>
+                    {
+                        var stamp = await LoadStampAsync(services.GetRequiredService<SampleContext>(), id, cancellation).ConfigureAwait(false);
+                        EolentPreconditions.CheckVersion(stamp, version);
+                        await ChangeStampAsync(services.GetRequiredService<IUnitOfWork>(), services.GetRequiredService<TimeProvider>(), stamp, set, cancellation).ConfigureAwait(false);
+                        return stamp.Version;
+                    },
+                },
+            });
             return endpoints;
         }
 
-        private static NoteResponse Show(Note n) => new(n.Id, n.Title, n.Code, n.Version, n.CreatedAt, n.UpdatedAt, n.DeletedAt, n.DeletedBy);
+        private static NoteResponse Show(Note n) => new(n.Id, n.Title, n.Code, n.Label, n.Version, n.CreatedAt, n.UpdatedAt, n.DeletedAt, n.DeletedBy);
 
-        private static StampResponse Show(Stamp s) => new(s.Id, s.Title, s.Version, s.CreatedAt, s.UpdatedAt);
+        private static StampResponse Show(Stamp s) => new(s.Id, s.Title, s.Label, s.Version, s.CreatedAt, s.UpdatedAt);
 
         private static async Task<JsonElement> ReadObjectAsync(HttpContext context)
         {
@@ -276,10 +369,11 @@ namespace Eolent.Samples.Minimal
             var body = await ReadObjectAsync(context).ConfigureAwait(false);
             var title = Text(body, "title", required: true, MaxTitle)!;
             var code = Text(body, "code", required: false, MaxCode);
+            var label = Text(body, "label", required: false, MaxCode);
             var now = time.GetUtcNow();
-            var note = new Note { Id = ids.NewId(), Title = title, Code = code, CreatedAt = now, UpdatedAt = now };
+            var note = new Note { Id = ids.NewId(), Title = title, Code = code, Label = label, CreatedAt = now, UpdatedAt = now };
             db.Notes.Add(note);
-            await CommitAsync(unit, code, context).ConfigureAwait(false);
+            await CommitAsync(unit, code, context.RequestAborted).ConfigureAwait(false);
             context.Response.SetETag(note);
             return Results.Created($"/api/v1/notes/{note.Id}", Show(note));
         }
@@ -298,14 +392,36 @@ namespace Eolent.Samples.Minimal
 
         private static async Task<IResult> UpdateAsync(string noteId, HttpContext context, SampleContext db, IUnitOfWork unit, TimeProvider time)
         {
-            var note = TryId(noteId, out var id) ? await db.Notes.SingleOrDefaultAsync(n => n.Id == id, context.RequestAborted).ConfigureAwait(false) : null;
-            if (note is null)
-            {
-                throw EolentException.NotFound();
-            }
-
+            var note = await LoadNoteAsync(db, noteId, context.RequestAborted).ConfigureAwait(false);
             context.Request.CheckIfMatch(note);
             var patch = await ReadObjectAsync(context).ConfigureAwait(false);
+            await ChangeNoteAsync(unit, time, note, patch, context.RequestAborted).ConfigureAwait(false);
+            context.Response.SetETag(note);
+            return Results.Ok(Show(note));
+        }
+
+        private static async Task<IResult> DeleteAsync(string noteId, HttpContext context, SampleContext db, IUnitOfWork unit)
+        {
+            var note = await LoadNoteAsync(db, noteId, context.RequestAborted).ConfigureAwait(false);
+            context.Request.CheckIfMatch(note);
+            await RemoveNoteAsync(db, unit, note, context.RequestAborted).ConfigureAwait(false);
+            return Results.NoContent();
+        }
+
+        private static async Task<Note> LoadNoteAsync(SampleContext db, string noteId, CancellationToken cancellation)
+            => (TryId(noteId, out var id) ? await db.Notes.SingleOrDefaultAsync(n => n.Id == id, cancellation).ConfigureAwait(false) : null) ?? throw EolentException.NotFound();
+
+        private static void RefuseLocked(Note note)
+        {
+            if (note.Label == LockedLabel)
+            {
+                throw EolentException.Of("Notes.Notes.Locked", 409);
+            }
+        }
+
+        private static async Task ChangeNoteAsync(IUnitOfWork unit, TimeProvider time, Note note, JsonElement patch, CancellationToken cancellation)
+        {
+            RefuseLocked(note);
             if (patch.TryGetProperty("title", out _))
             {
                 note.Title = Text(patch, "title", required: true, MaxTitle)!;
@@ -316,33 +432,29 @@ namespace Eolent.Samples.Minimal
                 note.Code = Text(patch, "code", required: false, MaxCode);
             }
 
-            note.UpdatedAt = time.GetUtcNow();
-            await CommitAsync(unit, note.Code, context).ConfigureAwait(false);
-            context.Response.SetETag(note);
-            return Results.Ok(Show(note));
-        }
-
-        private static async Task<IResult> DeleteAsync(string noteId, HttpContext context, SampleContext db, IUnitOfWork unit)
-        {
-            var note = TryId(noteId, out var id) ? await db.Notes.SingleOrDefaultAsync(n => n.Id == id, context.RequestAborted).ConfigureAwait(false) : null;
-            if (note is null)
+            if (patch.TryGetProperty("label", out _))
             {
-                throw EolentException.NotFound();
+                note.Label = Text(patch, "label", required: false, MaxCode);
             }
 
-            context.Request.CheckIfMatch(note);
+            note.UpdatedAt = time.GetUtcNow();
+            await CommitAsync(unit, note.Code, cancellation).ConfigureAwait(false);
+        }
+
+        private static async Task RemoveNoteAsync(SampleContext db, IUnitOfWork unit, Note note, CancellationToken cancellation)
+        {
+            RefuseLocked(note);
             // A plain Remove: the data layer turns it into the flag (hub ADR 0039).
             db.Notes.Remove(note);
-            await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
-            return Results.NoContent();
+            await unit.CommitAsync(cancellation).ConfigureAwait(false);
         }
 
         // The code is unique in the tenant, deleted notes included, and the answer names nothing of the note that has it (spec/soft-delete.md section 3).
-        private static async Task CommitAsync(IUnitOfWork unit, string? code, HttpContext context)
+        private static async Task CommitAsync(IUnitOfWork unit, string? code, CancellationToken cancellation)
         {
             try
             {
-                await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
+                await unit.CommitAsync(cancellation).ConfigureAwait(false);
             }
             catch (UniqueViolationException) when (code is not null)
             {
@@ -354,7 +466,7 @@ namespace Eolent.Samples.Minimal
         {
             var body = await ReadObjectAsync(context).ConfigureAwait(false);
             var now = time.GetUtcNow();
-            var stamp = new Stamp { Id = ids.NewId(), Title = Text(body, "title", required: true, MaxTitle)!, CreatedAt = now, UpdatedAt = now };
+            var stamp = new Stamp { Id = ids.NewId(), Title = Text(body, "title", required: true, MaxTitle)!, Label = Text(body, "label", required: false, MaxCode), CreatedAt = now, UpdatedAt = now };
             db.Stamps.Add(stamp);
             await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
             context.Response.SetETag(stamp);
@@ -373,6 +485,35 @@ namespace Eolent.Samples.Minimal
             return Results.Ok(Show(stamp));
         }
 
+        private static async Task<IResult> UpdateStampAsync(string stampId, HttpContext context, SampleContext db, IUnitOfWork unit, TimeProvider time)
+        {
+            var stamp = await LoadStampAsync(db, stampId, context.RequestAborted).ConfigureAwait(false);
+            context.Request.CheckIfMatch(stamp);
+            var patch = await ReadObjectAsync(context).ConfigureAwait(false);
+            await ChangeStampAsync(unit, time, stamp, patch, context.RequestAborted).ConfigureAwait(false);
+            context.Response.SetETag(stamp);
+            return Results.Ok(Show(stamp));
+        }
+
+        private static async Task<Stamp> LoadStampAsync(SampleContext db, string stampId, CancellationToken cancellation)
+            => (TryId(stampId, out var id) ? await db.Stamps.SingleOrDefaultAsync(s => s.Id == id, cancellation).ConfigureAwait(false) : null) ?? throw EolentException.NotFound();
+
+        private static async Task ChangeStampAsync(IUnitOfWork unit, TimeProvider time, Stamp stamp, JsonElement patch, CancellationToken cancellation)
+        {
+            if (patch.TryGetProperty("title", out _))
+            {
+                stamp.Title = Text(patch, "title", required: true, MaxTitle)!;
+            }
+
+            if (patch.TryGetProperty("label", out _))
+            {
+                stamp.Label = Text(patch, "label", required: false, MaxCode);
+            }
+
+            stamp.UpdatedAt = time.GetUtcNow();
+            await unit.CommitAsync(cancellation).ConfigureAwait(false);
+        }
+
         private static async Task<IResult> DeleteStampAsync(string stampId, HttpContext context, SampleContext db, IUnitOfWork unit)
         {
             var stamp = TryId(stampId, out var id) ? await db.Stamps.SingleOrDefaultAsync(s => s.Id == id, context.RequestAborted).ConfigureAwait(false) : null;
@@ -388,11 +529,21 @@ namespace Eolent.Samples.Minimal
         }
     }
 
-    /// <summary>What a client sends for a note or a stamp (description only; the body is read as JSON).</summary>
+    /// <summary>What a client sends for a note (description only; the body is read as JSON).</summary>
     internal sealed class NoteBody
     {
         public string Title { get; init; } = string.Empty;
 
         public string? Code { get; init; }
+
+        public string? Label { get; init; }
+    }
+
+    /// <summary>What a client sends for a stamp (description only).</summary>
+    internal sealed class StampBody
+    {
+        public string Title { get; init; } = string.Empty;
+
+        public string? Label { get; init; }
     }
 }
